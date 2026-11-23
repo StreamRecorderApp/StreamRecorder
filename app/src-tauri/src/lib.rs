@@ -1,0 +1,311 @@
+//! StreamRecorder — app de escritorio (Tauri).
+//!
+//! La ventana muestra la interfaz (Svelte). La grabación, el render y las plataformas los hace el
+//! motor (por ahora en Python), que esta app arranca como proceso acompañante y cierra de forma
+//! ordenada al salir. Se comunican por HTTP en 127.0.0.1.
+
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, WindowEvent};
+use tauri_plugin_shell::process::{CommandChild, CommandEvent};
+use tauri_plugin_shell::ShellExt;
+
+const ENGINE_PORT: u16 = 8085;
+const ENGINE_SIDECAR: &str = "StreamRecorderEngine";
+
+#[derive(Default)]
+struct AppState {
+    child: Mutex<Option<CommandChild>>,
+    engine_running: AtomicBool,
+    engine_error: Mutex<Option<String>>,
+    data_dir: Mutex<PathBuf>,
+    close_to_tray: AtomicBool,
+    quitting: AtomicBool,
+}
+
+#[derive(Serialize)]
+struct EngineInfo {
+    base_url: String,
+    data_dir: String,
+    error: Option<String>,
+}
+
+// ------------------------------------------------------------------ HTTP mínimo al motor
+
+/// Petición HTTP muy simple a 127.0.0.1 (solo para ping/apagado; la interfaz usa fetch).
+fn engine_http(method: &str, path: &str, timeout: Duration) -> Option<String> {
+    let addr = SocketAddr::from(([127, 0, 0, 1], ENGINE_PORT));
+    let mut stream = TcpStream::connect_timeout(&addr, timeout).ok()?;
+    stream.set_read_timeout(Some(timeout)).ok()?;
+    stream.set_write_timeout(Some(timeout)).ok()?;
+    let body = if method == "POST" { "{}" } else { "" };
+    let req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{ENGINE_PORT}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(req.as_bytes()).ok()?;
+    let mut resp = String::new();
+    stream.read_to_string(&mut resp).ok()?;
+    Some(resp)
+}
+
+fn engine_alive() -> bool {
+    engine_http("GET", "/api/ping", Duration::from_millis(800))
+        .map(|r| r.contains("\"StreamRecorder\""))
+        .unwrap_or(false)
+}
+
+fn port_in_use() -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], ENGINE_PORT));
+    TcpStream::connect_timeout(&addr, Duration::from_millis(400)).is_ok()
+}
+
+// ------------------------------------------------------------------ datos y motor
+
+/// Carpeta de datos (config.yaml, urls.txt...):
+/// 1) variable STREAMRECORDER_DATA, 2) junto al .exe si ya hay config.yaml (instalación portable),
+/// 3) %LOCALAPPDATA%\StreamRecorder.
+fn resolve_data_dir(app: &AppHandle) -> PathBuf {
+    if let Ok(dir) = std::env::var("STREAMRECORDER_DATA") {
+        return PathBuf::from(dir);
+    }
+    if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+        if exe_dir.join("config.yaml").exists() {
+            return exe_dir;
+        }
+    }
+    app.path()
+        .local_data_dir()
+        .map(|d| d.join("StreamRecorder"))
+        .unwrap_or_else(|_| PathBuf::from("."))
+}
+
+fn set_engine_error(app: &AppHandle, msg: Option<String>) {
+    let state = app.state::<AppState>();
+    *state.engine_error.lock().unwrap() = msg.clone();
+    let _ = app.emit("engine-status", msg);
+}
+
+fn start_engine(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let data_dir = resolve_data_dir(app);
+    let _ = std::fs::create_dir_all(&data_dir);
+    *state.data_dir.lock().unwrap() = data_dir.clone();
+
+    if engine_alive() {
+        // Ya hay un motor funcionando (p. ej. arrancado a mano): se reutiliza.
+        state.engine_running.store(true, Ordering::SeqCst);
+        set_engine_error(app, None);
+        return;
+    }
+    if port_in_use() {
+        set_engine_error(
+            app,
+            Some(format!(
+                "El puerto {ENGINE_PORT} está ocupado por otro programa (¿la versión antigua de StreamRecorder abierta?). Ciérrala y pulsa Reintentar."
+            )),
+        );
+        return;
+    }
+
+    let args = vec![
+        "--data-dir".to_string(),
+        data_dir.to_string_lossy().to_string(),
+        "--port".to_string(),
+        ENGINE_PORT.to_string(),
+    ];
+    // En desarrollo se puede usar el motor Python directamente: STREAMRECORDER_ENGINE_PY=ruta\engine.py
+    let command = match std::env::var("STREAMRECORDER_ENGINE_PY") {
+        Ok(script) => {
+            let mut all = vec![script];
+            all.extend(args);
+            Ok(app.shell().command("python").args(all))
+        }
+        Err(_) => app.shell().sidecar(ENGINE_SIDECAR).map(|c| c.args(args)),
+    };
+    let command = match command {
+        Ok(c) => c,
+        Err(e) => {
+            set_engine_error(app, Some(format!("No se encontró el motor: {e}")));
+            return;
+        }
+    };
+    match command.spawn() {
+        Ok((mut rx, child)) => {
+            *state.child.lock().unwrap() = Some(child);
+            state.engine_running.store(true, Ordering::SeqCst);
+            set_engine_error(app, None);
+            let handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                while let Some(event) = rx.recv().await {
+                    if let CommandEvent::Terminated(payload) = event {
+                        let st = handle.state::<AppState>();
+                        st.engine_running.store(false, Ordering::SeqCst);
+                        *st.child.lock().unwrap() = None;
+                        if !st.quitting.load(Ordering::SeqCst) {
+                            set_engine_error(
+                                &handle,
+                                Some(format!(
+                                    "El motor se ha detenido inesperadamente (código {:?}). Revisa logs\\engine.log y pulsa Reintentar.",
+                                    payload.code
+                                )),
+                            );
+                        }
+                        break;
+                    }
+                }
+            });
+        }
+        Err(e) => set_engine_error(app, Some(format!("No se pudo arrancar el motor: {e}"))),
+    }
+}
+
+/// Cierre ordenado: el motor cierra las grabaciones (quedan para renderizar al abrir) y sale.
+fn shutdown_engine(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let owned = state.child.lock().unwrap().is_some();
+    if !owned {
+        return; // motor ajeno (reutilizado): no lo cerramos
+    }
+    let _ = engine_http("POST", "/api/shutdown", Duration::from_secs(3));
+    let deadline = Instant::now() + Duration::from_secs(25);
+    while Instant::now() < deadline && state.engine_running.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    if let Some(child) = state.child.lock().unwrap().take() {
+        let _ = child.kill();
+    }
+}
+
+fn quit_app(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if state.quitting.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.hide();
+    }
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        shutdown_engine(&handle);
+        handle.exit(0);
+    });
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+// ------------------------------------------------------------------ comandos para la interfaz
+
+#[tauri::command]
+fn engine_info(state: tauri::State<AppState>) -> EngineInfo {
+    EngineInfo {
+        base_url: format!("http://127.0.0.1:{ENGINE_PORT}"),
+        data_dir: state.data_dir.lock().unwrap().to_string_lossy().to_string(),
+        error: state.engine_error.lock().unwrap().clone(),
+    }
+}
+
+#[tauri::command]
+fn restart_engine(app: AppHandle) {
+    std::thread::spawn(move || {
+        shutdown_engine(&app);
+        start_engine(&app);
+    });
+}
+
+#[tauri::command]
+fn set_close_to_tray(state: tauri::State<AppState>, enabled: bool) {
+    state.close_to_tray.store(enabled, Ordering::SeqCst);
+}
+
+#[tauri::command]
+fn quit(app: AppHandle) {
+    quit_app(&app);
+}
+
+// ------------------------------------------------------------------ arranque
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        .plugin(tauri_plugin_shell::init())
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .args(["--minimized"])
+                .build(),
+        )
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(AppState {
+            close_to_tray: AtomicBool::new(true),
+            ..Default::default()
+        })
+        .setup(|app| {
+            let handle = app.handle().clone();
+
+            // Bandeja del sistema
+            let open = MenuItem::with_id(app, "open", "Abrir StreamRecorder", true, None::<&str>)?;
+            let toggle = MenuItem::with_id(app, "toggle", "Iniciar / detener vigilancia", true, None::<&str>)?;
+            let sep = PredefinedMenuItem::separator(app)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Salir (detiene grabaciones)", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open, &toggle, &sep, &quit_item])?;
+            TrayIconBuilder::with_id("main")
+                .icon(app.default_window_icon().unwrap().clone())
+                .tooltip("StreamRecorder")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "open" => show_main(app),
+                    "toggle" => {
+                        let _ = app.emit("tray-toggle-recording", ());
+                    }
+                    "quit" => quit_app(app),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                        show_main(tray.app_handle());
+                    }
+                })
+                .build(app)?;
+
+            // Ventana: se muestra salvo arranque con Windows (--minimized)
+            if !std::env::args().any(|a| a == "--minimized") {
+                show_main(&handle);
+            }
+
+            // Motor en segundo plano (no bloquea la ventana)
+            std::thread::spawn(move || start_engine(&handle));
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let app = window.app_handle();
+                let state = app.state::<AppState>();
+                api.prevent_close();
+                if state.close_to_tray.load(Ordering::SeqCst) && !state.quitting.load(Ordering::SeqCst) {
+                    let _ = window.hide();
+                } else {
+                    quit_app(app);
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![engine_info, restart_engine, set_close_to_tray, quit])
+        .run(tauri::generate_context!())
+        .expect("error al iniciar StreamRecorder");
+}
