@@ -1,0 +1,2564 @@
+import asyncio
+import os
+from html import escape
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import time
+from typing import Any
+from urllib.parse import quote, urlparse
+from aiohttp import web
+
+from core.config_manager import ConfigManager
+from core.session_manager import SessionManager
+from core import system_utils, library, log_buffer
+from core.nvenc_worker import CODECS, output_candidates
+
+
+HTML_TEMPLATE = """<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>StreamRecorder — Panel</title>
+  <style>
+    :root {
+      --model-thumb-w: 96px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0f1115;
+      color: #e6e8ef;
+      margin: 0;
+      padding: clamp(10px, 1.2vw, 28px) clamp(12px, 1.6vw, 36px);
+    }
+    html {
+      /* Escala el texto con el ancho de la ventana */
+      font-size: clamp(14px, 0.45vw + 8px, 19px);
+    }
+    .wrap {
+      width: 100%;
+      margin: 0 auto;
+    }
+    .top-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+    h1 {
+      margin: 0;
+      font-size: 1.25rem;
+      font-weight: 700;
+    }
+    h2 {
+      margin: 0 0 10px 0;
+      font-size: 1.02rem;
+      font-weight: 600;
+    }
+    .top-controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .top-grid {
+      display: grid;
+      grid-template-columns: minmax(280px, 0.8fr) minmax(0, 2fr);
+      gap: 16px;
+      align-items: start;
+      margin-bottom: 16px;
+    }
+    @media (max-width: 1100px) {
+      .top-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    @media (max-width: 820px) {
+      .top-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    .card {
+      background: #181b22;
+      border: 1px solid #282d38;
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    input, select, button {
+      padding: 7px 10px;
+      border-radius: 6px;
+      border: 1px solid #343b4a;
+      background: #101318;
+      color: #fff;
+      font-size: 0.88rem;
+    }
+    input[type="range"] {
+      padding: 0;
+      accent-color: #3182ce;
+      cursor: pointer;
+      width: 130px;
+    }
+    button {
+      background: #2b6cb0;
+      border-color: #3182ce;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    button:hover {
+      background: #3182ce;
+    }
+    button.secondary {
+      background: #202530;
+      border-color: #343b4a;
+      font-weight: 500;
+    }
+    button.secondary:hover {
+      background: #293040;
+    }
+    .msg-warn {
+      background: #3b2b12;
+      border: 1px solid #b7791f;
+      color: #fbd38d;
+      padding: 9px 12px;
+      border-radius: 8px;
+      margin-bottom: 12px;
+      font-size: 0.9rem;
+    }
+    .msg-ok {
+      background: #143324;
+      border: 1px solid #2f855a;
+      color: #9ae6b4;
+      padding: 9px 12px;
+      border-radius: 8px;
+      margin-bottom: 12px;
+      font-size: 0.9rem;
+    }
+    .section-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+    .section-header h2 {
+      margin: 0;
+    }
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .count-pill {
+      font-size: 0.78rem;
+      font-weight: 700;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: #222733;
+      color: #dce2ee;
+      border: 1px solid #323949;
+    }
+    .slider-control {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.8rem;
+      color: #a9b1c1;
+      background: #12151b;
+      border: 1px solid #232833;
+      padding: 4px 10px;
+      border-radius: 8px;
+    }
+    .slider-val {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      color: #dce2ee;
+      font-size: 0.76rem;
+      min-width: 42px;
+      text-align: right;
+    }
+    .scroll-box {
+      max-height: clamp(260px, 42vh, 760px);
+      overflow-y: auto;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.84rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 6px 7px;
+      border-bottom: 1px solid #252a34;
+      vertical-align: middle;
+    }
+    th {
+      color: #a9b1c1;
+      font-weight: 600;
+      position: sticky;
+      top: 0;
+      background: #181b22;
+      z-index: 1;
+    }
+    .thumb-col {
+      width: 6.2rem;
+    }
+    .thumb-box {
+      width: 5.6rem;
+      height: 3.15rem;
+      border-radius: 6px;
+      overflow: hidden;
+      background: #101318;
+      border: 1px solid #2a303d;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .thumb-box img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      transition: transform 0.2s ease;
+    }
+    .thumb-box img:hover {
+      transform: scale(1.06);
+    }
+    .thumb-empty {
+      font-size: 0.7rem;
+      color: #7c8596;
+    }
+    .model-thumb {
+      width: var(--model-thumb-w);
+      aspect-ratio: 16 / 9;
+      border-radius: 6px;
+      overflow: hidden;
+      background: #101318;
+      border: 1px solid #2a303d;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .model-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      transition: transform 0.2s ease;
+    }
+    .model-thumb img:hover {
+      transform: scale(1.05);
+    }
+    .session-cell {
+      max-width: 0;
+      width: 100%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 0.8rem;
+    }
+    .num-col, th.num-col {
+      white-space: nowrap;
+      text-align: right;
+    }
+    .nvenc-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .nvenc-item {
+      background: #12151b;
+      border: 1px solid #232833;
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    .nvenc-item.is-working {
+      background: #131c29;
+      border-color: #2b6cb0;
+      box-shadow: inset 3px 0 0 #4299e1;
+    }
+    .nvenc-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 5px;
+      font-size: 0.82rem;
+    }
+    .nvenc-name {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      flex: 1;
+      min-width: 0;
+    }
+    .nvenc-pct {
+      font-weight: 700;
+      color: #90cdf4;
+      white-space: nowrap;
+      font-size: 0.78rem;
+    }
+    .nvenc-pct.queued {
+      color: #9aa2b1;
+      font-weight: 600;
+    }
+    .nvenc-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 6px;
+      font-size: 0.75rem;
+      color: #9aa2b1;
+      flex-wrap: wrap;
+    }
+    .nvenc-elapsed-active {
+      color: #9ae6b4;
+      font-weight: 600;
+    }
+    .progress-track {
+      width: 100%;
+      height: 8px;
+      background: #212632;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #2b6cb0, #4299e1);
+      border-radius: 999px;
+      transition: width 0.35s ease;
+    }
+    .progress-indeterminate {
+      width: 45%;
+      height: 100%;
+      background: linear-gradient(90deg, #2b6cb0, #63b3ed, #2b6cb0);
+      border-radius: 999px;
+      animation: slidebar 1.4s ease-in-out infinite;
+    }
+    .progress-waiting {
+      width: 0%;
+      height: 100%;
+      background: #333b4d;
+    }
+    @keyframes slidebar {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(300%); }
+    }
+    .platform-groups {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .platform-group {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .platform-header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding-bottom: 5px;
+      border-bottom: 1px solid #262c38;
+    }
+    .platform-title {
+      font-size: 0.86rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #cbd5e1;
+    }
+    .platform-count {
+      font-size: 0.74rem;
+      font-weight: 600;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: #202530;
+      color: #9aa2b1;
+      border: 1px solid #2e3545;
+    }
+    .models-grid {
+      display: grid;
+      /* el ancho mínimo crece con la miniatura para que nada se solape */
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--model-thumb-w) + 270px)), 1fr));
+      gap: 10px 14px;
+    }
+    .model-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      background: #12151b;
+      border: 1px solid #232833;
+      font-size: 0.86rem;
+    }
+    .model-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      flex: 1;
+    }
+    .model-main {
+      min-width: 0;
+      flex: 1;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .model-user {
+      font-weight: 600;
+      color: #f0f2f7;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .model-meta {
+      font-size: 0.76rem;
+      color: #9aa2b1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .badge {
+      font-size: 0.75rem;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 999px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .badge-live {
+      background: rgba(47, 133, 90, 0.22);
+      color: #9ae6b4;
+      border: 1px solid rgba(72, 187, 120, 0.45);
+    }
+    .badge-idle {
+      background: rgba(154, 162, 177, 0.12);
+      color: #b4bccb;
+      border: 1px solid rgba(154, 162, 177, 0.22);
+    }
+    .muted {
+      color: #9aa2b1;
+      font-size: 0.84rem;
+    }
+    form.row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    label.auto-lbl {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.84rem;
+      color: #cbd2df;
+      cursor: pointer;
+    }
+    .tabs {
+      display: flex;
+      gap: 6px;
+      border-bottom: 1px solid #282d38;
+      margin-bottom: 16px;
+    }
+    .tab-btn {
+      background: transparent;
+      border: 1px solid transparent;
+      border-bottom: none;
+      border-radius: 8px 8px 0 0;
+      color: #a9b1c1;
+      padding: 9px 18px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      margin-bottom: -1px;
+    }
+    .tab-btn:hover { background: #181b22; color: #e6e8ef; }
+    .tab-btn.active {
+      background: #181b22;
+      border-color: #282d38;
+      color: #fff;
+      box-shadow: inset 0 2px 0 #3182ce;
+    }
+    .tab-count {
+      font-size: 0.75rem;
+      background: #222733;
+      border: 1px solid #323949;
+      border-radius: 999px;
+      padding: 1px 8px;
+      margin-left: 6px;
+      color: #dce2ee;
+    }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+    .rec-control {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+    .rec-control.on { border-color: rgba(72, 187, 120, 0.55); box-shadow: inset 3px 0 0 #48bb78; }
+    .rec-control.off { border-color: #4a5160; box-shadow: inset 3px 0 0 #718096; }
+    .rec-state { display: flex; align-items: center; gap: 10px; font-size: 1rem; font-weight: 600; }
+    .rec-dot { width: 12px; height: 12px; border-radius: 50%; background: #718096; flex-shrink: 0; }
+    .rec-control.on .rec-dot { background: #e53e3e; box-shadow: 0 0 0 4px rgba(229, 62, 62, 0.25); animation: recpulse 1.6s infinite; }
+    @keyframes recpulse { 50% { box-shadow: 0 0 0 7px rgba(229, 62, 62, 0.08); } }
+    .rec-sub { font-weight: 400; color: #9aa2b1; font-size: 0.85rem; margin-top: 2px; }
+    button.btn-start { background: #2f855a; border-color: #38a169; padding: 9px 18px; font-size: 0.95rem; }
+    button.btn-start:hover { background: #38a169; }
+    button.btn-stop { background: #9b2c2c; border-color: #c53030; padding: 9px 18px; font-size: 0.95rem; }
+    button.btn-stop:hover { background: #c53030; }
+    .disk-pills { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+    .disk-pill {
+      font-size: 0.78rem;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: #1a2230;
+      border: 1px solid #2c3a52;
+      color: #bcd0ee;
+      white-space: nowrap;
+    }
+    .disk-pill.warn { background: #3b2b12; border-color: #b7791f; color: #fbd38d; }
+    .disk-pill.low { background: #3d1717; border-color: #c53030; color: #feb2b2; }
+    .model-right { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex-shrink: 0; }
+    .model-actions { display: flex; gap: 2px; }
+    .model-actions form { margin: 0; }
+    .icon-btn {
+      background: transparent;
+      border: 1px solid transparent;
+      color: #7f8899;
+      padding: 4px 5px;
+      line-height: 0;
+      border-radius: 6px;
+    }
+    .icon-btn:hover { background: #232a37; color: #e6e8ef; border-color: #343b4a; }
+    .icon-btn.on { color: #f6c453; }
+    .icon-btn.danger:hover { color: #fc8181; border-color: #742a2a; background: #2a1515; }
+    .model-item.is-paused { opacity: 0.55; }
+    .model-item.is-paused:hover { opacity: 1; }
+    .badge-paused {
+      background: rgba(183, 121, 31, 0.15);
+      color: #f6c453;
+      border: 1px solid rgba(183, 121, 31, 0.4);
+    }
+    .settings-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 16px;
+      align-items: start;
+    }
+    .settings-grid .card h2 { margin-bottom: 14px; }
+    .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; font-size: 0.9rem; }
+    .field .inline { display: inline-flex; align-items: center; gap: 8px; color: #a9b1c1; }
+    .field input[type="number"] { width: 6.5em; }
+    .field select { align-self: flex-start; }
+    .field small, .settings-grid small { color: #8a93a4; font-size: 0.78rem; line-height: 1.4; }
+    .check { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 12px; font-size: 0.9rem; cursor: pointer; }
+    .check input { margin-top: 3px; }
+    .check.disabled { opacity: 0.5; cursor: default; }
+    .settings-actions { grid-column: 1 / -1; }
+    .settings-actions button { padding: 9px 22px; font-size: 0.95rem; }
+    .age-ok { color: #9ae6b4; }
+    .age-warn { color: #fbd38d; }
+    .age-bad { color: #fc8181; font-weight: 700; }
+    .badge-blocked {
+      background: rgba(197, 48, 48, 0.15);
+      color: #feb2b2;
+      border: 1px solid rgba(197, 48, 48, 0.4);
+      cursor: help;
+    }
+    .tab-count.tab-err-0 { opacity: 0.5; }
+    .tab-count:not(.tab-err-0)[class*="tab-err-"] { background: #742a2a; border-color: #c53030; color: #fff; }
+    .log-box {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 0.8rem;
+      max-height: calc(100vh - 260px);
+      min-height: 300px;
+      overflow-y: auto;
+      background: #0c0e12;
+      border: 1px solid #232833;
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    .log-line { white-space: pre-wrap; word-break: break-word; padding: 1px 0; color: #c3cad6; }
+    .log-t { color: #5f6b7d; margin-right: 10px; }
+    .log-line.lv-error { color: #feb2b2; }
+    .log-line.lv-warn { color: #fbd38d; }
+    .log-box.only-issues .lv-info { display: none; }
+    .warn-note { font-size: 0.8rem; color: #fbd38d; background: #2a2012; border: 1px solid #5c4419; border-radius: 6px; padding: 8px 10px; margin: 0 0 14px 0; line-height: 1.45; }
+    .clean-preview { font-size: 0.8rem; color: #9aa2b1; background: #12151b; border: 1px solid #232833; border-radius: 6px; padding: 8px 10px; line-height: 1.5; word-break: break-all; }
+    .clean-preview.danger { color: #feb2b2; border-color: #742a2a; background: #1f1212; }
+    .model-filter { width: 200px; padding: 6px 10px; }
+    .lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+    .lib-item { background: #12151b; border: 1px solid #232833; border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; }
+    .lib-thumb { aspect-ratio: 16 / 9; background: #0c0e12; display: flex; align-items: center; justify-content: center; position: relative; overflow: hidden; }
+    .lib-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+    .lib-info { padding: 8px 10px 4px; display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 0.86rem; }
+    .lib-actions { display: flex; gap: 2px; padding: 0 6px 6px; justify-content: flex-end; }
+    .lib-actions .icon-btn { font-size: 0.95rem; line-height: 1; padding: 5px 7px; }
+    .hist-table td, .hist-table th { font-size: 0.82rem; }
+    .hist-ok { color: #9ae6b4; font-weight: 700; }
+    .hist-bad { color: #fc8181; font-weight: 700; }
+    .player-overlay { position: fixed; inset: 0; background: rgba(5, 6, 9, 0.88); z-index: 100; display: flex; align-items: center; justify-content: center; padding: 2vh 2vw; }
+    .player-overlay[hidden] { display: none; }
+    .player-box { width: min(1600px, 100%); max-height: 100%; display: flex; flex-direction: column; background: #12151b; border: 1px solid #2a303d; border-radius: 10px; overflow: hidden; }
+    .player-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid #232833; }
+    .player-title { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .player-tools { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+    .player-tools .icon-btn { font-size: 1.05rem; line-height: 1; padding: 6px 8px; color: #c3cad6; }
+    .player-tools select { padding: 4px 6px; }
+    .player-stage { position: relative; background: #000; display: flex; align-items: center; justify-content: center; min-height: 200px; }
+    .player-stage video { width: 100%; max-height: calc(96vh - 120px); display: block; background: #000; }
+    .player-error { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center; text-align: center; padding: 30px; color: #fbd38d; background: #0c0e12; }
+    .player-error[hidden] { display: none; }
+    .player-foot { padding: 6px 14px; font-size: 0.75rem; border-top: 1px solid #232833; }
+    .lib-thumb { cursor: pointer; }
+    .lib-thumb::after { content: "▶"; position: absolute; font-size: 2rem; color: #fff; opacity: 0; transition: opacity .15s; text-shadow: 0 2px 8px #000; }
+    .lib-thumb:hover::after { opacity: 0.9; }
+    .hist-play { padding: 2px 6px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="top-bar">
+      <h1>StreamRecorder — Estado y Modelos</h1>
+      <div class="top-controls">
+        <span class="disk-pills" data-live="disk">__DISK_PILLS__</span>
+        <label class="auto-lbl">
+          <input type="checkbox" id="autoRefreshToggle" checked />
+          Auto-actualizar (4s)
+        </label>
+        <button type="button" class="secondary" id="refreshNow">Actualizar ahora</button>
+      </div>
+    </div>
+
+    <div data-live="banner">__BANNER__</div>
+
+    <nav class="tabs">
+      <button type="button" class="tab-btn" data-tab="rec">Grabación <span class="tab-count" data-live="cnt-rec">__ACTIVE_COUNT__</span></button>
+      <button type="button" class="tab-btn" data-tab="render">Renderizado <span class="tab-count" data-live="cnt-render">__QUEUE_COUNT__</span></button>
+      <button type="button" class="tab-btn" data-tab="library">Biblioteca</button>
+      <button type="button" class="tab-btn" data-tab="log">Registro <span class="tab-count tab-err-__LOG_ERRORS__" data-live="cnt-log">__LOG_ERRORS__</span></button>
+      <button type="button" class="tab-btn" data-tab="settings">Ajustes</button>
+    </nav>
+
+    <section class="tab-panel" id="tab-rec">
+      <div data-live="recctl">__REC_CONTROL__</div>
+
+      <div class="top-grid">
+        <div class="card add-card">
+          <h2>Añadir modelo o enlace</h2>
+          <form class="row" method="post" action="/add">
+            <input type="text" id="rawInputField" name="raw_input" placeholder="https://chaturbate.com/usuario o usuario" style="flex:1; min-width:190px;" required />
+            <select name="platform">
+              <option value="Chaturbate">Chaturbate</option>
+              <option value="Stripchat">Stripchat</option>
+              <option value="AmateurTV">AmateurTV</option>
+              <option value="CamSoda">CamSoda</option>
+            </select>
+            <button type="submit">Añadir</button>
+          </form>
+          <p class="muted" style="margin: 10px 0 0 0;">
+            Si pegas una URL completa, se detecta la plataforma automáticamente. Si ya está en <code>urls.txt</code> o <code>config.yaml</code>, te avisará.
+          </p>
+        </div>
+
+        <div class="card">
+          <div class="section-header">
+            <h2>Grabando</h2>
+            <span class="count-pill" data-live="cnt-rec2">__ACTIVE_COUNT__</span>
+          </div>
+          <div class="scroll-box">
+            <table>
+              <thead>
+                <tr>
+                  <th class="thumb-col">Vista</th>
+                  <th>Sesión</th>
+                  <th class="num-col">V / A</th>
+                  <th class="num-col">MB</th>
+                  <th class="num-col" title="Tiempo desde el último segmento recibido">Último</th>
+                </tr>
+              </thead>
+              <tbody data-live="rows">__ACTIVE_ROWS__</tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-header">
+          <h2>Modelos / URLs vigiladas (<span data-live="mtotal">__TOTAL_MODELS__</span>)</h2>
+          <div class="header-actions">
+          <input type="search" id="modelFilter" class="model-filter" placeholder="Buscar modelo…" />
+          <label class="slider-control" for="modelThumbSlider">
+            <span>Miniatura:</span>
+            <input type="range" id="modelThumbSlider" min="64" max="180" step="4" value="96" />
+            <span class="slider-val" id="modelThumbVal">96px</span>
+          </label>
+          </div>
+        </div>
+        <div class="platform-groups" data-live="models">__MODEL_GROUPS__</div>
+      </div>
+    </section>
+
+    <section class="tab-panel" id="tab-render">
+      <div class="card">
+        <div class="section-header">
+          <h2>Cola NVENC</h2>
+          <div class="header-actions">
+            <form method="post" action="/recover-temp" style="margin:0;">
+              <button type="submit" class="secondary">Buscar temporales</button>
+            </form>
+            <span class="count-pill" data-live="cnt-render2">__QUEUE_COUNT__</span>
+          </div>
+        </div>
+        <p class="muted" style="margin: 0 0 6px 0;">
+          El renderizado funciona siempre, aunque la vigilancia esté detenida. Las sesiones sin renderizar de la carpeta temporal se encolan solas cada 45 s, o al pulsar <b>Buscar temporales</b>.
+        </p>
+        <div data-live="merge">__MERGE_INFO__</div>
+        <div class="render-list nvenc-list" data-live="nvenc">__NVENC_ITEMS__</div>
+      </div>
+      <div class="card" style="margin-top:16px;">
+        <div class="section-header"><h2>Terminados recientemente</h2></div>
+        <div data-live="history">__RENDER_HISTORY__</div>
+      </div>
+    </section>
+
+    <section class="tab-panel" id="tab-library">
+      <div class="card">
+        <div class="section-header">
+          <h2>Biblioteca <span class="muted" id="libSummary"></span></h2>
+          <div class="header-actions">
+            <input type="search" id="libFilter" class="model-filter" placeholder="Filtrar por modelo…" />
+            <button type="button" class="secondary" id="libReload">Actualizar</button>
+          </div>
+        </div>
+        <div id="libGrid" class="lib-grid"><div class="muted">Cargando tus vídeos…</div></div>
+        <div style="margin-top:12px;"><button type="button" class="secondary" id="libMore" hidden>Mostrar más</button></div>
+      </div>
+    </section>
+
+    <section class="tab-panel" id="tab-log">
+      <div class="card">
+        <div class="section-header">
+          <h2>Registro (lo más reciente arriba)</h2>
+          <div class="header-actions">
+            <label class="auto-lbl"><input type="checkbox" id="logOnlyIssues" /> Solo avisos y errores</label>
+          </div>
+        </div>
+        <div class="log-box" id="logBox" data-live="log">__LOG_LINES__</div>
+      </div>
+    </section>
+
+    <section class="tab-panel" id="tab-settings">
+      __SETTINGS_FORM__
+    </section>
+  </div>
+
+  <div class="player-overlay" id="player" hidden>
+    <div class="player-box">
+      <div class="player-head">
+        <div class="player-title">
+          <div id="plTitle" class="model-user"></div>
+          <div id="plMeta" class="model-meta"></div>
+        </div>
+        <div class="player-tools">
+          <select id="plSpeed" title="Velocidad">
+            <option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="1.25">1.25x</option>
+            <option value="1.5">1.5x</option><option value="2">2x</option><option value="3">3x</option>
+          </select>
+          <button type="button" class="icon-btn" id="plPrev" title="Anterior (P)">&#9198;</button>
+          <button type="button" class="icon-btn" id="plNext" title="Siguiente (N)">&#9197;</button>
+          <button type="button" class="icon-btn" id="plFolder" title="Mostrar en la carpeta">&#128193;</button>
+          <button type="button" class="icon-btn" id="plExternal" title="Abrir en el reproductor de Windows">&#8599;</button>
+          <button type="button" class="icon-btn danger" id="plDelete" title="Borrar vídeo">&#128465;</button>
+          <button type="button" class="icon-btn" id="plClose" title="Cerrar (Esc)">&#10005;</button>
+        </div>
+      </div>
+      <div class="player-stage">
+        <video id="plVideo" controls preload="metadata"></video>
+        <div class="player-error" id="plError" hidden>
+          <div>Este vídeo no se puede reproducir dentro de la app (probablemente es H.265 y Windows no tiene las <i>Extensiones de vídeo HEVC</i>).</div>
+          <button type="button" id="plErrorExternal">Abrir en el reproductor de Windows</button>
+        </div>
+      </div>
+      <div class="player-foot muted">Espacio: pausa · ←/→: ±10 s · ↑/↓: volumen · F: pantalla completa · N/P: siguiente/anterior · Esc: cerrar</div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const toggle = document.getElementById("autoRefreshToggle");
+      const inputEl = document.getElementById("rawInputField");
+      const refreshKey = "sr_panel_autorefresh";
+      const savedRefresh = localStorage.getItem(refreshKey);
+      if (savedRefresh !== null) {
+        toggle.checked = savedRefresh === "1";
+      }
+      toggle.addEventListener("change", () => {
+        localStorage.setItem(refreshKey, toggle.checked ? "1" : "0");
+      });
+
+      const slider = document.getElementById("modelThumbSlider");
+      const sliderVal = document.getElementById("modelThumbVal");
+      const thumbKey = "sr_model_thumb_width";
+      const applyThumbWidth = (px) => {
+        const clamped = Math.max(64, Math.min(180, Number(px) || 96));
+        document.documentElement.style.setProperty("--model-thumb-w", `${clamped}px`);
+        slider.value = String(clamped);
+        sliderVal.textContent = `${clamped}px`;
+      };
+      const savedThumb = localStorage.getItem(thumbKey);
+      applyThumbWidth(savedThumb ? Number(savedThumb) : 96);
+      slider.addEventListener("input", () => {
+        applyThumbWidth(slider.value);
+        localStorage.setItem(thumbKey, String(slider.value));
+      });
+
+      const tabKey = "sr_panel_tab";
+      const showTab = (name) => {
+        if (!["rec", "render", "library", "log", "settings"].includes(name)) name = "rec";
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+        document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-" + name));
+        localStorage.setItem(tabKey, name);
+        if (name === "library" && typeof loadLibrary === "function") loadLibrary();
+      };
+      document.querySelectorAll(".tab-btn").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+      const urlTab = new URLSearchParams(location.search).get("tab");
+      showTab(urlTab || localStorage.getItem(tabKey) || "rec");
+      const onSettings = () => localStorage.getItem(tabKey) === "settings";
+
+      // Registro: filtro persistente
+      const logOnly = document.getElementById("logOnlyIssues");
+      const logBox = document.getElementById("logBox");
+      const applyLogFilter = () => logBox.classList.toggle("only-issues", logOnly.checked);
+      logOnly.checked = localStorage.getItem("sr_log_only") === "1";
+      applyLogFilter();
+      logOnly.addEventListener("change", () => { localStorage.setItem("sr_log_only", logOnly.checked ? "1" : "0"); applyLogFilter(); });
+
+      // Ajustes: vista previa de la limpieza automática
+      const cleanDays = document.getElementById("cleanDays");
+      const cleanGb = document.getElementById("cleanGb");
+      const cleanPreview = document.getElementById("cleanPreview");
+      let lastPreview = { count: 0 };
+      let previewTimer = null;
+      const runPreview = async () => {
+        const d = Number(cleanDays.value) || 0, g = Number(cleanGb.value) || 0;
+        if (d <= 0 && g <= 0) { cleanPreview.textContent = "Limpieza desactivada."; cleanPreview.className = "clean-preview"; lastPreview = { count: 0 }; return; }
+        cleanPreview.textContent = "Calculando…";
+        try {
+          const r = await fetch(`/cleanup/preview?days=${d}&gb=${g}`);
+          lastPreview = await r.json();
+          if (!lastPreview.count) {
+            cleanPreview.textContent = "Con estos valores no se borraría ningún vídeo ahora mismo.";
+            cleanPreview.className = "clean-preview";
+          } else {
+            cleanPreview.innerHTML = `<b>Se borrarían ${lastPreview.count} vídeo(s) (${lastPreview.gb} GB)</b><br>` +
+              lastPreview.examples.map((e) => e.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]))).join("<br>") +
+              (lastPreview.count > lastPreview.examples.length ? "<br>…" : "");
+            cleanPreview.className = "clean-preview danger";
+          }
+        } catch (e) { cleanPreview.textContent = "No se pudo calcular la vista previa."; }
+      };
+      [cleanDays, cleanGb].forEach((el) => el && el.addEventListener("input", () => { clearTimeout(previewTimer); previewTimer = setTimeout(runPreview, 400); }));
+      if (cleanDays) runPreview();
+      const settingsForm = document.getElementById("settingsForm");
+      if (settingsForm) settingsForm.addEventListener("submit", (ev) => {
+        if (ev.submitter && ev.submitter.getAttribute("formaction")) return;  // p. ej. "Probar aviso"
+        if (lastPreview.count > 0 && !confirm(`La limpieza automática borrará ${lastPreview.count} vídeo(s) (${lastPreview.gb} GB) de forma permanente. ¿Guardar?`)) ev.preventDefault();
+      });
+
+      // ---------- Buscador de modelos
+      const modelFilter = document.getElementById("modelFilter");
+      const applyModelFilter = () => {
+        const q = modelFilter.value.trim().toLowerCase();
+        document.querySelectorAll(".platform-group").forEach((g) => {
+          let visible = 0;
+          g.querySelectorAll(".model-item").forEach((it) => {
+            const show = !q || (it.dataset.user || "").includes(q);
+            it.style.display = show ? "" : "none";
+            if (show) visible++;
+          });
+          g.style.display = visible ? "" : "none";
+        });
+      };
+      modelFilter.value = sessionStorage.getItem("sr_model_filter") || "";
+      modelFilter.addEventListener("input", () => { sessionStorage.setItem("sr_model_filter", modelFilter.value); applyModelFilter(); });
+      applyModelFilter();
+
+      // ---------- Biblioteca
+      const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+      const libGrid = document.getElementById("libGrid");
+      const libFilter = document.getElementById("libFilter");
+      const libSummary = document.getElementById("libSummary");
+      const libMore = document.getElementById("libMore");
+      let libLimit = 60, libTimer = null, libItems = [];
+
+      // ---------- Reproductor interno
+      const pl = {
+        box: document.getElementById("player"), video: document.getElementById("plVideo"),
+        title: document.getElementById("plTitle"), meta: document.getElementById("plMeta"),
+        speed: document.getElementById("plSpeed"), error: document.getElementById("plError"),
+        list: [], idx: 0, saveTimer: null,
+      };
+      const libAction = async (p, action) => {
+        const r = await fetch("/library/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ p, action }) });
+        return r.json().catch(() => ({ ok: false }));
+      };
+      const posKey = (p) => "sr_pos:" + p;
+      const savePos = () => {
+        const v = pl.video, it = pl.list[pl.idx];
+        if (!it || !v.duration) return;
+        try {
+          if (v.currentTime > 5 && v.currentTime < v.duration - 10) localStorage.setItem(posKey(it.p), String(Math.floor(v.currentTime)));
+          else localStorage.removeItem(posKey(it.p));
+        } catch (e) {}
+      };
+      const loadItem = (i) => {
+        if (!pl.list.length) return;
+        savePos();
+        pl.idx = (i + pl.list.length) % pl.list.length;
+        const it = pl.list[pl.idx];
+        pl.error.hidden = true;
+        pl.title.textContent = it.user || it.name;
+        pl.meta.textContent = [it.platform, it.date, it.duration, it.size, `${pl.idx + 1} de ${pl.list.length}`].filter(Boolean).join(" · ");
+        pl.video.src = "/library/video?p=" + encodeURIComponent(it.p);
+        pl.video.playbackRate = Number(pl.speed.value);
+        const resume = Number(localStorage.getItem(posKey(it.p)) || 0);
+        pl.video.onloadedmetadata = () => { if (resume > 0 && resume < pl.video.duration - 10) pl.video.currentTime = resume; };
+        pl.video.play().catch(() => {});
+      };
+      window.openPlayer = (list, i) => {
+        pl.list = list; pl.box.hidden = false;
+        try { pl.video.volume = Number(localStorage.getItem("sr_volume") ?? 1); } catch (e) {}
+        loadItem(i);
+        clearInterval(pl.saveTimer);
+        pl.saveTimer = setInterval(savePos, 5000);
+      };
+      const closePlayer = () => {
+        savePos(); clearInterval(pl.saveTimer);
+        pl.video.pause(); pl.video.removeAttribute("src"); pl.video.load();
+        pl.box.hidden = true;
+        if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      };
+      pl.video.addEventListener("error", () => { if (pl.video.getAttribute("src")) pl.error.hidden = false; });
+      pl.video.addEventListener("volumechange", () => { try { localStorage.setItem("sr_volume", String(pl.video.volume)); } catch (e) {} });
+      pl.video.addEventListener("ended", () => { try { localStorage.removeItem(posKey(pl.list[pl.idx].p)); } catch (e) {} });
+      pl.speed.addEventListener("change", () => { pl.video.playbackRate = Number(pl.speed.value); });
+      document.getElementById("plPrev").onclick = () => loadItem(pl.idx - 1);
+      document.getElementById("plNext").onclick = () => loadItem(pl.idx + 1);
+      document.getElementById("plClose").onclick = closePlayer;
+      document.getElementById("plFolder").onclick = () => libAction(pl.list[pl.idx].p, "folder");
+      const external = () => { pl.video.pause(); libAction(pl.list[pl.idx].p, "play"); };
+      document.getElementById("plExternal").onclick = external;
+      document.getElementById("plErrorExternal").onclick = external;
+      document.getElementById("plDelete").onclick = async () => {
+        const it = pl.list[pl.idx];
+        if (!confirm(`¿Borrar definitivamente "${it.name}"?`)) return;
+        pl.video.pause(); pl.video.removeAttribute("src"); pl.video.load();  // soltar el archivo antes de borrarlo
+        const d = await libAction(it.p, "delete");
+        if (!d.ok) { alert(d.msg || "No se pudo borrar."); loadItem(pl.idx); return; }
+        pl.list.splice(pl.idx, 1);
+        if (typeof loadLibrary === "function" && localStorage.getItem(tabKey) === "library") loadLibrary();
+        if (!pl.list.length) closePlayer(); else loadItem(pl.idx);
+      };
+      pl.box.addEventListener("click", (ev) => { if (ev.target === pl.box) closePlayer(); });
+      document.addEventListener("keydown", (ev) => {
+        if (pl.box.hidden || ["INPUT", "SELECT", "TEXTAREA"].includes(ev.target.tagName)) return;
+        const v = pl.video;
+        const keys = {
+          " ": () => (v.paused ? v.play() : v.pause()),
+          ArrowRight: () => (v.currentTime = Math.min(v.duration || 0, v.currentTime + 10)),
+          ArrowLeft: () => (v.currentTime = Math.max(0, v.currentTime - 10)),
+          ArrowUp: () => (v.volume = Math.min(1, v.volume + 0.1)),
+          ArrowDown: () => (v.volume = Math.max(0, v.volume - 0.1)),
+          f: () => (document.fullscreenElement ? document.exitFullscreen() : v.requestFullscreen()),
+          n: () => loadItem(pl.idx + 1),
+          p: () => loadItem(pl.idx - 1),
+          Escape: () => { if (!document.fullscreenElement) closePlayer(); },
+        };
+        const fn = keys[ev.key] || keys[ev.key.toLowerCase()];
+        if (fn) { ev.preventDefault(); fn(); }
+      });
+
+      // Reproducir desde "Terminados recientemente"
+      document.addEventListener("click", (ev) => {
+        const b = ev.target.closest("[data-play-p]");
+        if (b) openPlayer([{ p: b.dataset.playP, name: b.dataset.name, user: b.dataset.name }], 0);
+      });
+      window.loadLibrary = async () => {
+        libGrid.innerHTML = '<div class="muted">Cargando…</div>';
+        try {
+          const r = await fetch(`/library/list?limit=${libLimit}&q=${encodeURIComponent(libFilter.value.trim())}`, { cache: "no-store" });
+          const d = await r.json();
+          libSummary.textContent = `· ${d.total} vídeos · ${d.total_size}`;
+          libMore.hidden = d.items.length >= d.matched;
+          if (!d.items.length) { libGrid.innerHTML = '<div class="muted">No hay vídeos que coincidan.</div>'; return; }
+          libItems = d.items;
+          libGrid.innerHTML = d.items.map((v, i) => `
+            <div class="lib-item">
+              <div class="lib-thumb" data-open="${i}"><img loading="lazy" src="/library/thumb?p=${encodeURIComponent(v.p)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'thumb-empty',textContent:'Sin vista previa'}))" /></div>
+              <div class="lib-info">
+                <div class="model-user" title="${esc(v.name)}">${esc(v.user)}</div>
+                <div class="model-meta">${esc(v.platform)} · ${esc(v.date)}</div>
+                <div class="model-meta">${esc(v.duration)} · ${esc(v.size)}</div>
+              </div>
+              <div class="lib-actions">
+                <button type="button" class="icon-btn" data-open="${i}" title="Reproducir aquí">&#9654;</button>
+                <button type="button" class="icon-btn" data-act="play" data-p="${esc(v.p)}" title="Abrir en el reproductor de Windows">&#8599;</button>
+                <button type="button" class="icon-btn" data-act="folder" data-p="${esc(v.p)}" title="Mostrar en la carpeta">&#128193;</button>
+                <button type="button" class="icon-btn danger" data-act="delete" data-p="${esc(v.p)}" data-name="${esc(v.name)}" title="Borrar vídeo">&#128465;</button>
+              </div>
+            </div>`).join("");
+        } catch (e) { libGrid.innerHTML = '<div class="muted">No se pudo cargar la biblioteca.</div>'; }
+      };
+      libGrid.addEventListener("click", async (ev) => {
+        const opener = ev.target.closest("[data-open]");
+        if (opener) { openPlayer(libItems, Number(opener.dataset.open)); return; }
+        const b = ev.target.closest("button[data-act]");
+        if (!b) return;
+        if (b.dataset.act === "delete" && !confirm(`¿Borrar definitivamente "${b.dataset.name}"?`)) return;
+        const r = await fetch("/library/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ p: b.dataset.p, action: b.dataset.act }) });
+        const d = await r.json().catch(() => ({}));
+        if (!d.ok) alert(d.msg || "No se pudo completar la acción.");
+        if (b.dataset.act === "delete" && d.ok) loadLibrary();
+      });
+      libFilter.addEventListener("input", () => { clearTimeout(libTimer); libTimer = setTimeout(() => { libLimit = 60; loadLibrary(); }, 350); });
+      document.getElementById("libReload").addEventListener("click", () => loadLibrary());
+      libMore.addEventListener("click", () => { libLimit += 60; loadLibrary(); });
+      if (localStorage.getItem(tabKey) === "library") loadLibrary();
+
+      // ---------- Refresco en vivo (sin recargar la página: sin parpadeo ni saltos de scroll)
+      let refreshing = false;
+      const liveRefresh = async () => {
+        if (refreshing) return;
+        refreshing = true;
+        try {
+          const r = await fetch("/", { cache: "no-store" });
+          if (!r.ok) return;
+          const doc = new DOMParser().parseFromString(await r.text(), "text/html");
+          document.querySelectorAll("[data-live]").forEach((el) => {
+            const fresh = doc.querySelector(`[data-live="${el.dataset.live}"]`);
+            if (!fresh) return;
+            if (el.innerHTML !== fresh.innerHTML) {
+              const top = el.scrollTop;
+              el.innerHTML = fresh.innerHTML;
+              el.scrollTop = top;
+            }
+            if (el.className !== fresh.className) el.className = fresh.className;
+          });
+          applyModelFilter();
+          applyLogFilter();
+          if (location.search) history.replaceState(null, "", "/");
+        } catch (e) {
+          /* el siguiente intento lo reintenta */
+        } finally {
+          refreshing = false;
+        }
+      };
+      document.getElementById("refreshNow").addEventListener("click", liveRefresh);
+      setInterval(() => {
+        if (toggle.checked && document.visibilityState === "visible") liveRefresh();
+      }, 4000);
+    })();
+  </script>
+</body>
+</html>
+"""
+
+
+_DURATION_CACHE: dict[str, tuple[int, float | None]] = {}
+_NVENC_WORKING_SINCE: dict[str, float] = {}
+_ENQUEUED_ORPHAN_DIRS: set[str] = set()
+
+
+def _fallback_parse_stream_url(raw_url: str) -> tuple[str, str] | None:
+    url = (raw_url or "").strip()
+    if not url or url.startswith("#"):
+        return None
+    if not url.startswith(("http://", "https://")):
+        url = f"https://{url}"
+    parsed = urlparse(url)
+    host = parsed.netloc.lower().removeprefix("www.")
+    parts = [p for p in parsed.path.strip("/").split("/") if p]
+    if not host or not parts:
+        return None
+    if "chaturbate.com" in host:
+        return "Chaturbate", parts[0]
+    if "stripchat.com" in host:
+        username = (
+            parts[1]
+            if parts[0] in {"es", "en", "de", "fr"} and len(parts) > 1
+            else parts[0]
+        )
+        return "Stripchat", username
+    if "amateurtv.com" in host:
+        return "AmateurTV", parts[0]
+    if "camsoda.com" in host:
+        return "CamSoda", parts[0]
+    clean_domain = re.sub(r"\.[^.]+$", "", host)
+    return clean_domain.capitalize() or "Otros", parts[0]
+
+
+def _parse_url_fn():
+    try:
+        from main import parse_stream_url
+        if callable(parse_stream_url):
+            return parse_stream_url
+    except Exception:
+        pass
+    return _fallback_parse_stream_url
+
+
+def _format_platform_heading(platform: str) -> str:
+    p = platform.strip()
+    return p.upper() if p else "OTROS"
+
+
+def _format_duration(seconds: float | None) -> str:
+    if seconds is None or seconds < 0:
+        return "--:--"
+    total = int(round(seconds))
+    hours, rem = divmod(total, 3600)
+    mins, secs = divmod(rem, 60)
+    if hours > 0:
+        return f"{hours:02d}:{mins:02d}:{secs:02d}"
+    return f"{mins:02d}:{secs:02d}"
+
+
+def _resolve_ffmpeg_bin(config_mgr: ConfigManager) -> str:
+    cfg_path = (
+        config_mgr.data.get("paths", {}).get("ffmpeg_path")
+        if isinstance(config_mgr.data, dict)
+        else None
+    )
+    if cfg_path and Path(cfg_path).exists():
+        return str(cfg_path)
+    return shutil.which("ffmpeg") or "ffmpeg"
+
+
+def _resolve_ffprobe_bin(ffmpeg_bin: str) -> str:
+    p = Path(ffmpeg_bin)
+    candidate = p.with_name("ffprobe.exe" if p.suffix.lower() == ".exe" else "ffprobe")
+    if candidate.exists():
+        return str(candidate)
+    return shutil.which("ffprobe") or "ffprobe"
+
+
+def _resolve_output_dir(config_mgr: ConfigManager, temp_root: Path) -> Path:
+    paths_cfg = config_mgr.data.get("paths", {}) if isinstance(config_mgr.data, dict) else {}
+    for key in ("output_dir", "recordings_dir", "save_dir", "videos_dir"):
+        val = paths_cfg.get(key)
+        if val:
+            return Path(val)
+    return temp_root.parent / "recordings"
+
+
+def _session_has_final_output(session_dir: Path, output_dir: Path) -> bool:
+    name = session_dir.name
+    for cand in output_candidates(output_dir, name):
+        try:
+            if cand.exists() and cand.stat().st_size > 0:
+                return True
+        except OSError:
+            pass
+    candidates = [
+        *[f for f in session_dir.glob(f"{name}*.mp4") if ".rendering.tmp." not in f.name],
+        *[f for f in session_dir.glob(f"{name}*.mkv") if ".rendering.tmp." not in f.name],
+    ]
+    if output_dir.exists():
+        candidates.extend([
+            *[f for f in output_dir.glob(f"{name}*.mp4") if ".rendering.tmp." not in f.name],
+            *[f for f in output_dir.glob(f"{name}*.mkv") if ".rendering.tmp." not in f.name],
+        ])
+    return any(f.stat().st_size > 0 for f in candidates)
+
+
+_SEGMENT_SUFFIXES = (".ts", ".mp4", ".m4s")
+
+
+def _is_init_segment(f: Path) -> bool:
+    return "_init." in f.name
+
+
+def _segment_files(seg_dir: Path, include_init: bool = False) -> list[Path]:
+    """Segmentos descargados (.ts o fMP4 .mp4/.m4s) de una carpeta video/ o audio/."""
+    if not seg_dir.exists():
+        return []
+    out = []
+    for f in seg_dir.iterdir():
+        if not f.is_file() or f.suffix.lower() not in _SEGMENT_SUFFIXES:
+            continue
+        if not include_init and _is_init_segment(f):
+            continue
+        out.append(f)
+    return out
+
+
+def cleanup_partial_renders(session_dir: Path) -> None:
+    for tmp_file in session_dir.glob("*.rendering.tmp.*"):
+        tmp_file.unlink(missing_ok=True)
+
+
+async def recover_orphan_temp_sessions(
+    config_mgr: ConfigManager,
+    session_mgr: SessionManager,
+    render_queue: asyncio.Queue,
+    idle_seconds: float = 25.0,
+) -> list[str]:
+    config_mgr.reload()
+    temp_root = Path(config_mgr.data["paths"]["temp_dir"])
+    if not temp_root.exists():
+        return []
+
+    output_dir = _resolve_output_dir(config_mgr, temp_root)
+    active_keys = {k.lower() for k, t in session_mgr.active_sessions.items() if not t.done()}
+
+    queued_names = set()
+    for entry in list(getattr(render_queue, "_queue", [])):
+        if isinstance(entry, (tuple, list)) and len(entry) >= 2:
+            queued_names.add(Path(str(entry[1])).name)
+        else:
+            queued_names.add(Path(str(entry)).name)
+
+    raw_progress = getattr(session_mgr, "render_progress", None)
+    if isinstance(raw_progress, dict):
+        queued_names.update(Path(str(k)).name for k in list(raw_progress.keys()))
+
+    now = time.time()
+    recovered = []
+
+    for sdir in sorted(temp_root.iterdir(), key=lambda p: p.name):
+        if not sdir.is_dir() or sdir.name.startswith(("test_", ".")):
+            continue
+        if sdir.name in queued_names:
+            continue
+
+        resolved_key = str(sdir.resolve()).lower()
+        if resolved_key in _ENQUEUED_ORPHAN_DIRS:
+            continue
+
+        if any(k.split("::", 1)[-1] in sdir.name.lower() for k in active_keys):
+            continue
+
+        v_dir = sdir / "video"
+        if not v_dir.exists():
+            continue
+
+        try:
+            segs = [f for f in _segment_files(v_dir) if f.stat().st_size > 0]
+            if not segs:
+                # Sesión sin ningún segmento (falló al empezar): se elimina pasada 1 h
+                has_audio = bool(_segment_files(sdir / "audio"))
+                if not has_audio and now - sdir.stat().st_mtime > 3600 and not any(
+                    f.is_file() and f.stat().st_size > 0 and f.suffix.lower() in _SEGMENT_SUFFIXES
+                    for f in sdir.rglob("*")
+                ):
+                    shutil.rmtree(sdir, ignore_errors=True)
+                    print(f"[i] Eliminada sesión temporal vacía: {sdir.name}")
+                continue
+            latest_mtime = max(f.stat().st_mtime for f in segs)
+        except OSError:
+            continue
+        if now - latest_mtime < idle_seconds:
+            continue
+
+        if _session_has_final_output(sdir, output_dir):
+            continue
+
+        cleanup_partial_renders(sdir)
+        _ENQUEUED_ORPHAN_DIRS.add(resolved_key)
+        await render_queue.put((sdir, sdir.name))
+        recovered.append(sdir.name)
+
+    return recovered
+
+
+def _locate_session_dir(temp_root: Path, session_name: str, explicit_dir: Path | None = None) -> Path | None:
+    if explicit_dir and explicit_dir.exists():
+        return explicit_dir
+    if not temp_root.exists():
+        return None
+    clean_name = Path(session_name).name
+    direct = temp_root / clean_name
+    if direct.exists():
+        return direct
+    for sdir in temp_root.iterdir():
+        if not sdir.is_dir():
+            continue
+        if sdir.name == clean_name or clean_name.lower() in sdir.name.lower() or sdir.name.lower() in clean_name.lower():
+            return sdir
+    return None
+
+
+def _probe_single_media_duration(ffprobe_bin: str, media_file: Path) -> float | None:
+    try:
+        cmd = [
+            ffprobe_bin,
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(media_file),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+        if res.returncode == 0 and res.stdout.strip():
+            val = float(res.stdout.strip())
+            if val > 0:
+                return val
+    except Exception:
+        pass
+    return None
+
+
+def _estimate_session_duration_sync(ffprobe_bin: str, session_dir: Path | None) -> float | None:
+    try:
+        return _estimate_session_duration_unsafe(ffprobe_bin, session_dir)
+    except OSError:
+        return None  # la sesión se borró mientras se medía
+
+
+def _probe_segment_with_init(ffprobe_bin: str, init_seg: Path, seg: Path) -> float | None:
+    """Los fragmentos fMP4 no se pueden medir sueltos: se mide init+fragmento (duración - inicio)."""
+    tmp = seg.parent.parent.parent / ".probe" / f"{seg.parent.parent.name}_{seg.stem}{seg.suffix}"
+    try:
+        tmp.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_bytes(init_seg.read_bytes() + seg.read_bytes())
+        res = subprocess.run(
+            [ffprobe_bin, "-v", "error", "-show_entries", "format=start_time,duration", "-of", "csv=p=0", str(tmp)],
+            capture_output=True, text=True, timeout=10,
+        )
+        parts = [float(x) for x in res.stdout.strip().split(",") if x.strip() not in ("", "N/A")]
+        if len(parts) == 2:
+            start, dur = parts
+            real = dur - start if start > 0 else dur
+            return real if real > 0 else None
+    except Exception:
+        pass
+    finally:
+        tmp.unlink(missing_ok=True)
+    return None
+
+
+_OUTPUT_DIR_FOR_HISTORY: list[Path] = []
+
+
+def _history_rel_path(path: str | None) -> str | None:
+    if not path or not _OUTPUT_DIR_FOR_HISTORY:
+        return None
+    try:
+        p = Path(path)
+        if not p.exists():
+            return None
+        return p.resolve().relative_to(_OUTPUT_DIR_FOR_HISTORY[0].resolve()).as_posix()
+    except (ValueError, OSError):
+        return None
+
+
+def _render_history_html(session_mgr: SessionManager) -> str:
+    items = list(getattr(session_mgr, "render_history", []))
+    if not items:
+        return '<div class="muted">Todavía no ha terminado ningún render en esta sesión de la app.</div>'
+    rows = []
+    for h in items:
+        vid = h.get("video_secs")
+        ren = h.get("render_secs") or 0
+        speed = f" (x{vid / ren:.1f})" if vid and ren > 0 else ""
+        size = f"{h['size_mb']:.0f} MB" if h.get("size_mb") else "-"
+        mark = '<span class="hist-ok">✓</span>' if h.get("ok") else '<span class="hist-bad">✗ error</span>'
+        play = ""
+        rel = _history_rel_path(h.get("path"))
+        if rel:
+            play = (f'<button type="button" class="icon-btn hist-play" data-play-p="{escape(rel)}" '
+                    f'data-name="{escape(h["name"])}" title="Reproducir">&#9654;</button>')
+        rows.append(
+            f"<tr><td>{mark}{play}</td>"
+            f'<td class="session-cell" title="{escape(h["name"])}">{escape(h["name"])}</td>'
+            f'<td class="num-col">{_format_duration(vid)} de vídeo en {_format_duration(ren)}{speed}</td>'
+            f'<td class="num-col">{escape(size)}</td>'
+            f'<td class="num-col">{escape(str(h.get("codec", "")).upper())}</td>'
+            f'<td class="num-col">{escape(h.get("finished", ""))}</td></tr>'
+        )
+    return (
+        '<table class="hist-table"><thead><tr><th></th><th>Vídeo</th><th class="num-col">Duración / tiempo de render</th>'
+        '<th class="num-col">Tamaño</th><th class="num-col">Códec</th><th class="num-col">Hora</th></tr></thead>'
+        f'<tbody>{"".join(rows)}</tbody></table>'
+    )
+
+
+def _estimate_session_duration_unsafe(ffprobe_bin: str, session_dir: Path | None) -> float | None:
+    if session_dir is None or not session_dir.exists():
+        return None
+
+    v_dir = session_dir / "video"
+    segs = sorted(
+        [f for f in _segment_files(v_dir) if f.stat().st_size > 0],
+        key=lambda p: p.name,
+    ) if v_dir.exists() else []
+
+    if not segs:
+        mp4s = [f for f in session_dir.glob("*.mp4") if ".rendering.tmp." not in f.name and f.stat().st_size > 0]
+        if mp4s:
+            return _probe_single_media_duration(ffprobe_bin, mp4s[0])
+        return None
+
+    total_bytes = sum(f.stat().st_size for f in segs)
+    cache_key = str(session_dir.resolve())
+    cached = _DURATION_CACHE.get(cache_key)
+    if cached and cached[0] == len(segs) and cached[1] is not None:
+        return cached[1]
+
+    sample_indices = sorted({0, len(segs) // 2, len(segs) - 1})
+    sampled_durations = []
+    sampled_bytes = 0
+
+    inits = [f for f in _segment_files(v_dir, include_init=True) if _is_init_segment(f)]
+    for idx in sample_indices:
+        seg = segs[idx]
+        dur = _probe_segment_with_init(ffprobe_bin, inits[0], seg) if inits else _probe_single_media_duration(ffprobe_bin, seg)
+        if dur is not None:
+            sampled_durations.append(dur)
+            sampled_bytes += seg.stat().st_size
+
+    estimated = None
+    if sampled_durations:
+        avg_dur = sum(sampled_durations) / len(sampled_durations)
+        estimated = avg_dur * len(segs)
+        if sampled_bytes > 0 and total_bytes > 0:
+            byte_ratio = total_bytes / sampled_bytes
+            if 0.5 <= byte_ratio <= 2.0:
+                estimated = sum(sampled_durations) / sampled_bytes * total_bytes
+
+    _DURATION_CACHE[cache_key] = (len(segs), estimated)
+    return estimated
+
+
+def _extract_frame_sync(ffmpeg_bin: str, v_dir: Path, out_jpg: Path) -> bool:
+    if not v_dir.exists():
+        return False
+    segs = sorted(
+        [f for f in _segment_files(v_dir) if f.stat().st_size > 0],
+        key=lambda p: p.stat().st_mtime,
+    )
+    if not segs:
+        return False
+
+    latest_seg = segs[-1]
+    inits = [f for f in _segment_files(v_dir, include_init=True) if _is_init_segment(f)]
+    init_seg = inits[0] if inits else Path()
+
+    out_jpg.parent.mkdir(parents=True, exist_ok=True)
+    tmp_jpg = out_jpg.with_suffix(".tmp.jpg")
+
+    try:
+        if init_seg and init_seg.exists() and init_seg.stat().st_size > 0:
+            merged_ts = out_jpg.with_suffix(".tmp" + latest_seg.suffix.lower())
+            with merged_ts.open("wb") as dst:
+                dst.write(init_seg.read_bytes())
+                dst.write(latest_seg.read_bytes())
+            cmd = [
+                ffmpeg_bin,
+                "-y",
+                "-loglevel",
+                "error",
+                "-i",
+                str(merged_ts),
+                "-frames:v",
+                "1",
+                "-vf",
+                "scale=320:-1",
+                "-q:v",
+                "5",
+                str(tmp_jpg),
+            ]
+            res = subprocess.run(cmd, capture_output=True, timeout=6)
+            merged_ts.unlink(missing_ok=True)
+        else:
+            cmd = [
+                ffmpeg_bin,
+                "-y",
+                "-loglevel",
+                "error",
+                "-i",
+                str(latest_seg),
+                "-frames:v",
+                "1",
+                "-vf",
+                "scale=320:-1",
+                "-q:v",
+                "5",
+                str(tmp_jpg),
+            ]
+            res = subprocess.run(cmd, capture_output=True, timeout=6)
+
+        if res.returncode == 0 and tmp_jpg.exists() and tmp_jpg.stat().st_size > 0:
+            tmp_jpg.replace(out_jpg)
+            return True
+    except Exception:
+        pass
+    finally:
+        tmp_jpg.unlink(missing_ok=True)
+
+    return False
+
+
+async def _ensure_session_thumb(
+    temp_root: Path,
+    session_name: str,
+    ffmpeg_bin: str,
+    min_age_sec: float = 8.0,
+) -> Path | None:
+    safe_name = Path(session_name).name
+    if safe_name != session_name or safe_name.startswith("test_"):
+        return None
+    sdir = temp_root / safe_name
+    v_dir = sdir / "video"
+    thumb_path = temp_root / ".thumbs" / f"{safe_name}.jpg"
+
+    now = time.time()
+    if thumb_path.exists() and now - thumb_path.stat().st_mtime < min_age_sec:
+        return thumb_path
+
+    ok = await asyncio.to_thread(_extract_frame_sync, ffmpeg_bin, v_dir, thumb_path)
+    if ok and thumb_path.exists():
+        return thumb_path
+    if thumb_path.exists():
+        return thumb_path
+    return None
+
+
+def _collect_active_sessions(temp_root: Path, session_mgr: SessionManager) -> list[dict]:
+    active_keys = {k for k, t in session_mgr.active_sessions.items() if not t.done()}
+    rows = []
+    if temp_root.exists():
+        for sdir in sorted(temp_root.iterdir(), key=lambda p: p.name):
+            if not sdir.is_dir() or sdir.name.startswith("test_") or sdir.name.startswith("."):
+                continue
+            v_dir = sdir / "video"
+            a_dir = sdir / "audio"
+            try:
+                v_ts = _segment_files(v_dir, include_init=True)
+                a_ts = _segment_files(a_dir, include_init=True)
+                v_segs = len([f for f in v_ts if not _is_init_segment(f)])
+                a_segs = len([f for f in a_ts if not _is_init_segment(f)])
+                mb = (sum(f.stat().st_size for f in v_ts) + sum(f.stat().st_size for f in a_ts)) / (1024 * 1024)
+                newest = max((f.stat().st_mtime for f in v_ts + a_ts), default=sdir.stat().st_mtime)
+            except OSError:
+                continue  # la carpeta se acaba de renderizar y borrar
+            current = {Path(p).name for p in getattr(session_mgr, "session_dirs", {}).values()}
+            if current:
+                is_act = sdir.name in current
+            else:
+                is_act = any(k.split("::", 1)[-1] in sdir.name.lower() for k in active_keys)
+            if is_act:
+                rows.append({
+                    "name": sdir.name,
+                    "media": f"{v_segs}v" + (f" / {a_segs}a" if a_segs else ""),
+                    "mb": f"{mb:.1f}",
+                    "has_video": v_segs > 0,
+                    "age": time.time() - newest,
+                })
+    return rows
+
+
+def _find_latest_session_for_model(active_rows_data: list[dict], platform: str, username: str) -> str | None:
+    p_low = platform.strip().lower()
+    u_low = username.strip().lower()
+    matches = [
+        r["name"]
+        for r in active_rows_data
+        if u_low in r["name"].lower() and (not p_low or p_low in r["name"].lower())
+    ]
+    if not matches:
+        matches = [r["name"] for r in active_rows_data if u_low in r["name"].lower()]
+    return matches[-1] if matches else None
+
+
+async def _extract_nvenc_progress(
+    session_mgr: SessionManager,
+    render_queue: asyncio.Queue,
+    temp_root: Path,
+    ffprobe_bin: str,
+) -> tuple[int, list[dict[str, Any]]]:
+    items = []
+    seen_names = set()
+    now = time.time()
+
+    queued_map = {}
+    queue_items = list(getattr(render_queue, "_queue", []))
+    for entry in queue_items:
+        if isinstance(entry, (tuple, list)) and len(entry) >= 2:
+            s_dir = Path(entry[0]) if entry[0] else None
+            name = str(entry[1])
+        else:
+            s_dir = None
+            name = str(entry)
+        queued_map[name] = s_dir
+
+    raw_progress = getattr(session_mgr, "render_progress", None)
+    if isinstance(raw_progress, dict):
+        for name, info in list(raw_progress.items()):
+            s_name = str(name)
+            pct = None
+            label = "Trabajando NVENC"
+            elapsed_str = "Trabajando: --:--"
+            s_dir = queued_map.get(s_name)
+            is_working = True
+
+            if isinstance(info, (int, float)):
+                pct = max(0.0, min(100.0, float(info)))
+                label = f"Trabajando • {pct:.0f}%"
+            elif isinstance(info, dict):
+                if info.get("session_dir"):
+                    s_dir = Path(info["session_dir"])
+                if info.get("progress") is not None:
+                    pct = max(0.0, min(100.0, float(info["progress"])))
+                if info.get("queued"):
+                    is_working = False
+                    label = "En cola"
+                else:
+                    label = str(info.get("status") or "Trabajando NVENC") + (
+                        f" • {pct:.0f}%" if pct is not None else ""
+                    )
+                started = info.get("started_at") or info.get("start_time")
+                if isinstance(started, (int, float)) and started > 0:
+                    elapsed_str = f"Trabajando: {_format_duration(now - float(started))}"
+                elif info.get("elapsed"):
+                    elapsed_str = f"Trabajando: {info['elapsed']}"
+
+            if is_working and "Trabajando:" not in elapsed_str:
+                since = _NVENC_WORKING_SINCE.setdefault(s_name, now)
+                elapsed_str = f"Trabajando: {_format_duration(now - since)}"
+
+            done = info.get("done") if isinstance(info, dict) else None
+            total = info.get("total") if isinstance(info, dict) else None
+            speed = info.get("speed") if isinstance(info, dict) else None
+            stage = info.get("stage") if isinstance(info, dict) else None
+            if is_working and isinstance(done, (int, float)):
+                # Progreso real de ffmpeg: "03:00 renderizado de 10:00"
+                if isinstance(total, (int, float)) and total > 0:
+                    pct = max(0.0, min(100.0, done / total * 100))
+                    duration_str = f"{_format_duration(done)} renderizado de {_format_duration(total)}"
+                    if speed and speed > 0 and done < total:
+                        elapsed_str += f" · quedan ~{_format_duration((total - done) / speed)}"
+                else:
+                    duration_str = f"{_format_duration(done)} renderizado"
+                label = f"Renderizando • {pct:.0f}%" if pct is not None else "Renderizando"
+                if speed:
+                    label += f" • x{speed:.1f}"
+            elif is_working and stage:
+                label = str(stage)
+                duration_str = "Preparando…"
+            else:
+                resolved_dir = _locate_session_dir(temp_root, s_name, s_dir)
+                video_dur = await asyncio.to_thread(_estimate_session_duration_sync, ffprobe_bin, resolved_dir)
+                duration_str = f"Vídeo final: {_format_duration(video_dur)}"
+            items.append({
+                "name": s_name,
+                "pct": pct,
+                "label": label,
+                "elapsed_str": elapsed_str,
+                "duration_str": duration_str,
+                "is_working": is_working,
+            })
+            seen_names.add(s_name)
+
+    for name, s_dir in queued_map.items():
+        if name in seen_names:
+            continue
+        seen_names.add(name)
+        resolved_dir = _locate_session_dir(temp_root, name, s_dir)
+        video_dur = await asyncio.to_thread(_estimate_session_duration_sync, ffprobe_bin, resolved_dir)
+        items.append({
+            "name": name,
+            "pct": None,
+            "label": "En cola",
+            "elapsed_str": "En espera de turno",
+            "duration_str": f"Vídeo final: {_format_duration(video_dur)}",
+            "is_working": False,
+        })
+
+    active_nvenc_names = {it["name"] for it in items if it["is_working"]}
+    for stale in list(_NVENC_WORKING_SINCE.keys()):
+        if stale not in active_nvenc_names:
+            _NVENC_WORKING_SINCE.pop(stale, None)
+
+    missing = max(0, render_queue.qsize() - len([it for it in items if not it["is_working"]]))
+    for idx in range(missing):
+        items.append({
+            "name": f"Sesión en cola #{idx + 1}",
+            "pct": None,
+            "label": "En cola",
+            "elapsed_str": "En espera de turno",
+            "duration_str": "Vídeo final: --:--",
+            "is_working": False,
+        })
+
+    total_nvenc = max(render_queue.qsize(), len(items))
+    return total_nvenc, items
+
+
+def _find_existing_entry(urls_path: Path, config_mgr: ConfigManager, platform: str, username: str) -> str | None:
+    parse_stream_url = _parse_url_fn()
+    target_key = f"{platform.strip().lower()}::{username.strip().lower()}"
+
+    if urls_path.exists():
+        for line in urls_path.read_text(encoding="utf-8").splitlines():
+            parsed = parse_stream_url(line)
+            if parsed and f"{parsed[0].lower()}::{parsed[1].lower()}" == target_key:
+                return "urls.txt"
+
+    for m in config_mgr.get_models(enabled_only=False):
+        m_key = f"{str(m.get('platform', '')).strip().lower()}::{str(m.get('username', '')).strip().lower()}"
+        if m_key == target_key:
+            return "config.yaml"
+
+    return None
+
+
+def _build_canonical_url(platform: str, username: str) -> str:
+    p = platform.strip().lower()
+    u = username.strip()
+    if p == "chaturbate":
+        return f"https://chaturbate.com/{u}/"
+    if p == "stripchat":
+        return f"https://stripchat.com/{u}"
+    if p == "amateurtv":
+        return f"https://www.amateurtv.com/{u}"
+    if p == "camsoda":
+        return f"https://www.camsoda.com/{u}"
+    return f"https://{p}.com/{u}"
+
+
+_ICON_BELL = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>'
+_ICON_PAUSE = '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>'
+_ICON_PLAY = '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M7 5v14l12-7z"/></svg>'
+_ICON_TRASH = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>'
+
+
+def _format_age(sec: float) -> str:
+    sec = max(0, int(sec))
+    return f"{sec}s" if sec < 120 else f"{sec // 60}m"
+
+
+def _age_class(sec: float) -> str:
+    return "age-bad" if sec > 45 else ("age-warn" if sec > 20 else "age-ok")
+
+
+def _log_lines_html() -> str:
+    rows = []
+    for stamp, level, text in reversed(log_buffer.recent(400)):
+        rows.append(f'<div class="log-line lv-{level}"><span class="log-t">{stamp}</span>{escape(text)}</div>')
+    return "".join(rows) or '<div class="muted">Sin mensajes todavía.</div>'
+
+
+def _model_state(session_mgr: SessionManager, key: str, active_sessions: list[str]) -> str:
+    if key in active_sessions:
+        return "Grabando"
+    if key in getattr(session_mgr, "unrecordable", {}):
+        return "No grabable"
+    if session_mgr.state.is_paused(key):
+        return "Pausado"
+    return "Vigilando" if getattr(session_mgr, "recording_enabled", True) else "En pausa"
+
+
+def _remove_model_everywhere(urls_path: Path, config_mgr: ConfigManager, platform: str, username: str) -> list[str]:
+    """Quita el modelo de urls.txt y de config.yaml. Devuelve de dónde se quitó."""
+    parse = _parse_url_fn()
+    target = f"{platform.strip().lower()}::{username.strip().lower()}"
+    removed_from = []
+
+    if urls_path.exists():
+        lines = urls_path.read_text(encoding="utf-8").splitlines()
+        kept = []
+        for line in lines:
+            parsed = parse(line)
+            if parsed and f"{parsed[0].lower()}::{parsed[1].lower()}" == target:
+                continue
+            kept.append(line)
+        if len(kept) != len(lines):
+            urls_path.write_text("\n".join(kept) + "\n", encoding="utf-8")
+            removed_from.append("urls.txt")
+
+    models = config_mgr.data.get("models", []) or []
+    kept_models = [
+        m for m in models
+        if f"{str(m.get('platform', '')).strip().lower()}::{str(m.get('username', '')).strip().lower()}" != target
+    ]
+    if len(kept_models) != len(models):
+        config_mgr.data["models"] = kept_models
+        config_mgr.save()
+        removed_from.append("config.yaml")
+    return removed_from
+
+
+def _disk_pills_html(config_mgr: ConfigManager) -> str:
+    min_free = float(config_mgr.data["settings"].get("min_free_gb", 20))
+    seen = set()
+    parts = []
+    for label, key in (("Grabaciones", "output_dir"), ("Temporales", "temp_dir")):
+        path = config_mgr.data["paths"].get(key)
+        if not path:
+            continue
+        drive = system_utils.drive_label(path)
+        if drive in seen:
+            continue
+        seen.add(drive)
+        gb = system_utils.free_gb(path)
+        if gb is None:
+            continue
+        txt = f"{gb / 1024:.2f} TB" if gb >= 1024 else f"{gb:.0f} GB"
+        cls = "disk-pill low" if min_free > 0 and gb < min_free else ("disk-pill warn" if gb < min_free * 2 else "disk-pill")
+        parts.append(f'<span class="{cls}" title="{escape(label)}: {escape(str(path))}">{escape(drive)} {txt} libres</span>')
+    return "".join(parts)
+
+
+def _settings_form_html(config_mgr: ConfigManager) -> str:
+    st = config_mgr.data["settings"]
+    paths = config_mgr.data["paths"]
+    on_launch = str(st.get("recording_on_launch", "off")).lower()
+
+    def chk(name: str, default: bool) -> str:
+        return " checked" if st.get(name, default) else ""
+
+    def opt(value: str, label: str) -> str:
+        return f'<option value="{value}"{" selected" if on_launch == value else ""}>{label}</option>'
+
+    codec_now = str(st.get("video_codec", "h264")).lower()
+
+    def codec_opt(value: str, label: str) -> str:
+        return f'<option value="{value}"{" selected" if codec_now == value else ""}>{label}</option>'
+
+    autostart_ok = system_utils.autostart_supported()
+    autostart_on = system_utils.is_autostart_enabled()
+    autostart_note = (
+        "Se abre minimizada en la bandeja." if autostart_ok
+        else "Solo disponible al usar StreamRecorderStudio.exe."
+    )
+    return f"""
+      <form method="post" action="/settings" class="settings-grid" id="settingsForm">
+        <div class="card">
+          <h2>Postproceso de vídeos</h2>
+          <label class="field">
+            <span>Unir cortes del mismo modelo si están separados menos de</span>
+            <span class="inline"><input type="number" name="merge_gap_minutes" min="0" max="240" step="1" value="{float(st.get('merge_gap_minutes', 10)):g}" /> minutos</span>
+            <small>Une sin recodificar los vídeos de un mismo directo que se cortó (reconexiones, reinicios de la app). 0 = no unir.</small>
+          </label>
+          <label class="field">
+            <span>Descartar vídeos finales de menos de</span>
+            <span class="inline"><input type="number" name="min_recording_seconds" min="0" max="3600" step="5" value="{float(st.get('min_recording_seconds', 60)):g}" /> segundos</span>
+            <small>Se comprueba después de unir los cortes. 0 = no descartar nunca.</small>
+          </label>
+        </div>
+
+        <div class="card">
+          <h2>Grabación y disco</h2>
+          <label class="field">
+            <span>Al abrir la app, la vigilancia</span>
+            <select name="recording_on_launch">
+              {opt("off", "Empieza detenida")}
+              {opt("on", "Empieza activa")}
+              {opt("last", "Como estaba al cerrar")}
+            </select>
+          </label>
+          <label class="field">
+            <span>Reiniciar una grabación si no llegan segmentos en</span>
+            <span class="inline"><input type="number" name="stall_seconds" min="0" max="3600" step="5" value="{float(st.get('stall_seconds', 90)):g}" /> segundos</span>
+            <small>Vigilante de atascos: corta la grabación, conserva lo grabado y la reabre al momento si sigue en directo. 0 = desactivado.</small>
+          </label>
+          <label class="field">
+            <span>Pausar la grabación si quedan menos de</span>
+            <span class="inline"><input type="number" name="min_free_gb" min="0" max="10000" step="1" value="{float(st.get('min_free_gb', 20)):g}" /> GB libres</span>
+            <small>Se comprueba en la unidad de grabaciones y en la de temporales. 0 = no comprobar.</small>
+          </label>
+        </div>
+
+        <div class="card">
+          <h2>Avisos y ventana</h2>
+          <label class="check"><input type="checkbox" name="notify_on_live"{chk("notify_on_live", True)} /> Avisar cuando un modelo con campana se conecta</label>
+          <label class="check"><input type="checkbox" name="notify_on_render"{chk("notify_on_render", False)} /> Avisar cuando un vídeo final está listo</label>
+          <label class="check"><input type="checkbox" name="close_to_tray"{chk("close_to_tray", True)} /> La X de la ventana minimiza a la bandeja (salir desde el icono de la bandeja)</label>
+          <label class="check{"" if autostart_ok else " disabled"}"><input type="checkbox" name="start_with_windows"{" checked" if autostart_on else ""}{"" if autostart_ok else " disabled"} /> Abrir con Windows</label>
+          <small class="muted">{autostart_note}</small>
+          <div style="margin-top:12px;"><button type="submit" class="secondary" formaction="/notify/test" formnovalidate>Probar aviso</button></div>
+        </div>
+
+        <div class="card">
+          <h2>Rutas y comprobación</h2>
+          <label class="field"><span>Carpeta de grabaciones (vídeos finales)</span>
+            <input type="text" name="output_dir" value="{escape(str(paths.get('output_dir', '')))}" /></label>
+          <label class="field"><span>Carpeta de temporales (segmentos mientras graba)</span>
+            <input type="text" name="temp_dir" value="{escape(str(paths.get('temp_dir', '')))}" /></label>
+          <label class="field"><span>Ruta de ffmpeg.exe</span>
+            <input type="text" name="ffmpeg_path" value="{escape(str(paths.get('ffmpeg_path', '')))}" /></label>
+          <label class="field">
+            <span>Comprobar los canales cada</span>
+            <span class="inline"><input type="number" name="check_interval_seconds" min="10" max="600" step="5" value="{float(st.get('check_interval_seconds', 30)):g}" /> segundos</span>
+            <small>Las rutas nuevas se aplican a las siguientes grabaciones y renders; lo que ya está en marcha sigue donde estaba.</small>
+          </label>
+        </div>
+
+        <div class="card">
+          <h2>Vídeo final</h2>
+          <label class="field">
+            <span>Códec (NVENC)</span>
+            <select name="video_codec">
+              {codec_opt("h264", "H.264 — máxima compatibilidad")}
+              {codec_opt("hevc", "H.265 / HEVC — ~30-50% menos espacio")}
+              {codec_opt("av1", "AV1 — el que menos ocupa, menos compatible")}
+            </select>
+            <small>Se aplica a los siguientes renders. Los trozos con códec distinto no se unen entre sí.</small>
+          </label>
+          <label class="check"><input type="checkbox" name="folder_per_model"{chk("folder_per_model", True)} /> Guardar cada modelo en su propia carpeta</label>
+          <small class="muted">Los vídeos que ya tienes no se mueven.</small>
+        </div>
+
+        <div class="card">
+          <h2>Limpieza automática</h2>
+          <p class="warn-note">Borra vídeos finales de la carpeta de grabaciones (solo los que tienen el nombre <code>modelo-Plataforma-fecha.mp4</code>, también los antiguos). Se revisa cada 10 min. Desactivada con 0.</p>
+          <label class="field">
+            <span>Borrar vídeos de más de</span>
+            <span class="inline"><input type="number" id="cleanDays" name="cleanup_max_age_days" min="0" max="3650" step="1" value="{float(st.get('cleanup_max_age_days', 0)):g}" /> días</span>
+          </label>
+          <label class="field">
+            <span>Máximo por modelo</span>
+            <span class="inline"><input type="number" id="cleanGb" name="cleanup_max_gb_per_model" min="0" max="100000" step="1" value="{float(st.get('cleanup_max_gb_per_model', 0)):g}" /> GB (borra los más antiguos)</span>
+          </label>
+          <div id="cleanPreview" class="clean-preview">Limpieza desactivada.</div>
+        </div>
+
+        <div class="settings-actions"><button type="submit">Guardar ajustes</button></div>
+      </form>
+    """
+
+
+def create_web_app(
+    config_mgr: ConfigManager,
+    session_mgr: SessionManager,
+    render_queue: asyncio.Queue,
+    urls_path: Path = Path("urls.txt"),
+) -> web.Application:
+    parse_stream_url = _parse_url_fn()
+
+    async def index(request: web.Request) -> web.Response:
+        try:
+            return await _index_impl(request)
+        except web.HTTPException:
+            raise
+        except Exception:
+            import traceback
+            print("[!] Error generando el panel:\n" + traceback.format_exc())
+            return web.Response(
+                text=(
+                    '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="3">'
+                    '<body style="background:#0f1115;color:#e6e8ef;font-family:system-ui;padding:24px">'
+                    "Actualizando panel… (error temporal, se reintenta solo)</body>"
+                ),
+                content_type="text/html",
+            )
+
+    async def _index_impl(request: web.Request) -> web.Response:
+        nonlocal parse_stream_url
+        if not callable(parse_stream_url):
+            parse_stream_url = _parse_url_fn()
+
+        banner_type = request.query.get("msg_type", "")
+        banner_text = request.query.get("msg", "")
+        banner_html = ""
+        if banner_text:
+            cls = "msg-warn" if banner_type == "warn" else "msg-ok"
+            banner_html = f'<div class="{cls}">{escape(banner_text)}</div>'
+        if getattr(session_mgr, "disk_warning", None):
+            banner_html += f'<div class="msg-warn">{escape(session_mgr.disk_warning)}</div>'
+
+        config_mgr.reload()
+        temp_root = Path(config_mgr.data["paths"]["temp_dir"])
+        _OUTPUT_DIR_FOR_HISTORY[:] = [Path(config_mgr.data["paths"]["output_dir"])]
+        ffmpeg_bin = _resolve_ffmpeg_bin(config_mgr)
+        ffprobe_bin = _resolve_ffprobe_bin(ffmpeg_bin)
+        active_sessions = [k for k, t in session_mgr.active_sessions.items() if not t.done()]
+        active_rows_data = _collect_active_sessions(temp_root, session_mgr)
+
+        thumb_url_by_session = {}
+        active_rows_html_parts = []
+        cache_bust = int(time.time() // 20)
+        # Generar miniaturas en paralelo (antes iban una a una y la página tardaba >10 s)
+        thumb_files = await asyncio.gather(*[
+            _ensure_session_thumb(temp_root, r["name"], ffmpeg_bin, min_age_sec=20.0)
+            for r in active_rows_data
+        ])
+        for r, thumb_file in zip(active_rows_data, thumb_files):
+            if thumb_file is not None and thumb_file.exists():
+                src_url = f"/thumb/{quote(r['name'])}?t={cache_bust}"
+                thumb_url_by_session[r["name"]] = src_url
+                thumb_html = (
+                    '<div class="thumb-box">'
+                    f'  <img src="{escape(src_url)}" alt="{escape(r["name"])}" loading="lazy" />'
+                    "</div>"
+                )
+            else:
+                thumb_html = '<div class="thumb-box"><span class="thumb-empty">Sin frame</span></div>'
+
+            active_rows_html_parts.append(
+                "<tr><td>"
+                f"{thumb_html}</td>"
+                f'<td class="session-cell" title="{escape(r["name"])}">{escape(r["name"])}</td>'
+                f'<td class="num-col">{escape(r["media"])}</td>'
+                f'<td class="num-col">{escape(r["mb"])}</td>'
+                f'<td class="num-col {_age_class(r["age"])}" title="Tiempo desde el último segmento recibido">'
+                f'{_format_age(r["age"])}</td></tr>'
+            )
+
+
+        active_rows_html = (
+            "".join(active_rows_html_parts)
+            or '<tr><td colspan="5" class="muted">Sin grabaciones activas ahora mismo</td></tr>'
+        )
+
+        total_nvenc, nvenc_data = await _extract_nvenc_progress(session_mgr, render_queue, temp_root, ffprobe_bin)
+        if nvenc_data:
+            nvenc_parts = []
+            for item in nvenc_data:
+                pct = item["pct"]
+                is_working = bool(item["is_working"])
+                if not is_working:
+                    bar_html = '<div class="progress-waiting"></div>'
+                elif pct is not None:
+                    bar_html = f'<div class="progress-fill" style="width: {pct:.1f}%;"></div>'
+                else:
+                    bar_html = '<div class="progress-indeterminate"></div>'
+
+                card_cls = "nvenc-item is-working" if is_working else "nvenc-item"
+                pct_cls = "nvenc-pct" if is_working else "nvenc-pct queued"
+                elapsed_cls = "nvenc-elapsed-active" if is_working else ""
+
+                nvenc_parts.append(
+                    f'<div class="{card_cls}">'
+                    '  <div class="nvenc-top">'
+                    f'    <span class="nvenc-name" title="{escape(item["name"])}">{escape(item["name"])}</span>'
+                    f'    <span class="{pct_cls}">{escape(item["label"])}</span>'
+                    "  </div>"
+                    '  <div class="nvenc-meta">'
+                    f'    <span class="{elapsed_cls}">{escape(item["elapsed_str"])}</span>'
+                    f'    <span>{escape(item["duration_str"])}</span>'
+                    "  </div>"
+                    f'  <div class="progress-track">{bar_html}</div>'
+                    "</div>"
+                )
+            nvenc_items_html = "".join(nvenc_parts)
+        else:
+            nvenc_items_html = '<div class="muted">Cola NVENC vacía</div>'
+
+        combined = []
+        seen = set()
+
+        if urls_path.exists():
+            for line in urls_path.read_text(encoding="utf-8").splitlines():
+                parsed = parse_stream_url(line)
+                if not parsed:
+                    continue
+                plat, user = parsed
+                key = f"{plat.lower()}::{user.lower()}"
+                if key not in seen:
+                    seen.add(key)
+                    state = _model_state(session_mgr, key, active_sessions)
+                    combined.append((plat, user, "urls.txt", state))
+
+        for m in config_mgr.get_models(enabled_only=True):
+            plat = str(m.get("platform", ""))
+            user = str(m.get("username", ""))
+            key = f"{plat.lower()}::{user.lower()}"
+            if key not in seen:
+                seen.add(key)
+                state = _model_state(session_mgr, key, active_sessions)
+                combined.append((plat, user, "config.yaml", state))
+
+        combined.sort(
+            key=lambda item: (
+                _format_platform_heading(item[0]),
+                0 if item[3] == "Grabando" else 1,
+                item[1].lower(),
+            )
+        )
+
+        if combined:
+            grouped = {}
+            for item in combined:
+                heading = _format_platform_heading(item[0])
+                grouped.setdefault(heading, []).append(item)
+
+            group_html_parts = []
+            for heading, group_items in grouped.items():
+                cards_parts = []
+                for p, u, src, st in group_items:
+                    live_thumb_html = ""
+                    if st == "Grabando":
+                        latest_sess = _find_latest_session_for_model(active_rows_data, p, u)
+                        if latest_sess and latest_sess in thumb_url_by_session:
+                            t_url = thumb_url_by_session[latest_sess]
+                            live_thumb_html = (
+                                '<div class="model-thumb">'
+                                f'  <img src="{escape(t_url)}" alt="{escape(u)}" loading="lazy" />'
+                                "</div>"
+                            )
+                        elif latest_sess:
+                            live_thumb_html = (
+                                '<div class="model-thumb">'
+                                f'  <img src="{escape(f"/thumb/{quote(latest_sess)}?t={cache_bust}")}" alt="{escape(u)}" loading="lazy" />'
+                                "</div>"
+                            )
+                    m_key = f"{p.lower()}::{u.lower()}"
+                    is_paused = session_mgr.state.is_paused(m_key)
+                    wants_bell = session_mgr.state.wants_notify(m_key)
+                    badge_cls = {"Grabando": "badge-live", "Pausado": "badge-paused", "No grabable": "badge-blocked"}.get(st, "badge-idle")
+                    badge_title = session_mgr.unrecordable.get(m_key, "") if st == "No grabable" else ""
+                    hidden = (
+                        f'<input type="hidden" name="platform" value="{escape(p)}" />'
+                        f'<input type="hidden" name="username" value="{escape(u)}" />'
+                    )
+                    actions_html = (
+                        '<div class="model-actions">'
+                        f'<form method="post" action="/model/notify">{hidden}'
+                        f'<button type="submit" class="icon-btn{" on" if wants_bell else ""}" '
+                        f'title="{"Quitar aviso" if wants_bell else "Avisarme cuando se conecte"}">{_ICON_BELL}</button></form>'
+                        f'<form method="post" action="/model/pause">{hidden}'
+                        f'<button type="submit" class="icon-btn" '
+                        f'title="{"Reanudar vigilancia de este modelo" if is_paused else "Pausar solo este modelo"}">'
+                        f'{_ICON_PLAY if is_paused else _ICON_PAUSE}</button></form>'
+                        f'<form method="post" action="/model/remove" '
+                        f'onsubmit="return confirm(\'¿Quitar {escape(u)} ({escape(p)}) de la lista? No borra vídeos.\');">{hidden}'
+                        f'<button type="submit" class="icon-btn danger" title="Quitar de la lista">{_ICON_TRASH}</button></form>'
+                        "</div>"
+                    )
+                    cards_parts.append(
+                        f'<div class="model-item{" is-paused" if is_paused else ""}" data-user="{escape(u.lower())}">'
+                        '  <div class="model-left">'
+                        f"    {live_thumb_html}"
+                        '    <div class="model-main">'
+                        f'      <span class="model-user" title="{escape(u)}">{escape(u)}</span>'
+                        f'      <span class="model-meta">{escape(p)} • {escape(src)}</span>'
+                        "    </div>"
+                        "  </div>"
+                        '  <div class="model-right">'
+                        f'    <span class="badge {badge_cls}" title="{escape(badge_title)}">{escape(st)}</span>'
+                        f"    {actions_html}"
+                        "  </div>"
+                        "</div>"
+                    )
+                group_html_parts.append(
+                    '<div class="platform-group">'
+                    '  <div class="platform-header">'
+                    f'    <span class="platform-title">{escape(heading)}</span>'
+                    f'    <span class="platform-count">{len(group_items)}</span>'
+                    "  </div>"
+                    f'  <div class="models-grid">{"".join(cards_parts)}</div>'
+                    "</div>"
+                )
+            model_groups_html = "".join(group_html_parts)
+        else:
+            model_groups_html = '<div class="muted">No hay modelos configuradas</div>'
+
+        html_out = (
+            HTML_TEMPLATE.replace("__BANNER__", banner_html)
+            .replace("__ACTIVE_COUNT__", str(len(active_sessions)))
+            .replace("__QUEUE_COUNT__", str(total_nvenc))
+            .replace("__ACTIVE_ROWS__", active_rows_html)
+            .replace("__NVENC_ITEMS__", nvenc_items_html)
+            .replace("__TOTAL_MODELS__", str(len(combined)))
+            .replace("__MODEL_GROUPS__", model_groups_html)
+            .replace("__REC_CONTROL__", _render_rec_control(session_mgr, len(combined)))
+            .replace("__DISK_PILLS__", _disk_pills_html(config_mgr))
+            .replace("__SETTINGS_FORM__", _settings_form_html(config_mgr))
+            .replace("__MERGE_INFO__", _merge_info_html(config_mgr))
+            .replace("__LOG_ERRORS__", str(log_buffer.error_count()))
+            .replace("__LOG_LINES__", _log_lines_html())
+            .replace("__RENDER_HISTORY__", _render_history_html(session_mgr))
+        )
+        return web.Response(text=html_out, content_type="text/html")
+
+    async def recover_temp_handler(request: web.Request) -> web.Response:
+        added = await recover_orphan_temp_sessions(config_mgr, session_mgr, render_queue, idle_seconds=5.0)
+        if added:
+            msg = quote(f"Encoladas {len(added)} sesiones temporales para renderizar.")
+            raise web.HTTPFound(f"/?msg_type=ok&msg={msg}")
+        raise web.HTTPFound("/?msg_type=warn&msg=No+hay+sesiones+temporales+pendientes+por+encolar.")
+
+    async def get_thumb(request: web.Request) -> web.Response:
+        session_name = request.match_info.get("session_name", "")
+        safe_name = Path(session_name).name
+        if safe_name != session_name or safe_name.startswith("test_"):
+            raise web.HTTPNotFound()
+
+        config_mgr.reload()
+        temp_root = Path(config_mgr.data["paths"]["temp_dir"])
+        thumb_path = temp_root / ".thumbs" / f"{safe_name}.jpg"
+        if not thumb_path.exists():
+            ffmpeg_bin = _resolve_ffmpeg_bin(config_mgr)
+            thumb_path = await _ensure_session_thumb(temp_root, safe_name, ffmpeg_bin, min_age_sec=0.0)
+
+        if not thumb_path or not thumb_path.exists():
+            raise web.HTTPNotFound()
+
+        return web.Response(
+            body=thumb_path.read_bytes(),
+            content_type="image/jpeg",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    async def add_model(request: web.Request) -> web.Response:
+        nonlocal parse_stream_url
+        if not callable(parse_stream_url):
+            parse_stream_url = _parse_url_fn()
+
+        form = await request.post()
+        raw_input = str(form.get("raw_input", "")).strip()
+        fallback_platform = str(form.get("platform", "Chaturbate")).strip()
+
+        if not raw_input:
+            raise web.HTTPFound("/?msg_type=warn&msg=Introduce+un+enlace+o+nombre+de+usuario")
+
+        if "." in raw_input or "/" in raw_input:
+            parsed = parse_stream_url(raw_input)
+        else:
+            parsed = (fallback_platform, raw_input.lstrip("@"))
+
+        if not parsed or not parsed[1]:
+            raise web.HTTPFound("/?msg_type=warn&msg=No+se+pudo+interpretar+la+plataforma+o+el+usuario")
+
+        platform, username = parsed[0].strip(), parsed[1].strip()
+        existing_source = _find_existing_entry(urls_path, config_mgr, platform, username)
+        if existing_source:
+            msg = f"Aviso: {username} ({platform}) ya está registrado en {existing_source}."
+            raise web.HTTPFound(f"/?msg_type=warn&msg={quote(msg)}")
+
+        if not urls_path.exists():
+            urls_path.write_text("# Añade un enlace por línea\n", encoding="utf-8")
+
+        line_to_add = raw_input if raw_input.startswith(("http://", "https://")) else _build_canonical_url(platform, username)
+        with urls_path.open("a", encoding="utf-8") as f:
+            f.write(f"{line_to_add}\n")
+
+        msg = f"Añadido {username} ({platform}) a urls.txt."
+        raise web.HTTPFound(f"/?msg_type=ok&msg={quote(msg)}")
+
+    async def recording_start(request: web.Request) -> web.Response:
+        session_mgr.start_recording()
+        print("[~] Vigilancia y grabación INICIADAS desde el panel.")
+        raise web.HTTPFound("/?msg_type=ok&msg=" + quote("Vigilancia y grabación iniciadas."))
+
+    async def recording_stop(request: web.Request) -> web.Response:
+        n = session_mgr.active_count()
+        session_mgr.stop_recording()
+        print(f"[~] Vigilancia y grabación DETENIDAS desde el panel ({n} grabación(es) cortadas).")
+        msg = "Vigilancia detenida."
+        if n:
+            msg += f" {n} grabación(es) cerrándose; pasarán a la cola de render."
+        raise web.HTTPFound("/?msg_type=ok&msg=" + quote(msg))
+
+    async def _model_from_form(request: web.Request) -> tuple[str, str, str]:
+        form = await request.post()
+        plat = str(form.get("platform", "")).strip()
+        user = str(form.get("username", "")).strip()
+        return plat, user, f"{plat.lower()}::{user.lower()}"
+
+    async def model_pause(request: web.Request) -> web.Response:
+        plat, user, key = await _model_from_form(request)
+        paused = session_mgr.state.toggle_paused(key)
+        msg = f"{user} ({plat}) pausado: no se vigilará." if paused else f"{user} ({plat}) se vuelve a vigilar."
+        raise web.HTTPFound("/?msg_type=ok&msg=" + quote(msg))
+
+    async def model_notify(request: web.Request) -> web.Response:
+        plat, user, key = await _model_from_form(request)
+        on = session_mgr.state.toggle_notify(key)
+        msg = f"Te avisaré cuando {user} ({plat}) se conecte." if on else f"Aviso desactivado para {user} ({plat})."
+        if on and not config_mgr.data["settings"].get("notify_on_live", True):
+            msg += " (Ojo: los avisos de directo están desactivados en Ajustes.)"
+        raise web.HTTPFound("/?msg_type=ok&msg=" + quote(msg))
+
+    async def model_remove(request: web.Request) -> web.Response:
+        plat, user, key = await _model_from_form(request)
+        removed = _remove_model_everywhere(urls_path, config_mgr, plat, user)
+        session_mgr.state.forget(key)
+        if not removed:
+            raise web.HTTPFound("/?msg_type=warn&msg=" + quote(f"No se encontró {user} ({plat}) en la lista."))
+        msg = f"Quitado {user} ({plat}) de {' y '.join(removed)}."
+        if key in {k for k, t in session_mgr.active_sessions.items() if not t.done()}:
+            msg += " La grabación en curso terminará cuando acabe el directo."
+        raise web.HTTPFound("/?msg_type=ok&msg=" + quote(msg))
+
+    async def notify_test(request: web.Request) -> web.Response:
+        if callable(getattr(session_mgr, "notifier", None)):
+            session_mgr.notify("StreamRecorder", "Así se verán los avisos.")
+            msg = "Aviso de prueba enviado: debería aparecer en la esquina de la pantalla."
+        else:
+            msg = "Los avisos de Windows solo funcionan en StreamRecorderStudio.exe."
+        raise web.HTTPFound("/?tab=settings&msg_type=ok&msg=" + quote(msg))
+
+    def _lib_dirs() -> tuple[Path, Path, str]:
+        out = Path(config_mgr.data["paths"]["output_dir"])
+        tmp = Path(config_mgr.data["paths"]["temp_dir"])
+        return out, tmp, str(config_mgr.data["paths"].get("ffmpeg_path") or "ffmpeg")
+
+    def _fmt_size(n: float) -> str:
+        return f"{n / 1024 ** 3:.2f} GB" if n >= 1024 ** 3 else f"{n / 1024 ** 2:.0f} MB"
+
+    async def library_list(request: web.Request) -> web.Response:
+        out, tmp, ffmpeg = _lib_dirs()
+        try:
+            limit = max(1, min(1000, int(request.query.get("limit", "60"))))
+        except ValueError:
+            limit = 60
+        q = request.query.get("q", "").strip().lower()
+        videos = await asyncio.to_thread(library.list_videos, out)
+        total_bytes = sum(v.size for v in videos)
+        matched = [v for v in videos if not q or q in v.model.split("::")[-1] or q in v.path.name.lower()]
+        matched.sort(key=lambda v: v.start, reverse=True)
+        page = matched[:limit]
+        cache_file = tmp / ".library_durations.json"
+        sem = asyncio.Semaphore(6)
+
+        async def dur(v):
+            async with sem:
+                return await asyncio.to_thread(library.video_duration, v, ffmpeg, cache_file)
+
+        durations = await asyncio.gather(*(dur(v) for v in page))
+        await asyncio.to_thread(library.save_duration_cache, cache_file)
+        items = []
+        for v, d in zip(page, durations):
+            plat, _, user = v.model.partition("::")
+            m = library.parse_session_name(v.path.stem)
+            items.append({
+                "p": v.path.relative_to(out).as_posix(),
+                "name": v.path.name,
+                "user": v.path.name.split(f"-{plat.capitalize()}-")[0] if f"-{plat.capitalize()}-" in v.path.name else user,
+                "platform": plat.capitalize(),
+                "date": time.strftime("%d/%m/%Y %H:%M", time.localtime(v.start)),
+                "duration": _format_duration(d),
+                "size": _fmt_size(v.size),
+            })
+        return web.json_response({
+            "items": items, "matched": len(matched), "total": len(videos), "total_size": _fmt_size(total_bytes),
+        })
+
+    async def library_thumb(request: web.Request) -> web.Response:
+        out, tmp, ffmpeg = _lib_dirs()
+        p = library.resolve_library_path(out, request.query.get("p", ""))
+        if p is None:
+            raise web.HTTPNotFound()
+        parsed = library.parse_session_name(p.stem)
+        v = library.Video(p, parsed[0], parsed[1], p.stat().st_size)
+        d = await asyncio.to_thread(library.video_duration, v, ffmpeg, tmp / ".library_durations.json")
+        thumb = await asyncio.to_thread(library.make_thumb, v, ffmpeg, tmp / ".libthumbs", d)
+        if thumb is None:
+            raise web.HTTPNotFound()
+        return web.Response(body=thumb.read_bytes(), content_type="image/jpeg",
+                            headers={"Cache-Control": "max-age=86400"})
+
+    async def library_video(request: web.Request) -> web.StreamResponse:
+        out, _, _ = _lib_dirs()
+        p = library.resolve_library_path(out, request.query.get("p", ""))
+        if p is None:
+            raise web.HTTPNotFound()
+        return web.FileResponse(p, headers={"Content-Type": "video/mp4", "Cache-Control": "no-store"})
+
+    async def library_action(request: web.Request) -> web.Response:
+        out, tmp, _ = _lib_dirs()
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        p = library.resolve_library_path(out, str(body.get("p", "")))
+        action = str(body.get("action", ""))
+        if p is None:
+            return web.json_response({"ok": False, "msg": "Ese vídeo ya no existe o no es de la app."})
+        try:
+            if action == "play":
+                os.startfile(str(p))  # reproductor predeterminado de Windows
+            elif action == "folder":
+                subprocess.Popen(["explorer", "/select,", str(p)])
+            elif action == "delete":
+                if str(p.resolve()).lower() in library.protected_paths(tmp):
+                    return web.json_response({"ok": False, "msg": "Ese vídeo está pendiente de unirse con otro trozo; espera a que termine."})
+                p.unlink()
+                print(f"[-] Borrado desde la Biblioteca: {p.name}")
+            else:
+                return web.json_response({"ok": False, "msg": "Acción desconocida."})
+        except OSError as exc:
+            return web.json_response({"ok": False, "msg": f"No se pudo: {exc}"})
+        return web.json_response({"ok": True})
+
+    async def cleanup_preview(request: web.Request) -> web.Response:
+        def f(name: str) -> float:
+            try:
+                return max(0.0, float(request.query.get(name, "0").replace(",", ".")))
+            except ValueError:
+                return 0.0
+        plan = await asyncio.to_thread(
+            library.cleanup_plan,
+            Path(config_mgr.data["paths"]["output_dir"]),
+            Path(config_mgr.data["paths"]["temp_dir"]),
+            f("days"), f("gb"),
+        )
+        total = sum(v.size for v, _ in plan)
+        return web.json_response({
+            "count": len(plan),
+            "gb": round(total / 1024 ** 3, 1),
+            "examples": [f"{v.path.name} ({r})" for v, r in sorted(plan, key=lambda x: x[0].start)[:6]],
+        })
+
+    async def save_settings(request: web.Request) -> web.Response:
+        form = await request.post()
+        config_mgr.reload()
+        st = config_mgr.data["settings"]
+
+        def num(name: str, lo: float, hi: float, default: float) -> float:
+            try:
+                return max(lo, min(hi, float(str(form.get(name, default)).replace(",", "."))))
+            except ValueError:
+                return default
+
+        st["merge_gap_minutes"] = num("merge_gap_minutes", 0, 240, 10)
+        st["min_recording_seconds"] = num("min_recording_seconds", 0, 3600, 60)
+        st["min_free_gb"] = num("min_free_gb", 0, 10000, 20)
+        st["stall_seconds"] = num("stall_seconds", 0, 3600, 90)
+        st["check_interval_seconds"] = num("check_interval_seconds", 10, 600, 30)
+        path_warnings = []
+        paths_cfg = config_mgr.data["paths"]
+        for key, label in (("output_dir", "grabaciones"), ("temp_dir", "temporales")):
+            val = str(form.get(key, "")).strip().strip('"')
+            if val and val != paths_cfg.get(key):
+                try:
+                    Path(val).mkdir(parents=True, exist_ok=True)
+                    paths_cfg[key] = val
+                except OSError:
+                    path_warnings.append(f"no se pudo usar la carpeta de {label} «{val}»")
+        ff = str(form.get("ffmpeg_path", "")).strip().strip('"')
+        if ff and ff != paths_cfg.get("ffmpeg_path"):
+            if Path(ff).is_file():
+                paths_cfg["ffmpeg_path"] = ff
+            else:
+                path_warnings.append(f"no existe ffmpeg en «{ff}»")
+        st["cleanup_max_age_days"] = num("cleanup_max_age_days", 0, 3650, 0)
+        st["cleanup_max_gb_per_model"] = num("cleanup_max_gb_per_model", 0, 100000, 0)
+        codec = str(form.get("video_codec", "h264")).lower()
+        st["video_codec"] = codec if codec in CODECS else "h264"
+        st["folder_per_model"] = form.get("folder_per_model") is not None
+        launch = str(form.get("recording_on_launch", "off"))
+        st["recording_on_launch"] = launch if launch in ("off", "on", "last") else "off"
+        for flag in ("notify_on_live", "notify_on_render", "close_to_tray"):
+            st[flag] = form.get(flag) is not None
+        config_mgr.save()
+
+        msg = "Ajustes guardados."
+        if system_utils.autostart_supported():
+            want = form.get("start_with_windows") is not None
+            if want != system_utils.is_autostart_enabled():
+                now_on = system_utils.set_autostart(want)
+                msg += " Arranque con Windows " + ("activado." if now_on else "desactivado.")
+        if path_warnings:
+            msg += " Ojo: " + "; ".join(path_warnings) + " (se mantiene la ruta anterior)."
+        raise web.HTTPFound(f"/?tab=settings&msg_type={'warn' if path_warnings else 'ok'}&msg=" + quote(msg))
+
+    async def app_show(request: web.Request) -> web.Response:
+        try:
+            import main as _main
+            fn = _main.RUNTIME.get("show_window")
+            if callable(fn):
+                fn()
+        except Exception:
+            pass
+        return web.Response(text="ok")
+
+    app = web.Application()
+    app.router.add_get("/", index)
+    app.router.add_post("/app/show", app_show)
+    app.router.add_post("/model/pause", model_pause)
+    app.router.add_post("/model/notify", model_notify)
+    app.router.add_post("/model/remove", model_remove)
+    app.router.add_post("/settings", save_settings)
+    app.router.add_get("/cleanup/preview", cleanup_preview)
+    app.router.add_post("/notify/test", notify_test)
+    app.router.add_get("/library/list", library_list)
+    app.router.add_get("/library/thumb", library_thumb)
+    app.router.add_post("/library/action", library_action)
+    app.router.add_get("/library/video", library_video)
+    app.router.add_post("/recover-temp", recover_temp_handler)
+    app.router.add_get("/thumb/{session_name}", get_thumb)
+    app.router.add_post("/add", add_model)
+    app.router.add_post("/recording/start", recording_start)
+    app.router.add_post("/recording/stop", recording_stop)
+    return app
+
+
+def _merge_info_html(config_mgr: ConfigManager) -> str:
+    st = config_mgr.data["settings"]
+    gap = float(st.get("merge_gap_minutes", 10))
+    min_s = float(st.get("min_recording_seconds", 60))
+    cand = Path(config_mgr.data["paths"]["temp_dir"]) / ".render_candidates.json"
+    try:
+        import json as _json
+        n = len(_json.loads(cand.read_text(encoding="utf-8")))
+    except Exception:
+        n = 0
+    parts = []
+    parts.append(f"Une cortes separados menos de {gap:g} min" if gap > 0 else "Unir cortes: desactivado")
+    parts.append(f"descarta vídeos de menos de {min_s:g} s" if min_s > 0 else "no descarta vídeos cortos")
+    pend = f" · <b>{n}</b> vídeo(s) renderizado(s) esperando a ver si llega otro trozo" if n else ""
+    return f'<p class="muted" style="margin: 0 0 10px 0;">{escape(", ".join(parts))}{pend}. Se cambia en <b>Ajustes</b>.</p>'
+
+
+def _render_rec_control(session_mgr: SessionManager, total_models: int) -> str:
+    enabled = bool(getattr(session_mgr, "recording_enabled", True))
+    active = session_mgr.active_count() if hasattr(session_mgr, "active_count") else 0
+    if enabled:
+        return (
+            '<div class="card rec-control on">'
+            '  <div><div class="rec-state"><span class="rec-dot"></span>Vigilancia y grabación activas</div>'
+            f'  <div class="rec-sub">Comprobando {total_models} canal(es) · {active} grabando ahora</div></div>'
+            '  <form method="post" action="/recording/stop" style="margin:0;" '
+            'onsubmit="return confirm(\'¿Detener la vigilancia? Las grabaciones en curso se cerrarán y pasarán a renderizar.\');">'
+            '    <button type="submit" class="btn-stop">Detener vigilancia y grabación</button>'
+            "  </form>"
+            "</div>"
+        )
+    closing = f" · {active} grabación(es) cerrándose" if active else ""
+    return (
+        '<div class="card rec-control off">'
+        '  <div><div class="rec-state"><span class="rec-dot"></span>Vigilancia y grabación detenidas</div>'
+        f'  <div class="rec-sub">No se comprueba ningún canal. El renderizado sigue funcionando{closing}.</div></div>'
+        '  <form method="post" action="/recording/start" style="margin:0;">'
+        '    <button type="submit" class="btn-start">Iniciar vigilancia y grabación</button>'
+        "  </form>"
+        "</div>"
+    )
+
+
+async def start_web_server(
+    config_mgr: ConfigManager,
+    session_mgr: SessionManager,
+    render_queue: asyncio.Queue,
+    urls_path: Path = Path("urls.txt"),
+    host: str = "127.0.0.1",
+    port: int = 8080,
+) -> web.AppRunner:
+    app = create_web_app(config_mgr, session_mgr, render_queue, urls_path=urls_path)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, host=host, port=port)
+    await site.start()
+    return runner
