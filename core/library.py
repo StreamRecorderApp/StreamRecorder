@@ -1,0 +1,192 @@
+"""Vídeos finales en la carpeta de grabaciones y limpieza automática.
+
+Solo se consideran archivos .mp4 con el nombre que genera la app
+(`usuario-Plataforma-AAAA-MM-DDTHH_MM_SS...mp4`), en la raíz de la carpeta de grabaciones
+o en una subcarpeta de primer nivel (carpetas por modelo). Nunca se tocan otros archivos.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import time
+
+from core.postprocess import parse_session_name
+
+
+@dataclass
+class Video:
+    path: Path
+    model: str        # 'platform::user' (normalizado como en el nombre del archivo)
+    start: float      # epoch de inicio según el nombre
+    size: int
+
+
+def list_videos(output_dir: Path) -> list[Video]:
+    if not output_dir.exists():
+        return []
+    files = list(output_dir.glob("*.mp4")) + list(output_dir.glob("*/*.mp4"))
+    videos = []
+    for f in files:
+        if ".tmp." in f.name or f.name.startswith("."):
+            continue
+        parsed = parse_session_name(f.stem)
+        if not parsed:
+            continue
+        try:
+            size = f.stat().st_size
+        except OSError:
+            continue
+        videos.append(Video(f, parsed[0], parsed[1], size))
+    return videos
+
+
+def protected_paths(temp_dir: Path) -> set[str]:
+    """Vídeos pendientes de unir (no se borran aunque cumplan las reglas)."""
+    try:
+        items = json.loads((temp_dir / ".render_candidates.json").read_text(encoding="utf-8"))
+        return {str(Path(c["path"]).resolve()).lower() for c in items}
+    except (OSError, ValueError, KeyError):
+        return set()
+
+
+def cleanup_plan(
+    output_dir: Path,
+    temp_dir: Path,
+    max_age_days: float,
+    max_gb_per_model: float,
+) -> list[tuple[Video, str]]:
+    """Devuelve [(vídeo, motivo)] que se borrarían con estas reglas. 0 = regla desactivada."""
+    if max_age_days <= 0 and max_gb_per_model <= 0:
+        return []
+    now = time.time()
+    protected = protected_paths(temp_dir)
+    videos = [v for v in list_videos(output_dir) if str(v.path.resolve()).lower() not in protected]
+    plan: dict[Path, str] = {}
+
+    if max_age_days > 0:
+        limit = now - max_age_days * 86400
+        for v in videos:
+            if v.start < limit:
+                plan[v.path] = f"más de {max_age_days:g} días"
+
+    if max_gb_per_model > 0:
+        budget = max_gb_per_model * 1024 ** 3
+        by_model: dict[str, list[Video]] = {}
+        for v in videos:
+            if v.path not in plan:
+                by_model.setdefault(v.model, []).append(v)
+        for model, items in by_model.items():
+            items.sort(key=lambda v: v.start, reverse=True)  # se conservan los más recientes
+            used = 0
+            for v in items:
+                used += v.size
+                if used > budget:
+                    plan[v.path] = f"{model.split('::')[-1]} supera {max_gb_per_model:g} GB"
+
+    by_path = {v.path: v for v in videos}
+    return [(by_path[p], reason) for p, reason in plan.items()]
+
+
+def apply_cleanup(plan: list[tuple[Video, str]]) -> tuple[int, int]:
+    deleted, freed = 0, 0
+    for v, reason in plan:
+        try:
+            v.path.unlink()
+            deleted += 1
+            freed += v.size
+            print(f"[-] Limpieza automática ({reason}): {v.path.name}")
+        except OSError as exc:
+            print(f"[!] No se pudo borrar {v.path.name}: {exc}")
+    return deleted, freed
+
+
+# ---------------------------------------------------------------- Biblioteca
+import hashlib
+import subprocess
+import threading
+
+_DUR_CACHE: dict[str, float | None] = {}
+_DUR_LOCK = threading.Lock()
+
+
+def _ffprobe_for(ffmpeg_path: str) -> str:
+    ff = Path(ffmpeg_path)
+    cand = ff.with_name(ff.name.replace("ffmpeg", "ffprobe"))
+    return str(cand) if cand.exists() else "ffprobe"
+
+
+def _cache_key(v: Video) -> str:
+    try:
+        mtime = v.path.stat().st_mtime
+    except OSError:
+        mtime = 0
+    return f"{v.path}|{v.size}|{mtime:.0f}"
+
+
+def video_duration(v: Video, ffmpeg_path: str, cache_file: Path | None = None) -> float | None:
+    key = _cache_key(v)
+    with _DUR_LOCK:
+        if not _DUR_CACHE and cache_file and cache_file.exists():
+            try:
+                _DUR_CACHE.update(json.loads(cache_file.read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                pass
+        if key in _DUR_CACHE:
+            return _DUR_CACHE[key]
+    try:
+        res = subprocess.run(
+            [_ffprobe_for(ffmpeg_path), "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(v.path)],
+            capture_output=True, text=True, timeout=30,
+        )
+        dur = float(res.stdout.strip()) if res.returncode == 0 and res.stdout.strip() else None
+    except Exception:
+        dur = None
+    with _DUR_LOCK:
+        _DUR_CACHE[key] = dur
+    return dur
+
+
+def save_duration_cache(cache_file: Path) -> None:
+    with _DUR_LOCK:
+        data = dict(_DUR_CACHE)
+    try:
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        cache_file.write_text(json.dumps(data), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def thumb_path(v: Video, thumbs_dir: Path) -> Path:
+    digest = hashlib.sha1(_cache_key(v).encode("utf-8")).hexdigest()[:16]
+    return thumbs_dir / f"{digest}.jpg"
+
+
+def make_thumb(v: Video, ffmpeg_path: str, thumbs_dir: Path, duration: float | None) -> Path | None:
+    out = thumb_path(v, thumbs_dir)
+    if out.exists() and out.stat().st_size > 0:
+        return out
+    thumbs_dir.mkdir(parents=True, exist_ok=True)
+    at = max(1.0, (duration or 30) * 0.15)
+    try:
+        subprocess.run(
+            [ffmpeg_path, "-y", "-v", "error", "-ss", f"{at:.1f}", "-i", str(v.path), "-frames:v", "1",
+             "-vf", "scale=320:-2", "-q:v", "5", str(out)],
+            capture_output=True, timeout=30,
+        )
+    except Exception:
+        return None
+    return out if out.exists() and out.stat().st_size > 0 else None
+
+
+def resolve_library_path(output_dir: Path, rel: str) -> Path | None:
+    """Convierte la ruta relativa que manda el panel en una ruta segura de un vídeo de la app."""
+    try:
+        base = output_dir.resolve()
+        p = (output_dir / rel).resolve()
+        p.relative_to(base)
+    except (ValueError, OSError):
+        return None
+    if p.suffix.lower() != ".mp4" or not p.is_file() or parse_session_name(p.stem) is None:
+        return None
+    return p

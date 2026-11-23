@@ -1,0 +1,211 @@
+"""Postproceso de vídeos renderizados.
+
+- Une en un solo vídeo los cortes de un mismo modelo separados por menos de `merge_gap_minutes`
+  (concat sin recodificar, solo si resolución/códec coinciden).
+- Descarta el resultado si dura menos de `min_recording_seconds`.
+
+Solo actúa sobre vídeos renderizados por esta app (registrados como candidatos), nunca sobre
+el archivo histórico. Una cadena se cierra cuando el modelo no tiene nada pendiente (grabando,
+en cola o renderizando) y ya pasó el margen de unión desde el final de su último trozo.
+"""
+from __future__ import annotations
+
+from datetime import datetime
+import json
+from pathlib import Path
+import re
+import subprocess
+import threading
+import time
+
+SESSION_RE = re.compile(r"^(?P<user>.+)-(?P<plat>[A-Za-z]+)-(?P<ts>\d{4}-\d{2}-\d{2}T\d{2}_\d{2}_\d{2})")
+
+
+def parse_session_name(name: str) -> tuple[str, float] | None:
+    """'user-Platform-2026-11-22T17_08_44+01_00' -> ('platform::user', epoch_inicio)."""
+    m = SESSION_RE.match(Path(name).stem if name.endswith(".mp4") else name)
+    if not m:
+        return None
+    try:
+        start = datetime.strptime(m.group("ts"), "%Y-%m-%dT%H_%M_%S").timestamp()
+    except ValueError:
+        return None
+    return f"{m.group('plat').lower()}::{m.group('user').lower()}", start
+
+
+def clean_model_key(key: str) -> str:
+    """Normaliza 'platform::_user' a como queda en el nombre de sesión (sin '_' inicial)."""
+    plat, _, user = key.partition("::")
+    return f"{plat}::{user.lstrip('_')}"
+
+
+def _fmt_dur(sec: float) -> str:
+    sec = int(sec)
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+class PostProcessor:
+    def __init__(self, config_mgr):
+        self.config_mgr = config_mgr
+        self._lock = threading.Lock()
+
+    # ---- rutas / ajustes -------------------------------------------------
+    @property
+    def _paths(self) -> dict:
+        return self.config_mgr.data["paths"]
+
+    @property
+    def _settings(self) -> dict:
+        return self.config_mgr.data["settings"]
+
+    @property
+    def candidates_file(self) -> Path:
+        return Path(self._paths["temp_dir"]) / ".render_candidates.json"
+
+    def _ffmpeg(self) -> str:
+        return str(self._paths.get("ffmpeg_path") or "ffmpeg")
+
+    def _ffprobe(self) -> str:
+        ff = Path(self._ffmpeg())
+        cand = ff.with_name(ff.name.replace("ffmpeg", "ffprobe"))
+        return str(cand) if cand.exists() else "ffprobe"
+
+    def _load(self) -> list[dict]:
+        try:
+            return json.loads(self.candidates_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+
+    def _save(self, items: list[dict]) -> None:
+        self.candidates_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.candidates_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(items, indent=1, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(self.candidates_file)
+
+    # ---- ffprobe ---------------------------------------------------------
+    def probe(self, path: Path) -> dict | None:
+        try:
+            res = subprocess.run(
+                [self._ffprobe(), "-v", "error", "-select_streams", "v:0",
+                 "-show_entries", "stream=width,height,codec_name:format=duration",
+                 "-of", "json", str(path)],
+                capture_output=True, text=True, timeout=30,
+            )
+            data = json.loads(res.stdout or "{}")
+            stream = (data.get("streams") or [{}])[0]
+            return {
+                "duration": float(data.get("format", {}).get("duration") or 0.0),
+                "w": stream.get("width"),
+                "h": stream.get("height"),
+                "codec": stream.get("codec_name"),
+            }
+        except Exception:
+            return None
+
+    # ---- API -------------------------------------------------------------
+    def register(self, output_file: Path, session_name: str) -> None:
+        """Registra un vídeo recién renderizado como candidato a unir/descartar."""
+        parsed = parse_session_name(session_name)
+        info = self.probe(output_file)
+        if not parsed or not info:
+            return
+        key, start = parsed
+        with self._lock:
+            items = [c for c in self._load() if c["path"] != str(output_file)]
+            items.append({"path": str(output_file), "model": key, "start": start, **info})
+            self._save(items)
+
+    def pending_count(self) -> int:
+        return len(self._load())
+
+    def finalize(self, busy_models: set[str], force: bool = False) -> list[str]:
+        """Cierra las cadenas listas. `busy_models`: claves (normalizadas) con algo pendiente.
+        Devuelve mensajes de vídeos finales (para avisos)."""
+        gap = max(0.0, float(self._settings.get("merge_gap_minutes", 10))) * 60
+        min_secs = max(0.0, float(self._settings.get("min_recording_seconds", 60)))
+        now = time.time()
+        messages: list[str] = []
+
+        with self._lock:
+            items = [c for c in self._load() if Path(c["path"]).exists()]
+            by_model: dict[str, list[dict]] = {}
+            for c in items:
+                by_model.setdefault(c["model"], []).append(c)
+
+            keep: list[dict] = []
+            for model, pieces in by_model.items():
+                pieces.sort(key=lambda c: c["start"])
+                if model in busy_models and not force:
+                    keep.extend(pieces)
+                    continue
+
+                chains: list[list[dict]] = [[pieces[0]]]
+                for c in pieces[1:]:
+                    prev = chains[-1][-1]
+                    prev_end = prev["start"] + prev["duration"]
+                    same_fmt = (c["w"], c["h"], c["codec"]) == (prev["w"], prev["h"], prev["codec"])
+                    if gap > 0 and same_fmt and c["start"] - prev_end <= gap:
+                        chains[-1].append(c)
+                    else:
+                        chains.append([c])
+
+                for chain in chains:
+                    last_end = chain[-1]["start"] + chain[-1]["duration"]
+                    if not force and now - last_end < gap:
+                        keep.extend(chain)  # aún podría llegar otro trozo
+                        continue
+                    msg = self._close_chain(chain, min_secs)
+                    if msg:
+                        messages.append(msg)
+
+            self._save(keep)
+        return messages
+
+    def _close_chain(self, chain: list[dict], min_secs: float) -> str | None:
+        target = Path(chain[0]["path"])
+        total = sum(c["duration"] for c in chain)
+
+        if len(chain) > 1:
+            merged = self._concat([Path(c["path"]) for c in chain], target)
+            if merged is None:
+                print(f"[!] No se pudieron unir {len(chain)} trozos de {target.name}; se dejan separados.")
+                return None
+            total = merged
+            print(f"[+] Unidos {len(chain)} trozos -> {target.name} ({_fmt_dur(total)})")
+
+        if total < min_secs:
+            target.unlink(missing_ok=True)
+            print(f"[-] Descartado por corto ({_fmt_dur(total)} < {_fmt_dur(min_secs)}): {target.name}")
+            return None
+
+        extra = f" · {len(chain)} trozos unidos" if len(chain) > 1 else ""
+        return f"{target.name} ({_fmt_dur(total)}{extra})"
+
+    def _concat(self, files: list[Path], target: Path) -> float | None:
+        list_file = target.with_name(f".{target.stem}.concat.txt")
+        tmp_out = target.with_name(f"{target.stem}.merging.tmp.mp4")
+        lines = []
+        for f in files:
+            safe = f.resolve().as_posix().replace("'", "'\\''")
+            lines.append(f"file '{safe}'")
+        list_file.write_text("\n".join(lines), encoding="utf-8")
+        try:
+            res = subprocess.run(
+                [self._ffmpeg(), "-y", "-v", "error", "-f", "concat", "-safe", "0",
+                 "-i", str(list_file), "-c", "copy", "-movflags", "+faststart", str(tmp_out)],
+                capture_output=True, text=True, timeout=3600,
+            )
+            info = self.probe(tmp_out) if res.returncode == 0 and tmp_out.exists() else None
+            expected = sum((self.probe(f) or {}).get("duration", 0.0) for f in files)
+            if not info or info["duration"] < expected * 0.9:
+                tmp_out.unlink(missing_ok=True)
+                return None
+            tmp_out.replace(target)
+            for f in files[1:]:
+                f.unlink(missing_ok=True)
+            return info["duration"]
+        finally:
+            list_file.unlink(missing_ok=True)
+            tmp_out.unlink(missing_ok=True)
