@@ -1,6 +1,17 @@
 from datetime import datetime, timedelta, timezone
+import os
 from pathlib import Path
 import yaml
+
+
+def bundled_ffmpeg() -> str | None:
+    """ffmpeg que viene dentro del programa (la app indica su carpeta en SR_FFMPEG_DIR)."""
+    folder = os.environ.get("SR_FFMPEG_DIR")
+    if folder:
+        exe = Path(folder) / "ffmpeg.exe"
+        if exe.is_file():
+            return str(exe)
+    return None
 
 DEFAULT_CONFIG = {
     "paths": {
@@ -49,12 +60,26 @@ class ConfigManager:
             with open(self.config_path, "r", encoding="utf-8") as f:
                 loaded = yaml.safe_load(f) or {}
             self.data = self._merge_defaults(DEFAULT_CONFIG, loaded)
+        self._resolve_ffmpeg()
         return self.data
+
+    def _resolve_ffmpeg(self) -> None:
+        """Ruta vacía o que no existe -> ffmpeg integrado (si lo hay)."""
+        paths = self.data.setdefault("paths", {})
+        current = str(paths.get("ffmpeg_path") or "").strip()
+        bundled = bundled_ffmpeg()
+        if bundled and (not current or not Path(current).is_file()):
+            paths["ffmpeg_path"] = bundled
 
     def save(self) -> None:
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
+        data = self.data
+        bundled = bundled_ffmpeg()
+        if bundled and str(data.get("paths", {}).get("ffmpeg_path")) == bundled:
+            # se guarda vacío = "integrado", así sigue valiendo aunque se reinstale en otra carpeta
+            data = {**data, "paths": {**data["paths"], "ffmpeg_path": ""}}
         with open(self.config_path, "w", encoding="utf-8") as f:
-            yaml.safe_dump(self.data, f, allow_unicode=True, sort_keys=False)
+            yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
 
     def _merge_defaults(self, defaults: dict, overrides: dict) -> dict:
         result = {}

@@ -8,6 +8,7 @@
 
   type S = Record<string, any>;
   let s = $state<S | null>(null);
+  let bundled = $state<string | null>(null);
   let autostart = $state(false);
   let saving = $state(false);
   let preview = $state<{ count: number; gb: number; examples: string[] } | null>(null);
@@ -20,8 +21,9 @@
   ];
 
   async function load() {
-    const d = await get<{ settings: S; paths: S }>("/api/settings");
+    const d = await get<{ settings: S; paths: S; ffmpeg_bundled: string | null }>("/api/settings");
     s = { ...d.settings, ...d.paths };
+    bundled = d.ffmpeg_bundled;
     try { autostart = await isEnabled(); } catch {}
     runPreview();
   }
@@ -145,7 +147,9 @@
       <div class="paths">
         <label class="field"><span>Carpeta de grabaciones</span><input type="text" bind:value={s.output_dir} /></label>
         <label class="field"><span>Carpeta de temporales</span><input type="text" bind:value={s.temp_dir} /></label>
-        <label class="field"><span>Ruta de ffmpeg.exe</span><input type="text" bind:value={s.ffmpeg_path} /></label>
+        <label class="field"><span>Ruta de ffmpeg.exe</span><input type="text" bind:value={s.ffmpeg_path} placeholder="Vacío = ffmpeg integrado" />
+          {#if bundled}<small>{s.ffmpeg_path === bundled ? "Usando el ffmpeg integrado en el programa." : "Déjalo vacío para usar el ffmpeg integrado."}</small>{/if}
+        </label>
       </div>
       <small class="faint">Las rutas nuevas se aplican a las siguientes grabaciones y renders.</small>
     </section>
