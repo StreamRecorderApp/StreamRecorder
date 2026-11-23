@@ -78,7 +78,8 @@ fn port_in_use() -> bool {
 
 /// Carpeta de datos (config.yaml, urls.txt...):
 /// 1) variable STREAMRECORDER_DATA, 2) junto al .exe si ya hay config.yaml (instalación portable),
-/// 3) %LOCALAPPDATA%\StreamRecorder.
+/// 3) %APPDATA%\StreamRecorder — separada de la carpeta del programa (%LOCALAPPDATA%\StreamRecorder)
+///    para que desinstalar o actualizar nunca toque la configuración.
 fn resolve_data_dir(app: &AppHandle) -> PathBuf {
     if let Ok(dir) = std::env::var("STREAMRECORDER_DATA") {
         return PathBuf::from(dir);
@@ -89,7 +90,7 @@ fn resolve_data_dir(app: &AppHandle) -> PathBuf {
         }
     }
     app.path()
-        .local_data_dir()
+        .data_dir()
         .map(|d| d.join("StreamRecorder"))
         .unwrap_or_else(|_| PathBuf::from("."))
 }
@@ -137,6 +138,15 @@ fn start_engine(app: &AppHandle) {
         }
         Err(_) => app.shell().sidecar(ENGINE_SIDECAR).map(|c| c.args(args)),
     };
+    // ffmpeg integrado en el programa (recursos del instalador)
+    let ffmpeg_dir = app
+        .path()
+        .resource_dir()
+        .map(|d| d.join("ffmpeg"))
+        .unwrap_or_default();
+    // Windows devuelve la ruta con prefijo \\?\ (ruta extendida): funciona, pero se ve feo en Ajustes
+    let ffmpeg_dir = ffmpeg_dir.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+    let command = command.map(|c| c.env("SR_FFMPEG_DIR", ffmpeg_dir));
     let command = match command {
         Ok(c) => c,
         Err(e) => {

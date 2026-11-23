@@ -20,3 +20,4 @@ logs/
 # Copias de seguridad locales
 backup_rewrite/
 backup_before_autopilot/
+app/src-tauri/resources/ffmpeg/
