@@ -17,6 +17,7 @@ class SessionManager:
         self.state = AppState("app_state.json")
         self.render_progress: dict[str, dict] = {}   # sesión -> info del render en curso
         self.notifier = None                          # callable(title, message) que pone la app de escritorio
+        self.notify_listeners: list = []              # otros oyentes (p. ej. eventos de la API)
         self.disk_warning: str | None = None
         self.session_dirs: dict[str, Path] = {}       # clave -> carpeta temporal de la grabación en curso
         self.session_started: dict[str, float] = {}   # clave -> inicio de la grabación
@@ -27,11 +28,12 @@ class SessionManager:
 
     def notify(self, title: str, message: str) -> None:
         print(f"[aviso] {title}: {message}")
-        if callable(self.notifier):
-            try:
-                self.notifier(title, message)
-            except Exception as exc:
-                print(f"[!] No se pudo mostrar el aviso: {exc}")
+        for fn in [self.notifier, *self.notify_listeners]:
+            if callable(fn):
+                try:
+                    fn(title, message)
+                except Exception as exc:
+                    print(f"[!] No se pudo mostrar el aviso: {exc}")
 
     def mark_rendering(self, session_dir, name: str) -> None:
         self.render_progress[name] = {
