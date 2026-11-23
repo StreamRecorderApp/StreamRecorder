@@ -16,7 +16,7 @@ from aiohttp import web
 
 import web_panel as wp
 from core import library, log_buffer, system_utils
-from core.config_manager import ConfigManager
+from core.config_manager import ConfigManager, bundled_ffmpeg
 from core.nvenc_worker import CODECS
 from core.session_manager import SessionManager
 
@@ -301,6 +301,7 @@ def register_api(
             "settings": config_mgr.data["settings"],
             "paths": config_mgr.data["paths"],
             "codecs": list(CODECS.keys()),
+            "ffmpeg_bundled": bundled_ffmpeg(),
         })
 
     async def post_settings(request: web.Request) -> web.Response:
