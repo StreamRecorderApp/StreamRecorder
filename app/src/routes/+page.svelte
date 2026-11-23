@@ -12,6 +12,8 @@
   import RecordingView from "$lib/views/RecordingView.svelte";
   import RenderView from "$lib/views/RenderView.svelte";
   import LibraryView from "$lib/views/LibraryView.svelte";
+  import StatsView from "$lib/views/StatsView.svelte";
+  import ModelSheet from "$lib/ModelSheet.svelte";
   import LogView from "$lib/views/LogView.svelte";
   import SettingsView from "$lib/views/SettingsView.svelte";
 
@@ -20,6 +22,7 @@
     { id: "rec", label: "Grabación", icon: "rec" },
     { id: "render", label: "Renderizado", icon: "render" },
     { id: "library", label: "Biblioteca", icon: "library" },
+    { id: "stats", label: "Estadísticas", icon: "chart" },
     { id: "log", label: "Registro", icon: "log" },
     { id: "settings", label: "Ajustes", icon: "settings" },
   ];
@@ -167,12 +170,14 @@
       {#if app.section === "rec"}<RecordingView />
       {:else if app.section === "render"}<RenderView />
       {:else if app.section === "library"}<LibraryView />
+      {:else if app.section === "stats"}<StatsView />
       {:else if app.section === "log"}<LogView />
       {:else}<SettingsView />{/if}
     {/if}
   </main>
 </div>
 
+<ModelSheet />
 <Player />
 <Dialogs />
 
