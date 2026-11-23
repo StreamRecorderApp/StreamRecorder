@@ -18,7 +18,12 @@ use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 
-const ENGINE_PORT: u16 = 8085;
+const DEFAULT_ENGINE_PORT: u16 = 8085;
+
+/// Puerto del motor (STREAMRECORDER_PORT permite otro en desarrollo).
+fn engine_port() -> u16 {
+    std::env::var("STREAMRECORDER_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_ENGINE_PORT)
+}
 const ENGINE_SIDECAR: &str = "StreamRecorderEngine";
 
 #[derive(Default)]
@@ -42,13 +47,14 @@ struct EngineInfo {
 
 /// Petición HTTP muy simple a 127.0.0.1 (solo para ping/apagado; la interfaz usa fetch).
 fn engine_http(method: &str, path: &str, timeout: Duration) -> Option<String> {
-    let addr = SocketAddr::from(([127, 0, 0, 1], ENGINE_PORT));
+    let addr = SocketAddr::from(([127, 0, 0, 1], engine_port()));
     let mut stream = TcpStream::connect_timeout(&addr, timeout).ok()?;
     stream.set_read_timeout(Some(timeout)).ok()?;
     stream.set_write_timeout(Some(timeout)).ok()?;
     let body = if method == "POST" { "{}" } else { "" };
+    let port = engine_port();
     let req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{ENGINE_PORT}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     stream.write_all(req.as_bytes()).ok()?;
@@ -64,7 +70,7 @@ fn engine_alive() -> bool {
 }
 
 fn port_in_use() -> bool {
-    let addr = SocketAddr::from(([127, 0, 0, 1], ENGINE_PORT));
+    let addr = SocketAddr::from(([127, 0, 0, 1], engine_port()));
     TcpStream::connect_timeout(&addr, Duration::from_millis(400)).is_ok()
 }
 
@@ -110,7 +116,7 @@ fn start_engine(app: &AppHandle) {
         set_engine_error(
             app,
             Some(format!(
-                "El puerto {ENGINE_PORT} está ocupado por otro programa (¿la versión antigua de StreamRecorder abierta?). Ciérrala y pulsa Reintentar."
+                "El puerto {} está ocupado por otro programa (¿la versión antigua de StreamRecorder abierta?). Ciérrala y pulsa Reintentar.", engine_port()
             )),
         );
         return;
@@ -120,7 +126,7 @@ fn start_engine(app: &AppHandle) {
         "--data-dir".to_string(),
         data_dir.to_string_lossy().to_string(),
         "--port".to_string(),
-        ENGINE_PORT.to_string(),
+        engine_port().to_string(),
     ];
     // En desarrollo se puede usar el motor Python directamente: STREAMRECORDER_ENGINE_PY=ruta\engine.py
     let command = match std::env::var("STREAMRECORDER_ENGINE_PY") {
@@ -201,11 +207,16 @@ fn quit_app(app: &AppHandle) {
 }
 
 fn show_main(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
-    }
+    // Se hace en el siguiente ciclo del hilo principal: si se llama desde dentro de otro mensaje
+    // de Windows (p. ej. el aviso de la instancia única), ShowWindow no tiene efecto.
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(w) = handle.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+    });
 }
 
 // ------------------------------------------------------------------ comandos para la interfaz
@@ -213,7 +224,7 @@ fn show_main(app: &AppHandle) {
 #[tauri::command]
 fn engine_info(state: tauri::State<AppState>) -> EngineInfo {
     EngineInfo {
-        base_url: format!("http://127.0.0.1:{ENGINE_PORT}"),
+        base_url: format!("http://127.0.0.1:{}", engine_port()),
         data_dir: state.data_dir.lock().unwrap().to_string_lossy().to_string(),
         error: state.engine_error.lock().unwrap().clone(),
     }
