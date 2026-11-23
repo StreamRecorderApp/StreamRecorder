@@ -1947,6 +1947,63 @@ def _settings_form_html(config_mgr: ConfigManager) -> str:
     """
 
 
+def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bool = True) -> tuple[str, list[str]]:
+    """Valida y guarda los ajustes. `form` es un mapping (formulario o JSON):
+    las casillas cuentan como activas si la clave existe. Devuelve (mensaje, avisos)."""
+    config_mgr.reload()
+    st = config_mgr.data["settings"]
+
+    def num(name: str, lo: float, hi: float, default: float) -> float:
+        if form.get(name) is None:
+            return float(st.get(name, default))
+        try:
+            return max(lo, min(hi, float(str(form.get(name)).replace(",", "."))))
+        except ValueError:
+            return float(st.get(name, default))
+
+    st["merge_gap_minutes"] = num("merge_gap_minutes", 0, 240, 10)
+    st["min_recording_seconds"] = num("min_recording_seconds", 0, 3600, 60)
+    st["min_free_gb"] = num("min_free_gb", 0, 10000, 20)
+    st["stall_seconds"] = num("stall_seconds", 0, 3600, 90)
+    st["check_interval_seconds"] = num("check_interval_seconds", 10, 600, 30)
+    path_warnings = []
+    paths_cfg = config_mgr.data["paths"]
+    for key, label in (("output_dir", "grabaciones"), ("temp_dir", "temporales")):
+        val = str(form.get(key, "") or "").strip().strip('"')
+        if val and val != paths_cfg.get(key):
+            try:
+                Path(val).mkdir(parents=True, exist_ok=True)
+                paths_cfg[key] = val
+            except OSError:
+                path_warnings.append(f"no se pudo usar la carpeta de {label} «{val}»")
+    ff = str(form.get("ffmpeg_path", "") or "").strip().strip('"')
+    if ff and ff != paths_cfg.get("ffmpeg_path"):
+        if Path(ff).is_file():
+            paths_cfg["ffmpeg_path"] = ff
+        else:
+            path_warnings.append(f"no existe ffmpeg en «{ff}»")
+    st["cleanup_max_age_days"] = num("cleanup_max_age_days", 0, 3650, 0)
+    st["cleanup_max_gb_per_model"] = num("cleanup_max_gb_per_model", 0, 100000, 0)
+    codec = str(form.get("video_codec", st.get("video_codec", "h264")) or "h264").lower()
+    st["video_codec"] = codec if codec in CODECS else "h264"
+    st["folder_per_model"] = form.get("folder_per_model") is not None
+    launch = str(form.get("recording_on_launch", st.get("recording_on_launch", "off")))
+    st["recording_on_launch"] = launch if launch in ("off", "on", "last") else "off"
+    for flag in ("notify_on_live", "notify_on_render", "close_to_tray"):
+        st[flag] = form.get(flag) is not None
+    config_mgr.save()
+
+    msg = "Ajustes guardados."
+    if manage_autostart and system_utils.autostart_supported():
+        want = form.get("start_with_windows") is not None
+        if want != system_utils.is_autostart_enabled():
+            now_on = system_utils.set_autostart(want)
+            msg += " Arranque con Windows " + ("activado." if now_on else "desactivado.")
+    if path_warnings:
+        msg += " Ojo: " + "; ".join(path_warnings) + " (se mantiene la ruta anterior)."
+    return msg, path_warnings
+
+
 def create_web_app(
     config_mgr: ConfigManager,
     session_mgr: SessionManager,
@@ -2423,56 +2480,8 @@ def create_web_app(
 
     async def save_settings(request: web.Request) -> web.Response:
         form = await request.post()
-        config_mgr.reload()
-        st = config_mgr.data["settings"]
-
-        def num(name: str, lo: float, hi: float, default: float) -> float:
-            try:
-                return max(lo, min(hi, float(str(form.get(name, default)).replace(",", "."))))
-            except ValueError:
-                return default
-
-        st["merge_gap_minutes"] = num("merge_gap_minutes", 0, 240, 10)
-        st["min_recording_seconds"] = num("min_recording_seconds", 0, 3600, 60)
-        st["min_free_gb"] = num("min_free_gb", 0, 10000, 20)
-        st["stall_seconds"] = num("stall_seconds", 0, 3600, 90)
-        st["check_interval_seconds"] = num("check_interval_seconds", 10, 600, 30)
-        path_warnings = []
-        paths_cfg = config_mgr.data["paths"]
-        for key, label in (("output_dir", "grabaciones"), ("temp_dir", "temporales")):
-            val = str(form.get(key, "")).strip().strip('"')
-            if val and val != paths_cfg.get(key):
-                try:
-                    Path(val).mkdir(parents=True, exist_ok=True)
-                    paths_cfg[key] = val
-                except OSError:
-                    path_warnings.append(f"no se pudo usar la carpeta de {label} «{val}»")
-        ff = str(form.get("ffmpeg_path", "")).strip().strip('"')
-        if ff and ff != paths_cfg.get("ffmpeg_path"):
-            if Path(ff).is_file():
-                paths_cfg["ffmpeg_path"] = ff
-            else:
-                path_warnings.append(f"no existe ffmpeg en «{ff}»")
-        st["cleanup_max_age_days"] = num("cleanup_max_age_days", 0, 3650, 0)
-        st["cleanup_max_gb_per_model"] = num("cleanup_max_gb_per_model", 0, 100000, 0)
-        codec = str(form.get("video_codec", "h264")).lower()
-        st["video_codec"] = codec if codec in CODECS else "h264"
-        st["folder_per_model"] = form.get("folder_per_model") is not None
-        launch = str(form.get("recording_on_launch", "off"))
-        st["recording_on_launch"] = launch if launch in ("off", "on", "last") else "off"
-        for flag in ("notify_on_live", "notify_on_render", "close_to_tray"):
-            st[flag] = form.get(flag) is not None
-        config_mgr.save()
-
-        msg = "Ajustes guardados."
-        if system_utils.autostart_supported():
-            want = form.get("start_with_windows") is not None
-            if want != system_utils.is_autostart_enabled():
-                now_on = system_utils.set_autostart(want)
-                msg += " Arranque con Windows " + ("activado." if now_on else "desactivado.")
-        if path_warnings:
-            msg += " Ojo: " + "; ".join(path_warnings) + " (se mantiene la ruta anterior)."
-        raise web.HTTPFound(f"/?tab=settings&msg_type={'warn' if path_warnings else 'ok'}&msg=" + quote(msg))
+        msg, warnings = apply_settings_mapping(config_mgr, form)
+        raise web.HTTPFound(f"/?tab=settings&msg_type={'warn' if warnings else 'ok'}&msg=" + quote(msg))
 
     async def app_show(request: web.Request) -> web.Response:
         try:
@@ -2502,6 +2511,8 @@ def create_web_app(
     app.router.add_post("/add", add_model)
     app.router.add_post("/recording/start", recording_start)
     app.router.add_post("/recording/stop", recording_stop)
+    from api import register_api  # API JSON + eventos para la app nueva (Tauri)
+    register_api(app, config_mgr, session_mgr, render_queue, urls_path)
     return app
 
 
