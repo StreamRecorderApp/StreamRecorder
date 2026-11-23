@@ -25,6 +25,14 @@ export type EngineState = {
   disks: Disk[];
   log_errors: number;
 };
+export type ModelStats = {
+  key: string; user: string; platform: string; count: number; bytes: number; size: string;
+  seconds: number; duration: string; avg: string; first: string; last: string; last_epoch: number;
+  hours: number[]; weekdays: number[];
+};
+export type StatsResponse = {
+  models: ModelStats[]; total_seconds: number; total_duration: string; total_size: string; total_count: number;
+};
 export type ApiResult = { ok: boolean; msg: string; [k: string]: unknown };
 
 // En desarrollo (navegador) se puede indicar el puerto del motor: ?engine=8095
