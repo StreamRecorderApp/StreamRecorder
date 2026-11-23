@@ -30,3 +30,20 @@ export function mb(v: number | null): string {
 
 export const platformName = (p: string) =>
   ({ chaturbate: "Chaturbate", stripchat: "Stripchat", amateurtv: "AmateurTV", camsoda: "CamSoda" })[p.toLowerCase()] ?? p;
+
+/** Segundos -> "2 h 15 min", "35 min", "0 min" */
+export function hm(sec: number): string {
+  const m = Math.round(sec / 60);
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
+}
+
+/** Hace cuánto (epoch en segundos) en palabras */
+export function since(epoch: number): string {
+  const d = (Date.now() / 1000 - epoch) / 86400;
+  if (d < 1) return "hoy";
+  if (d < 2) return "ayer";
+  if (d < 30) return `hace ${Math.floor(d)} días`;
+  return `hace ${Math.floor(d / 30)} mes${d >= 60 ? "es" : ""}`;
+}

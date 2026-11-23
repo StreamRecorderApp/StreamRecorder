@@ -10,13 +10,28 @@ export const app = $state({
   connected: false,
   engineError: null as string | null,
   dataDir: "",
-  section: (["rec", "render", "library", "log", "settings"].includes(location.hash.slice(1))
+  section: (["rec", "render", "library", "stats", "log", "settings"].includes(location.hash.slice(1))
     ? location.hash.slice(1)
-    : "rec") as "rec" | "render" | "library" | "log" | "settings",
+    : "rec") as "rec" | "render" | "library" | "stats" | "log" | "settings",
   toasts: [] as Toast[],
   confirm: null as Confirm | null,
+  /** Ficha de modelo abierta ('plataforma::usuario') */
+  sheet: null as string | null,
+  /** Búsqueda que la Biblioteca aplica al abrirse (desde la ficha de una modelo) */
+  libraryQuery: null as string | null,
   player: null as { list: PlayItem[]; idx: number; onChange?: () => void } | null,
 });
+
+export function openSheet(key: string) {
+  app.sheet = key;
+}
+
+/** Abre la Biblioteca filtrada por una modelo. */
+export function showModelVideos(user: string) {
+  app.sheet = null;
+  app.libraryQuery = user;
+  app.section = "library";
+}
 
 export function openPlayer(list: PlayItem[], idx: number, onChange?: () => void) {
   app.player = { list, idx, onChange };

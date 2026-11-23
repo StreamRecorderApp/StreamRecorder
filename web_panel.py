@@ -2516,6 +2516,129 @@ def create_web_app(
             return web.json_response({"ok": False, "msg": f"No se pudo: {exc}"})
         return web.json_response({"ok": True})
 
+    _PLAT_TAG = {"chaturbate": "Chaturbate", "stripchat": "Stripchat", "amateurtv": "AmateurTV", "camsoda": "CamSoda"}
+    _preview_sem = asyncio.Semaphore(2)
+
+    async def _durations_for(videos, ffmpeg: str, tmp: Path) -> dict:
+        cache_file = tmp / ".library_durations.json"
+        sem = asyncio.Semaphore(6)
+
+        async def one(v):
+            async with sem:
+                return await asyncio.to_thread(library.video_duration, v, ffmpeg, cache_file)
+
+        res = dict(zip((v.path for v in videos), await asyncio.gather(*(one(v) for v in videos))))
+        await asyncio.to_thread(library.save_duration_cache, cache_file)
+        return res
+
+    async def library_stats(request: web.Request) -> web.Response:
+        """Ficha por modelo (todas, o solo `model=plataforma::usuario`)."""
+        out, tmp, ffmpeg = _lib_dirs()
+        want = request.query.get("model", "").strip().lower()
+        if want:
+            plat, _, user = want.partition("::")
+            want = f"{plat}::{user.lstrip('_')}"
+        videos = await asyncio.to_thread(library.list_videos, out)
+        if want:
+            videos = [v for v in videos if v.model == want]
+        durations = await _durations_for(videos, ffmpeg, tmp)
+        stats = library.model_stats(videos, durations)
+        models = []
+        for key, st in stats.items():
+            plat, _, user = key.partition("::")
+            tag = _PLAT_TAG.get(plat, plat.capitalize())
+            # nombre con mayúsculas tal como aparece en el archivo más reciente
+            names = [v.path.name.split(f"-{tag}-")[0] for v in videos if v.model == key and f"-{tag}-" in v.path.name]
+            models.append({
+                "key": key,
+                "user": names[0] if names else user,
+                "platform": tag,
+                "count": st["count"],
+                "bytes": st["bytes"],
+                "size": _fmt_size(st["bytes"]),
+                "seconds": round(st["seconds"]),
+                "duration": _format_duration(st["seconds"]),
+                "avg": _format_duration(st["seconds"] / st["count"]) if st["count"] else "-",
+                "first": time.strftime("%d/%m/%Y", time.localtime(st["first"])),
+                "last": time.strftime("%d/%m/%Y %H:%M", time.localtime(st["last"])),
+                "last_epoch": st["last"],
+                "hours": [round(x) for x in st["hours"]],
+                "weekdays": [round(x) for x in st["weekdays"]],
+            })
+        models.sort(key=lambda m: m["seconds"], reverse=True)
+        return web.json_response({
+            "models": models,
+            "total_seconds": round(sum(m["seconds"] for m in models)),
+            "total_duration": _format_duration(sum(m["seconds"] for m in models)),
+            "total_size": _fmt_size(sum(m["bytes"] for m in models)),
+            "total_count": sum(m["count"] for m in models),
+        })
+
+    async def library_preview(request: web.Request) -> web.Response:
+        out, tmp, ffmpeg = _lib_dirs()
+        p = library.resolve_library_path(out, request.query.get("p", ""))
+        if p is None:
+            raise web.HTTPNotFound()
+        parsed = library.parse_session_name(p.stem)
+        v = library.Video(p, parsed[0], parsed[1], p.stat().st_size)
+        d = await asyncio.to_thread(library.video_duration, v, ffmpeg, tmp / ".library_durations.json")
+        async with _preview_sem:
+            strip = await asyncio.to_thread(library.make_preview, v, ffmpeg, tmp / ".libthumbs", d)
+        if strip is None:
+            raise web.HTTPNotFound()
+        return web.Response(body=strip.read_bytes(), content_type="image/jpeg",
+                            headers={"Cache-Control": "max-age=86400"})
+
+    async def library_trim(request: web.Request) -> web.Response:
+        """Guarda el tramo [start, end] (segundos) como vídeo nuevo, sin recodificar."""
+        from core.postprocess import SESSION_RE
+        out, tmp, ffmpeg = _lib_dirs()
+        try:
+            body = await request.json()
+            start, end = float(body.get("start")), float(body.get("end"))
+        except Exception:
+            return web.json_response({"ok": False, "msg": "Faltan el inicio y el fin del recorte."})
+        p = library.resolve_library_path(out, str(body.get("p", "")))
+        if p is None:
+            return web.json_response({"ok": False, "msg": "Ese vídeo ya no existe o no es de la app."})
+        start = max(0.0, start)
+        if end - start < 1:
+            return web.json_response({"ok": False, "msg": "El recorte tiene que durar al menos 1 segundo."})
+        m = SESSION_RE.match(p.stem)
+        parsed = library.parse_session_name(p.stem)
+        if not m or not parsed:
+            return web.json_response({"ok": False, "msg": "Nombre de vídeo no reconocido."})
+        # El recorte lleva la hora real de su inicio, así aparece bien ordenado en la Biblioteca
+        new_ts = time.strftime("%Y-%m-%dT%H_%M_%S", time.localtime(parsed[1] + start))
+        rest = p.stem[m.end():].replace("-recorte", "")
+        rest = re.sub(r"-\d+$", "", rest)
+        base = f"{m.group('user')}-{m.group('plat')}-{new_ts}{rest}-recorte"
+        dest = p.with_name(base + ".mp4")
+        n = 2
+        while dest.exists():
+            dest = p.with_name(f"{base}-{n}.mp4")
+            n += 1
+        part = dest.with_name(dest.stem + ".tmp.mp4")
+        cmd = [ffmpeg, "-y", "-v", "error", "-ss", f"{start:.3f}", "-i", str(p), "-t", f"{end - start:.3f}",
+               "-map", "0", "-c", "copy", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart", str(part)]
+
+        def run():
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+
+        try:
+            res = await asyncio.to_thread(run)
+            if res.returncode != 0 or not part.exists() or part.stat().st_size == 0:
+                part.unlink(missing_ok=True)
+                err = (res.stderr or "").strip().splitlines()
+                return web.json_response({"ok": False, "msg": "ffmpeg no pudo recortar: " + (err[-1] if err else "error desconocido")})
+            part.replace(dest)
+        except Exception as exc:
+            part.unlink(missing_ok=True)
+            return web.json_response({"ok": False, "msg": f"No se pudo recortar: {exc}"})
+        print(f"[+] Recorte guardado: {dest.name} ({_format_duration(end - start)})")
+        return web.json_response({"ok": True, "msg": f"Recorte guardado ({_format_duration(end - start)}).",
+                                  "p": dest.relative_to(out).as_posix(), "name": dest.name})
+
     async def cleanup_preview(request: web.Request) -> web.Response:
         def f(name: str) -> float:
             try:
@@ -2563,6 +2686,9 @@ def create_web_app(
     app.router.add_get("/library/thumb", library_thumb)
     app.router.add_post("/library/action", library_action)
     app.router.add_get("/library/video", library_video)
+    app.router.add_get("/library/stats", library_stats)
+    app.router.add_get("/library/preview", library_preview)
+    app.router.add_post("/library/trim", library_trim)
     app.router.add_post("/recover-temp", recover_temp_handler)
     app.router.add_get("/thumb/{session_name}", get_thumb)
     app.router.add_post("/add", add_model)
