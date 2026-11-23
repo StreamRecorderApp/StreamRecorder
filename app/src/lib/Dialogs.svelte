@@ -1,0 +1,54 @@
+<script lang="ts">
+  import { app } from "./store.svelte";
+  import Icon from "./Icon.svelte";
+
+  function answer(v: boolean) {
+    const c = app.confirm;
+    app.confirm = null;
+    c?.resolve(v);
+  }
+
+  function onKey(e: KeyboardEvent) {
+    if (!app.confirm) return;
+    if (e.key === "Escape") answer(false);
+    if (e.key === "Enter") answer(true);
+  }
+</script>
+
+<svelte:window onkeydown={onKey} />
+
+{#if app.confirm}
+  <div class="overlay" role="presentation" onclick={(e) => e.target === e.currentTarget && answer(false)}>
+    <div class="dialog card" role="dialog" aria-modal="true">
+      <h2>{app.confirm.title}</h2>
+      <p class="muted">{app.confirm.text}</p>
+      <div class="actions">
+        <button onclick={() => answer(false)}>Cancelar</button>
+        <button class={app.confirm.danger ? "danger" : "primary"} onclick={() => answer(true)}>{app.confirm.ok}</button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+<div class="toasts">
+  {#each app.toasts as t (t.id)}
+    <div class="toast {t.kind}">
+      <Icon name={t.kind === "ok" ? "check" : "alert"} size={16} />
+      <span>{t.text}</span>
+    </div>
+  {/each}
+</div>
+
+<style>
+  .overlay { position: fixed; inset: 0; background: rgba(4, 6, 10, .7); display: grid; place-items: center; z-index: 200; }
+  .dialog { width: min(460px, 92vw); box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+  .dialog p { line-height: 1.5; margin: 0 0 18px; }
+  .actions { display: flex; justify-content: flex-end; gap: 8px; }
+  .toasts { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 300; max-width: 440px; }
+  .toast { display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--border); box-shadow: 0 10px 30px rgba(0,0,0,.45); line-height: 1.4; animation: slide .18s ease-out; }
+  .toast.ok { border-color: rgba(34,197,94,.45); }
+  .toast.ok :global(svg) { color: var(--green); flex-shrink: 0; margin-top: 2px; }
+  .toast.warn, .toast.error { border-color: rgba(245,158,11,.5); }
+  .toast.warn :global(svg), .toast.error :global(svg) { color: var(--amber); flex-shrink: 0; margin-top: 2px; }
+  @keyframes slide { from { transform: translateY(8px); opacity: 0; } }
+</style>
