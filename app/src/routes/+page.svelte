@@ -1,156 +1,208 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
+  import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
+  import { app, toast, report } from "$lib/store.svelte";
+  import { loadEngineInfo, ping, post, subscribe, get } from "$lib/api";
+  import { gb } from "$lib/format";
+  import Icon from "$lib/Icon.svelte";
+  import Dialogs from "$lib/Dialogs.svelte";
+  import Player from "$lib/Player.svelte";
+  import RecordingView from "$lib/views/RecordingView.svelte";
+  import RenderView from "$lib/views/RenderView.svelte";
+  import LibraryView from "$lib/views/LibraryView.svelte";
+  import LogView from "$lib/views/LogView.svelte";
+  import SettingsView from "$lib/views/SettingsView.svelte";
 
-  let name = $state("");
-  let greetMsg = $state("");
+  type Section = typeof app.section;
+  const sections: { id: Section; label: string; icon: string }[] = [
+    { id: "rec", label: "Grabación", icon: "rec" },
+    { id: "render", label: "Renderizado", icon: "render" },
+    { id: "library", label: "Biblioteca", icon: "library" },
+    { id: "log", label: "Registro", icon: "log" },
+    { id: "settings", label: "Ajustes", icon: "settings" },
+  ];
 
-  async function greet(event: Event) {
-    event.preventDefault();
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    greetMsg = await invoke("greet", { name });
+  const count = (id: Section): number | null => {
+    const e = app.engine;
+    if (!e) return null;
+    if (id === "rec") return e.recording.active_count;
+    if (id === "render") return e.render.queue_count;
+    if (id === "log") return e.log_errors;
+    return null;
+  };
+
+  let booting = $state(true);
+
+  async function notify(title: string, body: string) {
+    try {
+      let granted = await isPermissionGranted();
+      if (!granted) granted = (await requestPermission()) === "granted";
+      if (granted) sendNotification({ title, body });
+    } catch {
+      /* sin permisos de avisos: se ignora */
+    }
   }
+
+  async function waitEngine() {
+    booting = true;
+    for (let i = 0; i < 120; i++) {
+      const info = await loadEngineInfo().catch(() => null);
+      if (info) {
+        app.dataDir = info.data_dir;
+        app.engineError = info.error;
+        if (info.error) break;
+      }
+      if (await ping()) {
+        app.engineError = null;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    booting = false;
+  }
+
+  async function retryEngine() {
+    app.engineError = null;
+    await invoke("restart_engine");
+    await waitEngine();
+  }
+
+  async function toggleRecording() {
+    if (!app.engine) return;
+    report(await post("/api/recording", { action: app.engine.recording.enabled ? "stop" : "start" }));
+  }
+
+  onMount(() => {
+    let unsub: (() => void) | null = null;
+    const unlisten: Promise<() => void>[] = [];
+    (async () => {
+      await waitEngine();
+      // La X minimiza a la bandeja según el ajuste
+      try {
+        const s = await get<{ settings: Record<string, unknown> }>("/api/settings");
+        await invoke("set_close_to_tray", { enabled: s.settings.close_to_tray !== false });
+      } catch {}
+      unsub = subscribe({
+        onState: (s) => {
+          app.engine = s;
+        },
+        onConnection: (c) => {
+          app.connected = c;
+        },
+        onNotify: (n) => {
+          toast(`${n.title}: ${n.message}`, "ok", 7000);
+          notify(n.title, n.message);
+        },
+      });
+    })();
+    unlisten.push(listen("tray-toggle-recording", toggleRecording));
+    unlisten.push(
+      listen<string | null>("engine-status", (e) => {
+        app.engineError = e.payload;
+      }),
+    );
+    return () => {
+      unsub?.();
+      unlisten.forEach((p) => p.then((f) => f()));
+    };
+  });
 </script>
 
-<main class="container">
-  <h1>Welcome to Tauri + Svelte</h1>
+<div class="shell">
+  <aside class="side">
+    <div class="brand">
+      <span class="logo"><span class="logo-dot"></span></span>
+      <span>StreamRecorder</span>
+    </div>
 
-  <div class="row">
-    <a href="https://vite.dev" target="_blank">
-      <img src="/vite.svg" class="logo vite" alt="Vite Logo" />
-    </a>
-    <a href="https://tauri.app" target="_blank">
-      <img src="/tauri.svg" class="logo tauri" alt="Tauri Logo" />
-    </a>
-    <a href="https://svelte.dev" target="_blank">
-      <img src="/svelte.svg" class="logo svelte-kit" alt="SvelteKit Logo" />
-    </a>
-  </div>
-  <p>Click on the Tauri, Vite, and SvelteKit logos to learn more.</p>
+    <nav>
+      {#each sections as s (s.id)}
+        {@const n = count(s.id)}
+        <button class="nav" class:active={app.section === s.id} onclick={() => (app.section = s.id)}>
+          <Icon name={s.icon} />
+          <span class="grow">{s.label}</span>
+          {#if n}
+            <span class="badge" class:err={s.id === "log"}>{n}</span>
+          {/if}
+        </button>
+      {/each}
+    </nav>
 
-  <form class="row" onsubmit={greet}>
-    <input id="greet-input" placeholder="Enter a name..." bind:value={name} />
-    <button type="submit">Greet</button>
-  </form>
-  <p>{greetMsg}</p>
-</main>
+    <div class="side-foot">
+      {#if app.engine}
+        <div class="rec-state" class:on={app.engine.recording.enabled}>
+          <span class="dot"></span>
+          {app.engine.recording.enabled ? "Vigilando" : "Vigilancia detenida"}
+        </div>
+        {#each app.engine.disks as d (d.drive)}
+          <div class="disk {d.level}" title="{d.label}: {gb(d.free_gb)} libres">
+            <Icon name="disk" size={14} />
+            <span class="grow">{d.drive} {d.label}</span>
+            <span>{gb(d.free_gb)}</span>
+          </div>
+        {/each}
+      {/if}
+      <div class="conn" class:ok={app.connected}>
+        <span class="dot"></span>{app.connected ? "Motor conectado" : "Conectando con el motor…"}
+      </div>
+    </div>
+  </aside>
+
+  <main>
+    {#if app.engineError}
+      <div class="blocker">
+        <div class="card blocker-card">
+          <h2><Icon name="alert" /> El motor no está disponible</h2>
+          <p class="muted">{app.engineError}</p>
+          <button class="primary" onclick={retryEngine}><Icon name="refresh" />Reintentar</button>
+        </div>
+      </div>
+    {:else if booting && !app.engine}
+      <div class="blocker"><div class="spinner"></div><span class="muted">Iniciando el motor…</span></div>
+    {:else if !app.engine}
+      <div class="blocker"><div class="spinner"></div><span class="muted">Conectando…</span></div>
+    {:else}
+      {#if app.section === "rec"}<RecordingView />
+      {:else if app.section === "render"}<RenderView />
+      {:else if app.section === "library"}<LibraryView />
+      {:else if app.section === "log"}<LogView />
+      {:else}<SettingsView />{/if}
+    {/if}
+  </main>
+</div>
+
+<Player />
+<Dialogs />
 
 <style>
-.logo.vite:hover {
-  filter: drop-shadow(0 0 2em #747bff);
-}
-
-.logo.svelte-kit:hover {
-  filter: drop-shadow(0 0 2em #ff3e00);
-}
-
-:root {
-  font-family: Inter, Avenir, Helvetica, Arial, sans-serif;
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 400;
-
-  color: #0f0f0f;
-  background-color: #f6f6f6;
-
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  -webkit-text-size-adjust: 100%;
-}
-
-.container {
-  margin: 0;
-  padding-top: 10vh;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  text-align: center;
-}
-
-.logo {
-  height: 6em;
-  padding: 1.5em;
-  will-change: filter;
-  transition: 0.75s;
-}
-
-.logo.tauri:hover {
-  filter: drop-shadow(0 0 2em #24c8db);
-}
-
-.row {
-  display: flex;
-  justify-content: center;
-}
-
-a {
-  font-weight: 500;
-  color: #646cff;
-  text-decoration: inherit;
-}
-
-a:hover {
-  color: #535bf2;
-}
-
-h1 {
-  text-align: center;
-}
-
-input,
-button {
-  border-radius: 8px;
-  border: 1px solid transparent;
-  padding: 0.6em 1.2em;
-  font-size: 1em;
-  font-weight: 500;
-  font-family: inherit;
-  color: #0f0f0f;
-  background-color: #ffffff;
-  transition: border-color 0.25s;
-  box-shadow: 0 2px 2px rgba(0, 0, 0, 0.2);
-}
-
-button {
-  cursor: pointer;
-}
-
-button:hover {
-  border-color: #396cd8;
-}
-button:active {
-  border-color: #396cd8;
-  background-color: #e8e8e8;
-}
-
-input,
-button {
-  outline: none;
-}
-
-#greet-input {
-  margin-right: 5px;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    color: #f6f6f6;
-    background-color: #2f2f2f;
-  }
-
-  a:hover {
-    color: #24c8db;
-  }
-
-  input,
-  button {
-    color: #ffffff;
-    background-color: #0f0f0f98;
-  }
-  button:active {
-    background-color: #0f0f0f69;
-  }
-}
-
+  .shell { display: grid; grid-template-columns: 232px 1fr; height: 100vh; }
+  .side { background: var(--side); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 14px 10px; gap: 14px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.05rem; padding: 4px 8px 8px; }
+  .logo { width: 28px; height: 28px; border-radius: 8px; background: linear-gradient(#263046, #121620); border: 1px solid #3a4660; display: grid; place-items: center; }
+  .logo-dot { width: 12px; height: 12px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 0 3px #e9eef6; }
+  nav { display: flex; flex-direction: column; gap: 2px; }
+  .nav { justify-content: flex-start; text-align: left; gap: 10px; background: transparent; border-color: transparent; color: var(--muted); padding: 9px 10px; font-weight: 550; }
+  .nav:hover { background: var(--hover); color: var(--text); }
+  .nav.active { background: var(--panel-2); color: var(--text); border-color: var(--border); box-shadow: inset 3px 0 0 var(--accent); }
+  .badge { font-size: .72rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: #263043; color: #cfd8e6; }
+  .badge.err { background: #7f1d1d; color: #fff; }
+  .side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 6px; font-size: .8rem; padding: 0 4px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); display: inline-block; flex-shrink: 0; }
+  .rec-state { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: var(--panel); border: 1px solid var(--border); font-weight: 600; color: var(--muted); }
+  .rec-state.on { color: #fecaca; border-color: rgba(239,68,68,.4); }
+  .rec-state.on .dot { background: var(--red); animation: pulse 1.6s infinite; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 5px rgba(239, 68, 68, .15); } }
+  .disk { display: flex; align-items: center; gap: 6px; color: var(--muted); padding: 2px 6px; }
+  .disk.warn { color: #fcd34d; }
+  .disk.low { color: #fca5a5; }
+  .conn { display: flex; align-items: center; gap: 8px; color: var(--faint); padding: 4px 6px; }
+  .conn.ok .dot { background: var(--green); }
+  main { overflow: auto; padding: 22px 26px 40px; }
+  .blocker { height: 100%; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center; }
+  .blocker-card { max-width: 520px; text-align: center; }
+  .blocker-card h2 { display: flex; gap: 8px; justify-content: center; align-items: center; color: #fca5a5; }
+  .spinner { width: 34px; height: 34px; border-radius: 50%; border: 3px solid var(--border); border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
 </style>

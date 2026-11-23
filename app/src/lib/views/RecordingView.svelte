@@ -1,0 +1,188 @@
+<script lang="ts">
+  import { app, confirmDialog, report } from "../store.svelte";
+  import { post, url, type Model } from "../api";
+  import { age, ageLevel, platformName } from "../format";
+  import Icon from "../Icon.svelte";
+
+  const e = $derived(app.engine!);
+  let raw = $state("");
+  let platform = $state("Chaturbate");
+  let adding = $state(false);
+  let filter = $state(sessionStorage.getItem("sr_filter") ?? "");
+  $effect(() => sessionStorage.setItem("sr_filter", filter));
+
+  const order = ["Chaturbate", "Stripchat", "AmateurTV", "CamSoda"];
+  const groups = $derived.by(() => {
+    const q = filter.trim().toLowerCase();
+    const map = new Map<string, Model[]>();
+    for (const m of e.models) {
+      if (q && !m.user.toLowerCase().includes(q)) continue;
+      const p = platformName(m.platform);
+      if (!map.has(p)) map.set(p, []);
+      map.get(p)!.push(m);
+    }
+    const rank = (s: string) => ({ Grabando: 0, "No grabable": 1, Vigilando: 2, "En pausa": 2, Pausado: 3 })[s] ?? 2;
+    for (const list of map.values()) list.sort((a, b) => rank(a.state) - rank(b.state) || a.user.localeCompare(b.user));
+    return [...map.entries()].sort((a, b) => (order.indexOf(a[0]) + 99) % 99 - (order.indexOf(b[0]) + 99) % 99);
+  });
+
+  async function toggle() {
+    if (e.recording.enabled) {
+      const n = e.recording.active_count;
+      const ok = await confirmDialog(
+        "¿Detener la vigilancia?",
+        n ? `Se cerrarán ${n} grabación(es) en curso; lo grabado pasará a renderizarse.` : "Dejarán de comprobarse los canales.",
+        { ok: "Detener", danger: true },
+      );
+      if (!ok) return;
+    }
+    report(await post("/api/recording", { action: e.recording.enabled ? "stop" : "start" }));
+  }
+
+  async function add(ev: SubmitEvent) {
+    ev.preventDefault();
+    if (!raw.trim()) return;
+    adding = true;
+    const res = await post("/api/models/add", { raw, platform });
+    adding = false;
+    report(res);
+    if (res.ok) raw = "";
+  }
+
+  async function act(m: Model, action: "pause" | "notify" | "remove") {
+    if (action === "remove") {
+      const ok = await confirmDialog(`¿Quitar a ${m.user}?`, `Se quitará de ${m.source}. Los vídeos ya grabados no se borran.`, { ok: "Quitar", danger: true });
+      if (!ok) return;
+    }
+    report(await post("/api/model", { action, platform: m.platform, username: m.user }));
+  }
+
+  const badge = (s: string) => ({ Grabando: "live", Pausado: "paused", "No grabable": "blocked" })[s] ?? "idle";
+</script>
+
+<header class="head">
+  <h1>Grabación</h1>
+</header>
+
+<section class="control card" class:on={e.recording.enabled}>
+  <div class="grow">
+    <div class="ctl-title"><span class="dot"></span>{e.recording.enabled ? "Vigilancia y grabación activas" : "Vigilancia y grabación detenidas"}</div>
+    <div class="muted">
+      {#if e.recording.enabled}
+        Comprobando {e.recording.total_models} canales · {e.recording.active_count} grabando ahora
+      {:else}
+        No se comprueba ningún canal. El renderizado sigue funcionando{e.recording.active_count ? ` · ${e.recording.active_count} grabación(es) cerrándose` : ""}.
+      {/if}
+    </div>
+  </div>
+  <button class={e.recording.enabled ? "danger" : "success"} onclick={toggle}>
+    <Icon name={e.recording.enabled ? "stop" : "rec"} />
+    {e.recording.enabled ? "Detener" : "Iniciar vigilancia"}
+  </button>
+</section>
+
+{#if e.recording.disk_warning}
+  <div class="warn-banner"><Icon name="alert" />{e.recording.disk_warning}</div>
+{/if}
+
+<form class="add card" onsubmit={add}>
+  <Icon name="plus" />
+  <input class="grow" type="text" placeholder="Pega un enlace (https://chaturbate.com/usuario) o escribe un usuario" bind:value={raw} />
+  <select bind:value={platform} title="Plataforma si escribes solo el usuario">
+    {#each order as p}<option>{p}</option>{/each}
+  </select>
+  <button class="primary" type="submit" disabled={adding || !raw.trim()}>Añadir</button>
+</form>
+
+<h2 class="section-title">Grabando ahora <span class="pill">{e.active.length}</span></h2>
+{#if e.active.length}
+  <div class="rec-grid">
+    {#each e.active as r (r.name)}
+      <article class="rec card">
+        <div class="thumb">
+          {#if r.thumb}<img src={url(r.thumb)} alt="" />{:else}<span class="faint">Sin imagen todavía</span>{/if}
+          <span class="live-tag"><span class="dot"></span>EN DIRECTO</span>
+        </div>
+        <div class="rec-info">
+          <div class="ellipsis rec-name" title={r.name}>{r.name.split(/-(Chaturbate|Stripchat|AmateurTV|CamSoda)-/)[0]}</div>
+          <div class="row muted small">
+            <span>{r.media}</span><span>·</span><span>{r.mb.toFixed(0)} MB</span>
+            <span class="grow"></span>
+            <span class="age {ageLevel(r.age)}" title="Último segmento recibido">{age(r.age)}</span>
+          </div>
+        </div>
+      </article>
+    {/each}
+  </div>
+{:else}
+  <div class="empty card">Ninguna grabación en curso.</div>
+{/if}
+
+<div class="models-head">
+  <h2 class="section-title">Modelos <span class="pill">{e.models.length}</span></h2>
+  <div class="search"><Icon name="search" size={16} /><input type="search" placeholder="Buscar modelo…" bind:value={filter} /></div>
+</div>
+
+{#each groups as [plat, list] (plat)}
+  <h3 class="plat">{plat} <span class="faint">{list.length}</span></h3>
+  <div class="models">
+    {#each list as m (m.key)}
+      <div class="model" class:paused={m.paused}>
+        {#if m.thumb}<img class="mthumb" src={url(m.thumb)} alt="" />{/if}
+        <div class="grow">
+          <div class="ellipsis mname" title={m.user}>{m.user}</div>
+          <div class="faint small ellipsis">{m.source}</div>
+        </div>
+        <div class="mright">
+          <span class="pill {badge(m.state)}" title={m.reason ?? ""}>{m.state}</span>
+          <div class="row actions">
+            <button class="ghost" class:on={m.notify} title={m.notify ? "Quitar aviso" : "Avisarme cuando se conecte"} onclick={() => act(m, "notify")}><Icon name="bell" size={16} /></button>
+            <button class="ghost" title={m.paused ? "Reanudar" : "Pausar solo este modelo"} onclick={() => act(m, "pause")}><Icon name={m.paused ? "play" : "pause"} size={16} /></button>
+            <button class="ghost danger-hover" title="Quitar de la lista" onclick={() => act(m, "remove")}><Icon name="trash" size={16} /></button>
+          </div>
+        </div>
+      </div>
+    {/each}
+  </div>
+{:else}
+  <div class="empty">No hay modelos que coincidan.</div>
+{/each}
+
+<style>
+  .head { margin-bottom: 16px; }
+  .control { display: flex; align-items: center; gap: 16px; margin-bottom: 14px; border-left: 3px solid var(--faint); }
+  .control.on { border-left-color: var(--red); }
+  .ctl-title { display: flex; align-items: center; gap: 10px; font-weight: 650; font-size: 1.05rem; margin-bottom: 3px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--faint); display: inline-block; }
+  .control.on .dot { background: var(--red); animation: pulse 1.6s infinite; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 6px rgba(239,68,68,.15); } }
+  .control button { padding: 10px 18px; font-size: .95rem; }
+  .warn-banner { display: flex; gap: 10px; align-items: center; padding: 10px 14px; border-radius: 10px; background: #2a1c0c; border: 1px solid #8a5a17; color: #fcd34d; margin-bottom: 14px; }
+  .add { display: flex; align-items: center; gap: 10px; padding: 10px 12px; margin-bottom: 22px; color: var(--muted); }
+  .add input { color: var(--text); }
+  .section-title { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; }
+  .rec-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin-bottom: 26px; }
+  .rec { padding: 0; overflow: hidden; }
+  .thumb { aspect-ratio: 16/9; background: #07090d; display: grid; place-items: center; position: relative; }
+  .thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .live-tag { position: absolute; top: 8px; left: 8px; display: flex; gap: 6px; align-items: center; font-size: .68rem; font-weight: 800; letter-spacing: .06em; background: rgba(0,0,0,.65); padding: 3px 8px; border-radius: 6px; }
+  .live-tag .dot { width: 7px; height: 7px; background: var(--red); }
+  .rec-info { padding: 10px 12px; }
+  .rec-name { font-weight: 650; margin-bottom: 3px; }
+  .small { font-size: .8rem; }
+  .age.ok { color: #86efac; }
+  .age.warn { color: #fcd34d; }
+  .age.bad { color: #fca5a5; font-weight: 700; }
+  .models-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 6px; }
+  .search { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+  .search input { width: 220px; }
+  .plat { font-size: .78rem; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); margin: 18px 0 8px; display: flex; gap: 8px; }
+  .models { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 8px; }
+  .model { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 9px; background: var(--panel); border: 1px solid var(--border); min-width: 0; }
+  .model.paused { opacity: .55; }
+  .model.paused:hover { opacity: 1; }
+  .mthumb { width: 96px; aspect-ratio: 16/9; object-fit: cover; border-radius: 6px; flex-shrink: 0; }
+  .mname { font-weight: 600; }
+  .mright { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex-shrink: 0; }
+  .actions { gap: 0; }
+</style>

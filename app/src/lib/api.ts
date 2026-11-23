@@ -1,0 +1,112 @@
+// Conexión con el motor (HTTP + eventos en directo).
+import { invoke } from "@tauri-apps/api/core";
+
+export type ActiveRec = { name: string; media: string; mb: number; age: number; thumb: string | null };
+export type Model = {
+  key: string; platform: string; user: string; source: string; state: string;
+  paused: boolean; notify: boolean; reason: string | null; thumb: string | null;
+};
+export type RenderItem = {
+  name: string; pct: number | null; label: string; elapsed_str: string; duration_str: string; is_working: boolean;
+};
+export type HistoryItem = {
+  name: string; ok: boolean; video_secs: number | null; render_secs: number; finished: string;
+  codec: string; size_mb: number | null; p: string | null;
+};
+export type Disk = { drive: string; label: string; free_gb: number | null; level: "ok" | "warn" | "low" };
+export type EngineState = {
+  recording: { enabled: boolean; active_count: number; total_models: number; disk_warning: string | null };
+  active: ActiveRec[];
+  models: Model[];
+  render: {
+    queue_count: number; items: RenderItem[]; history: HistoryItem[]; pending_merge: number;
+    merge_gap_minutes: number; min_recording_seconds: number;
+  };
+  disks: Disk[];
+  log_errors: number;
+};
+export type ApiResult = { ok: boolean; msg: string; [k: string]: unknown };
+
+// En desarrollo (navegador) se puede indicar el puerto del motor: ?engine=8095
+const devPort = new URLSearchParams(location.search).get("engine");
+let base = `http://127.0.0.1:${devPort ?? "8085"}`;
+
+export async function loadEngineInfo(): Promise<{ base_url: string; data_dir: string; error: string | null }> {
+  const info = await invoke<{ base_url: string; data_dir: string; error: string | null }>("engine_info");
+  if (!devPort) base = info.base_url;
+  return info;
+}
+
+export const url = (path: string) => (path.startsWith("http") ? path : base + path);
+
+export async function get<T>(path: string): Promise<T> {
+  const r = await fetch(url(path), { cache: "no-store" });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json() as Promise<T>;
+}
+
+export async function post<T = ApiResult>(path: string, body: unknown = {}): Promise<T> {
+  const r = await fetch(url(path), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json() as Promise<T>;
+}
+
+export async function ping(): Promise<boolean> {
+  try {
+    const r = await fetch(url("/api/ping"), { cache: "no-store" });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Suscripción a los eventos del motor, con reconexión automática. Devuelve la función para cerrarla. */
+export function subscribe(handlers: {
+  onState: (s: EngineState) => void;
+  onNotify: (n: { title: string; message: string }) => void;
+  onConnection: (connected: boolean) => void;
+}): () => void {
+  let es: EventSource | null = null;
+  let closed = false;
+  let retry: ReturnType<typeof setTimeout> | null = null;
+
+  // Desarrollo/capturas: ?poll consulta el estado en vez de mantener la conexión de eventos abierta
+  if (new URLSearchParams(location.search).has("poll")) {
+    const tick = async () => {
+      try {
+        handlers.onState(await get<EngineState>("/api/state"));
+        handlers.onConnection(true);
+      } catch {
+        handlers.onConnection(false);
+      }
+    };
+    tick();
+    const t = setInterval(tick, 2000);
+    return () => clearInterval(t);
+  }
+
+  const open = () => {
+    if (closed) return;
+    es = new EventSource(url("/api/events"));
+    es.addEventListener("state", (ev) => {
+      handlers.onConnection(true);
+      handlers.onState(JSON.parse((ev as MessageEvent).data));
+    });
+    es.addEventListener("notify", (ev) => handlers.onNotify(JSON.parse((ev as MessageEvent).data)));
+    es.onerror = () => {
+      handlers.onConnection(false);
+      es?.close();
+      if (!closed) retry = setTimeout(open, 2000);
+    };
+  };
+  open();
+  return () => {
+    closed = true;
+    if (retry) clearTimeout(retry);
+    es?.close();
+  };
+}

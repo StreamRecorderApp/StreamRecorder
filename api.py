@@ -59,6 +59,7 @@ def register_api(
 ) -> None:
     app.middlewares.append(origin_guard)
     listeners: set[asyncio.Queue] = set()
+    closing = asyncio.Event()  # al cerrar el motor, se cortan las conexiones de eventos
 
     def broadcast(event: str, data: Any) -> None:
         for q in list(listeners):
@@ -200,7 +201,7 @@ def register_api(
         last_json = None
         last_send = 0.0
         try:
-            while True:
+            while not closing.is_set():
                 state_json = json.dumps(await build_state(), ensure_ascii=False, default=str)
                 now = time.time()
                 if state_json != last_json:
@@ -325,6 +326,9 @@ def register_api(
         """Cierre ordenado pedido por la app: cierra grabaciones (se encolan) y corta los renders."""
         import main as _main
         _main.RUNTIME["fast_exit"] = True
+        closing.set()
+        for q in list(listeners):
+            q.put_nowait(("bye", {}))  # despierta las conexiones de eventos para que terminen
         fn = _main.RUNTIME.get("request_shutdown")
         if callable(fn):
             asyncio.get_running_loop().call_later(0.2, fn)
