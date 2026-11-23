@@ -1,0 +1,102 @@
+import asyncio
+from pathlib import Path
+import time
+
+from core.app_state import AppState
+
+
+class SessionManager:
+    def __init__(self, render_queue: asyncio.Queue):
+        self.render_queue = render_queue
+        self.active_sessions: dict[str, asyncio.Task] = {}
+        self._lock = asyncio.Lock()
+        # Control de vigilancia/grabación (el render NVENC funciona siempre)
+        self.recording_enabled = False
+        self.record_stop_event = asyncio.Event()
+        self.wake_event = asyncio.Event()
+        self.state = AppState("app_state.json")
+        self.render_progress: dict[str, dict] = {}   # sesión -> info del render en curso
+        self.notifier = None                          # callable(title, message) que pone la app de escritorio
+        self.disk_warning: str | None = None
+        self.session_dirs: dict[str, Path] = {}       # clave -> carpeta temporal de la grabación en curso
+        self.session_started: dict[str, float] = {}   # clave -> inicio de la grabación
+        self.stalled_keys: set[str] = set()           # grabaciones cortadas por el vigilante
+        self.unrecordable: dict[str, str] = {}        # clave -> motivo (en directo pero no grabable)
+        from collections import deque
+        self.render_history = deque(maxlen=25)        # renders terminados (para el panel)
+
+    def notify(self, title: str, message: str) -> None:
+        print(f"[aviso] {title}: {message}")
+        if callable(self.notifier):
+            try:
+                self.notifier(title, message)
+            except Exception as exc:
+                print(f"[!] No se pudo mostrar el aviso: {exc}")
+
+    def mark_rendering(self, session_dir, name: str) -> None:
+        self.render_progress[name] = {
+            "session_dir": str(session_dir),
+            "status": "Renderizando NVENC",
+            "started_at": time.time(),
+        }
+
+    def unmark_rendering(self, name: str) -> None:
+        self.render_progress.pop(name, None)
+
+    def start_recording(self) -> None:
+        if self.recording_enabled:
+            return
+        self.recording_enabled = True
+        self.disk_warning = None
+        self.state.set_recording_was_on(True)
+        self.record_stop_event = asyncio.Event()  # evento nuevo para las grabaciones de esta tanda
+        self.wake_event.set()
+
+    def stop_recording(self, remember: bool = True) -> None:
+        """Pausa la vigilancia y corta las grabaciones activas (se encolan para render)."""
+        self.recording_enabled = False
+        if remember:
+            self.state.set_recording_was_on(False)
+        self.record_stop_event.set()
+        self.wake_event.set()
+
+    def active_count(self) -> int:
+        return sum(1 for t in self.active_sessions.values() if not t.done())
+
+    @staticmethod
+    def make_key(username: str, platform: str) -> str:
+        return f"{platform.lower()}::{username.lower()}"
+
+    async def is_recording(self, username: str, platform: str) -> bool:
+        key = self.make_key(username, platform)
+        async with self._lock:
+            task = self.active_sessions.get(key)
+            return task is not None and not task.done()
+
+    async def register_session(self, username: str, platform: str, coro) -> bool:
+        key = self.make_key(username, platform)
+        async with self._lock:
+            existing = self.active_sessions.get(key)
+            if existing is not None and not existing.done():
+                if hasattr(coro, "close"):
+                    coro.close()
+                return False
+
+            task = asyncio.create_task(coro, name=key)
+            self.active_sessions[key] = task
+
+            def _cleanup(_t: asyncio.Task, k: str = key):
+                if self.active_sessions.get(k) is _t:
+                    self.active_sessions.pop(k, None)
+
+            task.add_done_callback(_cleanup)
+            return True
+
+    async def enqueue_render(self, session_dir: Path, formatted_name: str) -> None:
+        await self.render_queue.put((session_dir, formatted_name))
+
+    async def wait_all_sessions(self) -> None:
+        async with self._lock:
+            tasks = [t for t in self.active_sessions.values() if not t.done()]
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)

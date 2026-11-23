@@ -1,0 +1,22 @@
+# Compilados y empaquetado
+build/
+dist/
+*.exe
+__pycache__/
+*.pyc
+
+# Tauri / Node
+app/node_modules/
+app/dist/
+app/src-tauri/target/
+app/src-tauri/binaries/
+
+# Datos personales y de ejecución (no se suben hasta confirmarlo)
+urls.txt
+app_state.json
+logs/
+*.log
+
+# Copias de seguridad locales
+backup_rewrite/
+backup_before_autopilot/

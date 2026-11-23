@@ -1,0 +1,24 @@
+from platforms.base import BasePlatform
+
+
+class ChaturbatePlatform(BasePlatform):
+    name = "Chaturbate"
+    # Chaturbate devuelve 429 si se consulta muy seguido (se comprobó: >1 petición/s ya bloquea).
+    api_min_interval = 1.5
+
+    async def get_stream_url(self, username: str) -> str | None:
+        clean_user = username.strip()
+        api_url = f"https://chaturbate.com/api/chatvideocontext/{clean_user}/"
+
+        # RateLimited se propaga: el bucle lo registra en vez de tomarlo como "desconectada"
+        status, data = await self._api_get_json(api_url)
+        if status != 200 or not isinstance(data, dict):
+            return None
+
+        room_status = str(data.get("room_status", "")).lower()
+        hls_source = data.get("hls_source") or ""
+
+        if room_status == "public" and hls_source:
+            return str(hls_source).strip()
+
+        return None

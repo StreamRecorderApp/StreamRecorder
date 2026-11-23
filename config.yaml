@@ -1,0 +1,26 @@
+paths:
+  temp_dir: "C:\\Temp\\stream_recorder_tmp"
+  output_dir: "H:\\zzzzzzzzzzzzzzzzzz\\grabaciones"
+  ffmpeg_path: "C:\\ffmpeg\\bin\\ffmpeg.exe"
+
+settings:
+  check_interval_seconds: 30
+  max_concurrent_renders: 2
+  grace_period_seconds: 40
+  segment_poll_seconds: 2.0
+  nvenc_preset: "p4"
+  nvenc_cq: 23
+  timezone_offset_hours: 1
+  timezone_label: "+01_00"
+
+models:
+  - username: "bella__donne"
+    platform: "Chaturbate"
+    enabled: true
+  - username: "Allisonfoxxx"
+    platform: "AmateurTV"
+    enabled: true
+  - username: "Diosa_Cadenas"
+    platform: "AmateurTV"
+    enabled: true
+

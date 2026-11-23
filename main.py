@@ -1,0 +1,608 @@
+import asyncio
+from datetime import datetime
+from pathlib import Path
+import re
+import shutil
+from urllib.parse import urlparse
+import aiohttp
+
+from core.config_manager import ConfigManager
+from core.nvenc_worker import NvencWorker
+from core.session_manager import SessionManager
+from core.app_state import model_key
+from core.postprocess import PostProcessor, clean_model_key, parse_session_name
+from core.system_utils import drive_label, free_gb
+from core import library, log_buffer
+import time
+from platforms import (
+    AmateurTVPlatform,
+    CamSodaPlatform,
+    ChaturbatePlatform,
+    StripchatPlatform,
+)
+from web_panel import (
+    cleanup_partial_renders,
+    recover_orphan_temp_sessions,
+    start_web_server,
+)
+
+
+# Referencias para el lanzador de escritorio (bandeja, avisos). Se rellenan en main().
+RUNTIME: dict = {}
+
+
+def describe_error(exc: BaseException) -> str:
+    """Texto útil para el registro aunque la excepción no traiga mensaje."""
+    if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
+        return "la plataforma tardó demasiado en responder (se reintenta en la siguiente vuelta)"
+    if isinstance(exc, aiohttp.ClientConnectionError):
+        return f"sin conexión con la plataforma ({type(exc).__name__}); se reintenta en la siguiente vuelta"
+    text = str(exc).strip()
+    return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
+
+
+def parse_stream_url(raw_url: str) -> tuple[str, str] | None:
+    """Extrae (platform_name, username) desde una URL de sala."""
+    url = raw_url.strip()
+    if not url or url.startswith("#"):
+        return None
+
+    if not url.startswith(("http://", "https://")):
+        url = f"https://{url}"
+
+    parsed = urlparse(url)
+    host = parsed.netloc.lower().removeprefix("www.")
+    parts = [p for p in parsed.path.strip("/").split("/") if p]
+
+    if not parts:
+        return None
+
+    if "chaturbate.com" in host:
+        return ("Chaturbate", parts[0])
+    if "stripchat.com" in host:
+        username = (
+            parts[1]
+            if parts[0] in {"es", "en", "fr", "de"} and len(parts) > 1
+            else parts[0]
+        )
+        return ("Stripchat", username)
+    if "amateur.tv" in host or "es.amateur" in host:
+        username = (
+            parts[1]
+            if parts[0] in {"es", "en", "fr", "de"} and len(parts) > 1
+            else parts[0]
+        )
+        return ("AmateurTV", username)
+    if "camsoda.com" in host:
+        return ("CamSoda", parts[0])
+
+    clean_domain = re.sub(r"\.[^.]+$", "", host)
+    return (clean_domain.capitalize(), parts[0])
+
+
+def load_targets_from_urls_file(urls_path: Path) -> list[dict]:
+    """Lee enlaces desde urls.txt y devuelve una lista de modelos activos."""
+    if not urls_path.exists():
+        urls_path.write_text("# Añade un enlace por línea\n", encoding="utf-8")
+        return []
+
+    targets = []
+    seen = set()
+
+    for line in urls_path.read_text(encoding="utf-8").splitlines():
+        parsed = parse_stream_url(line)
+        if not parsed:
+            continue
+
+        platform_name, username = parsed
+        key = f"{platform_name.lower()}::{username.lower()}"
+        if key in seen:
+            continue
+
+        seen.add(key)
+        targets.append({
+            "username": username,
+            "platform": platform_name,
+            "enabled": True,
+        })
+
+    return targets
+
+
+async def record_worker(
+    platform_connector,
+    model: dict,
+    stream_url: str,
+    config_mgr: ConfigManager,
+    session_mgr: SessionManager,
+    stop_event: asyncio.Event,
+):
+    username = model["username"]
+    platform_name = model["platform"]
+    temp_root = Path(config_mgr.data["paths"]["temp_dir"])
+    temp_root.mkdir(parents=True, exist_ok=True)
+
+    formatted_name = config_mgr.format_session_name(
+        username=username,
+        platform=platform_name,
+        start_dt=datetime.now().astimezone(),
+    )
+    session_dir = temp_root / formatted_name
+    key = SessionManager.make_key(username, platform_name)
+    session_mgr.session_dirs[key] = session_dir
+    session_mgr.session_started[key] = time.time()
+
+    print(f"[+] Grabando: {formatted_name}")
+    try:
+        await platform_connector.record_stream(stream_url, session_dir, stop_event=stop_event)
+    except asyncio.CancelledError:
+        if key in session_mgr.stalled_keys:
+            # Cortada por el vigilante de atascos: se conserva lo grabado y se reconecta enseguida
+            session_mgr.stalled_keys.discard(key)
+            print(f"[!] Grabación atascada, se cierra y se reintenta: {formatted_name}")
+        else:
+            print(f"[i] Grabación interrumpida al cerrar: {formatted_name}")
+    except Exception as exc:
+        print(f"[!] Error durante la captura de {formatted_name}: {exc}")
+    finally:
+        session_mgr.session_dirs.pop(key, None)
+        session_mgr.session_started.pop(key, None)
+        # Volver a comprobar ya los canales: si sigue en directo se reabre sin esperar al intervalo
+        session_mgr.wake_event.set()
+
+    valid_segs = [
+        f for f in session_dir.rglob("*")
+        if f.is_file()
+        and f.suffix.lower() in (".ts", ".mp4", ".m4s")
+        and not f.name.startswith("000000_init")
+    ] if session_dir.exists() else []
+
+    if valid_segs:
+        print(f"[>] Captura finalizada ({len(valid_segs)} segs) -> Cola NVENC: {formatted_name}")
+        await session_mgr.enqueue_render(session_dir, formatted_name)
+    else:
+        print(f"[i] Sin segmentos reales en {formatted_name}, limpiando temporal.")
+        if session_dir.exists():
+            shutil.rmtree(session_dir, ignore_errors=True)
+
+
+def busy_models(session_mgr: SessionManager, render_queue: asyncio.Queue, temp_root: Path) -> set[str]:
+    """Modelos (clave normalizada) con algo pendiente: grabando, en cola, renderizando o temporal reciente."""
+    busy = {clean_model_key(k) for k, t in session_mgr.active_sessions.items() if not t.done()}
+    names = [str(e[1]) for e in list(getattr(render_queue, "_queue", [])) if isinstance(e, (tuple, list)) and len(e) >= 2]
+    names += list(session_mgr.render_progress.keys())
+    now = datetime.now().timestamp()
+    if temp_root.exists():
+        for d in temp_root.iterdir():
+            v = d / "video"
+            if d.is_dir() and v.exists() and now - v.stat().st_mtime < 600:
+                names.append(d.name)
+    for n in names:
+        parsed = parse_session_name(n)
+        if parsed:
+            busy.add(parsed[0])
+    return busy
+
+
+async def run_postprocess(post: PostProcessor, session_mgr: SessionManager, render_queue: asyncio.Queue, config_mgr: ConfigManager) -> None:
+    """Une cortes y descarta vídeos cortos de las cadenas que ya están cerradas."""
+    try:
+        temp_root = Path(config_mgr.data["paths"]["temp_dir"])
+        busy = busy_models(session_mgr, render_queue, temp_root)
+        finished = await asyncio.to_thread(post.finalize, busy)
+        if finished and config_mgr.data["settings"].get("notify_on_render", False):
+            for msg in finished:
+                session_mgr.notify("Vídeo listo", msg)
+    except Exception as exc:
+        print(f"[!] Error en postproceso (unir/descartar): {exc}")
+
+
+async def nvenc_consumer(
+    worker: NvencWorker,
+    queue: asyncio.Queue,
+    stop_event: asyncio.Event,
+    session_mgr: SessionManager | None = None,
+    post: PostProcessor | None = None,
+    config_mgr: ConfigManager | None = None,
+):
+    while not stop_event.is_set() or not queue.empty():
+        try:
+            session_dir, formatted_name = await asyncio.wait_for(queue.get(), timeout=1.0)
+        except asyncio.TimeoutError:
+            continue
+
+        try:
+            sdir_path = Path(session_dir) if session_dir else None
+            if sdir_path and sdir_path.exists():
+                cleanup_partial_renders(sdir_path)
+            if session_mgr:
+                session_mgr.mark_rendering(session_dir, formatted_name)
+            if config_mgr:
+                worker.apply_settings(config_mgr.data)
+            def on_progress(info: dict, name: str = formatted_name) -> None:
+                if session_mgr and name in session_mgr.render_progress:
+                    session_mgr.render_progress[name].update(info)
+
+            ok = await worker.process_session(session_dir, formatted_name, on_progress=on_progress)
+            if session_mgr:
+                info = session_mgr.render_progress.get(formatted_name, {})
+                started = info.get("started_at") or time.time()
+                out_path = worker.output_path_for(formatted_name)
+                try:
+                    size_mb = out_path.stat().st_size / 1048576 if ok and out_path.exists() else None
+                except OSError:
+                    size_mb = None
+                session_mgr.render_history.appendleft({
+                    "name": formatted_name,
+                    "ok": bool(ok),
+                    "video_secs": info.get("total"),
+                    "render_secs": time.time() - started,
+                    "finished": time.strftime("%H:%M"),
+                    "codec": getattr(worker, "codec", "h264"),
+                    "size_mb": size_mb,
+                    "path": str(out_path) if ok else None,
+                })
+            out_file = worker.output_path_for(formatted_name)
+            if ok and post and out_file.exists():
+                await asyncio.to_thread(post.register, out_file, formatted_name)
+        finally:
+            if session_mgr:
+                session_mgr.unmark_rendering(formatted_name)
+            queue.task_done()
+
+        if post and session_mgr and config_mgr:
+            await run_postprocess(post, session_mgr, queue, config_mgr)
+
+
+async def orphan_recovery_loop(
+    config_mgr: ConfigManager,
+    session_mgr: SessionManager,
+    render_queue: asyncio.Queue,
+    stop_event: asyncio.Event,
+    interval_sec: float = 45.0,
+    post: PostProcessor | None = None,
+):
+    """Revisa periódicamente temporales huérfanos (p. ej. tras parar de golpe) y los encola a NVENC."""
+    try:
+        await asyncio.wait_for(stop_event.wait(), timeout=5.0)
+        return
+    except asyncio.TimeoutError:
+        pass
+
+    while not stop_event.is_set():
+        try:
+            added = await recover_orphan_temp_sessions(
+                config_mgr=config_mgr,
+                session_mgr=session_mgr,
+                render_queue=render_queue,
+                idle_seconds=25.0,
+            )
+            if added:
+                print(f"[NVENC] Recuperadas {len(added)} sesión(es) de temporales: {', '.join(added)}")
+        except Exception as exc:
+            print(f"[NVENC] Error al revisar temporales: {exc}")
+
+        if post is not None:
+            await run_postprocess(post, session_mgr, render_queue, config_mgr)
+
+        if time.time() - getattr(orphan_recovery_loop, "_last_cleanup", 0) > 600:
+            orphan_recovery_loop._last_cleanup = time.time()
+            await run_cleanup(config_mgr)
+
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=interval_sec)
+        except asyncio.TimeoutError:
+            continue
+
+
+async def status_reporter(
+    temp_root: Path,
+    render_queue: asyncio.Queue,
+    session_mgr: SessionManager,
+    stop_event: asyncio.Event,
+    interval: float = 30.0,
+):
+    """Imprime periódicamente el progreso de segmentos descargados y el estado de la cola NVENC."""
+    while not stop_event.is_set():
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=interval)
+            return
+        except asyncio.TimeoutError:
+            pass
+
+        active_keys = [
+            key for key, task in session_mgr.active_sessions.items() if not task.done()
+        ]
+        queued_renders = render_queue.qsize()
+
+        if not active_keys and queued_renders == 0:
+            continue
+
+        now_str = datetime.now().strftime("%H:%M:%S")
+        print(f"\n--- Estado [{now_str}] | Grabando: {len(active_keys)} | Cola NVENC: {queued_renders} ---")
+
+        if temp_root.exists():
+            session_dirs = sorted(
+                [d for d in temp_root.iterdir() if d.is_dir() and not d.name.startswith("test_")],
+                key=lambda p: p.name,
+            )
+            for sdir in session_dirs:
+                video_dir = sdir / "video"
+                audio_dir = sdir / "audio"
+                if not video_dir.exists() and not audio_dir.exists():
+                    continue
+
+                v_files = [f for f in video_dir.iterdir() if f.is_file() and f.suffix.lower() in (".ts", ".mp4", ".m4s")] if video_dir.exists() else []
+                a_files = [f for f in audio_dir.iterdir() if f.is_file() and f.suffix.lower() in (".ts", ".mp4", ".m4s")] if audio_dir.exists() else []
+
+                v_segs = [f for f in v_files if not f.name.startswith("000000_init")]
+                a_segs = [f for f in a_files if not f.name.startswith("000000_init")]
+
+                total_mb = (
+                    sum(f.stat().st_size for f in v_files) + sum(f.stat().st_size for f in a_files)
+                ) / 1048576
+
+                audio_info = f" | {len(a_segs)} audio segs" if a_segs else ""
+                print(f"  • {sdir.name}: {len(v_segs)} segs{audio_info} ({total_mb:.1f} MB)")
+
+        print("--------------------------------------------------------------")
+
+
+async def run_cleanup(config_mgr: ConfigManager) -> None:
+    """Limpieza automática de vídeos antiguos / por espacio, según Ajustes (desactivada por defecto)."""
+    st = config_mgr.data["settings"]
+    days = float(st.get("cleanup_max_age_days", 0) or 0)
+    gb = float(st.get("cleanup_max_gb_per_model", 0) or 0)
+    if days <= 0 and gb <= 0:
+        return
+    try:
+        plan = await asyncio.to_thread(
+            library.cleanup_plan,
+            Path(config_mgr.data["paths"]["output_dir"]),
+            Path(config_mgr.data["paths"]["temp_dir"]),
+            days, gb,
+        )
+        if plan:
+            deleted, freed = await asyncio.to_thread(library.apply_cleanup, plan)
+            print(f"[-] Limpieza automática: {deleted} vídeo(s) borrados, {freed / 1024 ** 3:.1f} GB liberados")
+    except Exception as exc:
+        print(f"[!] Error en la limpieza automática: {exc}")
+
+
+async def stall_watchdog(session_mgr: SessionManager, config_mgr: ConfigManager, stop_event: asyncio.Event) -> None:
+    """Corta las grabaciones que llevan demasiado sin recibir segmentos (se reabren solas)."""
+    while not stop_event.is_set():
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=15)
+            return
+        except asyncio.TimeoutError:
+            pass
+        limit = float(config_mgr.data["settings"].get("stall_seconds", 90) or 0)
+        if limit <= 0:
+            continue
+        now = time.time()
+        for key, task in list(session_mgr.active_sessions.items()):
+            if task.done():
+                continue
+            last = session_mgr.session_started.get(key, now)
+            sdir = session_mgr.session_dirs.get(key)
+            for sub in ("video", "audio"):
+                d = sdir / sub if sdir else None
+                if d is not None and d.exists():
+                    try:
+                        last = max(last, d.stat().st_mtime)
+                    except OSError:
+                        pass
+            if now - last > limit:
+                print(f"[!] Vigilante: {key.replace('::', ' @ ')} lleva {now - last:.0f}s sin segmentos nuevos")
+                session_mgr.stalled_keys.add(key)
+                task.cancel()
+
+
+async def _wait_poll_interval(session_mgr: SessionManager, stop_event: asyncio.Event, interval: float) -> None:
+    """Espera el intervalo, pero despierta antes si se cierra la app o se pulsa Iniciar/Detener."""
+    session_mgr.wake_event.clear()
+    stop_task = asyncio.ensure_future(stop_event.wait())
+    wake_task = asyncio.ensure_future(session_mgr.wake_event.wait())
+    try:
+        await asyncio.wait({stop_task, wake_task}, timeout=interval, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        stop_task.cancel()
+        wake_task.cancel()
+
+
+async def poll_loop(
+    config_mgr: ConfigManager,
+    session_mgr: SessionManager,
+    connectors: dict,
+    stop_event: asyncio.Event,
+    urls_file: Path = Path("urls.txt"),
+):
+    last_summary = ""
+
+    while not stop_event.is_set():
+        config_mgr.reload()
+        interval = float(config_mgr.data["settings"].get("check_interval_seconds", 30))
+
+        if session_mgr.recording_enabled:
+            min_free = float(config_mgr.data["settings"].get("min_free_gb", 20))
+            low = []
+            for label, path in (("grabaciones", config_mgr.data["paths"]["output_dir"]), ("temporales", config_mgr.data["paths"]["temp_dir"])):
+                gb = free_gb(path)
+                if gb is not None and min_free > 0 and gb < min_free:
+                    low.append(f"{drive_label(path)} ({label}): {gb:.1f} GB libres")
+            if low:
+                session_mgr.stop_recording(remember=False)
+                session_mgr.disk_warning = (
+                    f"Grabación pausada por poco espacio (mínimo {min_free:.0f} GB): " + "; ".join(low)
+                )
+                session_mgr.notify("Poco espacio en disco", session_mgr.disk_warning)
+
+        if not session_mgr.recording_enabled:
+            if last_summary != "paused":
+                print("[~] Vigilancia y grabación en pausa (pulsa Iniciar en el panel).")
+                last_summary = "paused"
+            await _wait_poll_interval(session_mgr, stop_event, interval)
+            continue
+
+        models = load_targets_from_urls_file(urls_file)
+        existing_keys = {
+            f"{m['platform'].lower()}::{m['username'].lower()}" for m in models
+        }
+
+        for extra_model in config_mgr.get_models(enabled_only=True):
+            key = f"{extra_model['platform'].lower()}::{extra_model['username'].lower()}"
+            if key not in existing_keys:
+                existing_keys.add(key)
+                models.append(extra_model)
+
+        active_keys = [
+            key for key, task in session_mgr.active_sessions.items() if not task.done()
+        ]
+        active_labels = [k.replace("::", " @ ") for k in active_keys]
+
+        summary = (
+            f"[~] Vigilando {len(models)} canal(es) | Grabando ("
+            f"{len(active_labels)}): {', '.join(active_labels) if active_labels else 'ninguno'}"
+        )
+        if summary != last_summary:
+            print(summary)
+            last_summary = summary
+
+        for model in models:
+            if stop_event.is_set() or not session_mgr.recording_enabled:
+                break
+
+            username = model["username"]
+            platform_name = model["platform"]
+            connector = connectors.get(platform_name.lower())
+
+            if connector is None:
+                print(f"[!] Sin conector para plataforma '{platform_name}' ({username})")
+                continue
+
+            if session_mgr.state.is_paused(model_key(platform_name, username)):
+                continue
+
+            if await session_mgr.is_recording(username, platform_name):
+                continue
+
+            try:
+                stream_url = await connector.get_stream_url(username)
+            except Exception as exc:
+                print(f"[!] Error comprobando {username} ({platform_name}): {describe_error(exc)}")
+                continue
+
+            m_key = model_key(platform_name, username)
+            reason = getattr(connector, "unrecordable", {}).get(username.strip().lower())
+            if reason:
+                if session_mgr.unrecordable.get(m_key) != reason:
+                    print(f"[!] {username} ({platform_name}): {reason}")
+                session_mgr.unrecordable[m_key] = reason
+            else:
+                session_mgr.unrecordable.pop(m_key, None)
+
+            if not stream_url:
+                continue
+
+            if (
+                config_mgr.data["settings"].get("notify_on_live", True)
+                and session_mgr.state.wants_notify(model_key(platform_name, username))
+            ):
+                session_mgr.notify("En directo", f"{username} ({platform_name}) está emitiendo. Grabando.")
+
+            await session_mgr.register_session(
+                username=username,
+                platform=platform_name,
+                coro=record_worker(
+                    platform_connector=connector,
+                    model=model,
+                    stream_url=stream_url,
+                    config_mgr=config_mgr,
+                    session_mgr=session_mgr,
+                    stop_event=session_mgr.record_stop_event,
+                ),
+            )
+
+        await _wait_poll_interval(session_mgr, stop_event, interval)
+
+
+async def main(start_recording: bool = False):
+    log_buffer.install()
+    config_mgr = ConfigManager("config.yaml")
+    nvenc_worker = NvencWorker(config_mgr.data)
+    render_queue = asyncio.Queue()
+    session_mgr = SessionManager(render_queue)
+    post = PostProcessor(config_mgr)
+    on_launch = str(config_mgr.data["settings"].get("recording_on_launch", "off")).lower()
+    if start_recording or on_launch == "on" or (on_launch == "last" and session_mgr.state.recording_was_on):
+        session_mgr.start_recording()
+    RUNTIME.update({
+        "loop": asyncio.get_running_loop(),
+        "session_mgr": session_mgr,
+        "config_mgr": config_mgr,
+    })
+    if callable(RUNTIME.get("pending_notifier")):
+        session_mgr.notifier = RUNTIME.pop("pending_notifier")
+    stop_event = asyncio.Event()
+    urls_file = Path("urls.txt")
+    temp_root = Path(config_mgr.data["paths"]["temp_dir"])
+
+    consumer_task = asyncio.create_task(
+        nvenc_consumer(nvenc_worker, render_queue, stop_event, session_mgr=session_mgr, post=post, config_mgr=config_mgr)
+    )
+    reporter_task = asyncio.create_task(
+        status_reporter(temp_root, render_queue, session_mgr, stop_event, interval=30.0)
+    )
+    watchdog_task = asyncio.create_task(stall_watchdog(session_mgr, config_mgr, stop_event))
+    recovery_task = asyncio.create_task(
+        orphan_recovery_loop(config_mgr, session_mgr, render_queue, stop_event, interval_sec=45.0, post=post)
+    )
+
+    web_runner = await start_web_server(
+        config_mgr=config_mgr,
+        session_mgr=session_mgr,
+        render_queue=render_queue,
+        urls_path=urls_file,
+        host="127.0.0.1",
+        port=8085,
+    )
+
+    async with aiohttp.ClientSession() as http_session:
+        settings = config_mgr.data["settings"]
+        amateur_tv = AmateurTVPlatform(http_session, settings)
+        connectors = {
+            "chaturbate": ChaturbatePlatform(http_session, settings),
+            "stripchat": StripchatPlatform(http_session, settings),
+            "amateurtv": amateur_tv,
+            "es.amateur": amateur_tv,
+            "camsoda": CamSodaPlatform(http_session, settings),
+        }
+
+        print("=== StreamRecorder iniciado (Ctrl+C para detener) ===")
+        print("[i] Panel web: http://127.0.0.1:8085")
+        print(f"[i] Archivo de enlaces: {urls_file.resolve()}")
+
+        try:
+            await poll_loop(config_mgr, session_mgr, connectors, stop_event, urls_file=urls_file)
+        except asyncio.CancelledError:
+            pass
+        finally:
+            stop_event.set()
+            session_mgr.stop_recording(remember=False)
+            reporter_task.cancel()
+            recovery_task.cancel()
+            watchdog_task.cancel()
+            await asyncio.gather(reporter_task, recovery_task, watchdog_task, return_exceptions=True)
+            await session_mgr.wait_all_sessions()
+            await render_queue.join()
+            await consumer_task
+            await web_runner.cleanup()
+
+
+if __name__ == "__main__":
+    try:
+        # Como script se mantiene el comportamiento clásico: vigila y graba desde el arranque
+        asyncio.run(main(start_recording=True))
+    except KeyboardInterrupt:
+        print("\n[i] Deteniendo StreamRecorder...")
