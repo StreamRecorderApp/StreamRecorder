@@ -1977,7 +1977,10 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
             except OSError:
                 path_warnings.append(f"no se pudo usar la carpeta de {label} «{val}»")
     ff = str(form.get("ffmpeg_path", "") or "").strip().strip('"')
-    if ff and ff != paths_cfg.get("ffmpeg_path"):
+    from core.config_manager import bundled_ffmpeg
+    if "ffmpeg_path" in form and not ff and bundled_ffmpeg():
+        paths_cfg["ffmpeg_path"] = bundled_ffmpeg()  # vacío = integrado
+    elif ff and ff != paths_cfg.get("ffmpeg_path"):
         if Path(ff).is_file():
             paths_cfg["ffmpeg_path"] = ff
         else:
