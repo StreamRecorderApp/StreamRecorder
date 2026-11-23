@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { app, confirmDialog, report } from "../store.svelte";
+  import { app, confirmDialog, openSheet, report } from "../store.svelte";
   import { post, url, type Model } from "../api";
   import { age, ageLevel, platformName } from "../format";
   import Icon from "../Icon.svelte";
@@ -112,7 +112,7 @@
         </div>
         <div class="rec-info">
           <div class="row rec-title">
-            <span class="ellipsis rec-name" title={r.name}>{info.user}</span>
+            <button class="link ellipsis rec-name" title="Ver la ficha de {info.user}" onclick={() => info.platform && openSheet(`${info.platform.toLowerCase()}::${info.user.toLowerCase()}`)}>{info.user}</button>
             {#if info.platform}<span class="plat-tag {info.platform.toLowerCase()}">{info.platform}</span>{/if}
           </div>
           <div class="row muted small">
@@ -140,7 +140,7 @@
       <div class="model" class:paused={m.paused}>
         {#if m.thumb}<img class="mthumb" src={url(m.thumb)} alt="" />{/if}
         <div class="grow">
-          <div class="ellipsis mname" title={m.user}>{m.user}</div>
+          <button class="link ellipsis mname" title="Ver la ficha de {m.user}" onclick={() => openSheet(m.key)}>{m.user}</button>
           <div class="faint small ellipsis">{m.source}</div>
         </div>
         <div class="mright">
@@ -193,7 +193,7 @@
   .model.paused { opacity: .55; }
   .model.paused:hover { opacity: 1; }
   .mthumb { width: 96px; aspect-ratio: 16/9; object-fit: cover; border-radius: 6px; flex-shrink: 0; }
-  .mname { font-weight: 600; }
+  .mname { font-weight: 600; display: block; max-width: 100%; }
   .mright { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex-shrink: 0; }
   .actions { gap: 0; }
 </style>

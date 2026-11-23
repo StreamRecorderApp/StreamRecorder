@@ -190,3 +190,63 @@ def resolve_library_path(output_dir: Path, rel: str) -> Path | None:
     if p.suffix.lower() != ".mp4" or not p.is_file() or parse_session_name(p.stem) is None:
         return None
     return p
+
+
+def make_preview(v: Video, ffmpeg_path: str, thumbs_dir: Path, duration: float | None, frames: int = 10) -> Path | None:
+    """Tira de `frames` fotogramas repartidos por el vídeo (vista previa al pasar el ratón)."""
+    digest = hashlib.sha1(_cache_key(v).encode("utf-8")).hexdigest()[:16]
+    out = thumbs_dir / f"{digest}_strip.jpg"
+    if out.exists() and out.stat().st_size > 0:
+        return out
+    if not duration or duration < 10:
+        return None
+    thumbs_dir.mkdir(parents=True, exist_ok=True)
+    cmd = [ffmpeg_path, "-y", "-v", "error"]
+    for i in range(frames):
+        cmd += ["-ss", f"{duration * (i + 0.5) / frames:.2f}", "-i", str(v.path)]
+    chains = [
+        f"[{i}:v]scale=320:180:force_original_aspect_ratio=decrease,"
+        f"pad=320:180:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuvj420p[f{i}]"
+        for i in range(frames)
+    ]
+    graph = ";".join(chains) + ";" + "".join(f"[f{i}]" for i in range(frames)) + f"hstack=inputs={frames}[out]"
+    tmp = out.with_name(out.stem + ".part.jpg")
+    cmd += ["-filter_complex", graph, "-map", "[out]", "-frames:v", "1", "-q:v", "6", str(tmp)]
+    try:
+        subprocess.run(cmd, capture_output=True, timeout=90)
+        if tmp.exists() and tmp.stat().st_size > 0:
+            tmp.replace(out)
+            return out
+    except Exception:
+        pass
+    tmp.unlink(missing_ok=True)
+    return None
+
+
+def model_stats(videos: list[Video], durations: dict) -> dict[str, dict]:
+    """Agrega por modelo: nº de vídeos, bytes, segundos, primera/última grabación y
+    segundos grabados por hora del día (24) y día de la semana (7, lunes=0)."""
+    from datetime import datetime, timedelta
+
+    stats: dict[str, dict] = {}
+    for v in videos:
+        s = stats.setdefault(v.model, {
+            "count": 0, "bytes": 0, "seconds": 0.0, "first": v.start, "last": v.start,
+            "hours": [0.0] * 24, "weekdays": [0.0] * 7,
+        })
+        d = durations.get(v.path) or 0.0
+        s["count"] += 1
+        s["bytes"] += v.size
+        s["seconds"] += d
+        s["first"] = min(s["first"], v.start)
+        s["last"] = max(s["last"], v.start)
+        # Reparte la duración entre las horas que abarca la grabación
+        t = datetime.fromtimestamp(v.start)
+        end = t + timedelta(seconds=d)
+        while t < end:
+            nxt = min(end, t.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1))
+            secs = (nxt - t).total_seconds()
+            s["hours"][t.hour] += secs
+            s["weekdays"][t.weekday()] += secs
+            t = nxt
+    return stats
