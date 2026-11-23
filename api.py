@@ -1,0 +1,348 @@
+"""API JSON + eventos en directo (SSE) del motor, para la app de escritorio nueva (Tauri).
+
+Reutiliza la lógica del panel web (web_panel.py) para no duplicarla. Solo escucha en 127.0.0.1
+y solo acepta peticiones con Origin de la propia app (o sin Origin), para que ninguna web abierta
+en el navegador pueda manejar el programa.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from pathlib import Path
+from typing import Any
+
+from aiohttp import web
+
+import web_panel as wp
+from core import library, log_buffer, system_utils
+from core.config_manager import ConfigManager
+from core.nvenc_worker import CODECS
+from core.session_manager import SessionManager
+
+# Orígenes permitidos: WebView de Tauri en Windows y el servidor de desarrollo de Vite
+ALLOWED_ORIGINS = {
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "tauri://localhost",
+    "http://localhost:1420",
+    "http://127.0.0.1:1420",
+}
+_PROTECTED_PREFIXES = ("/api/", "/library/", "/thumb/", "/cleanup/")
+
+
+@web.middleware
+async def origin_guard(request: web.Request, handler):
+    origin = request.headers.get("Origin")
+    protected = request.path.startswith(_PROTECTED_PREFIXES)
+    if protected and origin and origin not in ALLOWED_ORIGINS:
+        if request.method != "GET" or request.path.startswith("/api/"):
+            raise web.HTTPForbidden(text="Origen no permitido")
+    if request.method == "OPTIONS" and protected:
+        resp = web.Response(status=204)
+    else:
+        resp = await handler(request)
+    if protected and origin in ALLOWED_ORIGINS:
+        resp.headers["Access-Control-Allow-Origin"] = origin
+        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Range"
+        resp.headers["Access-Control-Expose-Headers"] = "Content-Range, Content-Length, Accept-Ranges"
+    return resp
+
+
+def register_api(
+    app: web.Application,
+    config_mgr: ConfigManager,
+    session_mgr: SessionManager,
+    render_queue: asyncio.Queue,
+    urls_path: Path,
+) -> None:
+    app.middlewares.append(origin_guard)
+    listeners: set[asyncio.Queue] = set()
+
+    def broadcast(event: str, data: Any) -> None:
+        for q in list(listeners):
+            try:
+                q.put_nowait((event, data))
+            except asyncio.QueueFull:
+                pass
+
+    loop_ref: list[asyncio.AbstractEventLoop] = []
+
+    def on_notify(title: str, message: str) -> None:
+        # puede llamarse desde otros hilos: se pasa al bucle de asyncio
+        payload = {"title": title, "message": message, "time": time.time()}
+        if loop_ref:
+            loop_ref[0].call_soon_threadsafe(broadcast, "notify", payload)
+
+    session_mgr.notify_listeners.append(on_notify)
+
+    async def _on_startup(_app):
+        loop_ref.append(asyncio.get_running_loop())
+
+    app.on_startup.append(_on_startup)
+
+    # ------------------------------------------------------------------ estado
+    async def build_state() -> dict:
+        config_mgr.reload()
+        paths = config_mgr.data["paths"]
+        st = config_mgr.data["settings"]
+        temp_root = Path(paths["temp_dir"])
+        output_dir = Path(paths["output_dir"])
+        wp._OUTPUT_DIR_FOR_HISTORY[:] = [output_dir]
+        ffmpeg_bin = wp._resolve_ffmpeg_bin(config_mgr)
+        ffprobe_bin = wp._resolve_ffprobe_bin(ffmpeg_bin)
+        active_keys = [k for k, t in session_mgr.active_sessions.items() if not t.done()]
+        bucket = int(time.time() // 20)
+
+        # Grabaciones en curso + miniaturas
+        rows = await asyncio.to_thread(wp._collect_active_sessions, temp_root, session_mgr)
+        thumbs = await asyncio.gather(*[
+            wp._ensure_session_thumb(temp_root, r["name"], ffmpeg_bin, min_age_sec=20.0) for r in rows
+        ])
+        active = []
+        thumb_by_session = {}
+        for r, t in zip(rows, thumbs):
+            url = f"/thumb/{wp.quote(r['name'])}?t={bucket}" if t is not None and t.exists() else None
+            if url:
+                thumb_by_session[r["name"]] = url
+            active.append({
+                "name": r["name"], "media": r["media"], "mb": float(r["mb"]),
+                "age": round(r["age"], 1), "thumb": url,
+            })
+
+        # Modelos
+        parse = wp._parse_url_fn()
+        models, seen = [], set()
+
+        def add_model(plat: str, user: str, source: str) -> None:
+            key = f"{plat.lower()}::{user.lower()}"
+            if key in seen:
+                return
+            seen.add(key)
+            state = wp._model_state(session_mgr, key, active_keys)
+            thumb = None
+            if state == "Grabando":
+                latest = wp._find_latest_session_for_model(rows, plat, user)
+                thumb = thumb_by_session.get(latest) if latest else None
+            models.append({
+                "key": key, "platform": plat, "user": user, "source": source, "state": state,
+                "paused": session_mgr.state.is_paused(key), "notify": session_mgr.state.wants_notify(key),
+                "reason": session_mgr.unrecordable.get(key), "thumb": thumb,
+            })
+
+        if urls_path.exists():
+            for line in urls_path.read_text(encoding="utf-8").splitlines():
+                parsed = parse(line)
+                if parsed:
+                    add_model(parsed[0], parsed[1], "urls.txt")
+        for m in config_mgr.get_models(enabled_only=True):
+            add_model(str(m.get("platform", "")), str(m.get("username", "")), "config.yaml")
+
+        # Render
+        total_q, items = await wp._extract_nvenc_progress(session_mgr, render_queue, temp_root, ffprobe_bin)
+        history = []
+        for h in list(session_mgr.render_history):
+            history.append({**{k: v for k, v in h.items() if k != "path"}, "p": wp._history_rel_path(h.get("path"))})
+        try:
+            pending_merge = len(json.loads((temp_root / ".render_candidates.json").read_text(encoding="utf-8")))
+        except Exception:
+            pending_merge = 0
+
+        # Disco
+        min_free = float(st.get("min_free_gb", 20))
+        disks, seen_drives = [], set()
+        for label, key in (("Grabaciones", "output_dir"), ("Temporales", "temp_dir")):
+            path = paths.get(key)
+            drive = system_utils.drive_label(path) if path else None
+            if not path or drive in seen_drives:
+                continue
+            seen_drives.add(drive)
+            gb = system_utils.free_gb(path)
+            level = "ok" if gb is None else ("low" if min_free > 0 and gb < min_free else ("warn" if gb < min_free * 2 else "ok"))
+            disks.append({"drive": drive, "label": label, "free_gb": gb, "level": level})
+
+        return {
+            "recording": {
+                "enabled": bool(session_mgr.recording_enabled),
+                "active_count": len(active_keys),
+                "total_models": len(models),
+                "disk_warning": session_mgr.disk_warning,
+            },
+            "active": active,
+            "models": models,
+            "render": {
+                "queue_count": total_q,
+                "items": items,
+                "history": history,
+                "pending_merge": pending_merge,
+                "merge_gap_minutes": float(st.get("merge_gap_minutes", 10)),
+                "min_recording_seconds": float(st.get("min_recording_seconds", 60)),
+            },
+            "disks": disks,
+            "log_errors": log_buffer.error_count(),
+        }
+
+    async def get_state(request: web.Request) -> web.Response:
+        return web.json_response(await build_state())
+
+    async def events(request: web.Request) -> web.StreamResponse:
+        """Eventos en directo: 'state' cuando cambia algo y 'notify' para los avisos."""
+        resp = web.StreamResponse(headers={
+            "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "X-Accel-Buffering": "no",
+        })
+        origin = request.headers.get("Origin")
+        if origin in ALLOWED_ORIGINS:
+            resp.headers["Access-Control-Allow-Origin"] = origin
+        await resp.prepare(request)
+        q: asyncio.Queue = asyncio.Queue(maxsize=100)
+        listeners.add(q)
+        last_json = None
+        last_send = 0.0
+        try:
+            while True:
+                state_json = json.dumps(await build_state(), ensure_ascii=False, default=str)
+                now = time.time()
+                if state_json != last_json:
+                    await resp.write(f"event: state\ndata: {state_json}\n\n".encode("utf-8"))
+                    last_json, last_send = state_json, now
+                elif now - last_send > 15:
+                    await resp.write(b": ping\n\n")  # mantiene viva la conexión
+                    last_send = now
+                # esperar a un aviso o al siguiente ciclo (1,5 s)
+                try:
+                    event, data = await asyncio.wait_for(q.get(), timeout=1.5)
+                    payload = json.dumps(data, ensure_ascii=False, default=str)
+                    await resp.write(f"event: {event}\ndata: {payload}\n\n".encode("utf-8"))
+                except asyncio.TimeoutError:
+                    pass
+        except (ConnectionResetError, asyncio.CancelledError, RuntimeError):
+            pass
+        finally:
+            listeners.discard(q)
+        return resp
+
+    # ------------------------------------------------------------------ acciones
+    async def body(request: web.Request) -> dict:
+        try:
+            data = await request.json()
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def ok(msg: str = "", **extra) -> web.Response:
+        return web.json_response({"ok": True, "msg": msg, **extra})
+
+    def fail(msg: str) -> web.Response:
+        return web.json_response({"ok": False, "msg": msg})
+
+    async def recording(request: web.Request) -> web.Response:
+        action = (await body(request)).get("action")
+        if action == "start":
+            session_mgr.start_recording()
+            print("[~] Vigilancia y grabación INICIADAS desde la app.")
+            return ok("Vigilancia y grabación iniciadas.")
+        if action == "stop":
+            n = session_mgr.active_count()
+            session_mgr.stop_recording()
+            print(f"[~] Vigilancia y grabación DETENIDAS desde la app ({n} grabación(es) cortadas).")
+            return ok("Vigilancia detenida." + (f" {n} grabación(es) cerrándose; pasarán a la cola de render." if n else ""))
+        return fail("Acción desconocida.")
+
+    async def model_action(request: web.Request) -> web.Response:
+        d = await body(request)
+        plat, user, action = str(d.get("platform", "")).strip(), str(d.get("username", "")).strip(), d.get("action")
+        if not plat or not user:
+            return fail("Falta la plataforma o el usuario.")
+        key = f"{plat.lower()}::{user.lower()}"
+        if action == "pause":
+            paused = session_mgr.state.toggle_paused(key)
+            return ok(f"{user} ({plat}) pausado." if paused else f"{user} ({plat}) se vuelve a vigilar.", paused=paused)
+        if action == "notify":
+            on = session_mgr.state.toggle_notify(key)
+            return ok(f"Te avisaré cuando {user} ({plat}) se conecte." if on else f"Aviso desactivado para {user}.", notify=on)
+        if action == "remove":
+            removed = wp._remove_model_everywhere(urls_path, config_mgr, plat, user)
+            session_mgr.state.forget(key)
+            if not removed:
+                return fail(f"No se encontró {user} ({plat}) en la lista.")
+            return ok(f"Quitado {user} ({plat}) de {' y '.join(removed)}.")
+        return fail("Acción desconocida.")
+
+    async def model_add(request: web.Request) -> web.Response:
+        d = await body(request)
+        raw = str(d.get("raw", "")).strip()
+        fallback = str(d.get("platform", "Chaturbate")).strip() or "Chaturbate"
+        if not raw:
+            return fail("Introduce un enlace o nombre de usuario.")
+        parsed = wp._parse_url_fn()(raw) if ("." in raw or "/" in raw) else (fallback, raw.lstrip("@"))
+        if not parsed or not parsed[1]:
+            return fail("No se pudo interpretar la plataforma o el usuario.")
+        plat, user = parsed[0].strip(), parsed[1].strip()
+        existing = wp._find_existing_entry(urls_path, config_mgr, plat, user)
+        if existing:
+            return fail(f"{user} ({plat}) ya está en {existing}.")
+        if not urls_path.exists():
+            urls_path.write_text("# Añade un enlace por línea\n", encoding="utf-8")
+        line = raw if raw.startswith(("http://", "https://")) else wp._build_canonical_url(plat, user)
+        with urls_path.open("a", encoding="utf-8") as f:
+            f.write(f"{line}\n")
+        session_mgr.wake_event.set()  # comprobarlo ya, sin esperar al intervalo
+        return ok(f"Añadido {user} ({plat}).")
+
+    async def recover_temp(request: web.Request) -> web.Response:
+        added = await wp.recover_orphan_temp_sessions(config_mgr, session_mgr, render_queue, idle_seconds=5.0)
+        return ok(f"Encoladas {len(added)} sesiones para renderizar." if added else "No hay sesiones temporales pendientes.")
+
+    async def get_settings(request: web.Request) -> web.Response:
+        config_mgr.reload()
+        return web.json_response({
+            "settings": config_mgr.data["settings"],
+            "paths": config_mgr.data["paths"],
+            "codecs": list(CODECS.keys()),
+        })
+
+    async def post_settings(request: web.Request) -> web.Response:
+        d = await body(request)
+        # JSON -> mapping de formulario: las casillas falsas no se envían
+        form = {k: v for k, v in d.items() if v is not False and v is not None}
+        msg, warnings = wp.apply_settings_mapping(config_mgr, form, manage_autostart=False)
+        return web.json_response({"ok": not warnings, "msg": msg, "warnings": warnings})
+
+    async def notify_test(request: web.Request) -> web.Response:
+        session_mgr.notify("StreamRecorder", "Así se verán los avisos.")
+        return ok("Aviso de prueba enviado.")
+
+    async def get_log(request: web.Request) -> web.Response:
+        try:
+            limit = max(1, min(800, int(request.query.get("limit", "400"))))
+        except ValueError:
+            limit = 400
+        lines = [{"t": t, "level": lv, "text": tx} for t, lv, tx in reversed(log_buffer.recent(limit))]
+        return web.json_response({"lines": lines, "errors": log_buffer.error_count()})
+
+    async def shutdown(request: web.Request) -> web.Response:
+        """Cierre ordenado pedido por la app: cierra grabaciones (se encolan) y corta los renders."""
+        import main as _main
+        _main.RUNTIME["fast_exit"] = True
+        fn = _main.RUNTIME.get("request_shutdown")
+        if callable(fn):
+            asyncio.get_running_loop().call_later(0.2, fn)
+        return ok("Cerrando el motor.")
+
+    async def ping(request: web.Request) -> web.Response:
+        return web.json_response({"ok": True, "app": "StreamRecorder", "time": time.time()})
+
+    app.router.add_get("/api/ping", ping)
+    app.router.add_get("/api/state", get_state)
+    app.router.add_get("/api/events", events)
+    app.router.add_get("/api/log", get_log)
+    app.router.add_get("/api/settings", get_settings)
+    app.router.add_post("/api/settings", post_settings)
+    app.router.add_post("/api/recording", recording)
+    app.router.add_post("/api/model", model_action)
+    app.router.add_post("/api/models/add", model_add)
+    app.router.add_post("/api/recover-temp", recover_temp)
+    app.router.add_post("/api/notify/test", notify_test)
+    app.router.add_post("/api/shutdown", shutdown)
+    # Las peticiones OPTIONS (preflight CORS) las responde origin_guard directamente.

@@ -30,6 +30,7 @@ def output_candidates(output_dir: Path, formatted_name: str) -> list[Path]:
 
 class NvencWorker:
     def __init__(self, config: dict):
+        self._procs: set = set()  # procesos ffmpeg en marcha (para cortarlos al cerrar la app)
         self.apply_settings(config)
         max_renders = config["settings"].get("max_concurrent_renders", 2)
         self.semaphore = asyncio.Semaphore(max_renders)
@@ -75,6 +76,14 @@ class NvencWorker:
         """Borra la carpeta temporal de la sesión y su miniatura una vez existe el vídeo final."""
         shutil.rmtree(session_dir, ignore_errors=True)
         (session_dir.parent / ".thumbs" / f"{formatted_name}.jpg").unlink(missing_ok=True)
+
+    def kill_all(self) -> None:
+        """Corta los ffmpeg en marcha (cierre rápido). La sesión queda en temporales y se rehace al abrir."""
+        for proc in list(self._procs):
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
 
     def _binary_merge(self, files: list[Path], target_file: Path) -> None:
         with open(target_file, "wb") as outfile:
@@ -200,10 +209,14 @@ class NvencWorker:
                         elif key == "progress":
                             report(stage="Renderizando", done=done, total=total, speed=speed)
 
+                self._procs.add(process)
                 progress_task = asyncio.create_task(read_progress())
-                stderr = await process.stderr.read()
-                await process.wait()
-                await progress_task
+                try:
+                    stderr = await process.stderr.read()
+                    await process.wait()
+                    await progress_task
+                finally:
+                    self._procs.discard(process)
 
                 if process.returncode == 0 and temp_out.exists() and temp_out.stat().st_size > 0:
                     out_file.parent.mkdir(parents=True, exist_ok=True)

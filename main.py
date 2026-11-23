@@ -527,7 +527,7 @@ async def poll_loop(
         await _wait_poll_interval(session_mgr, stop_event, interval)
 
 
-async def main(start_recording: bool = False):
+async def main(start_recording: bool = False, port: int = 8085):
     log_buffer.install()
     config_mgr = ConfigManager("config.yaml")
     nvenc_worker = NvencWorker(config_mgr.data)
@@ -541,6 +541,8 @@ async def main(start_recording: bool = False):
         "loop": asyncio.get_running_loop(),
         "session_mgr": session_mgr,
         "config_mgr": config_mgr,
+        "nvenc_worker": nvenc_worker,
+        "port": port,
     })
     if callable(RUNTIME.get("pending_notifier")):
         session_mgr.notifier = RUNTIME.pop("pending_notifier")
@@ -565,7 +567,7 @@ async def main(start_recording: bool = False):
         render_queue=render_queue,
         urls_path=urls_file,
         host="127.0.0.1",
-        port=8085,
+        port=port,
     )
 
     async with aiohttp.ClientSession() as http_session:
@@ -580,7 +582,7 @@ async def main(start_recording: bool = False):
         }
 
         print("=== StreamRecorder iniciado (Ctrl+C para detener) ===")
-        print("[i] Panel web: http://127.0.0.1:8085")
+        print(f"[i] Panel web: http://127.0.0.1:{port}")
         print(f"[i] Archivo de enlaces: {urls_file.resolve()}")
 
         try:
@@ -595,8 +597,14 @@ async def main(start_recording: bool = False):
             watchdog_task.cancel()
             await asyncio.gather(reporter_task, recovery_task, watchdog_task, return_exceptions=True)
             await session_mgr.wait_all_sessions()
-            await render_queue.join()
-            await consumer_task
+            if RUNTIME.get("fast_exit"):
+                # Cierre de la app: no esperar a la cola de render; lo pendiente se rehace al abrir
+                nvenc_worker.kill_all()
+                consumer_task.cancel()
+                await asyncio.gather(consumer_task, return_exceptions=True)
+            else:
+                await render_queue.join()
+                await consumer_task
             await web_runner.cleanup()
 
 
