@@ -2378,17 +2378,40 @@ def create_web_app(
         return f"{n / 1024 ** 3:.2f} GB" if n >= 1024 ** 3 else f"{n / 1024 ** 2:.0f} MB"
 
     async def library_list(request: web.Request) -> web.Response:
+        """Vídeos de la biblioteca con filtros y orden.
+        Parámetros: q, platform, sort (date_desc|date_asc|dur_desc|dur_asc|size_desc|size_asc|name),
+        dur_min/dur_max (segundos), size_min/size_max (bytes), since (epoch), limit."""
         out, tmp, ffmpeg = _lib_dirs()
+        qp = request.query
+
+        def num(name: str) -> float | None:
+            try:
+                v = float(qp.get(name, ""))
+                return v if v >= 0 else None
+            except ValueError:
+                return None
+
         try:
-            limit = max(1, min(1000, int(request.query.get("limit", "60"))))
+            limit = max(1, min(2000, int(qp.get("limit", "60"))))
         except ValueError:
             limit = 60
-        q = request.query.get("q", "").strip().lower()
+        q = qp.get("q", "").strip().lower()
+        platform = qp.get("platform", "").strip().lower()
+        sort = qp.get("sort", "date_desc")
+        dur_min, dur_max = num("dur_min"), num("dur_max")
+        size_min, size_max, since = num("size_min"), num("size_max"), num("since")
+
         videos = await asyncio.to_thread(library.list_videos, out)
         total_bytes = sum(v.size for v in videos)
-        matched = [v for v in videos if not q or q in v.model.split("::")[-1] or q in v.path.name.lower()]
-        matched.sort(key=lambda v: v.start, reverse=True)
-        page = matched[:limit]
+        matched = [
+            v for v in videos
+            if (not q or q in v.model.split("::")[-1] or q in v.path.name.lower())
+            and (not platform or v.model.split("::")[0] == platform)
+            and (size_min is None or v.size >= size_min)
+            and (size_max is None or v.size < size_max)
+            and (since is None or v.start >= since)
+        ]
+
         cache_file = tmp / ".library_durations.json"
         sem = asyncio.Semaphore(6)
 
@@ -2396,23 +2419,54 @@ def create_web_app(
             async with sem:
                 return await asyncio.to_thread(library.video_duration, v, ffmpeg, cache_file)
 
-        durations = await asyncio.gather(*(dur(v) for v in page))
+        # La duración solo se mide para todos si hace falta (filtrar u ordenar por duración); está en caché
+        need_all_durations = sort in ("dur_desc", "dur_asc") or dur_min is not None or dur_max is not None
+        durations: dict = {}
+        if need_all_durations:
+            for v, d in zip(matched, await asyncio.gather(*(dur(v) for v in matched))):
+                durations[v.path] = d
+            matched = [
+                v for v in matched
+                if (dur_min is None or (durations[v.path] or 0) >= dur_min)
+                and (dur_max is None or (durations[v.path] or 0) < dur_max)
+            ]
+
+        sorters = {
+            "date_desc": (lambda v: v.start, True),
+            "date_asc": (lambda v: v.start, False),
+            "size_desc": (lambda v: v.size, True),
+            "size_asc": (lambda v: v.size, False),
+            "dur_desc": (lambda v: durations.get(v.path) or 0, True),
+            "dur_asc": (lambda v: durations.get(v.path) or 0, False),
+            "name": (lambda v: v.path.name.lower(), False),
+        }
+        key, reverse = sorters.get(sort, sorters["date_desc"])
+        matched.sort(key=key, reverse=reverse)
+        page = matched[:limit]
+        missing = [v for v in page if v.path not in durations]
+        for v, d in zip(missing, await asyncio.gather(*(dur(v) for v in missing))):
+            durations[v.path] = d
         await asyncio.to_thread(library.save_duration_cache, cache_file)
+
         items = []
-        for v, d in zip(page, durations):
+        for v in page:
             plat, _, user = v.model.partition("::")
-            m = library.parse_session_name(v.path.stem)
+            d = durations.get(v.path)
+            tag = {"chaturbate": "Chaturbate", "stripchat": "Stripchat", "amateurtv": "AmateurTV", "camsoda": "CamSoda"}.get(plat, plat.capitalize())
             items.append({
                 "p": v.path.relative_to(out).as_posix(),
                 "name": v.path.name,
-                "user": v.path.name.split(f"-{plat.capitalize()}-")[0] if f"-{plat.capitalize()}-" in v.path.name else user,
-                "platform": plat.capitalize(),
+                "user": v.path.name.split(f"-{tag}-")[0] if f"-{tag}-" in v.path.name else user,
+                "platform": tag,
                 "date": time.strftime("%d/%m/%Y %H:%M", time.localtime(v.start)),
                 "duration": _format_duration(d),
                 "size": _fmt_size(v.size),
+                "dur_s": d,
+                "bytes": v.size,
             })
         return web.json_response({
             "items": items, "matched": len(matched), "total": len(videos), "total_size": _fmt_size(total_bytes),
+            "matched_size": _fmt_size(sum(v.size for v in matched)),
         })
 
     async def library_thumb(request: web.Request) -> web.Response:

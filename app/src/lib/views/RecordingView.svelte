@@ -57,6 +57,12 @@
     report(await post("/api/model", { action, platform: m.platform, username: m.user }));
   }
 
+  // "usuario-Plataforma-fecha" -> { user, platform }
+  const parseSession = (name: string) => {
+    const m = name.match(/^(.+)-(Chaturbate|Stripchat|AmateurTV|CamSoda)-\d{4}-/i);
+    return m ? { user: m[1], platform: m[2] } : { user: name, platform: "" };
+  };
+
   const badge = (s: string) => ({ Grabando: "live", Pausado: "paused", "No grabable": "blocked" })[s] ?? "idle";
 </script>
 
@@ -98,13 +104,17 @@
 {#if e.active.length}
   <div class="rec-grid">
     {#each e.active as r (r.name)}
+      {@const info = parseSession(r.name)}
       <article class="rec card">
         <div class="thumb">
           {#if r.thumb}<img src={url(r.thumb)} alt="" />{:else}<span class="faint">Sin imagen todavía</span>{/if}
           <span class="live-tag"><span class="dot"></span>EN DIRECTO</span>
         </div>
         <div class="rec-info">
-          <div class="ellipsis rec-name" title={r.name}>{r.name.split(/-(Chaturbate|Stripchat|AmateurTV|CamSoda)-/)[0]}</div>
+          <div class="row rec-title">
+            <span class="ellipsis rec-name" title={r.name}>{info.user}</span>
+            {#if info.platform}<span class="plat-tag {info.platform.toLowerCase()}">{info.platform}</span>{/if}
+          </div>
           <div class="row muted small">
             <span>{r.media}</span><span>·</span><span>{r.mb.toFixed(0)} MB</span>
             <span class="grow"></span>
@@ -168,7 +178,8 @@
   .live-tag { position: absolute; top: 8px; left: 8px; display: flex; gap: 6px; align-items: center; font-size: .68rem; font-weight: 800; letter-spacing: .06em; background: rgba(0,0,0,.65); padding: 3px 8px; border-radius: 6px; }
   .live-tag .dot { width: 7px; height: 7px; background: var(--red); }
   .rec-info { padding: 10px 12px; }
-  .rec-name { font-weight: 650; margin-bottom: 3px; }
+  .rec-title { margin-bottom: 3px; gap: 8px; }
+  .rec-name { font-weight: 650; min-width: 0; }
   .small { font-size: .8rem; }
   .age.ok { color: #86efac; }
   .age.warn { color: #fcd34d; }

@@ -69,3 +69,10 @@ h2 { font-size: 1rem; margin: 0 0 12px; font-weight: 600; }
 .pill.blocked { background: rgba(239,68,68,.12); border-color: rgba(239,68,68,.4); color: #fca5a5; }
 .pill.idle { color: #b7c1d1; }
 .empty { color: var(--muted); padding: 18px 4px; }
+
+/* etiqueta de plataforma */
+.plat-tag { font-size: .68rem; font-weight: 700; padding: 1px 7px; border-radius: 5px; flex-shrink: 0; letter-spacing: .02em; border: 1px solid transparent; }
+.plat-tag.chaturbate { background: rgba(244, 115, 33, .16); color: #fdba74; border-color: rgba(244, 115, 33, .45); }
+.plat-tag.stripchat { background: rgba(220, 38, 38, .16); color: #fca5a5; border-color: rgba(220, 38, 38, .45); }
+.plat-tag.amateurtv { background: rgba(168, 85, 247, .16); color: #d8b4fe; border-color: rgba(168, 85, 247, .45); }
+.plat-tag.camsoda { background: rgba(59, 130, 246, .16); color: #93c5fd; border-color: rgba(59, 130, 246, .45); }
