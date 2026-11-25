@@ -21,6 +21,37 @@ def parse_args() -> argparse.Namespace:
     return p.parse_args()
 
 
+def start_lag_watchdog(limit: float = 3.0) -> None:
+    """Si el bucle de eventos se bloquea más de `limit` s, anota en el log dónde está atascado
+    (una vez por bloqueo). Sirve para encontrar trabajo pesado que se hace sin pasar a otro hilo."""
+    import threading
+
+    loop = asyncio.get_running_loop()
+    main_ident = threading.get_ident()
+    beat = [time.monotonic()]
+
+    def tick() -> None:
+        beat[0] = time.monotonic()
+        loop.call_later(0.5, tick)
+
+    loop.call_soon(tick)
+
+    def watch() -> None:
+        reported = False
+        while True:
+            time.sleep(1.0)
+            lag = time.monotonic() - beat[0]
+            if lag > limit and not reported:
+                reported = True
+                frame = sys._current_frames().get(main_ident)
+                where = "".join(traceback.format_stack(frame)[-6:]) if frame else "?"
+                print(f"[lag] Motor bloqueado {lag:.1f} s en:\n{where}")
+            elif lag <= limit:
+                reported = False
+
+    threading.Thread(target=watch, name="lag-watchdog", daemon=True).start()
+
+
 def run() -> int:
     args = parse_args()
     data_dir = Path(args.data_dir).expanduser().resolve()
@@ -43,6 +74,7 @@ def run() -> int:
     print(f"\n=== Motor iniciado {time.strftime('%Y-%m-%d %H:%M:%S')} · datos: {data_dir} · puerto {args.port} ===")
 
     async def runner() -> None:
+        start_lag_watchdog()
         task = asyncio.create_task(core_main.main(start_recording=args.start_recording, port=args.port))
         core_main.RUNTIME["request_shutdown"] = task.cancel
         try:

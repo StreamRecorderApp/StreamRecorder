@@ -295,6 +295,33 @@ async def orphan_recovery_loop(
             continue
 
 
+def _status_lines(temp_root: Path, current: set[str], active_keys: list[str]) -> list[str]:
+    lines = []
+    if not active_keys or not temp_root.exists():
+        return lines
+    for sdir in sorted(temp_root.iterdir(), key=lambda p: p.name):
+        if not sdir.is_dir() or sdir.name.startswith(("test_", ".")):
+            continue
+        if current:
+            if sdir.name not in current:
+                continue
+        elif not any(k.split("::", 1)[-1] in sdir.name.lower() for k in active_keys):
+            continue
+        try:
+            files = {}
+            for kind in ("video", "audio"):
+                d = sdir / kind
+                files[kind] = [f for f in d.iterdir() if f.is_file() and f.suffix.lower() in (".ts", ".mp4", ".m4s")] if d.exists() else []
+            v_segs = [f for f in files["video"] if not f.name.startswith("000000_init")]
+            a_segs = [f for f in files["audio"] if not f.name.startswith("000000_init")]
+            total_mb = sum(f.stat().st_size for f in files["video"] + files["audio"]) / 1048576
+        except OSError:
+            continue
+        audio_info = f" | {len(a_segs)} audio segs" if a_segs else ""
+        lines.append(f"  • {sdir.name}: {len(v_segs)} segs{audio_info} ({total_mb:.1f} MB)")
+    return lines
+
+
 async def status_reporter(
     temp_root: Path,
     render_queue: asyncio.Queue,
@@ -319,32 +346,13 @@ async def status_reporter(
             continue
 
         now_str = datetime.now().strftime("%H:%M:%S")
+        # Solo las grabaciones en curso (las de la cola ya se ven en la pestaña Renderizado);
+        # contar sus trozos se hace en otro hilo para no frenar el motor.
+        current = {Path(p).name for p in getattr(session_mgr, "session_dirs", {}).values()}
+        lines = await asyncio.to_thread(_status_lines, temp_root, current, active_keys)
         print(f"\n--- Estado [{now_str}] | Grabando: {len(active_keys)} | Cola NVENC: {queued_renders} ---")
-
-        if temp_root.exists():
-            session_dirs = sorted(
-                [d for d in temp_root.iterdir() if d.is_dir() and not d.name.startswith("test_")],
-                key=lambda p: p.name,
-            )
-            for sdir in session_dirs:
-                video_dir = sdir / "video"
-                audio_dir = sdir / "audio"
-                if not video_dir.exists() and not audio_dir.exists():
-                    continue
-
-                v_files = [f for f in video_dir.iterdir() if f.is_file() and f.suffix.lower() in (".ts", ".mp4", ".m4s")] if video_dir.exists() else []
-                a_files = [f for f in audio_dir.iterdir() if f.is_file() and f.suffix.lower() in (".ts", ".mp4", ".m4s")] if audio_dir.exists() else []
-
-                v_segs = [f for f in v_files if not f.name.startswith("000000_init")]
-                a_segs = [f for f in a_files if not f.name.startswith("000000_init")]
-
-                total_mb = (
-                    sum(f.stat().st_size for f in v_files) + sum(f.stat().st_size for f in a_files)
-                ) / 1048576
-
-                audio_info = f" | {len(a_segs)} audio segs" if a_segs else ""
-                print(f"  • {sdir.name}: {len(v_segs)} segs{audio_info} ({total_mb:.1f} MB)")
-
+        for line in lines:
+            print(line)
         print("--------------------------------------------------------------")
 
 
