@@ -1259,7 +1259,8 @@ async def recover_orphan_temp_sessions(
             continue
 
         try:
-            segs = [f for f in _segment_files(v_dir) if f.stat().st_size > 0]
+            # Revisar miles de trozos tarda: en otro hilo para no frenar el motor
+            segs = await asyncio.to_thread(lambda d=v_dir: [f for f in _segment_files(d) if f.stat().st_size > 0])
             if not segs:
                 # Sesión sin ningún segmento (falló al empezar): se elimina pasada 1 h
                 has_audio = bool(_segment_files(sdir / "audio"))
@@ -1270,7 +1271,7 @@ async def recover_orphan_temp_sessions(
                     shutil.rmtree(sdir, ignore_errors=True)
                     print(f"[i] Eliminada sesión temporal vacía: {sdir.name}")
                 continue
-            latest_mtime = max(f.stat().st_mtime for f in segs)
+            latest_mtime = await asyncio.to_thread(lambda: max(f.stat().st_mtime for f in segs))
         except OSError:
             continue
         if now - latest_mtime < idle_seconds:
