@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import uuid
 
+from core.fmp4_fix import merge_fragments
 from core.postprocess import SESSION_RE
 
 # Códecs NVENC disponibles: clave de ajuste -> (encoder de ffmpeg, argumentos extra)
@@ -85,11 +86,20 @@ class NvencWorker:
             except ProcessLookupError:
                 pass
 
-    def _binary_merge(self, files: list[Path], target_file: Path) -> None:
+    def _binary_merge(self, files: list[Path], target_file: Path) -> float | None:
+        """Une los fragmentos. En fMP4 corrige los reinicios de tiempo de la emisión (si la
+        plataforma reinicia el directo, el tiempo vuelve a 0 y ffmpeg se atascaba).
+        Devuelve la duración en segundos si se puede saber por los fragmentos."""
+        if any(f.suffix.lower() in (".mp4", ".m4s") for f in files):
+            fixer = merge_fragments(files, target_file)
+            if fixer.jumps:
+                print(f"[i] {target_file.name}: corregidos {fixer.jumps} reinicio(s) de tiempo de la emisión")
+            return fixer.duration()
         with open(target_file, "wb") as outfile:
             for f in files:
                 with open(f, "rb") as infile:
                     shutil.copyfileobj(infile, outfile)
+        return None
 
     def _ffprobe_path(self) -> str:
         ff = Path(self.ffmpeg_path)
@@ -157,10 +167,10 @@ class NvencWorker:
 
             try:
                 report(stage="Uniendo fragmentos", done=None, total=None, speed=None)
-                await asyncio.to_thread(self._binary_merge, video_chunks, merged_video)
+                frag_total = await asyncio.to_thread(self._binary_merge, video_chunks, merged_video)
                 if has_separate_audio:
                     await asyncio.to_thread(self._binary_merge, audio_chunks, merged_audio)
-                total = await asyncio.to_thread(self._real_duration, merged_video)
+                total = frag_total or await asyncio.to_thread(self._real_duration, merged_video)
                 report(stage="Renderizando", done=0.0, total=total, speed=None)
 
                 cmd = [self.ffmpeg_path, "-y", "-nostats", "-progress", "pipe:1", "-i", str(merged_video)]
@@ -179,6 +189,9 @@ class NvencWorker:
                     "-preset", self.preset,
                     "-rc", "vbr",
                     "-cq", self.cq,
+                    # aresample=async: el audio sigue a sus marcas de tiempo (rellena con silencio los
+                    # trozos perdidos y no se atasca con paquetes de duración corrupta)
+                    "-af", "aresample=async=1",
                     "-c:a", "aac",
                     "-b:a", self.audio_bitrate,
                     "-movflags", "+faststart",
