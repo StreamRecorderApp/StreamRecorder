@@ -33,8 +33,8 @@ class NvencWorker:
     def __init__(self, config: dict):
         self._procs: set = set()  # procesos ffmpeg en marcha (para cortarlos al cerrar la app)
         self.apply_settings(config)
-        max_renders = config["settings"].get("max_concurrent_renders", 2)
-        self.semaphore = asyncio.Semaphore(max_renders)
+        # El número de renders a la vez lo controlan los puestos de main.nvenc_consumer
+        self.semaphore = asyncio.Semaphore(8)
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.temp_dir.mkdir(parents=True, exist_ok=True)
         self._remove_stale_intermediates()
