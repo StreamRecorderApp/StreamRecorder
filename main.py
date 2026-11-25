@@ -184,8 +184,33 @@ def busy_models(session_mgr: SessionManager, render_queue: asyncio.Queue, temp_r
     return busy
 
 
+MAX_RENDER_SLOTS = 4
+_POST_LOCK: asyncio.Lock | None = None
+
+
+def _post_lock() -> asyncio.Lock:
+    global _POST_LOCK
+    if _POST_LOCK is None:
+        _POST_LOCK = asyncio.Lock()
+    return _POST_LOCK
+
+
+def render_slots(config_mgr: ConfigManager | None) -> int:
+    """Renders simultáneos según Ajustes (1..MAX_RENDER_SLOTS)."""
+    try:
+        n = int(float((config_mgr.data["settings"] if config_mgr else {}).get("max_concurrent_renders", 2)))
+    except (TypeError, ValueError):
+        n = 2
+    return max(1, min(MAX_RENDER_SLOTS, n))
+
+
 async def run_postprocess(post: PostProcessor, session_mgr: SessionManager, render_queue: asyncio.Queue, config_mgr: ConfigManager) -> None:
     """Une cortes y descarta vídeos cortos de las cadenas que ya están cerradas."""
+    async with _post_lock():
+        await _run_postprocess(post, session_mgr, render_queue, config_mgr)
+
+
+async def _run_postprocess(post: PostProcessor, session_mgr: SessionManager, render_queue: asyncio.Queue, config_mgr: ConfigManager) -> None:
     try:
         temp_root = Path(config_mgr.data["paths"]["temp_dir"])
         busy = busy_models(session_mgr, render_queue, temp_root)
@@ -204,8 +229,15 @@ async def nvenc_consumer(
     session_mgr: SessionManager | None = None,
     post: PostProcessor | None = None,
     config_mgr: ConfigManager | None = None,
+    slot: int = 0,
 ):
     while not stop_event.is_set() or not queue.empty():
+        if slot >= render_slots(config_mgr):
+            # Puesto desactivado en Ajustes: espera (si se sube el número, se pone a trabajar solo)
+            if stop_event.is_set():
+                return
+            await asyncio.sleep(2.0)
+            continue
         try:
             session_dir, formatted_name = await asyncio.wait_for(queue.get(), timeout=1.0)
         except asyncio.TimeoutError:
@@ -244,7 +276,8 @@ async def nvenc_consumer(
                 })
             out_file = worker.output_path_for(formatted_name)
             if ok and post and out_file.exists():
-                await asyncio.to_thread(post.register, out_file, formatted_name)
+                async with _post_lock():
+                    await asyncio.to_thread(post.register, out_file, formatted_name)
         finally:
             if session_mgr:
                 session_mgr.unmark_rendering(formatted_name)
@@ -558,9 +591,12 @@ async def main(start_recording: bool = False, port: int = 8085):
     urls_file = Path("urls.txt")
     temp_root = Path(config_mgr.data["paths"]["temp_dir"])
 
-    consumer_task = asyncio.create_task(
-        nvenc_consumer(nvenc_worker, render_queue, stop_event, session_mgr=session_mgr, post=post, config_mgr=config_mgr)
-    )
+    # Varios puestos de render; cuántos trabajan lo decide el ajuste "renders a la vez" (en vivo)
+    consumer_task = asyncio.gather(*(
+        nvenc_consumer(nvenc_worker, render_queue, stop_event, session_mgr=session_mgr, post=post,
+                       config_mgr=config_mgr, slot=i)
+        for i in range(MAX_RENDER_SLOTS)
+    ))
     reporter_task = asyncio.create_task(
         status_reporter(temp_root, render_queue, session_mgr, stop_event, interval=30.0)
     )

@@ -2005,6 +2005,7 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
     st["merge_gap_minutes"] = num("merge_gap_minutes", 0, 240, 10)
     st["min_recording_seconds"] = num("min_recording_seconds", 0, 3600, 60)
     st["min_free_gb"] = num("min_free_gb", 0, 10000, 20)
+    st["max_concurrent_renders"] = int(num("max_concurrent_renders", 1, 4, 2))
     st["stall_seconds"] = num("stall_seconds", 0, 3600, 90)
     st["check_interval_seconds"] = num("check_interval_seconds", 10, 600, 30)
     path_warnings = []
