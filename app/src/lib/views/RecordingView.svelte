@@ -63,6 +63,14 @@
     return m ? { user: m[1], platform: m[2] } : { user: name, platform: "" };
   };
 
+  // Grabando ahora: por orden alfabético del nombre (sin distinguir mayúsculas) y luego por plataforma
+  const activeSorted = $derived(
+    [...e.active].sort((a, b) => {
+      const x = parseSession(a.name), y = parseSession(b.name);
+      return x.user.localeCompare(y.user, "es", { sensitivity: "base" }) || x.platform.localeCompare(y.platform) || a.name.localeCompare(b.name);
+    }),
+  );
+
   const badge = (s: string) => ({ Grabando: "live", Pausado: "paused", "No grabable": "blocked" })[s] ?? "idle";
 </script>
 
@@ -103,7 +111,7 @@
 <h2 class="section-title">Grabando ahora <span class="pill">{e.active.length}</span></h2>
 {#if e.active.length}
   <div class="rec-grid">
-    {#each e.active as r (r.name)}
+    {#each activeSorted as r (r.name)}
       {@const info = parseSession(r.name)}
       <article class="rec card">
         <div class="thumb">
