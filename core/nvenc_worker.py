@@ -127,7 +127,7 @@ class NvencWorker:
             out_file = self.output_path_for(formatted_name)
             if out_file.exists() and out_file.stat().st_size > 0:
                 print(f"[i] Ya existe en destino, omitiendo y limpiando temporal: {formatted_name}")
-                self._cleanup_session(session_dir, formatted_name)
+                await asyncio.to_thread(self._cleanup_session, session_dir, formatted_name)
                 return True
 
             video_dir = session_dir / "video"
@@ -220,9 +220,10 @@ class NvencWorker:
 
                 if process.returncode == 0 and temp_out.exists() and temp_out.stat().st_size > 0:
                     out_file.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.move(str(temp_out), str(out_file))
+                    # Mover a otra unidad copia el archivo entero: fuera del bucle de eventos
+                    await asyncio.to_thread(shutil.move, str(temp_out), str(out_file))
                     print(f"[✓] Completado con éxito: {out_file.name}")
-                    self._cleanup_session(session_dir, formatted_name)
+                    await asyncio.to_thread(self._cleanup_session, session_dir, formatted_name)
                     return True
 
                 print(f"[X] Error FFmpeg en {formatted_name}: {stderr.decode(errors='ignore')[-300:]}")
