@@ -102,6 +102,15 @@
 
     <section class="card">
       <h2>Vídeo final</h2>
+      <label class="field"><span>Renders a la vez</span>
+        <select bind:value={s.max_concurrent_renders}>
+          <option value={1}>1 (la gráfica va más libre para jugar)</option>
+          <option value={2}>2</option>
+          <option value={3}>3</option>
+          <option value={4}>4</option>
+        </select>
+        <small>Más a la vez vacía antes la cola, pero la gráfica trabaja más. Se aplica al momento: los que estén en marcha terminan.</small>
+      </label>
       <label class="field"><span>Códec (NVENC)</span>
         <select bind:value={s.video_codec}>{#each codecs as c}<option value={c.id}>{c.label}</option>{/each}</select>
         <small>Se aplica a los siguientes renders. Los trozos con códec distinto no se unen.</small>
