@@ -1326,6 +1326,41 @@ def _probe_single_media_duration(ffprobe_bin: str, media_file: Path) -> float | 
     return None
 
 
+_SESSION_DUR_CACHE: dict[str, float | None] = {}
+_SESSION_DUR_PENDING: set[str] = set()
+_SESSION_DUR_SEM: asyncio.Semaphore | None = None
+
+
+async def _session_duration_cached(ffprobe_bin: str, session_dir: Path | None, budget: list[int] | None = None) -> float | None:
+    """Duración de una sesión terminada. Se mide una sola vez y en segundo plano: mientras tanto
+    devuelve None ("--:--") para que el estado responda al momento aunque haya muchas en cola."""
+    global _SESSION_DUR_SEM
+    if session_dir is None:
+        return None
+    key = str(session_dir)
+    if key in _SESSION_DUR_CACHE:
+        return _SESSION_DUR_CACHE[key]
+    if key in _SESSION_DUR_PENDING:
+        return None
+    if _SESSION_DUR_SEM is None:
+        _SESSION_DUR_SEM = asyncio.Semaphore(2)
+    _SESSION_DUR_PENDING.add(key)
+
+    async def measure():
+        try:
+            async with _SESSION_DUR_SEM:
+                dur = await asyncio.to_thread(_estimate_session_duration_sync, ffprobe_bin, session_dir)
+            if dur is not None:
+                if len(_SESSION_DUR_CACHE) > 2000:
+                    _SESSION_DUR_CACHE.clear()
+                _SESSION_DUR_CACHE[key] = dur
+        finally:
+            _SESSION_DUR_PENDING.discard(key)
+
+    asyncio.get_running_loop().create_task(measure())
+    return None
+
+
 def _estimate_session_duration_sync(ffprobe_bin: str, session_dir: Path | None) -> float | None:
     try:
         return _estimate_session_duration_unsafe(ffprobe_bin, session_dir)
@@ -1545,9 +1580,18 @@ async def _ensure_session_thumb(
 def _collect_active_sessions(temp_root: Path, session_mgr: SessionManager) -> list[dict]:
     active_keys = {k for k, t in session_mgr.active_sessions.items() if not t.done()}
     rows = []
+    if not active_keys:
+        return rows
+    current = {Path(p).name for p in getattr(session_mgr, "session_dirs", {}).values()}
     if temp_root.exists():
         for sdir in sorted(temp_root.iterdir(), key=lambda p: p.name):
             if not sdir.is_dir() or sdir.name.startswith("test_") or sdir.name.startswith("."):
+                continue
+            if current:
+                is_act = sdir.name in current
+            else:
+                is_act = any(k.split("::", 1)[-1] in sdir.name.lower() for k in active_keys)
+            if not is_act:
                 continue
             v_dir = sdir / "video"
             a_dir = sdir / "audio"
@@ -1560,12 +1604,7 @@ def _collect_active_sessions(temp_root: Path, session_mgr: SessionManager) -> li
                 newest = max((f.stat().st_mtime for f in v_ts + a_ts), default=sdir.stat().st_mtime)
             except OSError:
                 continue  # la carpeta se acaba de renderizar y borrar
-            current = {Path(p).name for p in getattr(session_mgr, "session_dirs", {}).values()}
-            if current:
-                is_act = sdir.name in current
-            else:
-                is_act = any(k.split("::", 1)[-1] in sdir.name.lower() for k in active_keys)
-            if is_act:
+            if True:
                 rows.append({
                     "name": sdir.name,
                     "media": f"{v_segs}v" + (f" / {a_segs}a" if a_segs else ""),
@@ -1598,6 +1637,7 @@ async def _extract_nvenc_progress(
     items = []
     seen_names = set()
     now = time.time()
+    budget = [3]
 
     queued_map = {}
     queue_items = list(getattr(render_queue, "_queue", []))
@@ -1666,7 +1706,7 @@ async def _extract_nvenc_progress(
                 duration_str = "Preparando…"
             else:
                 resolved_dir = _locate_session_dir(temp_root, s_name, s_dir)
-                video_dur = await asyncio.to_thread(_estimate_session_duration_sync, ffprobe_bin, resolved_dir)
+                video_dur = await _session_duration_cached(ffprobe_bin, resolved_dir, budget)
                 duration_str = f"Vídeo final: {_format_duration(video_dur)}"
             items.append({
                 "name": s_name,
@@ -1683,7 +1723,7 @@ async def _extract_nvenc_progress(
             continue
         seen_names.add(name)
         resolved_dir = _locate_session_dir(temp_root, name, s_dir)
-        video_dur = await asyncio.to_thread(_estimate_session_duration_sync, ffprobe_bin, resolved_dir)
+        video_dur = await _session_duration_cached(ffprobe_bin, resolved_dir, budget)
         items.append({
             "name": name,
             "pct": None,

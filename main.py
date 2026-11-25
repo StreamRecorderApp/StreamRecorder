@@ -163,7 +163,7 @@ async def record_worker(
     else:
         print(f"[i] Sin segmentos reales en {formatted_name}, limpiando temporal.")
         if session_dir.exists():
-            shutil.rmtree(session_dir, ignore_errors=True)
+            await asyncio.to_thread(shutil.rmtree, session_dir, ignore_errors=True)
 
 
 def busy_models(session_mgr: SessionManager, render_queue: asyncio.Queue, temp_root: Path) -> set[str]:
