@@ -78,7 +78,8 @@ class NvencWorker:
                     print(f"[i] Borrado intermedio de un render interrumpido: {f.name}")
                 except OSError:
                     pass
-        for pattern in ("*.merging.tmp.mp4", "*/*.merging.tmp.mp4", ".*.rendering.tmp.mp4", "*/.*.rendering.tmp.mp4"):
+        for pattern in ("*.merging.tmp.mp4", "*/*.merging.tmp.mp4", ".*.rendering.tmp.mp4", "*/.*.rendering.tmp.mp4",
+                        ".*.concat.txt", "*/.*.concat.txt"):
             for f in self.output_dir.glob(pattern):
                 f.unlink(missing_ok=True)
 
