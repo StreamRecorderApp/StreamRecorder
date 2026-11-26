@@ -259,9 +259,10 @@ async def nvenc_consumer(
             if session_mgr:
                 info = session_mgr.render_progress.get(formatted_name, {})
                 started = info.get("started_at") or time.time()
-                out_path = worker.output_path_for(formatted_name)
+                out_path = await asyncio.to_thread(worker.output_path_for, formatted_name)
                 try:
-                    size_mb = out_path.stat().st_size / 1048576 if ok and out_path.exists() else None
+                    size_mb = await asyncio.to_thread(
+                        lambda: out_path.stat().st_size / 1048576 if ok and out_path.exists() else None)
                 except OSError:
                     size_mb = None
                 session_mgr.render_history.appendleft({
@@ -274,13 +275,13 @@ async def nvenc_consumer(
                     "size_mb": size_mb,
                     "path": str(out_path) if ok else None,
                 })
-            out_file = worker.output_path_for(formatted_name)
-            if ok and post and out_file.exists():
+            out_file = await asyncio.to_thread(worker.output_path_for, formatted_name)
+            if ok and post and await asyncio.to_thread(out_file.exists):
                 async with _post_lock():
                     await asyncio.to_thread(post.register, out_file, formatted_name)
             # Tramos extra (la sesión cambió de resolución y se guardó en varios vídeos)
             for extra_path, extra_name in getattr(worker, "extra_outputs", {}).pop(formatted_name, []):
-                if ok and post and extra_path.exists():
+                if ok and post and await asyncio.to_thread(extra_path.exists):
                     async with _post_lock():
                         await asyncio.to_thread(post.register, extra_path, extra_name)
         finally:
