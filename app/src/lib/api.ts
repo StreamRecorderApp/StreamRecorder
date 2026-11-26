@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 export type ActiveRec = { name: string; media: string; mb: number; age: number; thumb: string | null };
 export type Model = {
   key: string; platform: string; user: string; source: string; state: string;
-  paused: boolean; notify: boolean; reason: string | null; thumb: string | null;
+  paused: boolean; notify: boolean; focus: boolean; reason: string | null; thumb: string | null;
 };
 export type RenderItem = {
   name: string; pct: number | null; label: string; elapsed_str: string; duration_str: string; is_working: boolean;
@@ -15,7 +15,7 @@ export type HistoryItem = {
 };
 export type Disk = { drive: string; label: string; free_gb: number | null; level: "ok" | "warn" | "low" };
 export type EngineState = {
-  recording: { enabled: boolean; active_count: number; total_models: number; disk_warning: string | null };
+  recording: { enabled: boolean; active_count: number; total_models: number; disk_warning: string | null; focus: string[] };
   active: ActiveRec[];
   models: Model[];
   render: {
