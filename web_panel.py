@@ -1815,6 +1815,8 @@ def _model_state(session_mgr: SessionManager, key: str, active_sessions: list[st
         return "No grabable"
     if session_mgr.state.is_paused(key):
         return "Pausado"
+    if not session_mgr.state.in_focus(key):
+        return "Fuera del modo solo"
     return "Vigilando" if getattr(session_mgr, "recording_enabled", True) else "En pausa"
 
 

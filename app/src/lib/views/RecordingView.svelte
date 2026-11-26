@@ -21,8 +21,9 @@
       if (!map.has(p)) map.set(p, []);
       map.get(p)!.push(m);
     }
-    const rank = (s: string) => ({ Grabando: 0, "No grabable": 1, Vigilando: 2, "En pausa": 2, Pausado: 3 })[s] ?? 2;
-    for (const list of map.values()) list.sort((a, b) => rank(a.state) - rank(b.state) || a.user.localeCompare(b.user));
+    const rank = (s: string) => ({ Grabando: 0, "No grabable": 1, Vigilando: 2, "En pausa": 2, "Fuera del modo solo": 3, Pausado: 4 })[s] ?? 2;
+    for (const list of map.values())
+      list.sort((a, b) => Number(b.focus) - Number(a.focus) || rank(a.state) - rank(b.state) || a.user.localeCompare(b.user));
     return [...map.entries()].sort((a, b) => (order.indexOf(a[0]) + 99) % 99 - (order.indexOf(b[0]) + 99) % 99);
   });
 
@@ -49,7 +50,16 @@
     if (res.ok) raw = "";
   }
 
-  async function act(m: Model, action: "pause" | "notify" | "remove") {
+  const focus = $derived(e.recording.focus ?? []);
+  const focusNames = $derived(
+    focus.map((k) => e.models.find((m) => m.key === k)?.user ?? k.split("::")[1]).join(", "),
+  );
+
+  async function clearFocus() {
+    report(await post("/api/model", { action: "focus_clear" }));
+  }
+
+  async function act(m: Model, action: "pause" | "notify" | "remove" | "focus") {
     if (action === "remove") {
       const ok = await confirmDialog(`¿Quitar a ${m.user}?`, `Se quitará de ${m.source}. Los vídeos ya grabados no se borran.`, { ok: "Quitar", danger: true });
       if (!ok) return;
@@ -71,7 +81,7 @@
     }),
   );
 
-  const badge = (s: string) => ({ Grabando: "live", Pausado: "paused", "No grabable": "blocked" })[s] ?? "idle";
+  const badge = (s: string) => ({ Grabando: "live", Pausado: "paused", "No grabable": "blocked", "Fuera del modo solo": "out" })[s] ?? "idle";
 </script>
 
 <header class="head">
@@ -82,7 +92,9 @@
   <div class="grow">
     <div class="ctl-title"><span class="dot"></span>{e.recording.enabled ? "Vigilancia y grabación activas" : "Vigilancia y grabación detenidas"}</div>
     <div class="muted">
-      {#if e.recording.enabled}
+      {#if e.recording.enabled && focus.length}
+        Modo solo: comprobando {focus.length} de {e.recording.total_models} canales · {e.recording.active_count} grabando ahora
+      {:else if e.recording.enabled}
         Comprobando {e.recording.total_models} canales · {e.recording.active_count} grabando ahora
       {:else}
         No se comprueba ningún canal. El renderizado sigue funcionando{e.recording.active_count ? ` · ${e.recording.active_count} grabación(es) cerrándose` : ""}.
@@ -94,6 +106,14 @@
     {e.recording.enabled ? "Detener" : "Iniciar vigilancia"}
   </button>
 </section>
+
+{#if focus.length}
+  <div class="focus-banner">
+    <Icon name="target" />
+    <span class="grow"><b>Modo solo</b> · solo se vigila a <b>{focusNames}</b>. Las demás no se comprueban (las grabaciones que ya estaban en marcha terminan normalmente).</span>
+    <button onclick={clearFocus}>Volver a todas</button>
+  </div>
+{/if}
 
 {#if e.recording.disk_warning}
   <div class="warn-banner"><Icon name="alert" />{e.recording.disk_warning}</div>
@@ -145,7 +165,7 @@
   <h3 class="plat">{plat} <span class="faint">{list.length}</span></h3>
   <div class="models">
     {#each list as m (m.key)}
-      <div class="model" class:paused={m.paused}>
+      <div class="model" class:paused={m.paused} class:out={focus.length && !m.focus} class:focused={m.focus}>
         {#if m.thumb}<img class="mthumb" src={url(m.thumb)} alt="" />{/if}
         <div class="grow">
           <button class="link ellipsis mname" title="Ver la ficha de {m.user}" onclick={() => openSheet(m.key)}>{m.user}</button>
@@ -154,6 +174,7 @@
         <div class="mright">
           <span class="pill {badge(m.state)}" title={m.reason ?? ""}>{m.state}</span>
           <div class="row actions">
+            <button class="ghost focus-btn" class:on={m.focus} title={m.focus ? "Quitar del modo solo" : focus.length ? "Añadir al modo solo" : "Seguir solo a esta modelo (las demás dejan de vigilarse)"} onclick={() => act(m, "focus")}><Icon name="target" size={16} /></button>
             <button class="ghost" class:on={m.notify} title={m.notify ? "Quitar aviso" : "Avisarme cuando se conecte"} onclick={() => act(m, "notify")}><Icon name="bell" size={16} /></button>
             <button class="ghost" title={m.paused ? "Reanudar" : "Pausar solo este modelo"} onclick={() => act(m, "pause")}><Icon name={m.paused ? "play" : "pause"} size={16} /></button>
             <button class="ghost danger-hover" title="Quitar de la lista" onclick={() => act(m, "remove")}><Icon name="trash" size={16} /></button>
@@ -198,7 +219,13 @@
   .plat { font-size: .78rem; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); margin: 18px 0 8px; display: flex; gap: 8px; }
   .models { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 8px; }
   .model { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 9px; background: var(--panel); border: 1px solid var(--border); min-width: 0; }
-  .model.paused { opacity: .55; }
+  .model.paused, .model.out { opacity: .5; }
+  .model.out:hover { opacity: 1; }
+  .model.focused { border-color: rgba(59, 130, 246, .6); box-shadow: inset 3px 0 0 var(--accent); }
+  .focus-btn.on { color: #60a5fa !important; }
+  .focus-banner { display: flex; gap: 10px; align-items: center; padding: 10px 14px; border-radius: 10px; background: #13223b; border: 1px solid rgba(59, 130, 246, .5); color: #cfe0fb; margin-bottom: 14px; }
+  .focus-banner :global(svg) { color: #60a5fa; flex-shrink: 0; }
+  .focus-banner button { flex-shrink: 0; }
   .model.paused:hover { opacity: 1; }
   .mthumb { width: 96px; aspect-ratio: 16/9; object-fit: cover; border-radius: 6px; flex-shrink: 0; }
   .mname { font-weight: 600; display: block; max-width: 100%; }
