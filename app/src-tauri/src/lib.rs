@@ -197,9 +197,25 @@ fn shutdown_engine(app: &AppHandle) {
         std::thread::sleep(Duration::from_millis(200));
     }
     if let Some(child) = state.child.lock().unwrap().take() {
+        // El motor empaquetado son dos procesos (lanzador + motor) y puede tener ffmpeg en marcha:
+        // se cierra el árbol entero; matar solo el lanzador dejaba el motor huérfano.
+        kill_tree(child.pid());
         let _ = child.kill();
     }
 }
+
+#[cfg(windows)]
+fn kill_tree(pid: u32) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let _ = std::process::Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status();
+}
+
+#[cfg(not(windows))]
+fn kill_tree(_pid: u32) {}
 
 fn quit_app(app: &AppHandle) {
     let state = app.state::<AppState>();
