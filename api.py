@@ -84,6 +84,8 @@ def register_api(
     app.on_startup.append(_on_startup)
 
     # ------------------------------------------------------------------ estado
+    _hist_paths: dict[str, str | None] = {}
+
     async def build_state() -> dict:
         config_mgr.reload()
         paths = config_mgr.data["paths"]
@@ -143,9 +145,14 @@ def register_api(
 
         # Render
         total_q, items = await wp._extract_nvenc_progress(session_mgr, render_queue, temp_root, ffprobe_bin)
-        history = []
-        for h in list(session_mgr.render_history):
-            history.append({**{k: v for k, v in h.items() if k != "path"}, "p": wp._history_rel_path(h.get("path"))})
+        # Ruta de cada vídeo del historial: se calcula una vez y en otro hilo (el disco de
+        # grabaciones puede ser mecánico y tardar segundos en responder mientras escribe)
+        hist = list(session_mgr.render_history)
+        missing = [h.get("path") for h in hist if h.get("path") and h.get("path") not in _hist_paths]
+        if missing:
+            found = await asyncio.to_thread(lambda: {p: wp._history_rel_path(p) for p in missing})
+            _hist_paths.update(found)
+        history = [{**{k: v for k, v in h.items() if k != "path"}, "p": _hist_paths.get(h.get("path"))} for h in hist]
         try:
             pending_merge = len(json.loads((temp_root / ".render_candidates.json").read_text(encoding="utf-8")))
         except Exception:

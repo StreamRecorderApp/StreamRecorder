@@ -35,6 +35,9 @@ class NvencWorker:
         self._procs: set = set()  # procesos ffmpeg en marcha (para cortarlos al cerrar la app)
         # Vídeos extra de una sesión partida por cambio de resolución: {sesión: [(ruta, nombre)]}
         self.extra_outputs: dict[str, list[tuple[Path, str]]] = {}
+        # Escrituras en la carpeta de destino de una en una (si es un disco mecánico, dos a la vez
+        # lo hacen ir mucho más lento). Unir los trozos en temporales sí va en paralelo.
+        self._dest_lock: asyncio.Lock | None = None
         self.apply_settings(config)
         # El número de renders a la vez lo controlan los puestos de main.nvenc_consumer
         self.semaphore = asyncio.Semaphore(8)
@@ -190,7 +193,7 @@ class NvencWorker:
         parts: list[tuple[Path, Path, str]] = []
         try:
             dest_dir = out_file.parent
-            dest_dir.mkdir(parents=True, exist_ok=True)
+            await asyncio.to_thread(dest_dir.mkdir, parents=True, exist_ok=True)
             if not runs or len(runs) == 1:
                 tmp = dest_dir / f".cp_{job_id}_000.rendering.tmp.mp4"
                 parts.append((tmp, out_file, formatted_name))
@@ -201,7 +204,7 @@ class NvencWorker:
                 print(f"[i] {formatted_name}: cambia de resolución ({sizes}); se guarda en {len(runs)} vídeos")
                 for i, (start_s, _e, _w, _h) in enumerate(runs):
                     name = formatted_name if i == 0 else self._shifted_name(formatted_name, start_s)
-                    parts.append((dest_dir / f".cp_{job_id}_{i:03d}.rendering.tmp.mp4", self.output_path_for(name), name))
+                    parts.append((dest_dir / f".cp_{job_id}_{i:03d}.rendering.tmp.mp4", await asyncio.to_thread(self.output_path_for, name), name))
                 # El muxer de segmentos corta en el primer fotograma clave a partir de cada tiempo
                 # (el cambio de resolución siempre empieza en uno): se adelanta 0,5 s por margen
                 cuts = ",".join(f"{max(0.0, st - 0.5):.3f}" for st, _e, _w, _h in runs[1:])
@@ -209,14 +212,17 @@ class NvencWorker:
                        "-f", "segment", "-segment_times", cuts, "-reset_timestamps", "1",
                        "-segment_format", "mp4", "-segment_format_options", "movflags=+faststart",
                        str(dest_dir / f".cp_{job_id}_%03d.rendering.tmp.mp4")]
-            code, err = await self._run_ffmpeg(cmd)
-            made = [t for t, _f, _n in parts if t.exists() and t.stat().st_size > 0]
+            if self._dest_lock is None:
+                self._dest_lock = asyncio.Lock()
+            async with self._dest_lock:
+                code, err = await self._run_ffmpeg(cmd)
+            made = await asyncio.to_thread(lambda: [t for t, _f, _n in parts if t.exists() and t.stat().st_size > 0])
             if code != 0 or len(made) != len(parts):
                 print(f"[!] ffmpeg (copia) falló o no cortó donde debía: {err.strip()[-300:]}")
                 return False
             extras = []
             for i, (tmp, final, name) in enumerate(parts):
-                final.parent.mkdir(parents=True, exist_ok=True)
+                await asyncio.to_thread(final.parent.mkdir, parents=True, exist_ok=True)
                 await asyncio.to_thread(shutil.move, str(tmp), str(final))
                 print(f"[✓] Completado con éxito (sin recodificar): {final.name}")
                 if i:
@@ -239,8 +245,8 @@ class NvencWorker:
                     pass
 
         async with self.semaphore:
-            out_file = self.output_path_for(formatted_name)
-            if out_file.exists() and out_file.stat().st_size > 0:
+            out_file = await asyncio.to_thread(self.output_path_for, formatted_name)
+            if await asyncio.to_thread(lambda: out_file.exists() and out_file.stat().st_size > 0):
                 print(f"[i] Ya existe en destino, omitiendo y limpiando temporal: {formatted_name}")
                 await asyncio.to_thread(self._cleanup_session, session_dir, formatted_name)
                 return True
