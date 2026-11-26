@@ -102,6 +102,13 @@
 
     <section class="card">
       <h2>Vídeo final</h2>
+      <label class="field"><span>Cómo se hace el vídeo final</span>
+        <select bind:value={s.render_mode}>
+          <option value="copy">Unir sin recodificar (rápido, calidad original)</option>
+          <option value="nvenc">Recodificar con la gráfica (NVENC)</option>
+        </select>
+        <small>Sin recodificar es casi instantáneo y no pierde calidad. Si la resolución cambia a mitad de directo, se guarda en varios vídeos. Recodificar solo tiene sentido para usar H.265/AV1 y que ocupen menos.</small>
+      </label>
       <label class="field"><span>Renders a la vez</span>
         <select bind:value={s.max_concurrent_renders}>
           <option value={1}>1 (la gráfica va más libre para jugar)</option>
@@ -111,7 +118,7 @@
         </select>
         <small>Más a la vez vacía antes la cola, pero la gráfica trabaja más. Se aplica al momento: los que estén en marcha terminan.</small>
       </label>
-      <label class="field"><span>Códec (NVENC)</span>
+      <label class="field" class:disabled={s.render_mode !== "nvenc"}><span>Códec (NVENC)</span>
         <select bind:value={s.video_codec}>{#each codecs as c}<option value={c.id}>{c.label}</option>{/each}</select>
         <small>Se aplica a los siguientes renders. Los trozos con códec distinto no se unen.</small>
       </label>
@@ -170,6 +177,7 @@
 <style>
   .head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 16px; gap: 12px; }
   .small { font-size: .78rem; }
+  .disabled { opacity: .5; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 14px; align-items: start; }
   .wide { grid-column: 1 / -1; }
   .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
