@@ -659,6 +659,7 @@ async def main(start_recording: bool = False, port: int = 8085):
             if RUNTIME.get("fast_exit"):
                 # Cierre de la app: no esperar a la cola de render; lo pendiente se rehace al abrir
                 nvenc_worker.kill_all()
+                post.kill_all()
                 consumer_task.cancel()
                 await asyncio.gather(consumer_task, return_exceptions=True)
             else:
