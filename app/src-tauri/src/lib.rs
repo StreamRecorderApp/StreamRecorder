@@ -34,6 +34,7 @@ struct AppState {
     data_dir: Mutex<PathBuf>,
     close_to_tray: AtomicBool,
     quitting: AtomicBool,
+    restarting: AtomicBool,
 }
 
 #[derive(Serialize)]
@@ -258,9 +259,14 @@ fn engine_info(state: tauri::State<AppState>) -> EngineInfo {
 
 #[tauri::command]
 fn restart_engine(app: AppHandle) {
+    // Pulsar Reintentar varias veces arrancaba varios motores a la vez: solo uno a la vez
+    if app.state::<AppState>().restarting.swap(true, Ordering::SeqCst) {
+        return;
+    }
     std::thread::spawn(move || {
         shutdown_engine(&app);
         start_engine(&app);
+        app.state::<AppState>().restarting.store(false, Ordering::SeqCst);
     });
 }
 
