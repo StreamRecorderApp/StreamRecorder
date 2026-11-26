@@ -278,6 +278,11 @@ async def nvenc_consumer(
             if ok and post and out_file.exists():
                 async with _post_lock():
                     await asyncio.to_thread(post.register, out_file, formatted_name)
+            # Tramos extra (la sesión cambió de resolución y se guardó en varios vídeos)
+            for extra_path, extra_name in getattr(worker, "extra_outputs", {}).pop(formatted_name, []):
+                if ok and post and extra_path.exists():
+                    async with _post_lock():
+                        await asyncio.to_thread(post.register, extra_path, extra_name)
         finally:
             if session_mgr:
                 session_mgr.unmark_rendering(formatted_name)
