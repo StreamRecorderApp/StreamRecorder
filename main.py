@@ -502,8 +502,13 @@ async def poll_loop(
         ]
         active_labels = [k.replace("::", " @ ") for k in active_keys]
 
+        focus = session_mgr.state.focus_models
+        if focus:
+            head = f"[~] Modo solo: {', '.join(sorted(k.split('::')[-1] for k in focus))}"
+        else:
+            head = f"[~] Vigilando {len(models)} canal(es)"
         summary = (
-            f"[~] Vigilando {len(models)} canal(es) | Grabando ("
+            f"{head} | Grabando ("
             f"{len(active_labels)}): {', '.join(active_labels) if active_labels else 'ninguno'}"
         )
         if summary != last_summary:
@@ -524,6 +529,9 @@ async def poll_loop(
 
             if session_mgr.state.is_paused(model_key(platform_name, username)):
                 continue
+
+            if not session_mgr.state.in_focus(model_key(platform_name, username)):
+                continue  # modo solo activo y este modelo no está incluido
 
             if await session_mgr.is_recording(username, platform_name):
                 continue
