@@ -206,7 +206,10 @@ def render_slots(config_mgr: ConfigManager | None) -> int:
 
 async def run_postprocess(post: PostProcessor, session_mgr: SessionManager, render_queue: asyncio.Queue, config_mgr: ConfigManager) -> None:
     """Une cortes y descarta vídeos cortos de las cadenas que ya están cerradas."""
-    async with _post_lock():
+    lock = _post_lock()
+    if lock.locked():
+        return
+    async with lock:
         await _run_postprocess(post, session_mgr, render_queue, config_mgr)
 
 
@@ -277,13 +280,11 @@ async def nvenc_consumer(
                 })
             out_file = await asyncio.to_thread(worker.output_path_for, formatted_name)
             if ok and post and await asyncio.to_thread(out_file.exists):
-                async with _post_lock():
-                    await asyncio.to_thread(post.register, out_file, formatted_name)
+                await asyncio.to_thread(post.register, out_file, formatted_name)
             # Tramos extra (la sesión cambió de resolución y se guardó en varios vídeos)
             for extra_path, extra_name in getattr(worker, "extra_outputs", {}).pop(formatted_name, []):
                 if ok and post and await asyncio.to_thread(extra_path.exists):
-                    async with _post_lock():
-                        await asyncio.to_thread(post.register, extra_path, extra_name)
+                    await asyncio.to_thread(post.register, extra_path, extra_name)
         finally:
             if session_mgr:
                 session_mgr.unmark_rendering(formatted_name)
