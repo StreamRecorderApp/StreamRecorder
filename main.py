@@ -1,3 +1,5 @@
+import os as _os
+_os.environ.setdefault("AIOHTTP_NOSENDFILE", "1")  # ver engine.py: vídeos > 2 GB
 import asyncio
 from datetime import datetime
 from pathlib import Path
