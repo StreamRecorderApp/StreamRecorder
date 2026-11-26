@@ -7,6 +7,10 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+
+# El envío rápido de archivos de Windows (TransmitFile) no admite más de 2 GB por llamada: los vídeos
+# grandes llegaban vacíos al reproductor. aiohttp lo lee al importarse, así que va antes de todo.
+os.environ.setdefault("AIOHTTP_NOSENDFILE", "1")
 from pathlib import Path
 import sys
 import time
