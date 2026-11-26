@@ -127,6 +127,7 @@ class PostProcessor:
         min_secs = max(0.0, float(self._settings.get("min_recording_seconds", 60)))
         now = time.time()
         messages: list[str] = []
+        ready: list[list[dict]] = []
 
         with self._lock:
             items = [c for c in self._load() if Path(c["path"]).exists()]
@@ -156,11 +157,15 @@ class PostProcessor:
                     if not force and now - last_end < gap:
                         keep.extend(chain)  # aún podría llegar otro trozo
                         continue
-                    msg = self._close_chain(chain, min_secs)
-                    if msg:
-                        messages.append(msg)
+                    ready.append(chain)
 
             self._save(keep)
+
+        # Unir puede tardar minutos (disco mecánico): se hace sin bloquear el registro de vídeos nuevos
+        for chain in ready:
+            msg = self._close_chain(chain, min_secs)
+            if msg:
+                messages.append(msg)
         return messages
 
     def _close_chain(self, chain: list[dict], min_secs: float) -> str | None:
@@ -194,7 +199,7 @@ class PostProcessor:
         try:
             res = subprocess.run(
                 [self._ffmpeg(), "-y", "-v", "error", "-f", "concat", "-safe", "0",
-                 "-i", str(list_file), "-c", "copy", "-movflags", "+faststart", str(tmp_out)],
+                 "-i", str(list_file), "-c", "copy", "-f", "mp4", str(tmp_out)],
                 capture_output=True, text=True, timeout=3600,
             )
             info = self.probe(tmp_out) if res.returncode == 0 and tmp_out.exists() else None
