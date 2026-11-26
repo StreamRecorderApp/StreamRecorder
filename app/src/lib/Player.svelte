@@ -175,7 +175,7 @@
           onended={() => { try { localStorage.removeItem(posKey(current.p)); } catch {} }}></video>
         {#if error}
           <div class="err">
-            <p>No se puede reproducir dentro de la app (probablemente es H.265 y Windows no tiene las <i>Extensiones de vídeo HEVC</i>).</p>
+            <p>No se puede reproducir dentro de la app. Si el vídeo se grabó en H.265/AV1, Windows necesita sus extensiones de vídeo; si no, puede que el archivo esté dañado.</p>
             <button class="primary" onclick={() => action("play")}><Icon name="external" />Abrir en el reproductor de Windows</button>
           </div>
         {/if}
