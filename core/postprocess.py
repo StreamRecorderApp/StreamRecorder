@@ -50,6 +50,17 @@ class PostProcessor:
     def __init__(self, config_mgr):
         self.config_mgr = config_mgr
         self._lock = threading.Lock()
+        self._procs: set = set()
+        self.closing = False
+
+    def kill_all(self) -> None:
+        """Corta las uniones en marcha (cierre de la app). Sus trozos vuelven a la lista y se unen al abrir."""
+        self.closing = True
+        for proc in list(self._procs):
+            try:
+                proc.kill()
+            except OSError:
+                pass
 
     # ---- rutas / ajustes -------------------------------------------------
     @property
@@ -163,10 +174,22 @@ class PostProcessor:
 
         # Unir puede tardar minutos (disco mecánico): se hace sin bloquear el registro de vídeos nuevos
         for chain in ready:
+            if self.closing:
+                self._requeue(chain)
+                continue
             msg = self._close_chain(chain, min_secs)
             if msg:
                 messages.append(msg)
+            elif self.closing:
+                self._requeue(chain)  # se cortó al cerrar la app: se une la próxima vez
         return messages
+
+    def _requeue(self, chain: list[dict]) -> None:
+        with self._lock:
+            items = self._load()
+            known = {c["path"] for c in items}
+            items.extend(c for c in chain if c["path"] not in known and Path(c["path"]).exists())
+            self._save(items)
 
     def _close_chain(self, chain: list[dict], min_secs: float) -> str | None:
         target = Path(chain[0]["path"])
@@ -175,7 +198,10 @@ class PostProcessor:
         if len(chain) > 1:
             merged = self._concat([Path(c["path"]) for c in chain], target)
             if merged is None:
-                print(f"[!] No se pudieron unir {len(chain)} trozos de {target.name}; se dejan separados.")
+                if self.closing:
+                    print(f"[i] Unión de {target.name} interrumpida al cerrar; se repetirá al abrir.")
+                else:
+                    print(f"[!] No se pudieron unir {len(chain)} trozos de {target.name}; se dejan separados.")
                 return None
             total = merged
             print(f"[+] Unidos {len(chain)} trozos -> {target.name} ({_fmt_dur(total)})")
@@ -197,12 +223,22 @@ class PostProcessor:
             lines.append(f"file '{safe}'")
         list_file.write_text("\n".join(lines), encoding="utf-8")
         try:
-            res = subprocess.run(
+            proc = subprocess.Popen(
                 [self._ffmpeg(), "-y", "-v", "error", "-f", "concat", "-safe", "0",
                  "-i", str(list_file), "-c", "copy", "-f", "mp4", str(tmp_out)],
-                capture_output=True, text=True, timeout=3600,
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
             )
-            info = self.probe(tmp_out) if res.returncode == 0 and tmp_out.exists() else None
+            self._procs.add(proc)
+            try:
+                proc.communicate(timeout=3600)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate()
+            finally:
+                self._procs.discard(proc)
+            if self.closing:
+                return None
+            info = self.probe(tmp_out) if proc.returncode == 0 and tmp_out.exists() else None
             expected = sum((self.probe(f) or {}).get("duration", 0.0) for f in files)
             if not info or info["duration"] < expected * 0.9:
                 tmp_out.unlink(missing_ok=True)

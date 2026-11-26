@@ -81,7 +81,10 @@ class NvencWorker:
         for pattern in ("*.merging.tmp.mp4", "*/*.merging.tmp.mp4", ".*.rendering.tmp.mp4", "*/.*.rendering.tmp.mp4",
                         ".*.concat.txt", "*/.*.concat.txt"):
             for f in self.output_dir.glob(pattern):
-                f.unlink(missing_ok=True)
+                try:
+                    f.unlink(missing_ok=True)
+                except OSError as exc:  # p. ej. aún lo está usando otro proceso
+                    print(f"[!] No se pudo borrar {f.name}: {exc}")
 
     def _cleanup_session(self, session_dir: Path, formatted_name: str) -> None:
         """Borra la carpeta temporal de la sesión y su miniatura una vez existe el vídeo final."""
