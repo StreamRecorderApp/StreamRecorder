@@ -129,6 +129,7 @@ def register_api(
             models.append({
                 "key": key, "platform": plat, "user": user, "source": source, "state": state,
                 "paused": session_mgr.state.is_paused(key), "notify": session_mgr.state.wants_notify(key),
+                "focus": key in session_mgr.state.focus_models,
                 "reason": session_mgr.unrecordable.get(key), "thumb": thumb,
             })
 
@@ -168,6 +169,7 @@ def register_api(
                 "enabled": bool(session_mgr.recording_enabled),
                 "active_count": len(active_keys),
                 "total_models": len(models),
+                "focus": sorted(session_mgr.state.focus_models),
                 "disk_warning": session_mgr.disk_warning,
             },
             "active": active,
@@ -253,12 +255,25 @@ def register_api(
     async def model_action(request: web.Request) -> web.Response:
         d = await body(request)
         plat, user, action = str(d.get("platform", "")).strip(), str(d.get("username", "")).strip(), d.get("action")
+        if action == "focus_clear":
+            session_mgr.state.clear_focus()
+            if getattr(session_mgr, "wake_event", None) is not None:
+                session_mgr.wake_event.set()
+            return ok("Modo solo desactivado: se vuelven a vigilar todos.")
         if not plat or not user:
             return fail("Falta la plataforma o el usuario.")
         key = f"{plat.lower()}::{user.lower()}"
         if action == "pause":
             paused = session_mgr.state.toggle_paused(key)
             return ok(f"{user} ({plat}) pausado." if paused else f"{user} ({plat}) se vuelve a vigilar.", paused=paused)
+        if action == "focus":
+            on = session_mgr.state.toggle_focus(key)
+            if getattr(session_mgr, "wake_event", None) is not None:
+                session_mgr.wake_event.set()
+            n = len(session_mgr.state.focus_models)
+            if on:
+                return ok(f"Modo solo: se vigila únicamente a {user}" + (f" y {n - 1} más." if n > 1 else "."), focus=on)
+            return ok(f"{user} sale del modo solo." + ("" if n else " Se vuelven a vigilar todos."), focus=on)
         if action == "notify":
             on = session_mgr.state.toggle_notify(key)
             return ok(f"Te avisaré cuando {user} ({plat}) se conecte." if on else f"Aviso desactivado para {user}.", notify=on)
