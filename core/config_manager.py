@@ -22,6 +22,7 @@ DEFAULT_CONFIG = {
     "settings": {
         "check_interval_seconds": 30,
         "max_concurrent_renders": 2,
+        "render_mode": "copy",
         "grace_period_seconds": 40,
         "segment_poll_seconds": 2.0,
         "nvenc_preset": "p4",

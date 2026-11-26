@@ -3,10 +3,11 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import time
 import uuid
 
 from core.fmp4_fix import merge_fragments
-from core.postprocess import SESSION_RE
+from core.postprocess import SESSION_RE, parse_session_name
 
 # Códecs NVENC disponibles: clave de ajuste -> (encoder de ffmpeg, argumentos extra)
 CODECS = {
@@ -32,6 +33,8 @@ def output_candidates(output_dir: Path, formatted_name: str) -> list[Path]:
 class NvencWorker:
     def __init__(self, config: dict):
         self._procs: set = set()  # procesos ffmpeg en marcha (para cortarlos al cerrar la app)
+        # Vídeos extra de una sesión partida por cambio de resolución: {sesión: [(ruta, nombre)]}
+        self.extra_outputs: dict[str, list[tuple[Path, str]]] = {}
         self.apply_settings(config)
         # El número de renders a la vez lo controlan los puestos de main.nvenc_consumer
         self.semaphore = asyncio.Semaphore(8)
@@ -51,6 +54,9 @@ class NvencWorker:
         codec = str(st.get("video_codec", "h264")).lower()
         self.codec = codec if codec in CODECS else "h264"
         self.folder_per_model = bool(st.get("folder_per_model", True))
+        # "copy": une los trozos sin recodificar (rápido, sin pérdida). "nvenc": recodifica con la gráfica
+        mode = str(st.get("render_mode", "copy")).lower()
+        self.render_mode = mode if mode in ("copy", "nvenc") else "copy"
 
     def output_path_for(self, formatted_name: str) -> Path:
         for cand in output_candidates(self.output_dir, formatted_name):
@@ -123,6 +129,103 @@ class NvencWorker:
         except Exception:
             return None
 
+    def _resolution_runs(self, media: Path) -> list[tuple[float, float | None, int, int]] | None:
+        """Tramos de resolución constante del vídeo unido: [(inicio, fin, ancho, alto)] en segundos
+        desde el principio. Solo decodifica los fotogramas clave (rápido). None si no se pudo medir."""
+        try:
+            res = subprocess.run(
+                [self._ffprobe_path(), "-v", "error", "-select_streams", "v:0", "-skip_frame", "nokey",
+                 "-show_entries", "frame=pts_time,width,height", "-of", "json", str(media)],
+                capture_output=True, text=True, timeout=900,
+            )
+            frames = json.loads(res.stdout or "{}").get("frames", [])
+        except Exception:
+            return None
+        points = []
+        for fr in frames:
+            try:
+                points.append((float(fr["pts_time"]), int(fr["width"]), int(fr["height"])))
+            except (KeyError, TypeError, ValueError):
+                continue
+        if not points:
+            return None
+        base = points[0][0]
+        runs: list[list] = []
+        for t, w, h in points:
+            if not runs or (w, h) != (runs[-1][2], runs[-1][3]):
+                if runs:
+                    runs[-1][1] = t - base
+                runs.append([t - base, None, w, h])
+        return [tuple(r) for r in runs]
+
+    @staticmethod
+    def _shifted_name(formatted_name: str, offset: float) -> str:
+        """Nombre de sesión con la hora de inicio desplazada `offset` segundos (para los tramos partidos)."""
+        m = SESSION_RE.match(formatted_name)
+        parsed = parse_session_name(formatted_name)
+        if not m or not parsed:
+            return f"{formatted_name}-parte"
+        ts = time.strftime("%Y-%m-%dT%H_%M_%S", time.localtime(parsed[1] + offset))
+        return f"{m.group('user')}-{m.group('plat')}-{ts}{formatted_name[m.end():]}"
+
+    async def _run_ffmpeg(self, cmd: list[str]) -> tuple[int, str]:
+        process = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+        )
+        self._procs.add(process)
+        try:
+            _, err = await process.communicate()
+        finally:
+            self._procs.discard(process)
+        return process.returncode, err.decode(errors="ignore")
+
+    async def _copy_render(self, merged_video: Path, merged_audio: Path | None, formatted_name: str,
+                           out_file: Path, job_id: str) -> bool:
+        """Une sin recodificar. Si la resolución cambia a mitad, crea un vídeo por cada tramo."""
+        runs = await asyncio.to_thread(self._resolution_runs, merged_video)
+        inputs = ["-i", str(merged_video)] + (["-i", str(merged_audio)] if merged_audio else [])
+        maps = ["-map", "0:v:0", "-map", "1:a?" if merged_audio else "0:a?"]
+
+        # [(archivo temporal, destino, nombre)]
+        parts: list[tuple[Path, Path, str]] = []
+        try:
+            if not runs or len(runs) == 1:
+                tmp = self.temp_dir / f"cp_{job_id}_000.mp4"
+                parts.append((tmp, out_file, formatted_name))
+                cmd = [self.ffmpeg_path, "-y", "-v", "error", *inputs, *maps, "-c", "copy",
+                       "-avoid_negative_ts", "make_zero", "-movflags", "+faststart", str(tmp)]
+            else:
+                sizes = ", ".join(f"{w}x{h}" for _, _, w, h in runs)
+                print(f"[i] {formatted_name}: cambia de resolución ({sizes}); se guarda en {len(runs)} vídeos")
+                for i, (start_s, _e, _w, _h) in enumerate(runs):
+                    name = formatted_name if i == 0 else self._shifted_name(formatted_name, start_s)
+                    parts.append((self.temp_dir / f"cp_{job_id}_{i:03d}.mp4", self.output_path_for(name), name))
+                # El muxer de segmentos corta en el primer fotograma clave a partir de cada tiempo
+                # (el cambio de resolución siempre empieza en uno): se adelanta 0,5 s por margen
+                cuts = ",".join(f"{max(0.0, st - 0.5):.3f}" for st, _e, _w, _h in runs[1:])
+                cmd = [self.ffmpeg_path, "-y", "-v", "error", *inputs, *maps, "-c", "copy",
+                       "-f", "segment", "-segment_times", cuts, "-reset_timestamps", "1",
+                       "-segment_format", "mp4", "-segment_format_options", "movflags=+faststart",
+                       str(self.temp_dir / f"cp_{job_id}_%03d.mp4")]
+            code, err = await self._run_ffmpeg(cmd)
+            made = [t for t, _f, _n in parts if t.exists() and t.stat().st_size > 0]
+            if code != 0 or len(made) != len(parts):
+                print(f"[!] ffmpeg (copia) falló o no cortó donde debía: {err.strip()[-300:]}")
+                return False
+            extras = []
+            for i, (tmp, final, name) in enumerate(parts):
+                final.parent.mkdir(parents=True, exist_ok=True)
+                await asyncio.to_thread(shutil.move, str(tmp), str(final))
+                print(f"[✓] Completado con éxito (sin recodificar): {final.name}")
+                if i:
+                    extras.append((final, name))
+            if extras:
+                self.extra_outputs[formatted_name] = extras
+            return True
+        finally:
+            for f in self.temp_dir.glob(f"cp_{job_id}_*.mp4"):
+                f.unlink(missing_ok=True)
+
     async def process_session(self, session_dir: Path, formatted_name: str, on_progress=None) -> bool:
         """on_progress(dict) recibe: stage, done, total, speed (segundos de vídeo y velocidad x)."""
 
@@ -157,7 +260,11 @@ class NvencWorker:
                 print(f"[!] Sin fragmentos reales de video en: {session_dir.name}")
                 return False
 
-            print(f"[>] Renderizando NVENC ({CODECS[self.codec][0]}): {formatted_name}")
+            copy_mode = self.render_mode == "copy"
+            if copy_mode:
+                print(f"[>] Uniendo sin recodificar: {formatted_name}")
+            else:
+                print(f"[>] Renderizando NVENC ({CODECS[self.codec][0]}): {formatted_name}")
 
             job_id = uuid.uuid4().hex
             merged_video = self.temp_dir / f"vid_{job_id}.mp4"
@@ -171,6 +278,19 @@ class NvencWorker:
                 if has_separate_audio:
                     await asyncio.to_thread(self._binary_merge, audio_chunks, merged_audio)
                 total = frag_total or await asyncio.to_thread(self._real_duration, merged_video)
+
+                if copy_mode:
+                    report(stage="Uniendo sin recodificar", done=None, total=total, speed=None)
+                    done_ok = await self._copy_render(
+                        merged_video, merged_audio if has_separate_audio else None,
+                        formatted_name, out_file, job_id,
+                    )
+                    if done_ok:
+                        report(stage="Uniendo sin recodificar", done=total, total=total, speed=None)
+                        await asyncio.to_thread(self._cleanup_session, session_dir, formatted_name)
+                        return True
+                    print(f"[!] No se pudo unir sin recodificar {formatted_name}: se recodifica con NVENC")
+
                 report(stage="Renderizando", done=0.0, total=total, speed=None)
 
                 cmd = [self.ffmpeg_path, "-y", "-nostats", "-progress", "pipe:1", "-i", str(merged_video)]
