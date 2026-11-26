@@ -75,7 +75,7 @@ class NvencWorker:
                     print(f"[i] Borrado intermedio de un render interrumpido: {f.name}")
                 except OSError:
                     pass
-        for pattern in ("*.merging.tmp.mp4", "*/*.merging.tmp.mp4"):
+        for pattern in ("*.merging.tmp.mp4", "*/*.merging.tmp.mp4", ".*.rendering.tmp.mp4", "*/.*.rendering.tmp.mp4"):
             for f in self.output_dir.glob(pattern):
                 f.unlink(missing_ok=True)
 
@@ -189,8 +189,10 @@ class NvencWorker:
         # [(archivo temporal, destino, nombre)]
         parts: list[tuple[Path, Path, str]] = []
         try:
+            dest_dir = out_file.parent
+            dest_dir.mkdir(parents=True, exist_ok=True)
             if not runs or len(runs) == 1:
-                tmp = self.temp_dir / f"cp_{job_id}_000.mp4"
+                tmp = dest_dir / f".cp_{job_id}_000.rendering.tmp.mp4"
                 parts.append((tmp, out_file, formatted_name))
                 cmd = [self.ffmpeg_path, "-y", "-v", "error", *inputs, *maps, "-c", "copy",
                        "-avoid_negative_ts", "make_zero", "-movflags", "+faststart", str(tmp)]
@@ -199,14 +201,14 @@ class NvencWorker:
                 print(f"[i] {formatted_name}: cambia de resolución ({sizes}); se guarda en {len(runs)} vídeos")
                 for i, (start_s, _e, _w, _h) in enumerate(runs):
                     name = formatted_name if i == 0 else self._shifted_name(formatted_name, start_s)
-                    parts.append((self.temp_dir / f"cp_{job_id}_{i:03d}.mp4", self.output_path_for(name), name))
+                    parts.append((dest_dir / f".cp_{job_id}_{i:03d}.rendering.tmp.mp4", self.output_path_for(name), name))
                 # El muxer de segmentos corta en el primer fotograma clave a partir de cada tiempo
                 # (el cambio de resolución siempre empieza en uno): se adelanta 0,5 s por margen
                 cuts = ",".join(f"{max(0.0, st - 0.5):.3f}" for st, _e, _w, _h in runs[1:])
                 cmd = [self.ffmpeg_path, "-y", "-v", "error", *inputs, *maps, "-c", "copy",
                        "-f", "segment", "-segment_times", cuts, "-reset_timestamps", "1",
                        "-segment_format", "mp4", "-segment_format_options", "movflags=+faststart",
-                       str(self.temp_dir / f"cp_{job_id}_%03d.mp4")]
+                       str(dest_dir / f".cp_{job_id}_%03d.rendering.tmp.mp4")]
             code, err = await self._run_ffmpeg(cmd)
             made = [t for t, _f, _n in parts if t.exists() and t.stat().st_size > 0]
             if code != 0 or len(made) != len(parts):
@@ -223,7 +225,7 @@ class NvencWorker:
                 self.extra_outputs[formatted_name] = extras
             return True
         finally:
-            for f in self.temp_dir.glob(f"cp_{job_id}_*.mp4"):
+            for f in out_file.parent.glob(f".cp_{job_id}_*.rendering.tmp.mp4"):
                 f.unlink(missing_ok=True)
 
     async def process_session(self, session_dir: Path, formatted_name: str, on_progress=None) -> bool:

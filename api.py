@@ -160,7 +160,7 @@ def register_api(
             if not path or drive in seen_drives:
                 continue
             seen_drives.add(drive)
-            gb = system_utils.free_gb(path)
+            gb = await asyncio.to_thread(system_utils.free_gb, path)  # el disco puede tardar si está ocupado
             level = "ok" if gb is None else ("low" if min_free > 0 and gb < min_free else ("warn" if gb < min_free * 2 else "ok"))
             disks.append({"drive": drive, "label": label, "free_gb": gb, "level": level})
 
