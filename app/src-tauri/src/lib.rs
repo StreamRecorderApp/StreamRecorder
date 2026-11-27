@@ -4,6 +4,8 @@
 //! motor (por ahora en Python), que esta app arranca como proceso acompañante y cierra de forma
 //! ordenada al salir. Se comunican por HTTP en 127.0.0.1.
 
+mod mpv;
+
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
@@ -228,6 +230,7 @@ fn quit_app(app: &AppHandle) {
     }
     let handle = app.clone();
     std::thread::spawn(move || {
+        handle.state::<mpv::MpvState>().shutdown(&handle);
         shutdown_engine(&handle);
         handle.exit(0);
     });
@@ -294,6 +297,7 @@ pub fn run() {
         )
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
+        .manage(mpv::MpvState::default())
         .manage(AppState {
             close_to_tray: AtomicBool::new(true),
             ..Default::default()
@@ -348,7 +352,17 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![engine_info, restart_engine, set_close_to_tray, quit])
+        .invoke_handler(tauri::generate_handler![
+            engine_info,
+            restart_engine,
+            set_close_to_tray,
+            quit,
+            mpv::mpv_available,
+            mpv::mpv_open,
+            mpv::mpv_rect,
+            mpv::mpv_command,
+            mpv::mpv_stop
+        ])
         .run(tauri::generate_context!())
         .expect("error al iniciar StreamRecorder");
 }
