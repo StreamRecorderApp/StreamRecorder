@@ -354,18 +354,18 @@
 {/if}
 
 <style>
-  .overlay { position: fixed; inset: 0; background: rgba(4,5,8,.9); z-index: 150; display: grid; place-items: center; padding: 2vh 2vw; }
-  .box { width: min(1600px, 100%); max-height: 100%; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .overlay { position: fixed; inset: 0; background: rgba(4,5,8,.9); z-index: 150; display: grid; place-items: center; padding: 12px; }
+  .box { width: 100%; max-height: 100%; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
   .top { display: flex; align-items: center; gap: 4px; padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--border); }
   .title { font-weight: 650; }
   .small { font-size: .8rem; }
   select { margin-right: 6px; padding: 4px 6px; }
   .stage { position: relative; background: #000; display: grid; place-items: center; min-height: 200px; }
   /* con mpv el hueco tiene tamaño fijo: mpv dibuja encima (ventana nativa) */
-  .box.mpv { width: min(1600px, 100%); height: 100%; }
+  .box.mpv { width: 100%; height: 100%; }
   .box.mpv .stage { flex: 1; min-height: 0; }
   .cover { padding: 20px; text-align: center; }
-  video { width: 100%; max-height: calc(96vh - 120px); display: block; background: #000; }
+  video { width: 100%; max-height: calc(100vh - 140px); display: block; background: #000; }
   .err { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; padding: 30px; background: #0b0e13; color: #fcd34d; }
   .on-trim { color: var(--amber) !important; background: var(--hover) !important; }
   .trim { padding: 10px 14px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; background: var(--panel-2); }
@@ -375,7 +375,7 @@
   .head { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: #fff; border-radius: 1px; }
   .tctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .tctl b { font-weight: 600; }
-  video { max-height: calc(96vh - 120px - var(--trim-h, 0px)); }
+  video { max-height: calc(100vh - 140px - var(--trim-h, 0px)); }
   .foot { padding: 6px 16px; border-top: 1px solid var(--border); }
   /* pantalla completa (mpv): solo el vídeo */
   .overlay.full { padding: 0; background: #000; }
