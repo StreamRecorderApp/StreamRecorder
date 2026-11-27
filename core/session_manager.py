@@ -19,6 +19,8 @@ class SessionManager:
         self.notifier = None                          # callable(title, message) que pone la app de escritorio
         self.notify_listeners: list = []              # otros oyentes (p. ej. eventos de la API)
         self.disk_warning: str | None = None
+        # clave -> (dirección de la emisión, cabeceras) mientras se graba: para verla en directo
+        self.live_urls: dict[str, tuple[str, dict]] = {}
         self.session_dirs: dict[str, Path] = {}       # clave -> carpeta temporal de la grabación en curso
         self.session_started: dict[str, float] = {}   # clave -> inicio de la grabación
         self.stalled_keys: set[str] = set()           # grabaciones cortadas por el vigilante
