@@ -12,7 +12,7 @@ from aiohttp import web
 
 from core.config_manager import ConfigManager
 from core.session_manager import SessionManager
-from core import system_utils, library, log_buffer
+from core import system_utils, library, log_buffer, favorites
 from core.nvenc_worker import CODECS, output_candidates
 
 
@@ -1194,6 +1194,32 @@ def _is_init_segment(f: Path) -> bool:
     return "_init." in f.name
 
 
+def segment_stats(seg_dir: Path) -> tuple[int, int, float]:
+    """(trozos sin contar el de inicio, bytes de todos, fecha del más reciente) de una carpeta video/ o audio/.
+    Usa os.scandir: en Windows el tamaño y la fecha vienen con el listado de la carpeta, sin consultar
+    archivo por archivo (con decenas de miles de trozos, consultarlos uno a uno tardaba decenas de segundos)."""
+    count, size, newest = 0, 0, 0.0
+    try:
+        with os.scandir(seg_dir) as it:
+            for e in it:
+                name = e.name
+                dot = name.rfind(".")
+                if dot < 0 or name[dot:].lower() not in _SEGMENT_SUFFIXES:
+                    continue
+                try:
+                    st = e.stat()
+                except OSError:
+                    continue
+                size += st.st_size
+                if st.st_mtime > newest:
+                    newest = st.st_mtime
+                if "_init." not in name:
+                    count += 1
+    except OSError:
+        pass
+    return count, size, newest
+
+
 def _segment_files(seg_dir: Path, include_init: bool = False) -> list[Path]:
     """Segmentos descargados (.ts o fMP4 .mp4/.m4s) de una carpeta video/ o audio/."""
     if not seg_dir.exists():
@@ -1594,17 +1620,15 @@ def _collect_active_sessions(temp_root: Path, session_mgr: SessionManager) -> li
                 is_act = any(k.split("::", 1)[-1] in sdir.name.lower() for k in active_keys)
             if not is_act:
                 continue
-            v_dir = sdir / "video"
-            a_dir = sdir / "audio"
-            try:
-                v_ts = _segment_files(v_dir, include_init=True)
-                a_ts = _segment_files(a_dir, include_init=True)
-                v_segs = len([f for f in v_ts if not _is_init_segment(f)])
-                a_segs = len([f for f in a_ts if not _is_init_segment(f)])
-                mb = (sum(f.stat().st_size for f in v_ts) + sum(f.stat().st_size for f in a_ts)) / (1024 * 1024)
-                newest = max((f.stat().st_mtime for f in v_ts + a_ts), default=sdir.stat().st_mtime)
-            except OSError:
-                continue  # la carpeta se acaba de renderizar y borrar
+            v_segs, v_bytes, v_new = segment_stats(sdir / "video")
+            a_segs, a_bytes, a_new = segment_stats(sdir / "audio")
+            mb = (v_bytes + a_bytes) / (1024 * 1024)
+            newest = max(v_new, a_new)
+            if not newest:
+                try:
+                    newest = sdir.stat().st_mtime
+                except OSError:
+                    continue  # la carpeta se acaba de renderizar y borrar
             if True:
                 rows.append({
                     "name": sdir.name,
@@ -2423,6 +2447,51 @@ def create_web_app(
     def _fmt_size(n: float) -> str:
         return f"{n / 1024 ** 3:.2f} GB" if n >= 1024 ** 3 else f"{n / 1024 ** 2:.0f} MB"
 
+    def _lib_item(v, out: Path, d: float | None, favs: set[str]) -> dict:
+        plat, _, user = v.model.partition("::")
+        tag = {"chaturbate": "Chaturbate", "stripchat": "Stripchat", "amateurtv": "AmateurTV", "camsoda": "CamSoda"}.get(plat, plat.capitalize())
+        rel = v.path.relative_to(out).as_posix()
+        return {
+            "p": rel,
+            "name": v.path.name,
+            "user": v.path.name.split(f"-{tag}-")[0] if f"-{tag}-" in v.path.name else user,
+            "platform": tag,
+            "date": time.strftime("%d/%m/%Y %H:%M", time.localtime(v.start)),
+            "duration": _format_duration(d),
+            "size": _fmt_size(v.size),
+            "dur_s": d,
+            "bytes": v.size,
+            "fav": rel.lower() in favs,
+        }
+
+    async def library_items(request: web.Request) -> web.Response:
+        """Datos de unos vídeos concretos (p=ruta, repetido), en ese orden; los que ya no existen se omiten."""
+        out, tmp, ffmpeg = _lib_dirs()
+        favs = await asyncio.to_thread(favorites.load)
+        items = []
+        for rel in request.query.getall("p", [])[:50]:
+            p = await asyncio.to_thread(library.resolve_library_path, out, rel)
+            if p is None:
+                continue
+            parsed = library.parse_session_name(p.stem)
+            v = library.Video(p, parsed[0], parsed[1], (await asyncio.to_thread(p.stat)).st_size)
+            d = await asyncio.to_thread(library.video_duration, v, ffmpeg, tmp / ".library_durations.json")
+            items.append(_lib_item(v, out, d, favs))
+        return web.json_response({"items": items})
+
+    async def library_favorite(request: web.Request) -> web.Response:
+        out, _, _ = _lib_dirs()
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        p = await asyncio.to_thread(library.resolve_library_path, out, str(body.get("p", "")))
+        if p is None:
+            return web.json_response({"ok": False, "msg": "Ese vídeo ya no existe."})
+        rel = p.relative_to(out.resolve()).as_posix() if p.is_absolute() else str(body.get("p"))
+        on = await asyncio.to_thread(favorites.set_fav, rel, bool(body.get("on", True)))
+        return web.json_response({"ok": True, "fav": on})
+
     async def library_list(request: web.Request) -> web.Response:
         """Vídeos de la biblioteca con filtros y orden.
         Parámetros: q, platform, sort (date_desc|date_asc|dur_desc|dur_asc|size_desc|size_asc|name),
@@ -2446,12 +2515,15 @@ def create_web_app(
         sort = qp.get("sort", "date_desc")
         dur_min, dur_max = num("dur_min"), num("dur_max")
         size_min, size_max, since = num("size_min"), num("size_max"), num("since")
+        only_fav = qp.get("fav", "") in ("1", "true", "yes")
 
         videos = await asyncio.to_thread(library.list_videos, out)
+        favs = await asyncio.to_thread(favorites.load)
         total_bytes = sum(v.size for v in videos)
         matched = [
             v for v in videos
-            if (not q or q in v.model.split("::")[-1] or q in v.path.name.lower())
+            if (not only_fav or v.path.relative_to(out).as_posix().lower() in favs)
+            and (not q or q in v.model.split("::")[-1] or q in v.path.name.lower())
             and (not platform or v.model.split("::")[0] == platform)
             and (size_min is None or v.size >= size_min)
             and (size_max is None or v.size < size_max)
@@ -2494,22 +2566,7 @@ def create_web_app(
             durations[v.path] = d
         await asyncio.to_thread(library.save_duration_cache, cache_file)
 
-        items = []
-        for v in page:
-            plat, _, user = v.model.partition("::")
-            d = durations.get(v.path)
-            tag = {"chaturbate": "Chaturbate", "stripchat": "Stripchat", "amateurtv": "AmateurTV", "camsoda": "CamSoda"}.get(plat, plat.capitalize())
-            items.append({
-                "p": v.path.relative_to(out).as_posix(),
-                "name": v.path.name,
-                "user": v.path.name.split(f"-{tag}-")[0] if f"-{tag}-" in v.path.name else user,
-                "platform": tag,
-                "date": time.strftime("%d/%m/%Y %H:%M", time.localtime(v.start)),
-                "duration": _format_duration(d),
-                "size": _fmt_size(v.size),
-                "dur_s": d,
-                "bytes": v.size,
-            })
+        items = [_lib_item(v, out, durations.get(v.path), favs) for v in page]
         return web.json_response({
             "items": items, "matched": len(matched), "total": len(videos), "total_size": _fmt_size(total_bytes),
             "matched_size": _fmt_size(sum(v.size for v in matched)),
@@ -2555,6 +2612,7 @@ def create_web_app(
                 if str(p.resolve()).lower() in library.protected_paths(tmp):
                     return web.json_response({"ok": False, "msg": "Ese vídeo está pendiente de unirse con otro trozo; espera a que termine."})
                 p.unlink()
+                favorites.set_fav(p.relative_to(out.resolve()).as_posix(), False)
                 print(f"[-] Borrado desde la Biblioteca: {p.name}")
             else:
                 return web.json_response({"ok": False, "msg": "Acción desconocida."})
@@ -2733,6 +2791,8 @@ def create_web_app(
     app.router.add_post("/library/action", library_action)
     app.router.add_get("/library/video", library_video)
     app.router.add_get("/library/stats", library_stats)
+    app.router.add_get("/library/items", library_items)
+    app.router.add_post("/library/favorite", library_favorite)
     app.router.add_get("/library/preview", library_preview)
     app.router.add_post("/library/trim", library_trim)
     app.router.add_post("/recover-temp", recover_temp_handler)

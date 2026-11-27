@@ -392,7 +392,15 @@ pub fn mpv_available(app: AppHandle) -> bool {
 
 /// Abre un vídeo en la zona `rect` (píxeles físicos, relativos a la ventana) desde `start` segundos.
 #[tauri::command]
-pub async fn mpv_open(app: AppHandle, path: String, start: f64, rect: Rect, volume: Option<f64>) -> Result<(), String> {
+pub async fn mpv_open(
+    app: AppHandle,
+    path: String,
+    start: f64,
+    rect: Rect,
+    volume: Option<f64>,
+    user_agent: Option<String>,
+    referrer: Option<String>,
+) -> Result<(), String> {
     let state = app.state::<MpvState>();
     state.ensure_started(&app)?;
     let host = state.host().ok_or("mpv no está abierto.")?;
@@ -400,11 +408,20 @@ pub async fn mpv_open(app: AppHandle, path: String, start: f64, rect: Rect, volu
     if let Some(v) = volume {
         let _ = state.command(json!(["set_property", "volume", v]));
     }
-    let mut opts = String::new();
+    // Opciones solo para este vídeo. Los valores van como %longitud%texto para que las comas o
+    // los signos que lleven no se confundan con el separador de opciones.
+    let quote = |v: &str| format!("%{}%{}", v.len(), v);
+    let mut opts: Vec<String> = Vec::new();
     if start > 0.0 {
-        opts = format!("start={start:.3}");
+        opts.push(format!("start={start:.3}"));
     }
-    state.command(json!(["loadfile", path, "replace", -1, opts]))?;
+    if let Some(ua) = user_agent.filter(|v| !v.is_empty()) {
+        opts.push(format!("user-agent={}", quote(&ua)));
+    }
+    if let Some(r) = referrer.filter(|v| !v.is_empty()) {
+        opts.push(format!("referrer={}", quote(&r)));
+    }
+    state.command(json!(["loadfile", path, "replace", -1, opts.join(",")]))?;
     let _ = state.command(json!(["set_property", "pause", false]));
 
     // La primera vez que mpv abre el audio, Windows avisa de un "cambio de dispositivo" y mpv puede

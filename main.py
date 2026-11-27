@@ -133,6 +133,7 @@ async def record_worker(
     key = SessionManager.make_key(username, platform_name)
     session_mgr.session_dirs[key] = session_dir
     session_mgr.session_started[key] = time.time()
+    session_mgr.live_urls[key] = (stream_url, dict(getattr(platform_connector, "headers", {}) or {}))
 
     print(f"[+] Grabando: {formatted_name}")
     try:
@@ -149,6 +150,7 @@ async def record_worker(
     finally:
         session_mgr.session_dirs.pop(key, None)
         session_mgr.session_started.pop(key, None)
+        session_mgr.live_urls.pop(key, None)
         # Volver a comprobar ya los canales: si sigue en directo se reabre sin esperar al intervalo
         session_mgr.wake_event.set()
 
@@ -349,18 +351,12 @@ def _status_lines(temp_root: Path, current: set[str], active_keys: list[str]) ->
                 continue
         elif not any(k.split("::", 1)[-1] in sdir.name.lower() for k in active_keys):
             continue
-        try:
-            files = {}
-            for kind in ("video", "audio"):
-                d = sdir / kind
-                files[kind] = [f for f in d.iterdir() if f.is_file() and f.suffix.lower() in (".ts", ".mp4", ".m4s")] if d.exists() else []
-            v_segs = [f for f in files["video"] if not f.name.startswith("000000_init")]
-            a_segs = [f for f in files["audio"] if not f.name.startswith("000000_init")]
-            total_mb = sum(f.stat().st_size for f in files["video"] + files["audio"]) / 1048576
-        except OSError:
-            continue
-        audio_info = f" | {len(a_segs)} audio segs" if a_segs else ""
-        lines.append(f"  • {sdir.name}: {len(v_segs)} segs{audio_info} ({total_mb:.1f} MB)")
+        from web_panel import segment_stats
+        v_segs, v_bytes, _ = segment_stats(sdir / "video")
+        a_segs, a_bytes, _ = segment_stats(sdir / "audio")
+        total_mb = (v_bytes + a_bytes) / 1048576
+        audio_info = f" | {a_segs} audio segs" if a_segs else ""
+        lines.append(f"  • {sdir.name}: {v_segs} segs{audio_info} ({total_mb:.1f} MB)")
     return lines
 
 
