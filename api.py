@@ -357,10 +357,26 @@ def register_api(
             asyncio.get_running_loop().call_later(0.2, fn)
         return ok("Cerrando el motor.")
 
+    async def live(request: web.Request) -> web.Response:
+        """Dirección en directo de una grabación en curso (por nombre de sesión), para el reproductor."""
+        name = request.query.get("name", "")
+        for key, sdir in list(session_mgr.session_dirs.items()):
+            if Path(sdir).name == name and key in session_mgr.live_urls:
+                url, headers = session_mgr.live_urls[key]
+                h = {k.lower(): v for k, v in headers.items()}
+                plat, _, user = key.partition("::")
+                return web.json_response({
+                    "ok": True, "url": url, "user": user, "platform": plat,
+                    "user_agent": h.get("user-agent", ""), "referrer": h.get("referer", ""),
+                    "headers": [f"{k}: {v}" for k, v in headers.items() if k.lower() not in ("user-agent", "referer")],
+                })
+        return web.json_response({"ok": False, "msg": "Esa grabación ya no está en directo."})
+
     async def ping(request: web.Request) -> web.Response:
         return web.json_response({"ok": True, "app": "StreamRecorder", "time": time.time()})
 
     app.router.add_get("/api/ping", ping)
+    app.router.add_get("/api/live", live)
     app.router.add_get("/api/state", get_state)
     app.router.add_get("/api/events", events)
     app.router.add_get("/api/log", get_log)
