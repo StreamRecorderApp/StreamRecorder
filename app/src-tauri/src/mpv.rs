@@ -133,6 +133,29 @@ mod win {
         }
     }
 
+    /// mpv incrustado (--wid) deja su ventana desactivada, y Windows no manda el ratón a una ventana
+    /// desactivada: le llegaba a la zona de debajo y suji nunca se enteraba. Se reactiva aquí.
+    /// Devuelve true si encontró la ventana de mpv.
+    pub fn enable_mpv_window(host: isize) -> bool {
+        use windows_sys::Win32::Foundation::{BOOL, LPARAM};
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled};
+        use windows_sys::Win32::UI::WindowsAndMessaging::EnumChildWindows;
+        unsafe extern "system" fn each(h: HWND, found: LPARAM) -> BOOL {
+            unsafe {
+                if IsWindowEnabled(h) == 0 {
+                    EnableWindow(h, 1);
+                }
+                *(found as *mut bool) = true;
+            }
+            1
+        }
+        let mut found = false;
+        unsafe {
+            EnumChildWindows(host as HWND, Some(each), &mut found as *mut bool as LPARAM);
+        }
+        found
+    }
+
     pub fn destroy(host: isize) {
         unsafe {
             DestroyWindow(host as HWND);
@@ -265,6 +288,19 @@ impl MpvState {
 
         let app2 = app.clone();
         std::thread::spawn(move || events_loop(app2, ev_pipe));
+
+        // Vigilante: mientras viva este mpv, su ventana se mantiene activa (para que reciba el ratón)
+        let app3 = app.clone();
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_millis(300));
+                let state = app3.state::<MpvState>();
+                if state.host.load(Ordering::SeqCst) != host {
+                    break; // mpv cerrado o sustituido
+                }
+                win::enable_mpv_window(host);
+            }
+        });
 
         self.host.store(host, Ordering::SeqCst);
         *guard = Some(Running { child, writer, reader });
