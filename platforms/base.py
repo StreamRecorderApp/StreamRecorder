@@ -263,7 +263,8 @@ class BasePlatform(ABC):
                     if atom_type not in (b"ftyp", b"moof", b"sidx", b"styp", b"free", b"skip"):
                         return False
 
-                dest_file.write_bytes(data)
+                # En otro hilo: con muchas grabaciones a la vez, escribir aquí paraba el motor segundos
+                await asyncio.to_thread(dest_file.write_bytes, data)
                 return True
         except Exception:
             return False

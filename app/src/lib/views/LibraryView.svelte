@@ -5,7 +5,8 @@
   import { get, post, url } from "../api";
   import Icon from "../Icon.svelte";
 
-  type LibItem = Required<PlayItem> & { dur_s: number | null; bytes: number };
+  type LibItem = Required<Omit<PlayItem, "live">> & { dur_s: number | null; bytes: number };
+  type ContItem = LibItem & { pos: number; left: number };
 
   // ---------- opciones de orden y filtros
   const sorts = [
@@ -57,9 +58,10 @@
     dur: saved.dur ?? "",
     size: saved.size ?? "",
     date: saved.date ?? "",
+    fav: saved.fav ?? false,
   });
   app.libraryQuery = null;
-  const activeFilters = $derived([f.platform, f.dur, f.size, f.date].filter(Boolean).length + (f.q.trim() ? 1 : 0));
+  const activeFilters = $derived([f.platform, f.dur, f.size, f.date, f.fav].filter(Boolean).length + (f.q.trim() ? 1 : 0));
 
   let items = $state<LibItem[]>([]);
   let total = $state(0);
@@ -74,6 +76,7 @@
     const p = new URLSearchParams({ limit: String(limit), sort: f.sort });
     if (f.q.trim()) p.set("q", f.q.trim());
     if (f.platform) p.set("platform", f.platform);
+    if (f.fav) p.set("fav", "1");
     const d = durations.find((x) => x.id === f.dur)?.range ?? [null, null];
     if (d[0] != null) p.set("dur_min", String(d[0]));
     if (d[1] != null) p.set("dur_max", String(d[1]));
@@ -101,6 +104,46 @@
       toast("No se pudo cargar la biblioteca.", "warn");
     }
     loading = false;
+    loadContinue();
+  }
+
+  // ---------- seguir viendo: vídeos que dejaste a medias (el reproductor guarda dónde te quedaste)
+  let cont = $state<ContItem[]>([]);
+  async function loadContinue() {
+    const seen: [string, number][] = [];
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i) ?? "";
+        if (k.startsWith("sr_seen:")) seen.push([k.slice(8), Number(localStorage.getItem(k)) || 0]);
+      }
+    } catch { return; }
+    seen.sort((a, b) => b[1] - a[1]);
+    const ps = seen.slice(0, 12).map(([p]) => p);
+    if (!ps.length) { cont = []; return; }
+    try {
+      const qs = ps.map((p) => "p=" + encodeURIComponent(p)).join("&");
+      const d = await get<{ items: LibItem[] }>(`/library/items?${qs}`);
+      cont = d.items.map((it) => {
+        const pos = Number(localStorage.getItem("sr_pos:" + it.p)) || 0;
+        const dur = it.dur_s || Number(localStorage.getItem("sr_dur:" + it.p)) || 0;
+        return { ...it, pos, left: Math.max(0, dur - pos) };
+      }).filter((it) => it.pos > 0);
+    } catch { /* sin motor: se deja como estaba */ }
+  }
+  function forgetCont(it: ContItem) {
+    try { for (const k of ["sr_pos:", "sr_dur:", "sr_seen:"]) localStorage.removeItem(k + it.p); } catch {}
+    cont = cont.filter((c) => c.p !== it.p);
+  }
+  const mins = (s: number) => (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : `${Math.max(1, Math.round(s / 60))} min`);
+
+  // ---------- favoritos
+  async function toggleFav(it: LibItem) {
+    const on = !it.fav;
+    const res = await post<{ ok: boolean; msg?: string }>("/library/favorite", { p: it.p, on }).catch(() => ({ ok: false, msg: "" }));
+    if (!res.ok) { toast(res.msg || "No se pudo cambiar el favorito.", "warn"); return; }
+    it.fav = on;
+    for (const c of cont) if (c.p === it.p) c.fav = on;
+    if (f.fav && !on) load();
   }
 
   function changed() {
@@ -116,7 +159,7 @@
   }
 
   function clearFilters() {
-    f.q = ""; f.platform = ""; f.dur = ""; f.size = ""; f.date = "";
+    f.q = ""; f.platform = ""; f.dur = ""; f.size = ""; f.date = ""; f.fav = false;
     changed();
   }
 
@@ -259,10 +302,35 @@
   <label><span>Fecha</span>
     <select bind:value={f.date} onchange={changed} class:on={f.date}>{#each dates as o}<option value={o.id}>{o.label}</option>{/each}</select>
   </label>
+  <button class="fav-filter" class:on={f.fav} onclick={() => { f.fav = !f.fav; changed(); }} title="Mostrar solo los favoritos">
+    <Icon name={f.fav ? "star-fill" : "star"} size={16} />Favoritos
+  </button>
   {#if activeFilters}
     <button class="ghost clear" onclick={clearFilters}><Icon name="close" size={14} />Quitar filtros ({activeFilters})</button>
   {/if}
 </div>
+
+{#if cont.length && !activeFilters}
+  <section class="cont">
+    <h2 class="cont-title">Seguir viendo</h2>
+    <div class="cont-row">
+      {#each cont as c, i (c.p)}
+        <article class="citem card">
+          <button class="cthumb" onclick={() => openPlayer(cont, i, load)} title="Seguir desde donde lo dejaste">
+            <img loading="lazy" src={url(`/library/thumb?p=${encodeURIComponent(c.p)}`)} alt="" />
+            <span class="play"><Icon name="play" size={24} /></span>
+            <span class="cbar"><span style:width="{c.dur_s ? Math.min(100, (c.pos / c.dur_s) * 100) : 0}%"></span></span>
+          </button>
+          <button class="cforget ghost" title="Quitar de «Seguir viendo»" onclick={() => forgetCont(c)}><Icon name="close" size={14} /></button>
+          <div class="cinfo">
+            <div class="row"><span class="ellipsis name">{c.user}</span>{#if c.fav}<span class="cfav"><Icon name="star-fill" size={12} /></span>{/if}</div>
+            <div class="muted small">quedan {mins(c.left)}</div>
+          </div>
+        </article>
+      {/each}
+    </div>
+  </section>
+{/if}
 
 {#if loading && !items.length}
   <div class="empty">Cargando…</div>
@@ -300,6 +368,8 @@
           <div class="muted small ellipsis">{it.date} · {it.size}</div>
         </div>
         <div class="acts">
+          <button class="ghost" class:fav-on={it.fav} title={it.fav ? "Quitar de favoritos" : "Añadir a favoritos (no se borra en la limpieza automática)"} onclick={() => toggleFav(it)}><Icon name={it.fav ? "star-fill" : "star"} size={16} /></button>
+          <span class="grow"></span>
           <button class="ghost" title="Mostrar en la carpeta" onclick={() => action(it, "folder")}><Icon name="folder" size={16} /></button>
           <button class="ghost" title="Abrir en el reproductor de Windows" onclick={() => action(it, "play")}><Icon name="external" size={16} /></button>
           <button class="ghost danger-hover" title="Borrar" onclick={() => action(it, "delete")}><Icon name="trash" size={16} /></button>
@@ -345,5 +415,22 @@
   .name-row { gap: 8px; margin-bottom: 2px; }
   .name { font-weight: 650; min-width: 0; }
   .acts { display: flex; justify-content: flex-end; padding: 2px 6px 6px; }
+  .fav-on { color: #fbbf24 !important; }
+  .fav-filter { align-self: flex-end; color: var(--muted); }
+  .fav-filter.on { color: #fbbf24; border-color: rgba(251, 191, 36, .55); background: rgba(251, 191, 36, .08); }
+  .cont { margin-bottom: 18px; }
+  .cont-title { font-size: .95rem; margin: 0 0 10px; }
+  .cont-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(200px, 230px); gap: 12px; overflow-x: auto; padding-bottom: 6px; }
+  .citem { padding: 0; overflow: hidden; position: relative; }
+  .cthumb { all: unset; cursor: pointer; display: block; position: relative; aspect-ratio: 16/9; width: 100%; background: #07090d; }
+  .cthumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .cthumb:hover .play { opacity: 1; }
+  .cbar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255,255,255,.18); }
+  .cbar span { display: block; height: 100%; background: var(--red); }
+  .cforget { position: absolute; top: 6px; right: 6px; padding: 3px; background: rgba(0,0,0,.6); opacity: 0; }
+  .citem:hover .cforget { opacity: 1; }
+  .cinfo { padding: 7px 10px 9px; }
+  .cinfo .name { font-weight: 650; min-width: 0; }
+  .cfav { color: #fbbf24; display: inline-flex; margin-left: 6px; }
   .more { display: flex; justify-content: center; margin-top: 16px; }
 </style>

@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { app, confirmDialog, openSheet, report } from "../store.svelte";
-  import { post, url, type Model } from "../api";
+  import { app, confirmDialog, openPlayer, openSheet, report, toast } from "../store.svelte";
+  import { get, post, url, type Model } from "../api";
   import { age, ageLevel, platformName } from "../format";
   import Icon from "../Icon.svelte";
 
@@ -81,6 +81,17 @@
     }),
   );
 
+  // Ver la emisión en directo en el reproductor (mpv), sin parar la grabación
+  async function watchLive(name: string) {
+    const info = parseSession(name);
+    type Live = { ok: boolean; msg?: string; url?: string; user_agent?: string; referrer?: string };
+    const res: Live = await get<Live>(`/api/live?name=${encodeURIComponent(name)}`)
+      .catch(() => ({ ok: false, msg: "No se pudo contactar con el motor." }));
+    if (!res.ok || !res.url) { toast(res.msg || "No se pudo abrir el directo.", "warn"); return; }
+    openPlayer([{ p: "live:" + name, name, user: info.user, platform: info.platform,
+                  live: { url: res.url, user_agent: res.user_agent, referrer: res.referrer } }], 0);
+  }
+
   const badge = (s: string) => ({ Grabando: "live", Pausado: "paused", "No grabable": "blocked", "Fuera del modo solo": "out" })[s] ?? "idle";
 </script>
 
@@ -137,6 +148,7 @@
         <div class="thumb">
           {#if r.thumb}<img src={url(r.thumb)} alt="" />{:else}<span class="faint">Sin imagen todavía</span>{/if}
           <span class="live-tag"><span class="dot"></span>EN DIRECTO</span>
+          <button class="watch" onclick={() => watchLive(r.name)} title="Ver la emisión en directo (la grabación sigue)"><Icon name="play" size={16} />Ver en directo</button>
         </div>
         <div class="rec-info">
           <div class="row rec-title">
@@ -206,6 +218,9 @@
   .thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .live-tag { position: absolute; top: 8px; left: 8px; display: flex; gap: 6px; align-items: center; font-size: .68rem; font-weight: 800; letter-spacing: .06em; background: rgba(0,0,0,.65); padding: 3px 8px; border-radius: 6px; }
   .live-tag .dot { width: 7px; height: 7px; background: var(--red); }
+  .watch { position: absolute; right: 8px; bottom: 8px; padding: 5px 10px; font-size: .78rem; font-weight: 650; background: rgba(0,0,0,.7); border-color: rgba(255,255,255,.25); opacity: 0; transition: opacity .15s; }
+  .rec:hover .watch { opacity: 1; }
+  .watch:hover { background: var(--accent-2); border-color: var(--accent); }
   .rec-info { padding: 10px 12px; }
   .rec-title { margin-bottom: 3px; gap: 8px; }
   .rec-name { font-weight: 650; min-width: 0; }

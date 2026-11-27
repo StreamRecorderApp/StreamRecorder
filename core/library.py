@@ -60,7 +60,8 @@ def cleanup_plan(
     if max_age_days <= 0 and max_gb_per_model <= 0:
         return []
     now = time.time()
-    protected = protected_paths(temp_dir)
+    from core import favorites
+    protected = protected_paths(temp_dir) | favorites.absolute_set(output_dir)
     videos = [v for v in list_videos(output_dir) if str(v.path.resolve()).lower() not in protected]
     plan: dict[Path, str] = {}
 

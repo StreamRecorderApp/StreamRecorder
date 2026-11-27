@@ -3,7 +3,13 @@ import type { EngineState } from "./api";
 
 export type Toast = { id: number; kind: "ok" | "warn" | "error"; text: string };
 export type Confirm = { title: string; text: string; danger?: boolean; ok: string; resolve: (v: boolean) => void };
-export type PlayItem = { p: string; name: string; user?: string; platform?: string; date?: string; duration?: string; size?: string };
+export type LiveSource = { url: string; user_agent?: string; referrer?: string };
+export type PlayItem = {
+  p: string; name: string; user?: string; platform?: string; date?: string; duration?: string; size?: string;
+  fav?: boolean;
+  /** Emisión en directo (no es un archivo de la Biblioteca) */
+  live?: LiveSource;
+};
 
 export const app = $state({
   engine: null as EngineState | null,

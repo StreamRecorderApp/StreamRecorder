@@ -22,6 +22,29 @@
   let saveTimer: ReturnType<typeof setInterval> | null = null;
 
   const current = $derived(app.player ? app.player.list[app.player.idx] : null);
+  const isLive = $derived(!!current?.live);
+
+  // Reproducción continua: al acabar un vídeo pasa al siguiente de la lista
+  let autoNext = $state((() => { try { return localStorage.getItem("sr_autonext") !== "0"; } catch { return true; } })());
+  function toggleAutoNext() {
+    autoNext = !autoNext;
+    try { localStorage.setItem("sr_autonext", autoNext ? "1" : "0"); } catch {}
+    toast(autoNext ? "Reproducción continua activada." : "Reproducción continua desactivada.");
+  }
+  function onEnded() {
+    if (!current || isLive) return;
+    forgetPos(current.p);
+    if (autoNext && app.player && app.player.idx < app.player.list.length - 1) go(1);
+  }
+
+  async function toggleFav() {
+    if (!current || isLive) return;
+    const on = !current.fav;
+    const res = await post<{ ok: boolean; msg?: string }>("/library/favorite", { p: current.p, on }).catch(() => ({ ok: false }));
+    if (!res.ok) { toast("No se pudo cambiar el favorito.", "warn"); return; }
+    current.fav = on;
+    app.player?.onChange?.();
+  }
 
   const mpv = (args: unknown[]) => invoke("mpv_command", { args }).catch(() => null);
 
@@ -91,12 +114,22 @@
 
   // ---------- posición guardada por vídeo
   const posKey = (p: string) => "sr_pos:" + p;
+  function forgetPos(p: string) {
+    try {
+      localStorage.removeItem(posKey(p));
+      localStorage.removeItem("sr_dur:" + p);
+      localStorage.removeItem("sr_seen:" + p);
+    } catch {}
+  }
   function savePos() {
-    if (!current || !total) return;
+    if (!current || !total || isLive) return;
     const t = position();
     try {
-      if (t > 5 && t < total - 10) localStorage.setItem(posKey(current.p), String(Math.floor(t)));
-      else localStorage.removeItem(posKey(current.p));
+      if (t > 5 && t < total - 10) {
+        localStorage.setItem(posKey(current.p), String(Math.floor(t)));
+        localStorage.setItem("sr_dur:" + current.p, String(Math.floor(total)));
+        localStorage.setItem("sr_seen:" + current.p, String(Date.now()));
+      } else forgetPos(current.p);
     } catch {}
   }
   const savedVolume = () => { try { return Number(localStorage.getItem("sr_volume") ?? 1); } catch { return 1; } };
@@ -138,7 +171,6 @@
 
   onMount(() => {
     invoke<boolean>("mpv_available").then((ok) => (mpvReady = ok)).catch(() => (mpvReady = false));
-    get<{ paths: { output_dir: string } }>("/api/settings").then((d) => (outputDir = d.paths.output_dir)).catch(() => {});
     const un = listen<Record<string, unknown>>("mpv", (e) => {
       const ev = e.payload;
       if (ev.event === "closed") {
@@ -159,7 +191,7 @@
         case "fullscreen": if (app.player) setFull(!!v); break;
         case "volume": if (typeof v === "number") try { localStorage.setItem("sr_volume", String(v / 100)); } catch {} break;
         case "speed": if (typeof v === "number") speed = v; break;
-        case "eof-reached": if (v && current) try { localStorage.removeItem(posKey(current.p)); } catch {} break;
+        case "eof-reached": if (v) onEnded(); break;
       }
     });
     return () => { un.then((f) => f()); };
@@ -174,18 +206,29 @@
       resetTrim();
       now = 0;
       total = 0;
-      const resume = Number(localStorage.getItem(posKey(item.p)) ?? 0);
+      const resume = item.live ? 0 : Number(localStorage.getItem(posKey(item.p)) ?? 0);
       if (saveTimer) clearInterval(saveTimer);
       saveTimer = setInterval(savePos, 5000);
       if (useMpv) {
         requestAnimationFrame(async () => {
-          if (!outputDir) {
+          // Se pregunta al abrir (no al arrancar la app: entonces aún no se sabe a qué motor conectarse,
+          // y la carpeta puede haber cambiado en Ajustes)
+          if (!item.live) {
             try { outputDir = (await get<{ paths: { output_dir: string } }>("/api/settings")).paths.output_dir; } catch {}
           }
-          invoke("mpv_open", { path: pathOf(item.p), start: resume > 0 ? resume : 0, rect: rect(coverHidden), volume: savedVolume() * 100 })
+          invoke("mpv_open", {
+            path: item.live ? item.live.url : pathOf(item.p),
+            start: resume > 0 ? resume : 0,
+            rect: rect(coverHidden),
+            volume: savedVolume() * 100,
+            userAgent: item.live?.user_agent ?? null,
+            referrer: item.live?.referrer ?? null,
+          })
             .then(() => mpv(["set_property", "speed", speed]))
             .catch((err) => { mpvFailed = true; toast(`mpv no pudo abrir el vídeo (${err}); se usa el reproductor básico.`, "warn", 7000); });
         });
+      } else if (item.live) {
+        toast("Para ver en directo hace falta el reproductor mpv.", "warn");
       } else if (video) {
         video.src = url("/library/video?p=" + encodeURIComponent(item.p));
         video.playbackRate = speed;
@@ -256,6 +299,7 @@
     if (!app.player || app.confirm) return;
     if (k === "next") go(1);
     else if (k === "prev") go(-1);
+    else if (isLive && (k === "next" || k === "prev")) return;
     else if (k === "mark-in" && trim) markIn();
     else if (k === "mark-out" && trim) markOut();
     else if (k === "escape") full ? (useMpv ? mpv(["set_property", "fullscreen", false]) : setFull(false)) : close();
@@ -290,9 +334,10 @@
     <div class="box" class:mpv={useMpv} style:--trim-h={trim ? "110px" : "0px"}>
       <div class="top">
         <div class="grow">
-          <div class="title ellipsis">{current.user ?? current.name}</div>
+          <div class="title ellipsis row">{#if isLive}<span class="live-pill"><span class="dot"></span>EN DIRECTO</span>{/if}{current.user ?? current.name}</div>
           <div class="muted small ellipsis">
-            {[current.platform, current.date, current.duration, current.size, `${app.player.idx + 1} de ${app.player.list.length}`].filter(Boolean).join(" · ")}
+            {#if isLive}{current.platform} · lo que se ve ahora en la emisión (la grabación sigue aparte){:else}
+            {[current.platform, current.date, current.duration, current.size, `${app.player.idx + 1} de ${app.player.list.length}`].filter(Boolean).join(" · ")}{/if}
           </div>
         </div>
         {#if !useMpv}
@@ -300,12 +345,16 @@
             {#each [0.5, 1, 1.25, 1.5, 2, 3] as s}<option value={s}>{s}x</option>{/each}
           </select>
         {/if}
-        <button class="ghost" title="Anterior (P)" onclick={() => go(-1)} disabled={app.player.list.length < 2}><Icon name="prev" /></button>
-        <button class="ghost" title="Siguiente (N)" onclick={() => go(1)} disabled={app.player.list.length < 2}><Icon name="next" /></button>
-        <button class="ghost" class:on-trim={trim} title="Recortar un trozo" onclick={() => (trim ? resetTrim() : (trim = true))}><Icon name="cut" /></button>
-        <button class="ghost" title="Mostrar en la carpeta" onclick={() => action("folder")}><Icon name="folder" /></button>
-        <button class="ghost" title="Abrir en el reproductor de Windows" onclick={() => action("play")}><Icon name="external" /></button>
-        <button class="ghost danger-hover" title="Borrar vídeo" onclick={remove}><Icon name="trash" /></button>
+        {#if !isLive}
+          <button class="ghost" class:fav-on={current.fav} title={current.fav ? "Quitar de favoritos" : "Añadir a favoritos (no se borra en la limpieza automática)"} onclick={toggleFav}><Icon name={current.fav ? "star-fill" : "star"} /></button>
+          <button class="ghost" class:on-next={autoNext} title={autoNext ? "Reproducción continua: activada (al acabar pasa al siguiente)" : "Reproducción continua: desactivada"} onclick={toggleAutoNext}><Icon name="autonext" /></button>
+          <button class="ghost" title="Anterior (P)" onclick={() => go(-1)} disabled={app.player.list.length < 2}><Icon name="prev" /></button>
+          <button class="ghost" title="Siguiente (N)" onclick={() => go(1)} disabled={app.player.list.length < 2}><Icon name="next" /></button>
+          <button class="ghost" class:on-trim={trim} title="Recortar un trozo" onclick={() => (trim ? resetTrim() : (trim = true))}><Icon name="cut" /></button>
+          <button class="ghost" title="Mostrar en la carpeta" onclick={() => action("folder")}><Icon name="folder" /></button>
+          <button class="ghost" title="Abrir en el reproductor de Windows" onclick={() => action("play")}><Icon name="external" /></button>
+          <button class="ghost danger-hover" title="Borrar vídeo" onclick={remove}><Icon name="trash" /></button>
+        {/if}
         <button class="ghost" title="Cerrar (Esc)" onclick={close}><Icon name="close" /></button>
       </div>
       <div class="stage" bind:this={stage}>
@@ -319,7 +368,7 @@
             ontimeupdate={() => (now = video?.currentTime ?? 0)}
             ondurationchange={() => (total = Number.isFinite(video?.duration) ? video!.duration : 0)}
             onplay={() => (paused = false)} onpause={() => (paused = true)}
-            onended={() => { try { localStorage.removeItem(posKey(current.p)); } catch {} }}></video>
+            onended={onEnded}></video>
           {#if error}
             <div class="err">
               <p>No se puede reproducir dentro de la app. Si el vídeo se grabó en H.265/AV1, Windows necesita sus extensiones de vídeo; si no, puede que el archivo esté dañado.</p>
@@ -368,6 +417,12 @@
   video { width: 100%; max-height: calc(100vh - 140px); display: block; background: #000; }
   .err { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; padding: 30px; background: #0b0e13; color: #fcd34d; }
   .on-trim { color: var(--amber) !important; background: var(--hover) !important; }
+  .on-next { color: #93c5fd !important; }
+  .fav-on { color: #fbbf24 !important; }
+  .title.row { gap: 8px; }
+  .live-pill { display: inline-flex; align-items: center; gap: 6px; font-size: .68rem; font-weight: 800; letter-spacing: .06em; padding: 2px 8px; border-radius: 6px; background: rgba(239, 68, 68, .16); color: #fca5a5; border: 1px solid rgba(239, 68, 68, .45); }
+  .live-pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--red); animation: pulse 1.6s infinite; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 4px rgba(239, 68, 68, .2); } }
   .trim { padding: 10px 14px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; background: var(--panel-2); }
   .tbar { position: relative; height: 14px; border-radius: 7px; background: #0b0e13; border: 1px solid var(--border); cursor: pointer; }
   .range { position: absolute; top: 0; bottom: 0; background: rgba(245, 158, 11, .45); border-left: 2px solid var(--amber); border-right: 2px solid var(--amber); }
