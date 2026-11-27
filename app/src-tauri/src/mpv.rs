@@ -66,8 +66,38 @@ mod win {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
+    /// Clase propia para la zona del vídeo. No sirve "STATIC": deja pasar el ratón a lo que hay
+    /// debajo (responde HTTRANSPARENT), así que mpv y suji no recibían movimientos ni clics.
+    fn host_class() -> Vec<u16> {
+        use std::sync::Once;
+        use windows_sys::Win32::Graphics::Gdi::{GetStockObject, BLACK_BRUSH};
+        use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{DefWindowProcW, RegisterClassExW, WNDCLASSEXW};
+        static REGISTER: Once = Once::new();
+        let name = wide("StreamRecorderMpvHost");
+        REGISTER.call_once(|| unsafe {
+            let wc = WNDCLASSEXW {
+                cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                style: 0,
+                lpfnWndProc: Some(DefWindowProcW),
+                cbClsExtra: 0,
+                cbWndExtra: 0,
+                hInstance: GetModuleHandleW(std::ptr::null()),
+                hIcon: std::ptr::null_mut(),
+                hCursor: std::ptr::null_mut(),
+                hbrBackground: GetStockObject(BLACK_BRUSH) as _,
+                lpszMenuName: std::ptr::null(),
+                lpszClassName: name.as_ptr(),
+                hIconSm: std::ptr::null_mut(),
+            };
+            RegisterClassExW(&wc);
+        });
+        name
+    }
+
     pub fn create_host(parent: isize) -> isize {
-        let class = wide("STATIC");
+        use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+        let class = host_class();
         let title = wide("");
         unsafe {
             CreateWindowExW(
@@ -81,7 +111,7 @@ mod win {
                 1,
                 parent as HWND,
                 std::ptr::null_mut(),
-                std::ptr::null_mut(),
+                GetModuleHandleW(std::ptr::null()),
                 std::ptr::null(),
             ) as isize
         }
