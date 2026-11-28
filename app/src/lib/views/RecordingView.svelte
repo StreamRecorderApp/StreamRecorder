@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { app, confirmDialog, openPlayer, openSheet, report, toast } from "../store.svelte";
+  import { app, confirmDialog, openMosaic, openPlayer, openSheet, report, toast } from "../store.svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import { get, post, url, type Model } from "../api";
   import { age, ageLevel, platformName } from "../format";
   import Icon from "../Icon.svelte";
@@ -21,9 +22,9 @@
       if (!map.has(p)) map.set(p, []);
       map.get(p)!.push(m);
     }
-    const rank = (s: string) => ({ Grabando: 0, "No grabable": 1, Vigilando: 2, "En pausa": 2, "Fuera del modo solo": 3, Pausado: 4 })[s] ?? 2;
+    const rank = (s: string) => ({ Grabando: 0, "En espera (límite)": 1, "No grabable": 1, Vigilando: 2, "En pausa": 2, "Fuera del modo solo": 3, Pausado: 4 })[s] ?? 2;
     for (const list of map.values())
-      list.sort((a, b) => Number(b.focus) - Number(a.focus) || rank(a.state) - rank(b.state) || a.user.localeCompare(b.user));
+      list.sort((a, b) => Number(b.focus) - Number(a.focus) || rank(a.state) - rank(b.state) || b.priority - a.priority || a.user.localeCompare(b.user));
     return [...map.entries()].sort((a, b) => (order.indexOf(a[0]) + 99) % 99 - (order.indexOf(b[0]) + 99) % 99);
   });
 
@@ -59,6 +60,32 @@
     report(await post("/api/model", { action: "focus_clear" }));
   }
 
+  // Prioridad: normal -> alta -> baja -> normal
+  const prioNext = (p: number) => (p === 1 ? 2 : p === 2 ? 0 : 1);
+  const prioInfo = (p: number) =>
+    p === 2 ? { icon: "prio-high", label: "Prioridad alta" } : p === 0 ? { icon: "prio-low", label: "Prioridad baja" } : { icon: "prio-normal", label: "Prioridad normal" };
+  async function setPriority(m: Model) {
+    report(await post("/api/model", { action: "priority", platform: m.platform, username: m.user, value: prioNext(m.priority ?? 1) }));
+  }
+
+  // ---------- mosaico: ver varios directos a la vez
+  const MAX_TILES = 4;
+  let picking = $state(false);
+  const picked = new SvelteSet<string>();
+  function togglePick(name: string) {
+    if (picked.has(name)) picked.delete(name);
+    else if (picked.size >= MAX_TILES) toast(`Como máximo ${MAX_TILES} a la vez.`, "warn");
+    else picked.add(name);
+  }
+  function startPicking() { picking = true; picked.clear(); }
+  function stopPicking() { picking = false; picked.clear(); }
+  function launchMosaic() {
+    const names = [...picked];
+    if (names.length < 2) { toast("Elige al menos 2 directos.", "warn"); return; }
+    openMosaic(names.map((n) => ({ name: n, ...parseSession(n) })));
+    stopPicking();
+  }
+
   async function act(m: Model, action: "pause" | "notify" | "remove" | "focus") {
     if (action === "remove") {
       const ok = await confirmDialog(`¿Quitar a ${m.user}?`, `Se quitará de ${m.source}. Los vídeos ya grabados no se borran.`, { ok: "Quitar", danger: true });
@@ -92,7 +119,7 @@
                   live: { url: res.url, user_agent: res.user_agent, referrer: res.referrer } }], 0);
   }
 
-  const badge = (s: string) => ({ Grabando: "live", Pausado: "paused", "No grabable": "blocked", "Fuera del modo solo": "out" })[s] ?? "idle";
+  const badge = (s: string) => ({ Grabando: "live", Pausado: "paused", "No grabable": "blocked", "Fuera del modo solo": "out", "En espera (límite)": "wait" })[s] ?? "idle";
 </script>
 
 <header class="head">
@@ -106,7 +133,7 @@
       {#if e.recording.enabled && focus.length}
         Modo solo: comprobando {focus.length} de {e.recording.total_models} canales · {e.recording.active_count} grabando ahora
       {:else if e.recording.enabled}
-        Comprobando {e.recording.total_models} canales · {e.recording.active_count} grabando ahora
+        Comprobando {e.recording.total_models} canales · {e.recording.active_count}{e.recording.limit ? ` de ${e.recording.limit}` : ""} grabando ahora{e.recording.waiting ? ` · ${e.recording.waiting} en espera por el límite` : ""}
       {:else}
         No se comprueba ningún canal. El renderizado sigue funcionando{e.recording.active_count ? ` · ${e.recording.active_count} grabación(es) cerrándose` : ""}.
       {/if}
@@ -139,13 +166,25 @@
   <button class="primary" type="submit" disabled={adding || !raw.trim()}>Añadir</button>
 </form>
 
-<h2 class="section-title">Grabando ahora <span class="pill">{e.active.length}</span></h2>
+<div class="rec-head">
+  <h2 class="section-title">Grabando ahora <span class="pill">{e.active.length}</span></h2>
+  {#if picking}
+    <span class="muted small">Elige hasta {MAX_TILES} directos ({picked.size} elegidos)</span>
+    <span class="grow"></span>
+    <button class="primary" onclick={launchMosaic} disabled={picked.size < 2}><Icon name="grid" size={16} />Ver {picked.size || ""} a la vez</button>
+    <button class="ghost" onclick={stopPicking}>Cancelar</button>
+  {:else if e.active.length >= 2}
+    <span class="grow"></span>
+    <button class="ghost" onclick={startPicking} title="Ver varios directos a la vez en mosaico"><Icon name="grid" size={16} />Ver varios a la vez</button>
+  {/if}
+</div>
 {#if e.active.length}
   <div class="rec-grid">
     {#each activeSorted as r (r.name)}
       {@const info = parseSession(r.name)}
-      <article class="rec card">
+      <article class="rec card" class:picking class:picked={picked.has(r.name)}>
         <div class="thumb">
+          {#if picking}<button class="pick" onclick={() => togglePick(r.name)} aria-label="Elegir para el mosaico">{#if picked.has(r.name)}<span class="pick-n">{[...picked].indexOf(r.name) + 1}</span>{/if}</button>{/if}
           {#if r.thumb}<img src={url(r.thumb)} alt="" />{:else}<span class="faint">Sin imagen todavía</span>{/if}
           <span class="live-tag"><span class="dot"></span>EN DIRECTO</span>
           <button class="watch" onclick={() => watchLive(r.name)} title="Ver la emisión en directo (la grabación sigue)"><Icon name="play" size={16} />Ver en directo</button>
@@ -186,6 +225,7 @@
         <div class="mright">
           <span class="pill {badge(m.state)}" title={m.reason ?? ""}>{m.state}</span>
           <div class="row actions">
+            <button class="ghost prio-btn p{m.priority ?? 1}" title="{prioInfo(m.priority ?? 1).label} (clic para cambiar). Con límite de grabaciones, las de prioridad alta pasan por delante." onclick={() => setPriority(m)}><Icon name={prioInfo(m.priority ?? 1).icon} size={16} /></button>
             <button class="ghost focus-btn" class:on={m.focus} title={m.focus ? "Quitar del modo solo" : focus.length ? "Añadir al modo solo" : "Seguir solo a esta modelo (las demás dejan de vigilarse)"} onclick={() => act(m, "focus")}><Icon name="target" size={16} /></button>
             <button class="ghost" class:on={m.notify} title={m.notify ? "Quitar aviso" : "Avisarme cuando se conecte"} onclick={() => act(m, "notify")}><Icon name="bell" size={16} /></button>
             <button class="ghost" title={m.paused ? "Reanudar" : "Pausar solo este modelo"} onclick={() => act(m, "pause")}><Icon name={m.paused ? "play" : "pause"} size={16} /></button>
@@ -242,6 +282,16 @@
   .focus-banner :global(svg) { color: #60a5fa; flex-shrink: 0; }
   .focus-banner button { flex-shrink: 0; }
   .model.paused:hover { opacity: 1; }
+  .prio-btn.p1 { color: var(--faint); }
+  .prio-btn.p2 { color: #fbbf24 !important; }
+  .prio-btn.p0 { color: #94a3b8 !important; }
+  .rec-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .rec-head .section-title { margin: 0; }
+  .pick { position: absolute; inset: 0; z-index: 3; background: transparent; border: 0; border-radius: 0; padding: 0; cursor: pointer; }
+  .pick:hover { background: rgba(59,130,246,.12); }
+  .rec.picked { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+  .pick-n { position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 800; display: grid; place-items: center; }
+  .rec.picking .watch { display: none; }
   .mthumb { width: 96px; aspect-ratio: 16/9; object-fit: cover; border-radius: 6px; flex-shrink: 0; }
   .mname { font-weight: 600; display: block; max-width: 100%; }
   .mright { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex-shrink: 0; }

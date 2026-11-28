@@ -9,6 +9,7 @@
   import Icon from "$lib/Icon.svelte";
   import Dialogs from "$lib/Dialogs.svelte";
   import Player from "$lib/Player.svelte";
+  import Mosaic from "$lib/Mosaic.svelte";
   import RecordingView from "$lib/views/RecordingView.svelte";
   import RenderView from "$lib/views/RenderView.svelte";
   import LibraryView from "$lib/views/LibraryView.svelte";
@@ -179,6 +180,7 @@
 
 <ModelSheet />
 <Player />
+<Mosaic />
 <Dialogs />
 
 <style>

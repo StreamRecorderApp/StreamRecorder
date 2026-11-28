@@ -33,6 +33,20 @@
     "mark-in": '<path d="M7 4v16"/><path d="M11 12h9M16 8l4 4-4 4"/>',
     "mark-out": '<path d="M17 4v16"/><path d="M13 12H4M8 8l-4 4 4 4"/>',
     stop: '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>',
+    "prio-high": '<path d="M6 11l6-6 6 6"/><path d="M6 18l6-6 6 6"/>',
+    "prio-low": '<path d="M6 6l6 6 6-6"/><path d="M6 13l6 6 6-6"/>',
+    "prio-normal": '<path d="M5 12h14"/>',
+    grid: '<rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/>',
+    playlist: '<path d="M4 6h12M4 12h12M4 18h7"/><path d="M15 15v6l5-3z" fill="currentColor"/>',
+    "playlist-add": '<path d="M4 6h12M4 12h12M4 18h7"/><path d="M18 14v8M14 18h8"/>',
+    broom: '<path d="M19 3l-7.5 7.5"/><path d="M9.5 9.5l5 5-2 6.5c-3-1-6-3-8.5-5.5L3 12l6.5-2.5z"/><path d="M7 16l2-2"/>',
+    eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    volume: '<path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor"/><path d="M16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/>',
+    mute: '<path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor"/><path d="M17 9l5 6M22 9l-5 6"/>',
+    up: '<path d="M6 15l6-6 6 6"/>',
+    down: '<path d="M6 9l6 6 6-6"/>',
+    edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/>',
+    expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   };
 </script>
 

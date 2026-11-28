@@ -4,8 +4,9 @@
   import { app, confirmDialog, openPlayer, openSheet, toast, type PlayItem } from "../store.svelte";
   import { get, post, url } from "../api";
   import Icon from "../Icon.svelte";
+  import PlaylistMenu from "../PlaylistMenu.svelte";
 
-  type LibItem = Required<Omit<PlayItem, "live">> & { dur_s: number | null; bytes: number };
+  type LibItem = Required<Omit<PlayItem, "live" | "seen">> & { dur_s: number | null; bytes: number; seen?: boolean | null; reasons?: string[] };
   type ContItem = LibItem & { pos: number; left: number };
 
   // ---------- opciones de orden y filtros
@@ -17,7 +18,15 @@
     { id: "size_desc", label: "Más pesados" },
     { id: "size_asc", label: "Más ligeros" },
     { id: "name", label: "Nombre (A-Z)" },
+    { id: "model", label: "Por modelo (A-Z)" },
+    { id: "random", label: "Aleatorio" },
   ];
+  const seens = [
+    { id: "", label: "Vistos y sin ver" },
+    { id: "0", label: "Sin ver" },
+    { id: "1", label: "Ya vistos" },
+  ];
+  let seed = $state(String(Math.floor(Math.random() * 1e9)));
   const platforms = [
     { id: "", label: "Todas las plataformas" },
     { id: "chaturbate", label: "Chaturbate" },
@@ -59,9 +68,88 @@
     size: saved.size ?? "",
     date: saved.date ?? "",
     fav: saved.fav ?? false,
+    seen: saved.seen ?? "",
   });
   app.libraryQuery = null;
-  const activeFilters = $derived([f.platform, f.dur, f.size, f.date, f.fav].filter(Boolean).length + (f.q.trim() ? 1 : 0));
+  const activeFilters = $derived([f.platform, f.dur, f.size, f.date, f.fav, f.seen].filter(Boolean).length + (f.q.trim() ? 1 : 0));
+
+  // ---------- modo: toda la biblioteca, una lista de reproducción o la revisión de vídeos basura
+  let mode = $state<"all" | "list" | "junk">("all");
+  type PL = { name: string; count: number };
+  let lists = $state<PL[]>([]);
+  let listName = $state("");
+  let showLists = $state(false);
+
+  async function loadLists() {
+    try { lists = (await get<{ lists: PL[] }>("/library/playlists")).lists; } catch { lists = []; }
+  }
+  async function openList(name: string) {
+    mode = "list";
+    listName = name;
+    showLists = false;
+    selected.clear();
+    loading = true;
+    try {
+      const d = await get<{ lists: (PL & { items?: LibItem[] })[] }>(`/library/playlists?name=${encodeURIComponent(name)}`);
+      lists = d.lists.map(({ name, count }) => ({ name, count }));
+      items = d.lists.find((l) => l.name === name)?.items ?? [];
+    } catch { toast("No se pudo cargar la lista.", "warn"); }
+    loading = false;
+  }
+  async function listAction(body: Record<string, unknown>, reload = true) {
+    const res = await post("/library/playlist", { name: listName, ...body }).catch(() => ({ ok: false, msg: "No se pudo contactar con el motor." }));
+    if (res.msg) toast(res.msg, res.ok ? "ok" : "warn");
+    if (res.ok && reload) await openList(listName);
+    return res.ok;
+  }
+  async function moveInList(i: number, delta: number) {
+    const [it] = items.splice(i, 1);
+    items.splice(Math.max(0, Math.min(items.length, i + delta)), 0, it);
+    await listAction({ action: "move", index: i, delta }, false);
+  }
+  let renaming = $state<string | null>(null);
+  async function renameList(e: SubmitEvent) {
+    e.preventDefault();
+    const n = renaming?.trim();
+    renaming = null;
+    if (!n || n === listName) return;
+    if (await listAction({ action: "rename", new_name: n }, false)) { listName = n; openList(n); }
+  }
+  async function deleteList() {
+    if (!(await confirmDialog(`¿Borrar la lista «${listName}»?`, "Solo se borra la lista; los vídeos no se tocan.", { ok: "Borrar lista", danger: true }))) return;
+    if (await listAction({ action: "delete" }, false)) backToAll();
+  }
+  function backToAll() {
+    mode = "all";
+    listName = "";
+    selected.clear();
+    load();
+  }
+
+  // ---------- vídeos basura
+  let junk = $state<{ running: boolean; done: number; total: number } | null>(null);
+  let junkPoll: ReturnType<typeof setInterval> | null = null;
+  async function junkFetch(startScan = false) {
+    type J = { running: boolean; done: number; total: number; found: LibItem[]; finished_at: number | null };
+    const d = startScan ? await post<J>("/library/junk", {}) : await get<J>("/library/junk");
+    junk = { running: d.running, done: d.done, total: d.total };
+    if (!d.running) {
+      if (junkPoll) clearInterval(junkPoll);
+      junkPoll = null;
+      items = d.found;
+      loading = false;
+    }
+  }
+  async function openJunk() {
+    mode = "junk";
+    showLists = false;
+    selected.clear();
+    items = [];
+    loading = true;
+    await junkFetch(true).catch(() => toast("No se pudo empezar la revisión.", "warn"));
+    if (junk?.running && !junkPoll) junkPoll = setInterval(() => junkFetch().catch(() => {}), 1000);
+  }
+  $effect(() => () => { if (junkPoll) clearInterval(junkPoll); });
 
   let items = $state<LibItem[]>([]);
   let total = $state(0);
@@ -77,6 +165,8 @@
     if (f.q.trim()) p.set("q", f.q.trim());
     if (f.platform) p.set("platform", f.platform);
     if (f.fav) p.set("fav", "1");
+    if (f.seen) p.set("seen", f.seen);
+    if (f.sort === "random") p.set("seed", seed);
     const d = durations.find((x) => x.id === f.dur)?.range ?? [null, null];
     if (d[0] != null) p.set("dur_min", String(d[0]));
     if (d[1] != null) p.set("dur_max", String(d[1]));
@@ -89,6 +179,8 @@
   }
 
   async function load() {
+    if (mode === "list") return openList(listName);
+    if (mode === "junk") return junkFetch().catch(() => {});
     loading = true;
     try {
       const d = await get<{ items: LibItem[]; total: number; total_size: string; matched: number; matched_size: string }>(
@@ -159,7 +251,7 @@
   }
 
   function clearFilters() {
-    f.q = ""; f.platform = ""; f.dur = ""; f.size = ""; f.date = ""; f.fav = false;
+    f.q = ""; f.platform = ""; f.dur = ""; f.size = ""; f.date = ""; f.fav = false; f.seen = "";
     changed();
   }
 
@@ -251,7 +343,36 @@
     else if (a === "delete") { toast("Vídeo borrado."); load(); }
   }
 
-  onMount(load);
+  onMount(() => { load(); loadLists(); migrateSeen(); });
+
+  // Los vídeos que ya se vieron antes de existir el filtro «Sin ver» se pasan al motor una vez
+  function migrateSeen() {
+    try {
+      if (localStorage.getItem("sr_seen_migrated")) return;
+      const ps: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i) ?? "";
+        if (k.startsWith("sr_seen:")) ps.push(k.slice(8));
+      }
+      const done = () => { try { localStorage.setItem("sr_seen_migrated", "1"); } catch {} };
+      if (!ps.length) { done(); return; }
+      post("/library/watched", { ps, on: true }).then((r) => r.ok && done()).catch(() => {});
+    } catch {}
+  }
+
+  async function markSeen(on: boolean) {
+    const ps = selItems.map((it) => it.p);
+    const res = await post("/library/watched", { ps, on }).catch(() => ({ ok: false }));
+    if (!res.ok) { toast("No se pudo cambiar.", "warn"); return; }
+    for (const it of selItems) it.seen = on;
+    toast(on ? `Marcados ${ps.length} como vistos.` : `Marcados ${ps.length} como sin ver.`);
+    if (f.seen) load();
+  }
+
+  async function removeFromList() {
+    const ps = selItems.map((it) => it.p);
+    if (await listAction({ action: "remove", ps })) selected.clear();
+  }
 
   function onKey(e: KeyboardEvent) {
     if (e.key === "Escape" && selecting && !app.player && !app.confirm && !app.sheet) clearSel();
@@ -268,10 +389,60 @@
     </div>
   </div>
   <div class="row">
-    <div class="search"><Icon name="search" size={16} /><input type="search" placeholder="Buscar modelo…" bind:value={f.q} oninput={onQuery} /></div>
+    {#if mode === "all"}
+      <div class="search"><Icon name="search" size={16} /><input type="search" placeholder="Buscar modelo…" bind:value={f.q} oninput={onQuery} /></div>
+    {/if}
+    <div class="lists-wrap">
+      <button class:on={mode === "list" || showLists} onclick={() => { showLists = !showLists; if (showLists) loadLists(); }} title="Listas de reproducción"><Icon name="playlist" size={16} />Listas</button>
+      {#if showLists}
+        <div class="lists-menu card">
+          {#each lists as l (l.name)}
+            <button class="li" class:cur={mode === "list" && listName === l.name} onclick={() => openList(l.name)}><Icon name="playlist" size={15} /><span class="ellipsis grow">{l.name}</span><span class="faint small">{l.count}</span></button>
+          {:else}
+            <div class="faint small pad">Aún no hay listas. Selecciona vídeos y usa «Añadir a lista».</div>
+          {/each}
+        </div>
+      {/if}
+    </div>
+    <button class:on={mode === "junk"} onclick={openJunk} title="Buscar vídeos cortos, sin sonido, negros o dañados (los favoritos no se tocan)"><Icon name="broom" size={16} />Vídeos basura</button>
     <button onclick={load} title="Actualizar"><Icon name="refresh" size={16} /></button>
   </div>
 </header>
+
+{#if mode === "list"}
+  <div class="modebar card">
+    <Icon name="playlist" />
+    {#if renaming != null}
+      <form class="row grow" onsubmit={renameList}>
+        <!-- svelte-ignore a11y_autofocus -->
+        <input class="grow" type="text" maxlength="60" bind:value={renaming} autofocus />
+        <button class="primary" type="submit">Guardar</button>
+        <button class="ghost" type="button" onclick={() => (renaming = null)}>Cancelar</button>
+      </form>
+    {:else}
+      <div class="grow"><b>{listName}</b> <span class="muted small">· {items.length} vídeo{items.length === 1 ? "" : "s"}</span></div>
+      <button class="primary" disabled={!items.length} onclick={() => openPlayer(items, 0, load)}><Icon name="play" size={14} />Reproducir la lista</button>
+      <button class="ghost" title="Cambiar el nombre" onclick={() => (renaming = listName)}><Icon name="edit" size={16} /></button>
+      <button class="ghost danger-hover" title="Borrar la lista (los vídeos no se tocan)" onclick={deleteList}><Icon name="trash" size={16} /></button>
+    {/if}
+    <button class="ghost" onclick={backToAll}><Icon name="close" size={14} />Volver a la biblioteca</button>
+  </div>
+{:else if mode === "junk"}
+  <div class="modebar card junkbar">
+    <Icon name="broom" />
+    <div class="grow">
+      {#if junk?.running}
+        <b>Revisando la biblioteca…</b> <span class="muted small">{junk.done} de {junk.total || "?"} · los vídeos ya revisados van más rápido la próxima vez</span>
+        <div class="prog"><span style:width="{junk.total ? (junk.done / junk.total) * 100 : 0}%"></span></div>
+      {:else}
+        <b>{items.length ? `${items.length} vídeo${items.length === 1 ? "" : "s"} que parecen inservibles` : "No se ha encontrado ningún vídeo basura"}</b>
+        <span class="muted small">· menos de 1 minuto, sin sonido, imagen casi negra o dañados. Los favoritos no se revisan.</span>
+      {/if}
+    </div>
+    {#if !junk?.running && items.length}<button onclick={selectAll}>Seleccionar todos</button>{/if}
+    <button class="ghost" onclick={backToAll}><Icon name="close" size={14} />Volver a la biblioteca</button>
+  </div>
+{/if}
 
 {#if selecting}
   <div class="selbar card">
@@ -281,11 +452,18 @@
     <span class="grow"></span>
     {#if selected.size < items.length}<button class="ghost" onclick={selectAll}>Seleccionar los {items.length} visibles</button>{/if}
     <button onclick={() => openPlayer(selItems, 0, load)}><Icon name="play" size={14} />Reproducir</button>
+    {#if mode === "list"}
+      <button onclick={removeFromList}><Icon name="close" size={14} />Quitar de la lista</button>
+    {:else}
+      <PlaylistMenu ps={() => selItems.map((it) => it.p)} label="Añadir a lista" onDone={() => { clearSel(); loadLists(); }} />
+    {/if}
+    <button class="ghost" title="Marcar como vistos" onclick={() => markSeen(true)}><Icon name="eye" size={16} /></button>
     <button class="danger" onclick={deleteSelected}><Icon name="trash" size={14} />Borrar</button>
     <button class="ghost" title="Quitar selección (Esc)" onclick={clearSel}><Icon name="close" size={16} /></button>
   </div>
 {/if}
 
+{#if mode === "all"}
 <div class="toolbar card">
   <label><span>Ordenar</span>
     <select bind:value={f.sort} onchange={changed}>{#each sorts as o}<option value={o.id}>{o.label}</option>{/each}</select>
@@ -302,15 +480,22 @@
   <label><span>Fecha</span>
     <select bind:value={f.date} onchange={changed} class:on={f.date}>{#each dates as o}<option value={o.id}>{o.label}</option>{/each}</select>
   </label>
+  <label><span>Visto</span>
+    <select bind:value={f.seen} onchange={changed} class:on={f.seen}>{#each seens as o}<option value={o.id}>{o.label}</option>{/each}</select>
+  </label>
   <button class="fav-filter" class:on={f.fav} onclick={() => { f.fav = !f.fav; changed(); }} title="Mostrar solo los favoritos">
     <Icon name={f.fav ? "star-fill" : "star"} size={16} />Favoritos
   </button>
+  {#if f.sort === "random"}
+    <button class="ghost" onclick={() => { seed = String(Math.floor(Math.random() * 1e9)); changed(); }} title="Otro orden aleatorio"><Icon name="refresh" size={14} />Barajar</button>
+  {/if}
   {#if activeFilters}
     <button class="ghost clear" onclick={clearFilters}><Icon name="close" size={14} />Quitar filtros ({activeFilters})</button>
   {/if}
 </div>
+{/if}
 
-{#if cont.length && !activeFilters}
+{#if cont.length && !activeFilters && mode === "all"}
   <section class="cont">
     <h2 class="cont-title">Seguir viendo</h2>
     <div class="cont-row">
@@ -335,10 +520,16 @@
 {#if loading && !items.length}
   <div class="empty">Cargando…</div>
 {:else if !items.length}
+  {#if mode === "list"}
+    <div class="empty card">Esta lista está vacía. Selecciona vídeos en la biblioteca y usa «Añadir a lista».</div>
+  {:else if mode === "junk"}
+    {#if !junk?.running}<div class="empty card">Todo en orden: no hay vídeos cortos, sin sonido, negros ni dañados.</div>{/if}
+  {:else}
   <div class="empty card">
     No hay vídeos{activeFilters ? " con estos filtros" : ""}.
     {#if activeFilters}<button class="ghost" onclick={clearFilters}>Quitar filtros</button>{/if}
   </div>
+  {/if}
 {:else}
   <div class="grid" class:dim={loading}>
     {#each items as it, i (it.p)}
@@ -365,10 +556,17 @@
             <button class="link ellipsis name" title="Ver la ficha de {it.user}" onclick={() => openSheet(`${it.platform.toLowerCase()}::${it.user.toLowerCase()}`)}>{it.user}</button>
             <span class="plat-tag {it.platform.toLowerCase()}">{it.platform}</span>
           </div>
-          <div class="muted small ellipsis">{it.date} · {it.size}</div>
+          <div class="muted small ellipsis">{it.date} · {it.size}{#if it.seen} · <span class="seen" title="Ya lo has visto">visto</span>{/if}</div>
+          {#if mode === "junk" && it.reasons?.length}
+            <div class="reasons">{#each it.reasons as r}<span>{r}</span>{/each}</div>
+          {/if}
         </div>
         <div class="acts">
           <button class="ghost" class:fav-on={it.fav} title={it.fav ? "Quitar de favoritos" : "Añadir a favoritos (no se borra en la limpieza automática)"} onclick={() => toggleFav(it)}><Icon name={it.fav ? "star-fill" : "star"} size={16} /></button>
+          {#if mode === "list"}
+            <button class="ghost" title="Subir" disabled={i === 0} onclick={() => moveInList(i, -1)}><Icon name="up" size={16} /></button>
+            <button class="ghost" title="Bajar" disabled={i === items.length - 1} onclick={() => moveInList(i, 1)}><Icon name="down" size={16} /></button>
+          {/if}
           <span class="grow"></span>
           <button class="ghost" title="Mostrar en la carpeta" onclick={() => action(it, "folder")}><Icon name="folder" size={16} /></button>
           <button class="ghost" title="Abrir en el reproductor de Windows" onclick={() => action(it, "play")}><Icon name="external" size={16} /></button>
@@ -377,7 +575,7 @@
       </article>
     {/each}
   </div>
-  {#if items.length < matched}
+  {#if mode === "all" && items.length < matched}
     <div class="more"><button onclick={() => { limit += 60; load(); }}>Mostrar más ({matched - items.length} restantes)</button></div>
   {/if}
 {/if}
@@ -433,4 +631,17 @@
   .cinfo .name { font-weight: 650; min-width: 0; }
   .cfav { color: #fbbf24; display: inline-flex; margin-left: 6px; }
   .more { display: flex; justify-content: center; margin-top: 16px; }
+  .on { color: #93c5fd; border-color: var(--accent); }
+  .lists-wrap { position: relative; }
+  .lists-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 40; width: 270px; max-height: 360px; overflow: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+  .li { display: flex; align-items: center; gap: 8px; background: transparent; border: 0; text-align: left; padding: 7px 8px; border-radius: 7px; min-width: 0; }
+  .li:hover, .li.cur { background: rgba(255,255,255,.06); }
+  .pad { padding: 8px; }
+  .modebar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; margin-bottom: 14px; border-color: rgba(59,130,246,.45); background: #111c30; }
+  .junkbar { border-color: rgba(251,191,36,.4); background: #221b0c; }
+  .prog { height: 4px; background: rgba(255,255,255,.1); border-radius: 3px; margin-top: 6px; overflow: hidden; }
+  .prog span { display: block; height: 100%; background: #fbbf24; transition: width .3s; }
+  .reasons { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+  .reasons span { font-size: .7rem; padding: 1px 6px; border-radius: 5px; background: rgba(251,191,36,.12); color: #fcd34d; border: 1px solid rgba(251,191,36,.35); }
+  .seen { color: #86efac; }
 </style>

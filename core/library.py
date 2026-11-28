@@ -251,3 +251,87 @@ def model_stats(videos: list[Video], durations: dict) -> dict[str, dict]:
             s["weekdays"][t.weekday()] += secs
             t = nxt
     return stats
+
+
+# ---------------------------------------------------------------- vídeos basura
+_JUNK_CACHE: dict[str, list[str]] = {}
+_JUNK_LOCK = threading.Lock()
+JUNK_SHORT_SECONDS = 60
+
+
+def _junk_cache_load(cache_file: Path | None) -> None:
+    if _JUNK_CACHE or not cache_file or not cache_file.exists():
+        return
+    try:
+        _JUNK_CACHE.update(json.loads(cache_file.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        pass
+
+
+def save_junk_cache(cache_file: Path) -> None:
+    with _JUNK_LOCK:
+        data = dict(_JUNK_CACHE)
+    try:
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        cache_file.write_text(json.dumps(data), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _has_audio(path: Path, ffmpeg_path: str) -> bool | None:
+    try:
+        res = subprocess.run(
+            [_ffprobe_for(ffmpeg_path), "-v", "error", "-select_streams", "a", "-show_entries", "stream=index",
+             "-of", "csv=p=0", str(path)],
+            capture_output=True, text=True, timeout=30,
+        )
+    except Exception:
+        return None
+    if res.returncode != 0:
+        return None
+    return bool(res.stdout.strip())
+
+
+def _mostly_black(path: Path, ffmpeg_path: str, duration: float, samples: int = 5) -> bool | None:
+    """Mira `samples` fotogramas repartidos (reducidos a 16x9 en gris): True si todos son casi negros."""
+    cmd = [ffmpeg_path, "-v", "error"]
+    for i in range(samples):
+        cmd += ["-ss", f"{duration * (i + 0.5) / samples:.2f}", "-i", str(path)]
+    chains = ";".join(f"[{i}:v]scale=16:9,format=gray,setsar=1[f{i}]" for i in range(samples))
+    graph = chains + ";" + "".join(f"[f{i}]" for i in range(samples)) + f"vstack=inputs={samples}[out]"
+    cmd += ["-filter_complex", graph, "-map", "[out]", "-frames:v", "1", "-f", "rawvideo", "-"]
+    try:
+        res = subprocess.run(cmd, capture_output=True, timeout=60)
+    except Exception:
+        return None
+    px = res.stdout
+    if res.returncode != 0 or len(px) < 16 * 9 * samples:
+        return None
+    frame = 16 * 9
+    for i in range(samples):
+        f = px[i * frame:(i + 1) * frame]
+        if sum(f) / frame > 22 or max(f) > 60:
+            return False
+    return True
+
+
+def junk_reasons(v: Video, ffmpeg_path: str, duration: float | None, cache_file: Path | None = None) -> list[str]:
+    """Motivos por los que un vídeo parece inservible (vacío = está bien). Se guarda en caché."""
+    key = _cache_key(v)
+    with _JUNK_LOCK:
+        _junk_cache_load(cache_file)
+        if key in _JUNK_CACHE:
+            return list(_JUNK_CACHE[key])
+    reasons: list[str] = []
+    if duration is None:
+        reasons.append("No se puede leer (puede estar dañado)")
+    else:
+        if duration < JUNK_SHORT_SECONDS:
+            reasons.append("Dura menos de 1 minuto")
+        if _has_audio(v.path, ffmpeg_path) is False:
+            reasons.append("Sin sonido")
+        if duration >= 2 and _mostly_black(v.path, ffmpeg_path, duration):
+            reasons.append("Imagen casi negra")
+    with _JUNK_LOCK:
+        _JUNK_CACHE[key] = reasons
+    return reasons

@@ -91,6 +91,10 @@
       <label class="field"><span>Comprobar los canales cada</span>
         <span class="inline"><input type="number" min="10" max="600" step="5" bind:value={s.check_interval_seconds} /> segundos</span>
       </label>
+      <label class="field"><span>Grabaciones a la vez, como máximo</span>
+        <span class="inline"><input type="number" min="0" max="500" step="1" bind:value={s.max_concurrent_recordings} /> (0 = sin límite)</span>
+        <small>Si se llega al límite y entra en directo una modelo de prioridad más alta, se corta la grabación más reciente de menos prioridad (lo grabado se conserva). La prioridad se cambia en Modelos.</small>
+      </label>
       <label class="field"><span>Reiniciar una grabación sin segmentos nuevos tras</span>
         <span class="inline"><input type="number" min="0" max="3600" step="5" bind:value={s.stall_seconds} /> segundos</span>
         <small>Vigilante de atascos: conserva lo grabado y la reabre al momento. 0 = desactivado.</small>
