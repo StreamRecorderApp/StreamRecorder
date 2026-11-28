@@ -16,6 +16,8 @@ class AppState:
         self.notify_models: set[str] = set()
         # Modo solo: si tiene algo, solo se vigilan estos modelos (el resto conserva su estado)
         self.focus_models: set[str] = set()
+        # Prioridad por modelo: 2 alta, 1 normal (por defecto, no se guarda), 0 baja
+        self.priority: dict[str, int] = {}
         self.recording_was_on = False
         self._load()
 
@@ -29,6 +31,10 @@ class AppState:
         self.paused_models = set(data.get("paused_models", []))
         self.notify_models = set(data.get("notify_models", []))
         self.focus_models = set(data.get("focus_models", []))
+        try:
+            self.priority = {k: int(v) for k, v in (data.get("priority") or {}).items() if int(v) in (0, 2)}
+        except (TypeError, ValueError, AttributeError):
+            self.priority = {}
         self.recording_was_on = bool(data.get("recording_was_on", False))
 
     def save(self) -> None:
@@ -36,6 +42,7 @@ class AppState:
             "paused_models": sorted(self.paused_models),
             "notify_models": sorted(self.notify_models),
             "focus_models": sorted(self.focus_models),
+            "priority": dict(sorted(self.priority.items())),
             "recording_was_on": self.recording_was_on,
         }
         tmp = self.path.with_suffix(".tmp")
@@ -62,6 +69,18 @@ class AppState:
             self.focus_models.clear()
             self.save()
 
+    def get_priority(self, key: str) -> int:
+        return self.priority.get(key, 1)
+
+    def set_priority(self, key: str, value: int) -> int:
+        value = max(0, min(2, int(value)))
+        if value == 1:
+            self.priority.pop(key, None)
+        else:
+            self.priority[key] = value
+        self.save()
+        return value
+
     def wants_notify(self, key: str) -> bool:
         return key in self.notify_models
 
@@ -85,6 +104,7 @@ class AppState:
         self.paused_models.discard(key)
         self.notify_models.discard(key)
         self.focus_models.discard(key)
+        self.priority.pop(key, None)
         self.save()
 
     def set_recording_was_on(self, value: bool) -> None:

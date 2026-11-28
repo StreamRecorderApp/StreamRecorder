@@ -25,6 +25,8 @@ class SessionManager:
         self.session_started: dict[str, float] = {}   # clave -> inicio de la grabación
         self.stalled_keys: set[str] = set()           # grabaciones cortadas por el vigilante
         self.unrecordable: dict[str, str] = {}        # clave -> motivo (en directo pero no grabable)
+        self.waiting_limit: set[str] = set()          # en directo pero sin hueco (límite de grabaciones)
+        self.preempted_keys: set[str] = set()         # cortadas para dejar sitio a una de más prioridad
         from collections import deque
         self.render_history = deque(maxlen=25)        # renders terminados (para el panel)
 

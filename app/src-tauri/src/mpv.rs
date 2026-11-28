@@ -43,7 +43,7 @@ pub struct MpvState {
     next_id: AtomicU64,
 }
 
-fn mpv_dir(app: &AppHandle) -> Option<PathBuf> {
+pub(crate) fn mpv_dir(app: &AppHandle) -> Option<PathBuf> {
     let dir = app.path().resource_dir().ok()?.join("mpv");
     let dir = PathBuf::from(dir.to_string_lossy().trim_start_matches(r"\\?\").to_string());
     dir.join("mpv.exe").exists().then_some(dir)
@@ -55,7 +55,7 @@ fn pipe_name() -> String {
 
 // ---------------------------------------------------------------- ventana hija (Win32)
 #[cfg(windows)]
-mod win {
+pub(crate) mod win {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DestroyWindow, SetWindowPos, ShowWindow, HWND_TOP, SWP_NOACTIVATE, SWP_SHOWWINDOW,
@@ -166,7 +166,7 @@ mod win {
 /// mpv (y el mpv de las miniaturas) se cierran solos si la app desaparece, aunque sea de golpe:
 /// van dentro de un "trabajo" de Windows que se cierra con la app.
 #[cfg(windows)]
-fn tie_to_app(child: &Child) {
+pub(crate) fn tie_to_app(child: &Child) {
     use std::os::windows::io::AsRawHandle;
     use std::sync::OnceLock;
     use windows_sys::Win32::System::JobObjects::{
@@ -197,7 +197,7 @@ fn tie_to_app(child: &Child) {
 }
 
 /// Ejecuta `f` en el hilo de la interfaz (las ventanas Win32 son de ese hilo) y espera el resultado.
-fn on_main<T: Send + 'static>(app: &AppHandle, f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+pub(crate) fn on_main<T: Send + 'static>(app: &AppHandle, f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     let (tx, rx) = mpsc::channel();
     app.run_on_main_thread(move || {
         let _ = tx.send(f());
@@ -216,7 +216,7 @@ fn open_pipe(deadline: Instant) -> Result<File, String> {
     }
 }
 
-fn kill_tree(pid: u32) {
+pub(crate) fn kill_tree(pid: u32) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

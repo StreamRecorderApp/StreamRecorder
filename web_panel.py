@@ -12,7 +12,7 @@ from aiohttp import web
 
 from core.config_manager import ConfigManager
 from core.session_manager import SessionManager
-from core import system_utils, library, log_buffer, favorites
+from core import system_utils, library, log_buffer, favorites, playlists, watched
 from core.nvenc_worker import CODECS, output_candidates
 
 
@@ -1841,6 +1841,8 @@ def _model_state(session_mgr: SessionManager, key: str, active_sessions: list[st
         return "Pausado"
     if not session_mgr.state.in_focus(key):
         return "Fuera del modo solo"
+    if key in getattr(session_mgr, "waiting_limit", ()):
+        return "En espera (límite)"
     return "Vigilando" if getattr(session_mgr, "recording_enabled", True) else "En pausa"
 
 
@@ -2032,6 +2034,7 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
     st["min_recording_seconds"] = num("min_recording_seconds", 0, 3600, 60)
     st["min_free_gb"] = num("min_free_gb", 0, 10000, 20)
     st["max_concurrent_renders"] = int(num("max_concurrent_renders", 1, 4, 2))
+    st["max_concurrent_recordings"] = int(num("max_concurrent_recordings", 0, 500, 0))
     mode = str(form.get("render_mode", st.get("render_mode", "copy")) or "copy").lower()
     st["render_mode"] = mode if mode in ("copy", "nvenc") else "copy"
     st["stall_seconds"] = num("stall_seconds", 0, 3600, 90)
@@ -2447,7 +2450,7 @@ def create_web_app(
     def _fmt_size(n: float) -> str:
         return f"{n / 1024 ** 3:.2f} GB" if n >= 1024 ** 3 else f"{n / 1024 ** 2:.0f} MB"
 
-    def _lib_item(v, out: Path, d: float | None, favs: set[str]) -> dict:
+    def _lib_item(v, out: Path, d: float | None, favs: set[str], seen: set[str] | None = None) -> dict:
         plat, _, user = v.model.partition("::")
         tag = {"chaturbate": "Chaturbate", "stripchat": "Stripchat", "amateurtv": "AmateurTV", "camsoda": "CamSoda"}.get(plat, plat.capitalize())
         rel = v.path.relative_to(out).as_posix()
@@ -2462,22 +2465,122 @@ def create_web_app(
             "dur_s": d,
             "bytes": v.size,
             "fav": rel.lower() in favs,
+            "seen": rel.lower() in seen if seen is not None else None,
         }
 
     async def library_items(request: web.Request) -> web.Response:
         """Datos de unos vídeos concretos (p=ruta, repetido), en ese orden; los que ya no existen se omiten."""
         out, tmp, ffmpeg = _lib_dirs()
         favs = await asyncio.to_thread(favorites.load)
+        seen = await asyncio.to_thread(watched.load)
         items = []
-        for rel in request.query.getall("p", [])[:50]:
+        for rel in request.query.getall("p", [])[:500]:
             p = await asyncio.to_thread(library.resolve_library_path, out, rel)
             if p is None:
                 continue
             parsed = library.parse_session_name(p.stem)
             v = library.Video(p, parsed[0], parsed[1], (await asyncio.to_thread(p.stat)).st_size)
             d = await asyncio.to_thread(library.video_duration, v, ffmpeg, tmp / ".library_durations.json")
-            items.append(_lib_item(v, out, d, favs))
+            items.append(_lib_item(v, out, d, favs, seen))
         return web.json_response({"items": items})
+
+    async def library_watched(request: web.Request) -> web.Response:
+        """Marca (o desmarca) vídeos como vistos: {ps: [rutas], on: true}."""
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        ps = [str(p) for p in (body.get("ps") or ([body["p"]] if body.get("p") else []))][:5000]
+        n = await asyncio.to_thread(watched.mark, ps, bool(body.get("on", True)))
+        return web.json_response({"ok": True, "changed": n})
+
+    async def library_playlists(request: web.Request) -> web.Response:
+        """Listas de reproducción. Con ?name= devuelve también los vídeos de esa lista (los que existen)."""
+        out, tmp, ffmpeg = _lib_dirs()
+        lists = await asyncio.to_thread(playlists.load)
+        name = request.query.get("name", "").strip().lower()
+        res = []
+        for pl in lists:
+            entry = {"name": pl["name"], "count": len(pl["items"])}
+            if name and pl["name"].lower() == name:
+                favs = await asyncio.to_thread(favorites.load)
+                seen = await asyncio.to_thread(watched.load)
+                items = []
+                for rel in pl["items"]:
+                    p = await asyncio.to_thread(library.resolve_library_path, out, rel)
+                    if p is None:
+                        continue
+                    parsed = library.parse_session_name(p.stem)
+                    v = library.Video(p, parsed[0], parsed[1], (await asyncio.to_thread(p.stat)).st_size)
+                    d = await asyncio.to_thread(library.video_duration, v, ffmpeg, tmp / ".library_durations.json")
+                    items.append(_lib_item(v, out, d, favs, seen))
+                entry["items"] = items
+                entry["count"] = len(items)
+            res.append(entry)
+        return web.json_response({"lists": res})
+
+    async def library_playlist(request: web.Request) -> web.Response:
+        """Cambios en una lista: {action: create|delete|rename|add|remove|move, name, ps, new_name, index, delta}."""
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        try:
+            index, delta = int(body.get("index", 0)), int(body.get("delta", 0))
+        except (TypeError, ValueError):
+            index, delta = 0, 0
+        ok_, msg = await asyncio.to_thread(
+            playlists.apply, str(body.get("action", "")), str(body.get("name", "")),
+            [str(p) for p in body.get("ps") or []], str(body.get("new_name", "")), index, delta,
+        )
+        return web.json_response({"ok": ok_, "msg": msg})
+
+    # ---- vídeos basura: se revisa toda la biblioteca en segundo plano
+    junk_state: dict = {"running": False, "done": 0, "total": 0, "found": [], "finished_at": None}
+
+    async def _junk_scan() -> None:
+        out, tmp, ffmpeg = _lib_dirs()
+        cache_file = tmp / ".library_junk.json"
+        try:
+            videos = await asyncio.to_thread(library.list_videos, out)
+            favs = await asyncio.to_thread(favorites.absolute_set, out)
+            pending = await asyncio.to_thread(library.protected_paths, tmp)
+            videos = [v for v in videos if str(v.path.resolve()).lower() not in favs | pending]
+            junk_state.update(total=len(videos), done=0, found=[])
+            durations = await _durations_for(videos, ffmpeg, tmp)
+            sem = asyncio.Semaphore(2)  # el disco de grabaciones puede ser mecánico
+            found = []
+
+            async def one(v):
+                async with sem:
+                    r = await asyncio.to_thread(library.junk_reasons, v, ffmpeg, durations.get(v.path), cache_file)
+                junk_state["done"] += 1
+                if r:
+                    found.append((v, r))
+
+            await asyncio.gather(*(one(v) for v in videos))
+            await asyncio.to_thread(library.save_junk_cache, cache_file)
+            found.sort(key=lambda x: x[0].start, reverse=True)
+            junk_state["found"] = [
+                {**_lib_item(v, out, durations.get(v.path), set()), "reasons": r} for v, r in found
+            ]
+            print(f"[i] Revisión de vídeos basura: {len(found)} de {len(videos)}.")
+        except Exception as exc:
+            print(f"[!] Falló la revisión de vídeos basura: {exc}")
+        finally:
+            junk_state["running"] = False
+            junk_state["finished_at"] = time.time()
+
+    async def library_junk(request: web.Request) -> web.Response:
+        if request.method == "POST" and not junk_state["running"]:
+            junk_state.update(running=True, done=0, total=0, found=[])
+            asyncio.get_running_loop().create_task(_junk_scan())
+        found = junk_state["found"]
+        if found:  # se quitan los que ya se han borrado
+            out, _, _ = _lib_dirs()
+            found = await asyncio.to_thread(lambda: [it for it in found if (out / it["p"]).exists()])
+            junk_state["found"] = found
+        return web.json_response({**junk_state, "found": found})
 
     async def library_favorite(request: web.Request) -> web.Response:
         out, _, _ = _lib_dirs()
@@ -2516,13 +2619,17 @@ def create_web_app(
         dur_min, dur_max = num("dur_min"), num("dur_max")
         size_min, size_max, since = num("size_min"), num("size_max"), num("since")
         only_fav = qp.get("fav", "") in ("1", "true", "yes")
+        seen_filter = qp.get("seen", "")  # "0" = sin ver, "1" = vistos
 
         videos = await asyncio.to_thread(library.list_videos, out)
         favs = await asyncio.to_thread(favorites.load)
+        seen = await asyncio.to_thread(watched.load)
         total_bytes = sum(v.size for v in videos)
+        rel_of = lambda v: v.path.relative_to(out).as_posix().lower()
         matched = [
             v for v in videos
-            if (not only_fav or v.path.relative_to(out).as_posix().lower() in favs)
+            if (not only_fav or rel_of(v) in favs)
+            and (seen_filter not in ("0", "1") or (rel_of(v) in seen) == (seen_filter == "1"))
             and (not q or q in v.model.split("::")[-1] or q in v.path.name.lower())
             and (not platform or v.model.split("::")[0] == platform)
             and (size_min is None or v.size >= size_min)
@@ -2557,16 +2664,25 @@ def create_web_app(
             "dur_desc": (lambda v: durations.get(v.path) or 0, True),
             "dur_asc": (lambda v: durations.get(v.path) or 0, False),
             "name": (lambda v: v.path.name.lower(), False),
+            # Por modelo (A-Z) y, dentro de cada una, la más reciente primero
+            "model": (lambda v: (v.model.split("::")[-1], -v.start), False),
         }
-        key, reverse = sorters.get(sort, sorters["date_desc"])
-        matched.sort(key=key, reverse=reverse)
+        if sort == "random":
+            # Aleatorio pero estable mientras no cambie la semilla (para que «Mostrar más» no repita)
+            import random as _random
+            rng = _random.Random(qp.get("seed", "0"))
+            matched.sort(key=lambda v: v.path.name)
+            rng.shuffle(matched)
+        else:
+            key, reverse = sorters.get(sort, sorters["date_desc"])
+            matched.sort(key=key, reverse=reverse)
         page = matched[:limit]
         missing = [v for v in page if v.path not in durations]
         for v, d in zip(missing, await asyncio.gather(*(dur(v) for v in missing))):
             durations[v.path] = d
         await asyncio.to_thread(library.save_duration_cache, cache_file)
 
-        items = [_lib_item(v, out, durations.get(v.path), favs) for v in page]
+        items = [_lib_item(v, out, durations.get(v.path), favs, seen) for v in page]
         return web.json_response({
             "items": items, "matched": len(matched), "total": len(videos), "total_size": _fmt_size(total_bytes),
             "matched_size": _fmt_size(sum(v.size for v in matched)),
@@ -2793,6 +2909,11 @@ def create_web_app(
     app.router.add_get("/library/stats", library_stats)
     app.router.add_get("/library/items", library_items)
     app.router.add_post("/library/favorite", library_favorite)
+    app.router.add_post("/library/watched", library_watched)
+    app.router.add_get("/library/playlists", library_playlists)
+    app.router.add_post("/library/playlist", library_playlist)
+    app.router.add_get("/library/junk", library_junk)
+    app.router.add_post("/library/junk", library_junk)
     app.router.add_get("/library/preview", library_preview)
     app.router.add_post("/library/trim", library_trim)
     app.router.add_post("/recover-temp", recover_temp_handler)
