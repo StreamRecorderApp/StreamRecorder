@@ -221,6 +221,48 @@ class BasePlatform(ABC):
 
         return (best_video_url, audio_url)
 
+    def live_rewrite(self, text: str, playlist_url: str) -> str | None:
+        """Convierte una media playlist en una que un reproductor externo (mpv) puede seguir:
+        segmentos con su dirección real (Mouflon descifrado) y rutas absolutas. None si es el
+        anuncio previo o no es una lista válida."""
+        if not text or "#EXTM3U" not in text or "#EXT-X-MOUFLON-ADVERT" in text:
+            return None
+        skip = ("#EXT-X-MOUFLON", "#EXT-X-PART", "#EXT-X-PRELOAD-HINT", "#EXT-X-SERVER-CONTROL",
+                "#EXT-X-RENDITION-REPORT", "#EXT-X-SKIP", "#EXT-X-PART-INF")
+        out: list[str] = []
+        pending: str | None = None
+        segments = 0
+        for raw in text.splitlines():
+            line = raw.strip()
+            if not line:
+                continue
+            if line.startswith("#EXT-X-MOUFLON:URI:"):
+                pending = line[len("#EXT-X-MOUFLON:URI:"):].strip()
+                continue
+            if line.startswith(skip):
+                continue
+            if line.startswith("#EXT-X-MAP:"):
+                uri = self._extract_attr(line, "URI")
+                if uri:
+                    line = line.replace(f'URI="{uri}"', f'URI="{urljoin(playlist_url, uri)}"')
+                out.append(line)
+                continue
+            if line.startswith("#"):
+                out.append(line)
+                continue
+            uri = pending or line
+            pending = None
+            if self._mouflon_secret and ".mp4" in uri:
+                uri = self._decrypt_mouflon_v2_url(uri, self._mouflon_secret)
+            out.append(urljoin(playlist_url, uri))
+            segments += 1
+        return "\n".join(out) + "\n" if segments else None
+
+    async def live_playlist_url(self, stream_url: str) -> str | None:
+        """Variante concreta (con los parámetros anti-anuncios) para verla en directo, o None si
+        la plataforma no la necesita y el reproductor puede abrir la dirección tal cual."""
+        return None
+
     async def _download_bytes(self, url: str, dest_file: Path) -> bool:
         """Descarga un fragmento multimedia verificando que no sea HTML ni respuesta errónea."""
         parsed = urlparse(url)

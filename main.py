@@ -131,6 +131,7 @@ async def record_worker(
     )
     session_dir = temp_root / formatted_name
     key = SessionManager.make_key(username, platform_name)
+    session_mgr.preempted_keys.discard(key)
     session_mgr.session_dirs[key] = session_dir
     session_mgr.session_started[key] = time.time()
     session_mgr.live_urls[key] = (stream_url, dict(getattr(platform_connector, "headers", {}) or {}), platform_connector)
@@ -139,7 +140,10 @@ async def record_worker(
     try:
         await platform_connector.record_stream(stream_url, session_dir, stop_event=stop_event)
     except asyncio.CancelledError:
-        if key in session_mgr.stalled_keys:
+        if key in session_mgr.preempted_keys:
+            session_mgr.preempted_keys.discard(key)
+            print(f"[~] Grabación cerrada para dejar sitio a una modelo de más prioridad: {formatted_name}")
+        elif key in session_mgr.stalled_keys:
             # Cortada por el vigilante de atascos: se conserva lo grabado y se reconecta enseguida
             session_mgr.stalled_keys.discard(key)
             print(f"[!] Grabación atascada, se cierra y se reintenta: {formatted_name}")
@@ -485,6 +489,7 @@ async def poll_loop(
                 session_mgr.notify("Poco espacio en disco", session_mgr.disk_warning)
 
         if not session_mgr.recording_enabled:
+            session_mgr.waiting_limit = set()
             if last_summary != "paused":
                 print("[~] Vigilancia y grabación en pausa (pulsa Iniciar en el panel).")
                 last_summary = "paused"
@@ -519,6 +524,12 @@ async def poll_loop(
         if summary != last_summary:
             print(summary)
             last_summary = summary
+
+        # Las de prioridad alta se comprueban (y ocupan hueco) antes
+        prio = session_mgr.state.get_priority
+        models.sort(key=lambda m: -prio(model_key(m["platform"], m["username"])))
+        limit = int(float(config_mgr.data["settings"].get("max_concurrent_recordings", 0) or 0))
+        waiting: set[str] = set()
 
         for model in models:
             if stop_event.is_set() or not session_mgr.recording_enabled:
@@ -559,6 +570,10 @@ async def poll_loop(
             if not stream_url:
                 continue
 
+            if limit > 0 and not _make_room(session_mgr, m_key, limit, username):
+                waiting.add(m_key)  # en directo, pero no hay hueco y no tiene más prioridad que nadie
+                continue
+
             if (
                 config_mgr.data["settings"].get("notify_on_live", True)
                 and session_mgr.state.wants_notify(model_key(platform_name, username))
@@ -578,7 +593,30 @@ async def poll_loop(
                 ),
             )
 
+        if session_mgr.recording_enabled and not stop_event.is_set():
+            session_mgr.waiting_limit = waiting
         await _wait_poll_interval(session_mgr, stop_event, interval)
+
+
+def _make_room(session_mgr: SessionManager, key: str, limit: int, username: str) -> bool:
+    """¿Puede empezar a grabarse `key` con el límite de grabaciones a la vez? Si no hay hueco
+    pero hay una grabación de menos prioridad, se corta la más reciente de las de menor prioridad."""
+    prio = session_mgr.state.get_priority
+    active = [
+        k for k, t in session_mgr.active_sessions.items()
+        if not t.done() and k not in session_mgr.preempted_keys
+    ]
+    if len(active) < limit:
+        return True
+    mine = prio(key)
+    lower = [k for k in active if prio(k) < mine]
+    if not lower:
+        return False
+    victim = min(lower, key=lambda k: (prio(k), -session_mgr.session_started.get(k, 0.0)))
+    session_mgr.preempted_keys.add(victim)
+    session_mgr.active_sessions[victim].cancel()
+    print(f"[~] Límite de {limit} grabaciones: se corta {victim.split('::')[-1]} para grabar a {username} (más prioridad).")
+    return True
 
 
 async def main(start_recording: bool = False, port: int = 8085):

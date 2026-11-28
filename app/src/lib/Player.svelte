@@ -6,6 +6,7 @@
   import { app, confirmDialog, toast } from "./store.svelte";
   import { get, post, url } from "./api";
   import Icon from "./Icon.svelte";
+  import PlaylistMenu from "./PlaylistMenu.svelte";
 
   // ---------- motor de reproducción: mpv integrado (si está) o el reproductor de la web (respaldo)
   let mpvReady = $state<boolean | null>(null);
@@ -121,9 +122,15 @@
       localStorage.removeItem("sr_seen:" + p);
     } catch {}
   }
+  // Visto: cuando se ha visto un rato (30 s o el 10 %), se marca en el motor (filtro «Sin ver»)
+  const markedSeen = new Set<string>();
   function savePos() {
     if (!current || !total || isLive) return;
     const t = position();
+    if (!markedSeen.has(current.p) && t > Math.min(Math.max(30, total * 0.1), total - 1)) {
+      markedSeen.add(current.p);
+      post("/library/watched", { ps: [current.p], on: true }).catch(() => markedSeen.delete(current!.p));
+    }
     try {
       if (t > 5 && t < total - 10) {
         localStorage.setItem(posKey(current.p), String(Math.floor(t)));
@@ -141,7 +148,7 @@
     const k = window.devicePixelRatio || 1;
     return { x: Math.round(r.left * k), y: Math.round(r.top * k), w: Math.round(r.width * k), h: Math.round(r.height * k) };
   }
-  const coverHidden = $derived(!!app.confirm); // los diálogos de la app no se verían debajo de mpv
+  const coverHidden = $derived(!!app.confirm || app.popup); // los diálogos de la app no se verían debajo de mpv
   function syncRect() {
     if (useMpv && app.player) invoke("mpv_rect", { rect: rect(coverHidden) }).catch(() => {});
   }
@@ -347,6 +354,7 @@
         {/if}
         {#if !isLive}
           <button class="ghost" class:fav-on={current.fav} title={current.fav ? "Quitar de favoritos" : "Añadir a favoritos (no se borra en la limpieza automática)"} onclick={toggleFav}><Icon name={current.fav ? "star-fill" : "star"} /></button>
+          <PlaylistMenu ps={() => (current ? [current.p] : [])} />
           <button class="ghost" class:on-next={autoNext} title={autoNext ? "Reproducción continua: activada (al acabar pasa al siguiente)" : "Reproducción continua: desactivada"} onclick={toggleAutoNext}><Icon name="autonext" /></button>
           <button class="ghost" title="Anterior (P)" onclick={() => go(-1)} disabled={app.player.list.length < 2}><Icon name="prev" /></button>
           <button class="ghost" title="Siguiente (N)" onclick={() => go(1)} disabled={app.player.list.length < 2}><Icon name="next" /></button>

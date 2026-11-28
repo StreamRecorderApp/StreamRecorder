@@ -132,6 +132,7 @@ def register_api(
                 "key": key, "platform": plat, "user": user, "source": source, "state": state,
                 "paused": session_mgr.state.is_paused(key), "notify": session_mgr.state.wants_notify(key),
                 "focus": key in session_mgr.state.focus_models,
+                "priority": session_mgr.state.get_priority(key),
                 "reason": session_mgr.unrecordable.get(key), "thumb": thumb,
             })
 
@@ -177,6 +178,8 @@ def register_api(
                 "active_count": len(active_keys),
                 "total_models": len(models),
                 "focus": sorted(session_mgr.state.focus_models),
+                "limit": int(float(st.get("max_concurrent_recordings", 0) or 0)),
+                "waiting": len(getattr(session_mgr, "waiting_limit", ())),
                 "disk_warning": session_mgr.disk_warning,
             },
             "active": active,
@@ -281,6 +284,15 @@ def register_api(
             if on:
                 return ok(f"Modo solo: se vigila únicamente a {user}" + (f" y {n - 1} más." if n > 1 else "."), focus=on)
             return ok(f"{user} sale del modo solo." + ("" if n else " Se vuelven a vigilar todos."), focus=on)
+        if action == "priority":
+            try:
+                v = session_mgr.state.set_priority(key, int(d.get("value", 1)))
+            except (TypeError, ValueError):
+                return fail("Prioridad no válida.")
+            if getattr(session_mgr, "wake_event", None) is not None:
+                session_mgr.wake_event.set()
+            label = {2: "alta", 1: "normal", 0: "baja"}[v]
+            return ok(f"{user}: prioridad {label}.", priority=v)
         if action == "notify":
             on = session_mgr.state.toggle_notify(key)
             return ok(f"Te avisaré cuando {user} ({plat}) se conecte." if on else f"Aviso desactivado para {user}.", notify=on)
@@ -357,6 +369,30 @@ def register_api(
             asyncio.get_running_loop().call_later(0.2, fn)
         return ok("Cerrando el motor.")
 
+    live_proxies: dict[str, dict] = {}  # token -> {connector, url (variante), key}
+
+    async def live_hls(request: web.Request) -> web.Response:
+        """Lista HLS en directo preparada para mpv: segmentos con su dirección real (ver live_rewrite)."""
+        e = live_proxies.get(request.match_info["tok"])
+        if not e or e["key"] not in session_mgr.live_urls:
+            raise web.HTTPNotFound()
+        conn, url = e["connector"], e["url"]
+        from urllib.parse import urlparse
+        pu = urlparse(url)
+        headers = {**conn.headers, "Referer": f"{pu.scheme}://{pu.netloc}/", "Origin": f"{pu.scheme}://{pu.netloc}"}
+        for _ in range(15):  # al empezar puede dar el anuncio unos segundos
+            try:
+                async with conn.session.get(url, headers=headers, timeout=10) as resp:
+                    text = await resp.text() if resp.status == 200 else ""
+            except Exception:
+                text = ""
+            out = conn.live_rewrite(text, url) if text else None
+            if out:
+                return web.Response(text=out, content_type="application/vnd.apple.mpegurl",
+                                    headers={"Cache-Control": "no-store"})
+            await asyncio.sleep(1)
+        raise web.HTTPServiceUnavailable()
+
     async def live(request: web.Request) -> web.Response:
         """Dirección en directo de una grabación en curso (por nombre de sesión), para el reproductor."""
         name = request.query.get("name", "")
@@ -372,6 +408,19 @@ def register_api(
                         url = fresh
                 except Exception as exc:
                     print(f"[i] Ver en directo: no se pudo pedir un enlace nuevo para {user} ({exc}); se usa el de la grabación")
+                # Plataformas que el reproductor no puede abrir tal cual (Stripchat): el motor sirve la lista
+                try:
+                    variant = await asyncio.wait_for(connector.live_playlist_url(url), timeout=12)
+                except Exception as exc:
+                    variant = None
+                    print(f"[i] Ver en directo: no se pudo preparar la emisión de {user} ({exc})")
+                if variant:
+                    import secrets
+                    tok = secrets.token_urlsafe(12)
+                    live_proxies[tok] = {"connector": connector, "url": variant, "key": key}
+                    while len(live_proxies) > 24:
+                        live_proxies.pop(next(iter(live_proxies)))
+                    url = f"{request.url.origin()}/api/live/hls/{tok}.m3u8"
                 return web.json_response({
                     "ok": True, "url": url, "user": user, "platform": plat,
                     "user_agent": h.get("user-agent", ""), "referrer": h.get("referer", ""),
@@ -384,6 +433,7 @@ def register_api(
 
     app.router.add_get("/api/ping", ping)
     app.router.add_get("/api/live", live)
+    app.router.add_get("/api/live/hls/{tok}.m3u8", live_hls)
     app.router.add_get("/api/state", get_state)
     app.router.add_get("/api/events", events)
     app.router.add_get("/api/log", get_log)
