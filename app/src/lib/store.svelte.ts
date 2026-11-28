@@ -26,6 +26,10 @@ export const app = $state({
   /** Búsqueda que la Biblioteca aplica al abrirse (desde la ficha de una modelo) */
   libraryQuery: null as string | null,
   player: null as { list: PlayItem[]; idx: number; onChange?: () => void } | null,
+  /** Mosaico de directos abierto (nombres de las sesiones que se están grabando) */
+  mosaic: null as MosaicTile[] | null,
+  /** Hay un menú desplegable abierto (el vídeo de mpv, que va por encima, se esconde) */
+  popup: false,
 });
 
 export function openSheet(key: string) {
@@ -37,6 +41,13 @@ export function showModelVideos(user: string) {
   app.sheet = null;
   app.libraryQuery = user;
   app.section = "library";
+}
+
+export type MosaicTile = { name: string; user: string; platform: string };
+
+export function openMosaic(tiles: MosaicTile[]) {
+  app.player = null;
+  app.mosaic = tiles;
 }
 
 export function openPlayer(list: PlayItem[], idx: number, onChange?: () => void) {
