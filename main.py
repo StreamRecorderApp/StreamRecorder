@@ -133,7 +133,7 @@ async def record_worker(
     key = SessionManager.make_key(username, platform_name)
     session_mgr.session_dirs[key] = session_dir
     session_mgr.session_started[key] = time.time()
-    session_mgr.live_urls[key] = (stream_url, dict(getattr(platform_connector, "headers", {}) or {}))
+    session_mgr.live_urls[key] = (stream_url, dict(getattr(platform_connector, "headers", {}) or {}), platform_connector)
 
     print(f"[+] Grabando: {formatted_name}")
     try:
