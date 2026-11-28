@@ -362,9 +362,16 @@ def register_api(
         name = request.query.get("name", "")
         for key, sdir in list(session_mgr.session_dirs.items()):
             if Path(sdir).name == name and key in session_mgr.live_urls:
-                url, headers = session_mgr.live_urls[key]
+                url, headers, connector = session_mgr.live_urls[key]
                 h = {k.lower(): v for k, v in headers.items()}
                 plat, _, user = key.partition("::")
+                # Chaturbate da enlaces de un solo uso (el grabador ya gastó el suyo): se pide uno nuevo
+                try:
+                    fresh = await asyncio.wait_for(connector.get_stream_url(user), timeout=12)
+                    if fresh:
+                        url = fresh
+                except Exception as exc:
+                    print(f"[i] Ver en directo: no se pudo pedir un enlace nuevo para {user} ({exc}); se usa el de la grabación")
                 return web.json_response({
                     "ok": True, "url": url, "user": user, "platform": plat,
                     "user_agent": h.get("user-agent", ""), "referrer": h.get("referer", ""),
