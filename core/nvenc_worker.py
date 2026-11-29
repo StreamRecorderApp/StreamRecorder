@@ -411,9 +411,20 @@ class NvencWorker:
                     self._procs.discard(process)
 
                 if process.returncode == 0 and temp_out.exists() and temp_out.stat().st_size > 0:
-                    out_file.parent.mkdir(parents=True, exist_ok=True)
-                    # Mover a otra unidad copia el archivo entero: fuera del bucle de eventos
-                    await asyncio.to_thread(shutil.move, str(temp_out), str(out_file))
+                    # Mover a otra unidad copia el archivo entero: se copia con un nombre temporal
+                    # y se renombra al final, para que un corte a mitad no deje un vídeo a medias
+                    # con el nombre definitivo (al reabrir se tomaría por hecho y se borrarían los trozos)
+                    part = out_file.parent / f".{out_file.stem}.rendering.tmp.mp4"
+                    if self._dest_lock is None:
+                        self._dest_lock = asyncio.Lock()
+                    try:
+                        async with self._dest_lock:
+                            await asyncio.to_thread(out_file.parent.mkdir, parents=True, exist_ok=True)
+                            await asyncio.to_thread(shutil.move, str(temp_out), str(part))
+                            await asyncio.to_thread(part.replace, out_file)
+                    except BaseException:
+                        await asyncio.to_thread(part.unlink, missing_ok=True)
+                        raise
                     print(f"[✓] Completado con éxito: {out_file.name}")
                     await asyncio.to_thread(self._cleanup_session, session_dir, formatted_name)
                     return True
