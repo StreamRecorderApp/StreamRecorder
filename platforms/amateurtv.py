@@ -6,6 +6,7 @@ actual: /v3/readmodel/show/{usuario}/es devuelve el estado y, si está en direct
 una playlist HLS con token dentro de `videoTechnologies`.
 """
 import re
+from urllib.parse import urljoin
 
 from platforms.base import BasePlatform
 
@@ -48,23 +49,56 @@ class AmateurTVPlatform(BasePlatform):
         candidates += re.findall(r'https?://[^"\s]+?\.m3u8[^"\s]*', str(data))
 
         key = clean_user.lower()
+        seen: set[str] = set()
+        encrypted = False
+        # Se prueban todas las variantes: alguna puede ir sin cifrar aunque otra lo esté
         for url in candidates:
-            if ".m3u8" in url and "dummy" not in url:
-                if await self._is_encrypted(url):
-                    # Emisión con cifrado de contenido (SAMPLE-AES): no se graba.
-                    self.unrecordable[key] = "En directo, pero AmateurTV cifra la emisión: no se puede grabar"
-                    return None
-                self.unrecordable.pop(key, None)
-                return url
+            if ".m3u8" not in url or "dummy" in url or url in seen:
+                continue
+            seen.add(url)
+            if await self._is_encrypted(url):
+                encrypted = True
+                continue
+            self.unrecordable.pop(key, None)
+            return url
+        if encrypted:
+            # Todas las variantes llevan cifrado de contenido: no se graba
+            self.unrecordable[key] = "En directo, pero AmateurTV cifra la emisión: no se puede grabar"
         return None
 
-    async def _is_encrypted(self, playlist_url: str) -> bool:
+    async def _fetch_text(self, url: str) -> str | None:
         try:
-            async with self.session.get(playlist_url, headers=self.headers, timeout=15) as resp:
-                text = await resp.text()
+            async with self.session.get(url, headers=self.headers, timeout=15) as resp:
+                if resp.status != 200:
+                    return None
+                return await resp.text()
         except Exception:
-            return False
-        for line in text.splitlines():
-            if line.startswith("#EXT-X-KEY") and "METHOD=NONE" not in line:
-                return True
+            return None
+
+    async def _is_encrypted(self, playlist_url: str) -> bool:
+        """True si la emisión lleva cifrado. Si es una playlist maestra, la clave suele ir en la
+        variante, así que se mira también la primera. Si no se puede leer, se toma por cifrada
+        (mejor no grabar que guardar un vídeo inservible)."""
+        text = await self._fetch_text(playlist_url)
+        if text is None:
+            return True
+
+        def has_key(t: str) -> bool:
+            return any(
+                (ln.startswith("#EXT-X-KEY") or ln.startswith("#EXT-X-SESSION-KEY")) and "METHOD=NONE" not in ln
+                for ln in t.splitlines()
+            )
+
+        if has_key(text):
+            return True
+        if "#EXT-X-STREAM-INF" in text:
+            lines = text.splitlines()
+            variant = next(
+                (lines[i + 1].strip() for i, ln in enumerate(lines[:-1])
+                 if ln.startswith("#EXT-X-STREAM-INF") and lines[i + 1].strip() and not lines[i + 1].startswith("#")),
+                None,
+            )
+            if variant:
+                sub = await self._fetch_text(urljoin(playlist_url, variant))
+                return sub is None or has_key(sub)
         return False
