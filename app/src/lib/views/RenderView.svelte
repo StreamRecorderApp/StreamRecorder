@@ -1,10 +1,13 @@
 <script lang="ts">
-  import { app, openPlayer, report } from "../store.svelte";
+  import { app, openPlayer, parseSession, report } from "../store.svelte";
   import { post } from "../api";
   import { duration, mb } from "../format";
   import Icon from "../Icon.svelte";
 
   const r = $derived(app.engine!.render);
+  const now = $derived(r.items.filter((i) => i.is_working));
+  const queued = $derived(r.items.filter((i) => !i.is_working));
+  const okCount = $derived(r.history.filter((h) => h.ok).length);
   let scanning = $state(false);
 
   async function scan() {
@@ -12,99 +15,111 @@
     report(await post("/api/recover-temp"));
     scanning = false;
   }
+  const who = (name: string) => parseSession(name);
 </script>
 
-<header class="head">
-  <h1>Renderizado</h1>
-  <button onclick={scan} disabled={scanning}><Icon name="refresh" size={16} />Buscar temporales</button>
-</header>
-
-<p class="muted info">
-  El renderizado funciona siempre, aunque la vigilancia esté detenida.
-  {r.merge_gap_minutes > 0 ? `Une cortes separados menos de ${r.merge_gap_minutes} min` : "No une cortes"},
-  {r.min_recording_seconds > 0 ? `descarta vídeos de menos de ${r.min_recording_seconds} s` : "no descarta vídeos cortos"}.
-  {#if r.pending_merge}<b>{r.pending_merge}</b> vídeo(s) esperando por si llega otro trozo.{/if}
-</p>
-
-<h2 class="section-title">Cola <span class="pill">{r.queue_count}</span></h2>
-{#if r.items.length}
-  <div class="queue">
-    {#each r.items as it (it.name)}
-      <div class="job card" class:working={it.is_working}>
-        <div class="row">
-          <span class="grow ellipsis mono" title={it.name}>{it.name}</span>
-          <span class="label" class:active={it.is_working}>{it.label}</span>
-        </div>
-        <div class="bar">
-          {#if it.is_working && it.pct != null}
-            <div class="fill" style="width:{it.pct}%"></div>
-          {:else if it.is_working}
-            <div class="indet"></div>
-          {/if}
-        </div>
-        <div class="row muted small">
-          <span class="grow">{it.elapsed_str}</span>
-          <span>{it.duration_str}</span>
-        </div>
-      </div>
-    {/each}
+<div class="page">
+  <div class="ph">
+    <h1>Renderizado</h1>
+    <span class="sub">
+      {r.merge_gap_minutes > 0 ? `Une cortes separados menos de ${r.merge_gap_minutes} min` : "No une cortes"} ·
+      {r.min_recording_seconds > 0 ? `descarta vídeos de menos de ${r.min_recording_seconds} s` : "no descarta vídeos cortos"} · funciona aunque la vigilancia esté detenida
+    </span>
+    <div class="r">
+      <button onclick={scan} disabled={scanning} title="Busca grabaciones que se quedaron sin renderizar (por ejemplo, tras un corte de luz)"><Icon name="refresh" size={15} />Buscar temporales</button>
+    </div>
   </div>
-{:else}
-  <div class="empty card">La cola está vacía.</div>
-{/if}
 
-<h2 class="section-title">Terminados recientemente</h2>
-{#if r.history.length}
-  <div class="card table-card">
-    <table>
-      <thead>
-        <tr><th></th><th>Vídeo</th><th class="num">Duración / render</th><th class="num">Tamaño</th><th class="num">Códec</th><th class="num">Hora</th></tr>
-      </thead>
-      <tbody>
-        {#each r.history as h, i (h.name + h.finished + i)}
-          <tr>
-            <td class="st">
-              {#if h.ok}<span class="ok"><Icon name="check" size={16} /></span>{:else}<span class="bad"><Icon name="alert" size={16} /></span>{/if}
-              {#if h.p}
-                <button class="ghost" title="Reproducir" onclick={() => openPlayer([{ p: h.p!, name: h.name, user: h.name }], 0)}><Icon name="play" size={14} /></button>
-              {/if}
-            </td>
-            <td class="ellipsis mono name" title={h.name}>{h.name}</td>
-            <td class="num">{duration(h.video_secs)} en {duration(h.render_secs)}{h.video_secs && h.render_secs ? ` (x${(h.video_secs / h.render_secs).toFixed(1)})` : ""}</td>
-            <td class="num">{mb(h.size_mb)}</td>
-            <td class="num">{h.codec.toUpperCase()}</td>
-            <td class="num">{h.finished}</td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
-  </div>
-{:else}
-  <div class="empty card">Todavía no ha terminado ningún render desde que se abrió la app.</div>
-{/if}
+  {#if r.pending_merge}
+    <div class="banner"><Icon name="render" size={16} /><span><b>{r.pending_merge}</b> vídeo{r.pending_merge === 1 ? "" : "s"} esperando por si llega otro trozo de la misma emisión para unirlo.</span></div>
+  {/if}
+
+  <h2 class="sec">Ahora <span class="c">{now.length}</span><span class="line"></span></h2>
+  {#if now.length}
+    <div class="jobs">
+      {#each now as it (it.name)}
+        {@const s = who(it.name)}
+        <div class="job">
+          <div class="row">
+            <b class="ellipsis">{s.user}</b>{#if s.platform}<span class="plat-tag {s.platform.toLowerCase()}">{s.platform}</span>{/if}
+            <span class="grow"></span>
+            <span class="label">{it.label}</span>
+          </div>
+          <div class="mono faint ellipsis file" title={it.name}>{it.name}</div>
+          <div class="bar">{#if it.pct != null}<i style:width="{it.pct}%"></i>{:else}<span class="indet"></span>{/if}</div>
+          <div class="nums num"><span>{#if it.pct != null}<b>{Math.round(it.pct)} %</b>{/if}</span><span>{it.elapsed_str}</span><span class="grow"></span><span>{it.duration_str}</span></div>
+        </div>
+      {/each}
+    </div>
+  {:else}
+    <div class="none">No se está renderizando nada.</div>
+  {/if}
+
+  <h2 class="sec">En cola <span class="c">{queued.length}</span><span class="line"></span></h2>
+  {#if queued.length}
+    <div class="tbox">
+      <table class="t">
+        <thead><tr><th>Modelo</th><th>Sesión</th><th>Estado</th><th class="n">Duración</th></tr></thead>
+        <tbody>
+          {#each queued as it (it.name)}
+            {@const s = who(it.name)}
+            <tr>
+              <td><div class="row"><b>{s.user}</b>{#if s.platform}<span class="plat-tag {s.platform.toLowerCase()}">{s.platform}</span>{/if}</div></td>
+              <td class="mono faint ellipsis" title={it.name}>{it.name}</td>
+              <td class="muted">{it.label}</td>
+              <td class="n">{it.duration_str}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+  {:else}
+    <div class="none">La cola está vacía.</div>
+  {/if}
+
+  <h2 class="sec">Terminados <span class="c">{r.history.length}{r.history.length && okCount < r.history.length ? ` · ${r.history.length - okCount} con fallo` : ""}</span><span class="line"></span></h2>
+  {#if r.history.length}
+    <div class="tbox">
+      <table class="t">
+        <thead><tr><th>Vídeo</th><th>Resultado</th><th class="n">Duración</th><th class="n">Tardó</th><th class="n">Tamaño</th><th class="n">Códec</th><th class="n">Hora</th><th></th></tr></thead>
+        <tbody>
+          {#each r.history as h, i (h.name + h.finished + i)}
+            {@const s = who(h.name)}
+            <tr>
+              <td><div class="row"><b class="ellipsis" title={h.name}>{s.user}</b>{#if s.platform}<span class="plat-tag {s.platform.toLowerCase()}">{s.platform}</span>{/if}</div></td>
+              <td>{#if h.ok}<span class="res ok"><Icon name="check" size={14} />Listo</span>{:else}<span class="res bad"><Icon name="alert" size={14} />Falló</span>{/if}</td>
+              <td class="n">{duration(h.video_secs)}</td>
+              <td class="n">{duration(h.render_secs)}{h.video_secs && h.render_secs ? ` · ${(h.video_secs / h.render_secs).toFixed(1)}×` : ""}</td>
+              <td class="n">{mb(h.size_mb)}</td>
+              <td class="n">{h.codec.toUpperCase()}</td>
+              <td class="n">{h.finished}</td>
+              <td class="n">{#if h.p}<button class="ghost sm" title="Reproducir" onclick={() => openPlayer([{ p: h.p!, name: h.name, user: s.user, platform: s.platform }], 0)}><Icon name="play" size={13} />Ver</button>{/if}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+  {:else}
+    <div class="none">Todavía no ha terminado ningún render desde que se abrió la app.</div>
+  {/if}
+</div>
 
 <style>
-  .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
-  .info { margin: 0 0 20px; line-height: 1.5; }
-  .section-title { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
-  .queue { display: flex; flex-direction: column; gap: 8px; margin-bottom: 24px; }
-  .job { padding: 12px 14px; }
-  .job.working { border-color: rgba(59,130,246,.55); box-shadow: inset 3px 0 0 var(--accent); }
-  .label { font-size: .8rem; font-weight: 650; color: var(--muted); white-space: nowrap; }
-  .label.active { color: #93c5fd; }
-  .bar { height: 6px; border-radius: 99px; background: #0b0e13; overflow: hidden; margin: 9px 0 7px; position: relative; }
-  .fill { height: 100%; background: linear-gradient(90deg, #2563eb, #60a5fa); transition: width .6s ease; }
-  .indet { position: absolute; inset: 0; width: 35%; background: #3b82f6; animation: slide 1.2s infinite ease-in-out; border-radius: 99px; }
+  .banner { display: flex; gap: 10px; align-items: center; padding: 9px 14px; border-radius: var(--radius); margin-bottom: 14px; background: #151d36; border: 1px solid rgba(123, 155, 255, .35); color: #d5defc; font-size: 13.5px; }
+  .banner :global(svg) { color: var(--accent); flex-shrink: 0; }
+  .none { color: var(--muted); font-size: 13.5px; padding: 2px; }
+  .jobs { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 14px; }
+  .job { padding: 14px 16px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+  .job b { font-size: 15px; font-weight: 650; }
+  .label { font-size: 12.5px; font-weight: 600; color: #a9bcff; white-space: nowrap; }
+  .file { font-size: 12px; }
+  .bar { margin-top: 4px; }
+  .indet { position: absolute; inset: 0; width: 35%; background: var(--accent); border-radius: 9px; animation: slide 1.2s infinite ease-in-out; }
   @keyframes slide { from { left: -35%; } to { left: 100%; } }
-  .small { font-size: .8rem; }
-  .table-card { padding: 4px 0; overflow: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: .85rem; table-layout: fixed; }
-  th { text-align: left; color: var(--muted); font-weight: 600; padding: 8px 12px; border-bottom: 1px solid var(--border); }
-  td { padding: 7px 12px; border-bottom: 1px solid #1e2531; }
-  tr:last-child td { border-bottom: 0; }
-  th:first-child, td.st { width: 74px; }
-  td.st { display: flex; align-items: center; gap: 4px; }
-  .num { text-align: right; white-space: nowrap; width: 15%; }
-  .ok { color: var(--green); display: inline-flex; }
-  .bad { color: var(--red); display: inline-flex; }
+  .nums { display: flex; gap: 14px; font-size: 12.5px; color: var(--muted); }
+  .nums b { color: var(--text); font-weight: 600; }
+  td.ellipsis { max-width: 320px; }
+  .res { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; }
+  .res.ok { color: var(--green); }
+  .res.bad { color: #ffb3bb; }
 </style>

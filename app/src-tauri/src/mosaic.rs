@@ -192,6 +192,23 @@ pub async fn mosaic_open(app: AppHandle, tiles: Vec<TileSpec>, audio: Option<usi
     Ok(errors)
 }
 
+/// Añade un directo al mosaico abierto sin tocar los demás. Devuelve su posición (la que usan
+/// `mosaic_rects`, `mosaic_audio` y `mosaic_close_tile`).
+#[tauri::command]
+pub async fn mosaic_add(app: AppHandle, tile: TileSpec, muted: bool, volume: f64) -> Result<usize, String> {
+    let state = app.state::<MosaicState>();
+    let parent = app
+        .get_webview_window("main")
+        .ok_or("No hay ventana principal.")?
+        .hwnd()
+        .map_err(|e| e.to_string())?
+        .0 as isize;
+    let t = state.spawn(&app, parent, &tile, muted, volume)?;
+    let mut tiles = state.tiles.lock().unwrap();
+    tiles.push(Some(t));
+    Ok(tiles.len() - 1)
+}
+
 #[tauri::command]
 pub async fn mosaic_rects(app: AppHandle, rects: Vec<Rect>) {
     let hosts: Vec<Option<isize>> = app.state::<MosaicState>().tiles.lock().unwrap().iter().map(|t| t.as_ref().map(|t| t.host)).collect();
