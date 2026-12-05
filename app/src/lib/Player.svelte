@@ -1,14 +1,17 @@
 <script lang="ts">
+  // Reproductor de la Biblioteca, dentro de la zona principal. El vídeo lo dibuja mpv (ventana nativa
+  // colocada encima del hueco); la barra de controles es de la app y va debajo, porque el HTML no
+  // puede dibujarse encima de mpv. En pantalla completa se enciende la skin de mpv (suji).
   import { onMount, untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { app, confirmDialog, toast } from "./store.svelte";
+  import { app, confirmDialog, covered, openSheet, toast } from "./store.svelte";
   import { get, post, url } from "./api";
   import Icon from "./Icon.svelte";
   import PlaylistMenu from "./PlaylistMenu.svelte";
 
-  // ---------- motor de reproducción: mpv integrado (si está) o el reproductor de la web (respaldo)
+  // ---------- motor: mpv integrado (si está) o el reproductor de la web (respaldo)
   let mpvReady = $state<boolean | null>(null);
   let mpvFailed = $state(false);
   const useMpv = $derived(mpvReady === true && !mpvFailed);
@@ -20,26 +23,27 @@
   let error = $state(false);
   let paused = $state(false);
   let full = $state(false);
+  let volume = $state(100);
+  let muted = $state(false);
   let saveTimer: ReturnType<typeof setInterval> | null = null;
+  let tab = $state<"next" | "info">("next");
 
   const current = $derived(app.player ? app.player.list[app.player.idx] : null);
-  const isLive = $derived(!!current?.live);
 
   // Reproducción continua: al acabar un vídeo pasa al siguiente de la lista
   let autoNext = $state((() => { try { return localStorage.getItem("sr_autonext") !== "0"; } catch { return true; } })());
   function toggleAutoNext() {
     autoNext = !autoNext;
     try { localStorage.setItem("sr_autonext", autoNext ? "1" : "0"); } catch {}
-    toast(autoNext ? "Reproducción continua activada." : "Reproducción continua desactivada.");
   }
   function onEnded() {
-    if (!current || isLive) return;
+    if (!current) return;
     forgetPos(current.p);
     if (autoNext && app.player && app.player.idx < app.player.list.length - 1) go(1);
   }
 
   async function toggleFav() {
-    if (!current || isLive) return;
+    if (!current) return;
     const on = !current.fav;
     const res = await post<{ ok: boolean; msg?: string }>("/library/favorite", { p: current.p, on }).catch(() => ({ ok: false }));
     if (!res.ok) { toast("No se pudo cambiar el favorito.", "warn"); return; }
@@ -48,8 +52,10 @@
   }
 
   const mpv = (args: unknown[]) => invoke("mpv_command", { args }).catch(() => null);
+  /** suji (la skin de mpv) solo en pantalla completa: en la ventana manda la barra de la app */
+  const suji = (on: boolean) => mpv(["change-list", "script-opts", "append", `suji-enabled=${on ? "yes" : "no"}`]);
 
-  // ---------- recorte
+  // ---------- tiempo y recorte
   let trim = $state(false);
   let tIn = $state<number | null>(null);
   let tOut = $state<number | null>(null);
@@ -57,7 +63,7 @@
   let now = $state(0);
   let saving = $state(false);
   const clock = (t: number | null) => {
-    if (t == null) return "--:--";
+    if (t == null || !isFinite(t)) return "--:--";
     const s = Math.floor(t), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
     return (h ? `${h}:${String(m).padStart(2, "0")}` : String(m)) + ":" + String(sec).padStart(2, "0");
   };
@@ -66,6 +72,7 @@
   const position = () => (useMpv ? now : (video?.currentTime ?? 0));
   function seekTo(t: number) {
     t = Math.max(0, Math.min(total || t, t));
+    now = t;
     if (useMpv) mpv(["seek", t, "absolute+exact"]);
     else if (video) video.currentTime = t;
   }
@@ -81,6 +88,19 @@
     if (useMpv) mpv(["set_property", "pause", p]);
     else if (video) p ? video.pause() : video.play().catch(() => {});
   }
+  function setVolume(v: number) {
+    volume = v;
+    muted = false;
+    mpv(["set_property", "volume", v]);
+    mpv(["set_property", "mute", false]);
+  }
+  function toggleMute() { muted = !muted; mpv(["set_property", "mute", muted]); }
+  const SPEEDS = [1, 1.25, 1.5, 2, 0.5, 0.75];
+  function nextSpeed() {
+    speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length] ?? 1;
+    if (useMpv) mpv(["set_property", "speed", speed]);
+    else if (video) video.playbackRate = speed;
+  }
 
   function markIn() {
     tIn = position();
@@ -90,11 +110,6 @@
     tOut = position();
     if (tIn == null) tIn = 0;
     if (tOut <= tIn) tIn = 0;
-  }
-  function seekBar(e: MouseEvent) {
-    if (!total) return;
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    seekTo(((e.clientX - r.left) / r.width) * total);
   }
   function previewTrim() {
     if (tIn == null) return;
@@ -113,6 +128,45 @@
   }
   function resetTrim() { trim = false; tIn = null; tOut = null; }
 
+  // ---------- barra de tiempo: clic/arrastre para saltar; al pasar el ratón, miniatura de thumbfast
+  let bar: HTMLDivElement | undefined = $state();
+  let hoverT = $state<number | null>(null);
+  let dragging = $state(false);
+  let thumbInfo: { width: number; height: number; disabled?: boolean; available?: boolean } | null = null;
+  const timeAt = (clientX: number) => {
+    const r = bar!.getBoundingClientRect();
+    return Math.max(0, Math.min(1, (clientX - r.left) / r.width)) * total;
+  };
+  function barDown(e: PointerEvent) {
+    if (!total) return;
+    dragging = true;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    seekTo(timeAt(e.clientX));
+  }
+  function barMove(e: PointerEvent) {
+    if (!total) return;
+    const t = timeAt(e.clientX);
+    hoverT = t;
+    if (dragging) { now = t; if (useMpv) mpv(["seek", t, "absolute+keyframes"]); }
+    showThumb(t, e.clientX);
+  }
+  function barUp(e: PointerEvent) {
+    if (dragging) { dragging = false; seekTo(timeAt(e.clientX)); }
+  }
+  function barLeave() {
+    hoverT = null;
+    if (useMpv) mpv(["script-message", "clear"]);
+  }
+  function showThumb(t: number, clientX: number) {
+    if (!useMpv || !stage || !thumbInfo || thumbInfo.disabled || covered()) return;
+    const k = window.devicePixelRatio || 1;
+    const r = stage.getBoundingClientRect();
+    const w = thumbInfo.width, h = thumbInfo.height;
+    const x = Math.round(Math.max(8 * k, Math.min(r.width * k - w - 8 * k, (clientX - r.left) * k - w / 2)));
+    const y = Math.round(r.height * k - h - 12 * k);
+    mpv(["script-message", "thumb", String(t), String(x), String(y)]);
+  }
+
   // ---------- posición guardada por vídeo
   const posKey = (p: string) => "sr_pos:" + p;
   function forgetPos(p: string) {
@@ -125,7 +179,7 @@
   // Visto: cuando se ha visto un rato (30 s o el 10 %), se marca en el motor (filtro «Sin ver»)
   const markedSeen = new Set<string>();
   function savePos() {
-    if (!current || !total || isLive) return;
+    if (!current || !total) return;
     const t = position();
     if (!markedSeen.has(current.p) && t > Math.min(Math.max(30, total * 0.1), total - 1)) {
       markedSeen.add(current.p);
@@ -141,21 +195,21 @@
   }
   const savedVolume = () => { try { return Number(localStorage.getItem("sr_volume") ?? 1); } catch { return 1; } };
 
-  // ---------- zona de mpv: se coloca encima del hueco del reproductor
+  // ---------- zona de mpv: se coloca encima del hueco del vídeo
   function rect(hidden = false) {
     if (!stage || hidden) return { x: 0, y: 0, w: 0, h: 0 };
     const r = stage.getBoundingClientRect();
     const k = window.devicePixelRatio || 1;
     return { x: Math.round(r.left * k), y: Math.round(r.top * k), w: Math.round(r.width * k), h: Math.round(r.height * k) };
   }
-  const coverHidden = $derived(!!app.confirm || app.popup); // los diálogos de la app no se verían debajo de mpv
+  const coverHidden = $derived(covered());
   function syncRect() {
     if (useMpv && app.player) invoke("mpv_rect", { rect: rect(coverHidden) }).catch(() => {});
   }
   $effect(() => {
-    void coverHidden; void trim; void full;
+    void coverHidden; void trim; void full; void tab;
     if (!useMpv || !stage) return;
-    requestAnimationFrame(syncRect);
+    requestAnimationFrame(() => requestAnimationFrame(syncRect));
   });
   $effect(() => {
     if (!useMpv || !stage) return;
@@ -168,6 +222,7 @@
   async function setFull(on: boolean) {
     if (full === on) return;
     full = on;
+    if (useMpv) suji(on);
     try { await getCurrentWindow().setFullscreen(on); } catch {}
     requestAnimationFrame(() => requestAnimationFrame(syncRect));
   }
@@ -177,6 +232,7 @@
   }
 
   onMount(() => {
+    volume = Math.round(savedVolume() * 100);
     invoke<boolean>("mpv_available").then((ok) => (mpvReady = ok)).catch(() => (mpvReady = false));
     const un = listen<Record<string, unknown>>("mpv", (e) => {
       const ev = e.payload;
@@ -187,21 +243,30 @@
       if (ev.event === "client-message") {
         const args = ev.args as string[];
         if (args?.[0] === "sr-key") key(args[1]);
+        else if (args?.[0] === "thumbfast-info") { try { thumbInfo = JSON.parse(args[1]); } catch {} }
         return;
       }
       if (ev.event !== "property-change") return;
       const v = ev.data;
       switch (ev.name) {
-        case "time-pos": if (typeof v === "number") now = v; break;
+        case "time-pos": if (typeof v === "number" && !dragging) now = v; break;
         case "duration": if (typeof v === "number") total = v; break;
         case "pause": paused = !!v; break;
         case "fullscreen": if (app.player) setFull(!!v); break;
-        case "volume": if (typeof v === "number") try { localStorage.setItem("sr_volume", String(v / 100)); } catch {} break;
+        case "volume": if (typeof v === "number") { volume = Math.round(v); try { localStorage.setItem("sr_volume", String(v / 100)); } catch {} } break;
+        case "mute": muted = !!v; break;
         case "speed": if (typeof v === "number") speed = v; break;
         case "eof-reached": if (v) onEnded(); break;
       }
     });
-    return () => { un.then((f) => f()); };
+    return () => {
+      un.then((f) => f());
+      savePos();
+      if (saveTimer) clearInterval(saveTimer);
+      if (full) getCurrentWindow().setFullscreen(false).catch(() => {});
+      if (useMpv) { mpv(["script-message", "clear"]); suji(true); }
+      release();
+    };
   });
 
   // ---------- cargar el vídeo cuando cambia el elemento actual
@@ -213,29 +278,24 @@
       resetTrim();
       now = 0;
       total = 0;
-      const resume = item.live ? 0 : Number(localStorage.getItem(posKey(item.p)) ?? 0);
+      const resume = Number(localStorage.getItem(posKey(item.p)) ?? 0);
       if (saveTimer) clearInterval(saveTimer);
       saveTimer = setInterval(savePos, 5000);
       if (useMpv) {
         requestAnimationFrame(async () => {
-          // Se pregunta al abrir (no al arrancar la app: entonces aún no se sabe a qué motor conectarse,
-          // y la carpeta puede haber cambiado en Ajustes)
-          if (!item.live) {
-            try { outputDir = (await get<{ paths: { output_dir: string } }>("/api/settings")).paths.output_dir; } catch {}
-          }
+          // Se pregunta al abrir: la carpeta puede haber cambiado en Ajustes
+          try { outputDir = (await get<{ paths: { output_dir: string } }>("/api/settings")).paths.output_dir; } catch {}
           invoke("mpv_open", {
-            path: item.live ? item.live.url : pathOf(item.p),
+            path: pathOf(item.p),
             start: resume > 0 ? resume : 0,
             rect: rect(coverHidden),
             volume: savedVolume() * 100,
-            userAgent: item.live?.user_agent ?? null,
-            referrer: item.live?.referrer ?? null,
+            userAgent: null,
+            referrer: null,
           })
-            .then(() => mpv(["set_property", "speed", speed]))
+            .then(() => { suji(full); mpv(["set_property", "speed", speed]); })
             .catch((err) => { mpvFailed = true; toast(`mpv no pudo abrir el vídeo (${err}); se usa el reproductor básico.`, "warn", 7000); });
         });
-      } else if (item.live) {
-        toast("Para ver en directo hace falta el reproductor mpv.", "warn");
       } else if (video) {
         video.src = url("/library/video?p=" + encodeURIComponent(item.p));
         video.playbackRate = speed;
@@ -256,16 +316,16 @@
     }
   });
 
-  function changeSpeed() {
-    if (useMpv) mpv(["set_property", "speed", speed]);
-    else if (video) video.playbackRate = speed;
-  }
-
   function go(delta: number) {
     if (!app.player) return;
     savePos();
     const n = app.player.list.length;
     app.player.idx = (app.player.idx + delta + n) % n;
+  }
+  function playAt(i: number) {
+    if (!app.player || i === app.player.idx) return;
+    savePos();
+    app.player.idx = i;
   }
 
   async function release() {
@@ -274,11 +334,7 @@
   }
 
   function close() {
-    savePos();
-    if (saveTimer) clearInterval(saveTimer);
-    if (full) setFull(false);
-    release();
-    app.player = null;
+    app.player = null; // al desmontarse guarda la posición y suelta el vídeo
   }
 
   async function action(a: "play" | "folder") {
@@ -306,14 +362,13 @@
     if (!app.player || app.confirm) return;
     if (k === "next") go(1);
     else if (k === "prev") go(-1);
-    else if (isLive && (k === "next" || k === "prev")) return;
     else if (k === "mark-in" && trim) markIn();
     else if (k === "mark-out" && trim) markOut();
     else if (k === "escape") full ? (useMpv ? mpv(["set_property", "fullscreen", false]) : setFull(false)) : close();
   }
 
   function onKey(e: KeyboardEvent) {
-    if (!app.player || app.confirm) return;
+    if (!app.player || app.confirm || app.palette) return;
     const t = e.target as HTMLElement;
     if (["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName)) return;
     const keys: Record<string, () => void> = {
@@ -323,6 +378,7 @@
       ArrowUp: () => (useMpv ? mpv(["add", "volume", 5]) : video && (video.volume = Math.min(1, video.volume + 0.1))),
       ArrowDown: () => (useMpv ? mpv(["add", "volume", -5]) : video && (video.volume = Math.max(0, video.volume - 0.1))),
       f: () => (useMpv ? mpv(["cycle", "fullscreen"]) : document.fullscreenElement ? document.exitFullscreen() : video?.requestFullscreen()),
+      m: toggleMute,
       n: () => key("next"),
       p: () => key("prev"),
       i: () => key("mark-in"),
@@ -332,43 +388,26 @@
     const fn = keys[e.key] ?? keys[e.key.toLowerCase()];
     if (fn) { e.preventDefault(); fn(); }
   }
+
+  const thumb = (p: string) => url(`/library/thumb?p=${encodeURIComponent(p)}`);
+  const pct = (t: number | null) => (total && t != null ? `${(t / total) * 100}%` : "0%");
 </script>
 
 <svelte:window onkeydown={onKey} />
 
 {#if app.player && current}
-  <div class="overlay" class:full role="presentation" onclick={(e) => e.target === e.currentTarget && close()}>
-    <div class="box" class:mpv={useMpv} style:--trim-h={trim ? "110px" : "0px"}>
+  <div class="player" class:full>
+    <div class="main">
       <div class="top">
-        <div class="grow">
-          <div class="title ellipsis row">{#if isLive}<span class="live-pill"><span class="dot"></span>EN DIRECTO</span>{/if}{current.user ?? current.name}</div>
-          <div class="muted small ellipsis">
-            {#if isLive}{current.platform} · lo que se ve ahora en la emisión (la grabación sigue aparte){:else}
-            {[current.platform, current.date, current.duration, current.size, `${app.player.idx + 1} de ${app.player.list.length}`].filter(Boolean).join(" · ")}{/if}
-          </div>
-        </div>
-        {#if !useMpv}
-          <select bind:value={speed} onchange={changeSpeed} title="Velocidad">
-            {#each [0.5, 1, 1.25, 1.5, 2, 3] as s}<option value={s}>{s}x</option>{/each}
-          </select>
-        {/if}
-        {#if !isLive}
-          <button class="ghost" class:fav-on={current.fav} title={current.fav ? "Quitar de favoritos" : "Añadir a favoritos (no se borra en la limpieza automática)"} onclick={toggleFav}><Icon name={current.fav ? "star-fill" : "star"} /></button>
-          <PlaylistMenu ps={() => (current ? [current.p] : [])} />
-          <button class="ghost" class:on-next={autoNext} title={autoNext ? "Reproducción continua: activada (al acabar pasa al siguiente)" : "Reproducción continua: desactivada"} onclick={toggleAutoNext}><Icon name="autonext" /></button>
-          <button class="ghost" title="Anterior (P)" onclick={() => go(-1)} disabled={app.player.list.length < 2}><Icon name="prev" /></button>
-          <button class="ghost" title="Siguiente (N)" onclick={() => go(1)} disabled={app.player.list.length < 2}><Icon name="next" /></button>
-          <button class="ghost" class:on-trim={trim} title="Recortar un trozo" onclick={() => (trim ? resetTrim() : (trim = true))}><Icon name="cut" /></button>
-          <button class="ghost" title="Mostrar en la carpeta" onclick={() => action("folder")}><Icon name="folder" /></button>
-          <button class="ghost" title="Abrir en el reproductor de Windows" onclick={() => action("play")}><Icon name="external" /></button>
-          <button class="ghost danger-hover" title="Borrar vídeo" onclick={remove}><Icon name="trash" /></button>
-        {/if}
-        <button class="ghost" title="Cerrar (Esc)" onclick={close}><Icon name="close" /></button>
+        <button class="ghost back" onclick={close} title="Volver (Esc)"><Icon name="back" size={16} />Volver</button>
+        <span class="faint">·</span>
+        <span class="muted small">{app.player.idx + 1} de {app.player.list.length}</span>
       </div>
-      <div class="stage" bind:this={stage}>
+
+      <div class="stage" bind:this={stage} role="presentation" ondblclick={() => !useMpv && setFull(!full)}>
         {#if useMpv}
-          {#if coverHidden}<div class="cover muted">Vídeo en pausa mientras hay un aviso abierto</div>{/if}
-        {:else}
+          {#if coverHidden}<div class="cover muted">El vídeo vuelve al cerrar el menú</div>{/if}
+        {:else if mpvReady !== null}
           <!-- svelte-ignore a11y_media_has_caption -->
           <video bind:this={video} controls preload="metadata"
             onerror={() => { if (video?.getAttribute("src")) error = true; }}
@@ -385,63 +424,172 @@
           {/if}
         {/if}
       </div>
-      {#if trim}
-        <div class="trim">
-          <div class="tbar" role="presentation" onclick={seekBar} title="Clic para ir a ese punto">
-            {#if total}
-              {#if tIn != null}<span class="range" style:left="{(tIn / total) * 100}%" style:width="{(((tOut ?? total) - tIn) / total) * 100}%" class:open={tOut == null}></span>{/if}
-              <span class="head" style:left="{(now / total) * 100}%"></span>
-            {/if}
+
+      {#if useMpv && !full}
+        <div class="pbar">
+          <div class="tl" bind:this={bar} role="slider" tabindex="-1" aria-label="Posición" aria-valuemin={0} aria-valuemax={Math.round(total)} aria-valuenow={Math.round(now)}
+            onpointerdown={barDown} onpointermove={barMove} onpointerup={barUp} onpointerleave={barLeave}>
+            <div class="track">
+              {#if trim && tIn != null}<span class="trange" class:open={tOut == null} style:left={pct(tIn)} style:width={total ? `${(((tOut ?? total) - tIn) / total) * 100}%` : "0"}></span>{/if}
+              <span class="done" style:width={pct(now)}></span>
+              {#if hoverT != null}<span class="ghostline" style:left={pct(hoverT)}></span>{/if}
+              <span class="knob" style:left={pct(now)}></span>
+            </div>
           </div>
-          <div class="tctl">
-            <button onclick={markIn} title="Marcar el inicio en el punto actual (I)"><Icon name="mark-in" size={16} />Inicio <b class="mono">{clock(tIn)}</b></button>
-            <button onclick={markOut} title="Marcar el final en el punto actual (O)"><Icon name="mark-out" size={16} />Final <b class="mono">{clock(tOut)}</b></button>
-            <span class="muted small">{trimLen != null ? `Duración del recorte: ${clock(trimLen)}` : "Coloca el vídeo donde quieras y marca inicio y final"}</span>
+          <div class="ctl">
+            <button class="ghost play" title={paused ? "Reproducir (espacio)" : "Pausa (espacio)"} onclick={togglePause}><Icon name={paused ? "play" : "pause"} size={18} /></button>
+            <button class="ghost" title="−10 s (←)" onclick={() => seekBy(-10)}><Icon name="rewind" size={17} /></button>
+            <button class="ghost" title="+10 s (→)" onclick={() => seekBy(10)}><Icon name="forward" size={17} /></button>
+            <button class="ghost" title="Anterior (P)" disabled={app.player.list.length < 2} onclick={() => go(-1)}><Icon name="prev" size={16} /></button>
+            <button class="ghost" title="Siguiente (N)" disabled={app.player.list.length < 2} onclick={() => go(1)}><Icon name="next" size={16} /></button>
+            <span class="time num"><b>{clock(now)}</b> / {clock(total)}{#if hoverT != null}<span class="to"> · ir a {clock(hoverT)}</span>{/if}</span>
             <span class="grow"></span>
-            <button class="ghost" onclick={previewTrim} disabled={tIn == null}><Icon name="play" size={14} />Ver desde el inicio</button>
-            <button class="primary" onclick={saveTrim} disabled={trimLen == null || saving}><Icon name="cut" size={16} />{saving ? "Guardando…" : "Guardar recorte"}</button>
-            <button class="ghost" title="Cancelar" onclick={resetTrim}><Icon name="close" size={16} /></button>
+            <button class="ghost" class:on-trim={trim} title="Recortar un trozo" onclick={() => (trim ? resetTrim() : (trim = true))}><Icon name="cut" size={16} /></button>
+            <button class="ghost speed num" title="Velocidad (clic para cambiar)" onclick={nextSpeed}>{speed}×</button>
+            <button class="ghost" title={muted ? "Activar sonido (M)" : "Silenciar (M)"} onclick={toggleMute}><Icon name={muted || !volume ? "mute" : "volume"} size={17} /></button>
+            <input class="vol" type="range" min="0" max="100" value={volume} oninput={(e) => setVolume(Number((e.currentTarget as HTMLInputElement).value))} aria-label="Volumen" />
+            <button class="ghost" title="Pantalla completa (F o doble clic en el vídeo)" onclick={() => mpv(["set_property", "fullscreen", true])}><Icon name="expand" size={17} /></button>
           </div>
-          <div class="faint small">El original no se toca. Se guarda sin recodificar (es instantáneo), así que puede empezar uno o dos segundos antes de lo marcado.</div>
         </div>
       {/if}
-      <div class="foot faint small">{#if trim}I/O: marcar inicio/final · {/if}Espacio: pausa · ←/→: ±10 s · ↑/↓: volumen · F o doble clic: pantalla completa · N/P: siguiente/anterior · Esc: cerrar{#if useMpv} · , y .: fotograma a fotograma · S: captura{/if}</div>
+
+      {#if trim && !full}
+        <div class="trim">
+          <button onclick={markIn} title="Marcar el inicio en el punto actual (I)"><Icon name="mark-in" size={16} />Inicio <b class="num">{clock(tIn)}</b></button>
+          <button onclick={markOut} title="Marcar el final en el punto actual (O)"><Icon name="mark-out" size={16} />Final <b class="num">{clock(tOut)}</b></button>
+          <span class="muted small grow">{trimLen != null ? `Recorte de ${clock(trimLen)}. El original no se toca.` : "Coloca el vídeo y marca inicio (I) y final (O). El original no se toca."}</span>
+          <button class="ghost" onclick={previewTrim} disabled={tIn == null}><Icon name="play" size={14} />Ver desde el inicio</button>
+          <button class="primary" onclick={saveTrim} disabled={trimLen == null || saving}><Icon name="cut" size={16} />{saving ? "Guardando…" : "Guardar recorte"}</button>
+          <button class="ghost" title="Cancelar" onclick={resetTrim}><Icon name="close" size={16} /></button>
+        </div>
+      {/if}
+
+      {#if !full}
+        <div class="meta">
+          <div class="grow">
+            <div class="title row">
+              {#if current.user && current.platform}
+                <button class="link ellipsis" title="Ficha de {current.user}" onclick={() => openSheet(`${current.platform}::${current.user}`)}>{current.user}</button>
+              {:else}<span class="ellipsis">{current.user ?? current.name}</span>{/if}
+              {#if current.platform}<span class="plat-tag {current.platform.toLowerCase()}">{current.platform}</span>{/if}
+            </div>
+            <div class="muted small">{[current.date, current.duration, current.size].filter(Boolean).join(" · ")}</div>
+          </div>
+          <div class="acts">
+            <button class="sm" class:fav-on={current.fav} title={current.fav ? "Quitar de favoritos" : "Favorito (no se borra en la limpieza automática)"} onclick={toggleFav}><Icon name={current.fav ? "star-fill" : "star"} size={15} />Favorito</button>
+            <PlaylistMenu ps={() => (current ? [current.p] : [])} label="A una lista" up />
+            <button class="sm ghost" title="Mostrar en la carpeta" onclick={() => action("folder")}><Icon name="folder" size={15} />Carpeta</button>
+            <button class="sm ghost" title="Abrir en el reproductor de Windows" onclick={() => action("play")}><Icon name="external" size={15} /></button>
+            <button class="sm ghost danger-hover" title="Borrar el vídeo" onclick={remove}><Icon name="trash" size={15} /></button>
+          </div>
+        </div>
+      {/if}
     </div>
+
+    {#if !full}
+      <aside class="side">
+        <div class="tabs">
+          <button class:on={tab === "next"} onclick={() => (tab = "next")}>A continuación</button>
+          <button class:on={tab === "info"} onclick={() => (tab = "info")}>Detalles</button>
+        </div>
+        {#if tab === "next"}
+          <div class="auto">
+            <span>Reproducción continua</span>
+            <button class="sw" class:on={autoNext} role="switch" aria-checked={autoNext} aria-label="Reproducción continua" onclick={toggleAutoNext}></button>
+          </div>
+          <div class="upn">
+            {#each app.player.list as it, i (it.p)}
+              <button class="un" class:cur={i === app.player.idx} onclick={() => playAt(i)}>
+                <span class="im"><img loading="lazy" src={thumb(it.p)} alt="" />{#if it.duration}<span class="dur num">{it.duration}</span>{/if}</span>
+                <span class="tx">
+                  {#if i === app.player.idx}<span class="now">Reproduciendo</span>{/if}
+                  <b class="ellipsis">{it.user ?? it.name}</b>
+                  <small>{[it.platform, it.date].filter(Boolean).join(" · ")}</small>
+                  {#if it.size}<small>{it.size}</small>{/if}
+                </span>
+              </button>
+            {/each}
+          </div>
+        {:else}
+          <dl class="kv">
+            <dt>Archivo</dt><dd class="mono">{current.name}</dd>
+            {#if current.date}<dt>Fecha</dt><dd>{current.date}</dd>{/if}
+            {#if current.duration}<dt>Duración</dt><dd class="num">{current.duration}</dd>{/if}
+            {#if current.size}<dt>Tamaño</dt><dd class="num">{current.size}</dd>{/if}
+            <dt>Reproductor</dt><dd>{useMpv ? "mpv integrado" : "básico (sin mpv)"}</dd>
+          </dl>
+          <div class="keys">
+            <h4>Teclas</h4>
+            <p>Espacio pausa · ←/→ ±10 s · ↑/↓ volumen · M silenciar · F pantalla completa · N/P siguiente/anterior · I/O inicio/final del recorte · Esc volver{#if useMpv} · , y . fotograma a fotograma · S captura{/if}</p>
+          </div>
+        {/if}
+      </aside>
+    {/if}
   </div>
 {/if}
 
 <style>
-  .overlay { position: fixed; inset: 0; background: rgba(4,5,8,.9); z-index: 150; display: grid; place-items: center; padding: 12px; }
-  .box { width: 100%; max-height: 100%; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
-  .top { display: flex; align-items: center; gap: 4px; padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--border); }
-  .title { font-weight: 650; }
-  .small { font-size: .8rem; }
-  select { margin-right: 6px; padding: 4px 6px; }
-  .stage { position: relative; background: #000; display: grid; place-items: center; min-height: 200px; }
-  /* con mpv el hueco tiene tamaño fijo: mpv dibuja encima (ventana nativa) */
-  .box.mpv { width: 100%; height: 100%; }
-  .box.mpv .stage { flex: 1; min-height: 0; }
+  .player { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 340px; min-height: 0; }
+  .player.full { position: fixed; inset: 0; z-index: 150; background: #000; grid-template-columns: 1fr; }
+  .main { display: flex; flex-direction: column; min-height: 0; padding: 14px 18px 16px 20px; }
+  .full .main { padding: 0; }
+  .top { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .full .top { display: none; }
+  .back { color: var(--muted); padding: 4px 8px 4px 4px; }
+  .stage { flex: 1; min-height: 0; position: relative; background: #000; border-radius: 10px 10px 0 0; display: grid; place-items: center; overflow: hidden; }
+  .full .stage { border-radius: 0; }
   .cover { padding: 20px; text-align: center; }
-  video { width: 100%; max-height: calc(100vh - 140px); display: block; background: #000; }
-  .err { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; padding: 30px; background: #0b0e13; color: #fcd34d; }
+  video { width: 100%; height: 100%; display: block; background: #000; }
+  .err { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; padding: 30px; background: #0b0e13; color: #ffd38a; }
+
+  .pbar { background: var(--panel); border: 1px solid var(--border); border-top: 0; border-radius: 0 0 10px 10px; padding: 4px 10px 6px; }
+  .tl { position: relative; height: 20px; display: flex; align-items: center; cursor: pointer; touch-action: none; }
+  .track { position: relative; width: 100%; height: 5px; border-radius: 9px; background: #2a303a; transition: height .1s; }
+  .tl:hover .track { height: 7px; }
+  .done { position: absolute; inset: 0 auto 0 0; background: var(--live); border-radius: 9px; }
+  .trange { position: absolute; top: -3px; bottom: -3px; background: rgba(242, 178, 69, .35); border-left: 2px solid var(--amber); border-right: 2px solid var(--amber); }
+  .trange.open { border-right: 0; }
+  .ghostline { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: rgba(255,255,255,.7); }
+  .knob { position: absolute; top: 50%; width: 13px; height: 13px; margin: -6.5px 0 0 -6.5px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.5); opacity: 0; transition: opacity .1s; }
+  .tl:hover .knob, .tl:active .knob { opacity: 1; }
+  .ctl { display: flex; align-items: center; gap: 2px; }
+  .ctl .ghost { padding: 7px; }
+  .ctl .play { color: var(--text); }
+  .time { font-size: 13px; color: var(--muted); margin-left: 8px; white-space: nowrap; }
+  .time b { color: var(--text); font-weight: 500; }
+  .time .to { color: var(--faint); }
+  .speed { font-size: 13px; font-weight: 600; min-width: 46px; }
+  .vol { width: 90px; accent-color: var(--text); margin: 0 6px 0 2px; }
   .on-trim { color: var(--amber) !important; background: var(--hover) !important; }
-  .on-next { color: #93c5fd !important; }
-  .fav-on { color: #fbbf24 !important; }
-  .title.row { gap: 8px; }
-  .live-pill { display: inline-flex; align-items: center; gap: 6px; font-size: .68rem; font-weight: 800; letter-spacing: .06em; padding: 2px 8px; border-radius: 6px; background: rgba(239, 68, 68, .16); color: #fca5a5; border: 1px solid rgba(239, 68, 68, .45); }
-  .live-pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--red); animation: pulse 1.6s infinite; }
-  @keyframes pulse { 50% { box-shadow: 0 0 0 4px rgba(239, 68, 68, .2); } }
-  .trim { padding: 10px 14px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; background: var(--panel-2); }
-  .tbar { position: relative; height: 14px; border-radius: 7px; background: #0b0e13; border: 1px solid var(--border); cursor: pointer; }
-  .range { position: absolute; top: 0; bottom: 0; background: rgba(245, 158, 11, .45); border-left: 2px solid var(--amber); border-right: 2px solid var(--amber); }
-  .range.open { border-right: 0; background: linear-gradient(90deg, rgba(245,158,11,.45), rgba(245,158,11,.08)); }
-  .head { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: #fff; border-radius: 1px; }
-  .tctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .tctl b { font-weight: 600; }
-  video { max-height: calc(100vh - 140px - var(--trim-h, 0px)); }
-  .foot { padding: 6px 16px; border-top: 1px solid var(--border); }
-  /* pantalla completa (mpv): solo el vídeo */
-  .overlay.full { padding: 0; background: #000; }
-  .overlay.full .box { width: 100%; height: 100%; max-height: none; border: 0; border-radius: 0; }
-  .overlay.full .top, .overlay.full .foot, .overlay.full .trim { display: none; }
+
+  .trim { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; padding: 8px 10px; border-radius: 10px; background: #221b0c; border: 1px solid rgba(242, 178, 69, .4); }
+  .trim b { font-weight: 600; }
+
+  .meta { display: flex; align-items: flex-start; gap: 14px; margin-top: 12px; }
+  .title { font-size: 19px; font-weight: 650; gap: 10px; }
+  .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .fav-on { color: #fbbf24 !important; border-color: rgba(251, 191, 36, .45) !important; }
+
+  .side { border-left: 1px solid var(--border); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+  .tabs { display: flex; padding: 0 10px; border-bottom: 1px solid var(--border); }
+  .tabs button { background: transparent; border: 0; border-radius: 0; padding: 12px 10px; color: var(--muted); border-bottom: 2px solid transparent; font-size: 13.5px; }
+  .tabs button:hover { color: var(--text); background: transparent; }
+  .tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+  .auto { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px 6px; font-size: 13px; color: var(--muted); }
+  .upn { overflow: auto; padding: 4px 8px 14px; }
+  .un { width: 100%; display: grid; grid-template-columns: 124px minmax(0, 1fr); gap: 10px; padding: 6px; border-radius: 8px; background: transparent; border: 0; text-align: left; justify-items: start; align-items: start; font-weight: 400; }
+  .un:hover { background: var(--panel-2); }
+  .un.cur { background: var(--panel-2); }
+  .im { position: relative; width: 124px; aspect-ratio: 16/9; border-radius: 6px; overflow: hidden; background: #07090d; }
+  .im img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .dur { position: absolute; right: 4px; bottom: 4px; font-size: 11px; font-weight: 600; padding: 0 4px; border-radius: 4px; background: rgba(0,0,0,.75); }
+  .tx { display: flex; flex-direction: column; min-width: 0; width: 100%; }
+  .tx b { font-size: 13.5px; font-weight: 600; }
+  .tx small { color: var(--faint); font-size: 12px; }
+  .now { color: var(--accent); font-size: 12px; font-weight: 600; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; padding: 14px; margin: 0; font-size: 13px; }
+  .kv dt { color: var(--faint); } .kv dd { margin: 0; word-break: break-all; }
+  .keys { padding: 0 14px 14px; }
+  .keys h4 { margin: 0 0 4px; font-size: 12px; color: var(--faint); font-weight: 600; }
+  .keys p { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.6; }
 </style>

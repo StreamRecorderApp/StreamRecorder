@@ -33,6 +33,12 @@ export type ModelStats = {
 export type StatsResponse = {
   models: ModelStats[]; total_seconds: number; total_duration: string; total_size: string; total_count: number;
 };
+export type Profile = {
+  ok: boolean; msg?: string; cached?: boolean; stale?: boolean; fetched_at?: number;
+  display_name?: string | null; about?: string; languages?: string[]; interests?: string[]; interests_label?: string;
+  followers?: number | null; age?: number | null; location?: string | null; status_text?: string | null;
+  last_broadcast?: string | null; room_url?: string; avatar_url?: string | null;
+};
 export type ApiResult = { ok: boolean; msg: string; [k: string]: unknown };
 
 // En desarrollo (navegador) se puede indicar el puerto del motor: ?engine=8095

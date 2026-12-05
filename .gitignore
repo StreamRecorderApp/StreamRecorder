@@ -21,3 +21,13 @@ logs/
 backup_rewrite/
 backup_before_autopilot/
 app/src-tauri/resources/ffmpeg/
+
+# Pruebas y restos locales (no se suben)
+_*/
+_*.*
+!_mockups/
+test_at_decrypt.py
+analyze_mp4.py
+.gemini/
+PROTOCOL.md
+core/live_bridge.py
