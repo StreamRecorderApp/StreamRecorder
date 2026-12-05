@@ -3,39 +3,36 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
-  import { app, toast, report } from "$lib/store.svelte";
+  import { app, confirmDialog, go, report, toast, type Section } from "$lib/store.svelte";
   import { loadEngineInfo, ping, post, subscribe, get } from "$lib/api";
   import { gb } from "$lib/format";
   import Icon from "$lib/Icon.svelte";
   import Dialogs from "$lib/Dialogs.svelte";
+  import Palette from "$lib/Palette.svelte";
   import Player from "$lib/Player.svelte";
-  import Mosaic from "$lib/Mosaic.svelte";
-  import RecordingView from "$lib/views/RecordingView.svelte";
+  import LiveView from "$lib/views/LiveView.svelte";
   import RenderView from "$lib/views/RenderView.svelte";
   import LibraryView from "$lib/views/LibraryView.svelte";
   import StatsView from "$lib/views/StatsView.svelte";
-  import ModelSheet from "$lib/ModelSheet.svelte";
-  import LogView from "$lib/views/LogView.svelte";
+  import SystemView from "$lib/views/SystemView.svelte";
   import SettingsView from "$lib/views/SettingsView.svelte";
+  import ModelView from "$lib/views/ModelView.svelte";
 
-  type Section = typeof app.section;
-  const sections: { id: Section; label: string; icon: string }[] = [
-    { id: "rec", label: "Grabación", icon: "rec" },
-    { id: "render", label: "Renderizado", icon: "render" },
+  const top: { id: Section; label: string; icon: string }[] = [
+    { id: "live", label: "Directo", icon: "rec" },
     { id: "library", label: "Biblioteca", icon: "library" },
+    { id: "render", label: "Renderizado", icon: "render" },
     { id: "stats", label: "Estadísticas", icon: "chart" },
-    { id: "log", label: "Registro", icon: "log" },
+  ];
+  const bottom: { id: Section; label: string; icon: string }[] = [
+    { id: "system", label: "Sistema", icon: "system" },
     { id: "settings", label: "Ajustes", icon: "settings" },
   ];
 
-  const count = (id: Section): number | null => {
-    const e = app.engine;
-    if (!e) return null;
-    if (id === "rec") return e.recording.active_count;
-    if (id === "render") return e.render.queue_count;
-    if (id === "log") return e.log_errors;
-    return null;
-  };
+  const e = $derived(app.engine);
+  const working = $derived(e?.render.items.find((i) => i.is_working) ?? null);
+  const rail = $derived(!!app.player);
+  const current = $derived(app.section === "model" ? app.back : app.section);
 
   let booting = $state(true);
 
@@ -73,9 +70,25 @@
     await waitEngine();
   }
 
-  async function toggleRecording() {
-    if (!app.engine) return;
-    report(await post("/api/recording", { action: app.engine.recording.enabled ? "stop" : "start" }));
+  async function toggleRecording(ask = true) {
+    if (!e) return;
+    if (e.recording.enabled && ask) {
+      const n = e.recording.active_count;
+      const ok = await confirmDialog(
+        "¿Detener la vigilancia?",
+        n ? `Se cerrarán ${n} grabación(es) en curso; lo grabado pasará a renderizarse.` : "Dejarán de comprobarse los canales.",
+        { ok: "Detener", danger: true },
+      );
+      if (!ok) return;
+    }
+    report(await post("/api/recording", { action: e.recording.enabled ? "stop" : "start" }));
+  }
+
+  function onKey(ev: KeyboardEvent) {
+    if (ev.ctrlKey && ev.key.toLowerCase() === "k") {
+      ev.preventDefault();
+      app.palette = !app.palette;
+    }
   }
 
   onMount(() => {
@@ -89,24 +102,16 @@
         await invoke("set_close_to_tray", { enabled: s.settings.close_to_tray !== false });
       } catch {}
       unsub = subscribe({
-        onState: (s) => {
-          app.engine = s;
-        },
-        onConnection: (c) => {
-          app.connected = c;
-        },
+        onState: (s) => (app.engine = s),
+        onConnection: (c) => (app.connected = c),
         onNotify: (n) => {
           toast(`${n.title}: ${n.message}`, "ok", 7000);
           notify(n.title, n.message);
         },
       });
     })();
-    unlisten.push(listen("tray-toggle-recording", toggleRecording));
-    unlisten.push(
-      listen<string | null>("engine-status", (e) => {
-        app.engineError = e.payload;
-      }),
-    );
+    unlisten.push(listen("tray-toggle-recording", () => toggleRecording(false)));
+    unlisten.push(listen<string | null>("engine-status", (ev) => (app.engineError = ev.payload)));
     return () => {
       unsub?.();
       unlisten.forEach((p) => p.then((f) => f()));
@@ -114,47 +119,51 @@
   });
 </script>
 
-<div class="shell">
+<svelte:window onkeydown={onKey} />
+
+<div class="app" class:rail>
   <aside class="side">
-    <div class="brand">
-      <span class="logo"><span class="logo-dot"></span></span>
-      <span>StreamRecorder</span>
-    </div>
+    <div class="brand"><span class="logo"><span class="logo-dot"></span></span><span class="lbl">StreamRecorder</span></div>
+    <button class="find" title="Buscar modelos, vídeos y órdenes (Ctrl K)" onclick={() => (app.palette = true)}>
+      <Icon name="search" size={15} /><span class="lbl grow">Buscar</span><kbd class="lbl">Ctrl K</kbd>
+    </button>
 
-    <nav>
-      {#each sections as s (s.id)}
-        {@const n = count(s.id)}
-        <button class="nav" class:active={app.section === s.id} onclick={() => (app.section = s.id)}>
-          <Icon name={s.icon} />
-          <span class="grow">{s.label}</span>
-          {#if n}
-            <span class="badge" class:err={s.id === "log"}>{n}</span>
-          {/if}
-        </button>
-      {/each}
-    </nav>
+    {#each top as s (s.id)}
+      <button class="nav" class:on={current === s.id && !app.player} class:here={current === s.id && !!app.player} title={s.label} onclick={() => go(s.id)}>
+        <Icon name={s.icon} />
+        <span class="lbl grow">{s.label}</span>
+        {#if s.id === "live" && e?.recording.active_count}
+          <em class="b live lbl">{e.recording.active_count}</em>
+        {:else if s.id === "render" && working}
+          <em class="mini lbl" title="{working.pct != null ? Math.round(working.pct) + ' %' : working.label}"><i style:width="{working.pct ?? 30}%"></i></em>
+        {:else if s.id === "render" && e?.render.queue_count}
+          <em class="b lbl">{e.render.queue_count}</em>
+        {/if}
+      </button>
+    {/each}
 
-    <div class="side-foot">
-      {#if app.engine}
-        <div class="rec-state" class:on={app.engine.recording.enabled}>
-          <span class="dot"></span>
-          {app.engine.recording.enabled ? "Vigilando" : "Vigilancia detenida"}
-        </div>
-        {#each app.engine.disks as d (d.drive)}
-          <div class="disk {d.level}" title="{d.label}: {gb(d.free_gb)} libres">
-            <Icon name="disk" size={14} />
-            <span class="grow">{d.drive} {d.label}</span>
-            <span>{gb(d.free_gb)}</span>
-          </div>
-        {/each}
-      {/if}
-      <div class="conn" class:ok={app.connected}>
-        <span class="dot"></span>{app.connected ? "Motor conectado" : "Conectando con el motor…"}
-      </div>
-    </div>
+    <div class="grow"></div>
+
+    {#each bottom as s (s.id)}
+      <button class="nav" class:on={current === s.id && !app.player} title={s.label} onclick={() => go(s.id)}>
+        <Icon name={s.icon} />
+        <span class="lbl grow">{s.label}</span>
+        {#if s.id === "system" && e?.log_errors}<em class="b err lbl">{e.log_errors}</em>{/if}
+      </button>
+    {/each}
+
+    <div class="sep"></div>
+    {#if e}
+      <button class="watch" class:on={e.recording.enabled} onclick={() => toggleRecording()}
+        title={e.recording.enabled ? "Vigilancia activa: clic para detenerla" : "Vigilancia detenida: clic para iniciarla"}>
+        <span class="d"></span>
+        <span class="lbl grow">{e.recording.enabled ? "Vigilando" : "Vigilancia detenida"}</span>
+        {#if e.recording.enabled}<small class="lbl">{e.recording.total_models}</small>{/if}
+      </button>
+    {/if}
   </aside>
 
-  <main>
+  <main class:full={!!app.player || app.section === "live"}>
     {#if app.engineError}
       <div class="blocker">
         <div class="card blocker-card">
@@ -163,53 +172,90 @@
           <button class="primary" onclick={retryEngine}><Icon name="refresh" />Reintentar</button>
         </div>
       </div>
-    {:else if booting && !app.engine}
-      <div class="blocker"><div class="spinner"></div><span class="muted">Iniciando el motor…</span></div>
     {:else if !app.engine}
-      <div class="blocker"><div class="spinner"></div><span class="muted">Conectando…</span></div>
-    {:else}
-      {#if app.section === "rec"}<RecordingView />
-      {:else if app.section === "render"}<RenderView />
-      {:else if app.section === "library"}<LibraryView />
-      {:else if app.section === "stats"}<StatsView />
-      {:else if app.section === "log"}<LogView />
-      {:else}<SettingsView />{/if}
-    {/if}
+      <div class="blocker"><div class="spinner"></div><span class="muted">{booting ? "Iniciando el motor…" : "Conectando…"}</span></div>
+    {:else if app.player}
+      <Player />
+    {:else if app.section === "live"}<LiveView />
+    {:else if app.section === "library"}<LibraryView />
+    {:else if app.section === "render"}<RenderView />
+    {:else if app.section === "stats"}<StatsView />
+    {:else if app.section === "system"}<SystemView />
+    {:else if app.section === "model"}<ModelView />
+    {:else}<SettingsView />{/if}
   </main>
+
+  <footer class="status">
+    {#if e}
+      <span class="s"><span class="d" class:rec={e.recording.active_count > 0}></span>{e.recording.active_count} grabando{e.recording.waiting ? ` · ${e.recording.waiting} en espera` : ""}</span>
+      {#if e.recording.focus?.length}<span class="s focus"><Icon name="target" size={13} />Modo solo</span>{/if}
+      {#if working}
+        <span class="s">Render {working.pct != null ? Math.round(working.pct) + " %" : working.label}{e.render.queue_count > 1 ? ` · ${e.render.queue_count - 1} en cola` : ""}</span>
+      {:else if e.render.queue_count}
+        <span class="s">{e.render.queue_count} en cola de render</span>
+      {/if}
+      {#each e.disks as d (d.drive)}
+        <span class="s disk {d.level}" title={d.label}><Icon name="disk" size={13} />{d.drive} {gb(d.free_gb)} libres</span>
+      {/each}
+      {#if e.recording.disk_warning}<span class="s warn"><Icon name="alert" size={13} />{e.recording.disk_warning}</span>{/if}
+    {/if}
+    <span class="s r"><span class="d" class:ok={app.connected}></span>{app.connected ? "Motor conectado" : "Conectando con el motor…"}</span>
+  </footer>
 </div>
 
-<ModelSheet />
-<Player />
-<Mosaic />
+<Palette />
 <Dialogs />
 
 <style>
-  .shell { display: grid; grid-template-columns: 232px 1fr; height: 100vh; }
-  .side { background: var(--side); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 14px 10px; gap: 14px; }
-  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.05rem; padding: 4px 8px 8px; }
-  .logo { width: 28px; height: 28px; border-radius: 8px; background: linear-gradient(#263046, #121620); border: 1px solid #3a4660; display: grid; place-items: center; }
-  .logo-dot { width: 12px; height: 12px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 0 3px #e9eef6; }
-  nav { display: flex; flex-direction: column; gap: 2px; }
-  .nav { justify-content: flex-start; text-align: left; gap: 10px; background: transparent; border-color: transparent; color: var(--muted); padding: 9px 10px; font-weight: 550; }
-  .nav:hover { background: var(--hover); color: var(--text); }
-  .nav.active { background: var(--panel-2); color: var(--text); border-color: var(--border); box-shadow: inset 3px 0 0 var(--accent); }
-  .badge { font-size: .72rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: #263043; color: #cfd8e6; }
-  .badge.err { background: #7f1d1d; color: #fff; }
-  .side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 6px; font-size: .8rem; padding: 0 4px; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); display: inline-block; flex-shrink: 0; }
-  .rec-state { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: var(--panel); border: 1px solid var(--border); font-weight: 600; color: var(--muted); }
-  .rec-state.on { color: #fecaca; border-color: rgba(239,68,68,.4); }
-  .rec-state.on .dot { background: var(--red); animation: pulse 1.6s infinite; }
-  @keyframes pulse { 50% { box-shadow: 0 0 0 5px rgba(239, 68, 68, .15); } }
-  .disk { display: flex; align-items: center; gap: 6px; color: var(--muted); padding: 2px 6px; }
-  .disk.warn { color: #fcd34d; }
-  .disk.low { color: #fca5a5; }
-  .conn { display: flex; align-items: center; gap: 8px; color: var(--faint); padding: 4px 6px; }
-  .conn.ok .dot { background: var(--green); }
-  main { overflow: auto; padding: 22px 26px 40px; }
+  .app { display: grid; grid-template-columns: 220px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 28px; height: 100vh; }
+  .app.rail { grid-template-columns: 64px minmax(0, 1fr); }
+  .side { background: var(--side); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 12px 10px; gap: 2px; min-height: 0; overflow: hidden; }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 14px; font-weight: 650; font-size: 15px; white-space: nowrap; }
+  .logo { width: 26px; height: 26px; border-radius: 8px; background: #1d222b; display: grid; place-items: center; flex-shrink: 0; }
+  .logo-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--live); box-shadow: 0 0 0 2.5px #fff; }
+  .find { display: flex; justify-content: flex-start; gap: 8px; padding: 7px 10px; border-radius: 8px; background: transparent; border: 1px solid var(--border); color: var(--faint); margin-bottom: 12px; font-weight: 500; }
+  .find:hover { border-color: #353c48; color: var(--muted); background: transparent; }
+  .find .grow { text-align: left; }
+  kbd { font: 500 11px "IBM Plex Sans", sans-serif; color: var(--muted); background: var(--hover); border: 1px solid #323844; border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; }
+  .nav { display: flex; justify-content: flex-start; gap: 11px; padding: 8px 10px; border-radius: 8px; background: transparent; border: 0; color: var(--muted); font-weight: 500; text-align: left; position: relative; }
+  .nav:hover { background: var(--panel); color: var(--text); }
+  .nav.on { background: var(--panel-2); color: var(--text); }
+  .nav.on :global(svg), .nav.here :global(svg) { color: var(--accent); }
+  .b { font-style: normal; font-size: 11.5px; font-weight: 700; padding: 0 7px; border-radius: 99px; background: #2b313c; color: #d6dbe3; }
+  .b.live { background: var(--live-bg); color: #fff; }
+  .b.err { background: #6f2430; color: #ffd5da; }
+  .mini { width: 38px; height: 4px; border-radius: 9px; background: #2b313c; overflow: hidden; }
+  .mini i { display: block; height: 100%; background: var(--accent); transition: width .6s; }
+  .sep { height: 1px; background: var(--border); margin: 10px 6px; }
+  .watch { display: flex; justify-content: flex-start; text-align: left; gap: 10px; padding: 9px 12px; border-radius: 9px; border: 1px solid var(--border); background: var(--panel); color: var(--muted); font-weight: 600; }
+  .watch .d { width: 9px; height: 9px; border-radius: 50%; background: var(--faint); flex-shrink: 0; }
+  .watch .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .watch small { font-weight: 500; font-size: 12px; color: var(--faint); }
+  .watch.on { border-color: rgba(255, 90, 105, .4); background: rgba(255, 90, 105, .1); color: #ffd0d5; }
+  .watch.on:hover { background: rgba(255, 90, 105, .16); }
+  .watch.on .d { background: var(--live); animation: pulse 1.8s infinite; }
+  .watch.on small { color: #f3a8b1; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 5px rgba(255, 90, 105, .16); } }
+  .rail .lbl { display: none; }
+  .rail .nav, .rail .find, .rail .watch { justify-content: center; padding-left: 0; padding-right: 0; }
+  .rail .brand { justify-content: center; padding: 4px 0 14px; }
+  .rail .watch { background: transparent; border-color: transparent; }
+
+  main { overflow: auto; min-width: 0; min-height: 0; position: relative; }
+  main.full { overflow: hidden; }
   .blocker { height: 100%; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center; }
   .blocker-card { max-width: 520px; text-align: center; }
-  .blocker-card h2 { display: flex; gap: 8px; justify-content: center; align-items: center; color: #fca5a5; }
-  .spinner { width: 34px; height: 34px; border-radius: 50%; border: 3px solid var(--border); border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
+  .blocker-card h2 { display: flex; gap: 8px; justify-content: center; align-items: center; color: #ffb3bb; }
+  .spinner { width: 34px; height: 34px; border-radius: 50%; border: 3px solid var(--border); border-top-color: var(--accent); animation: spin .9s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
+
+  .status { grid-column: 1 / -1; display: flex; align-items: center; gap: 18px; padding: 0 12px; border-top: 1px solid var(--border); background: var(--side); font-size: 12px; color: var(--muted); min-width: 0; overflow: hidden; }
+  .status .s { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .status .d { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+  .status .d.rec { background: var(--live); }
+  .status .d.ok { background: var(--green); }
+  .status .focus { color: #a9bcff; }
+  .status .disk.warn, .status .warn { color: var(--amber); }
+  .status .disk.low { color: #ffb3bb; }
+  .status .r { margin-left: auto; }
 </style>

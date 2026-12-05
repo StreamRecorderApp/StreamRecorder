@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import secrets
 import time
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,7 @@ from typing import Any
 from aiohttp import web
 
 import web_panel as wp
-from core import library, log_buffer, system_utils
+from core import library, log_buffer, profiles, system_utils
 from core.config_manager import ConfigManager, bundled_ffmpeg
 from core.nvenc_worker import CODECS
 from core.session_manager import SessionManager
@@ -415,7 +416,6 @@ def register_api(
                     variant = None
                     print(f"[i] Ver en directo: no se pudo preparar la emisión de {user} ({exc})")
                 if variant:
-                    import secrets
                     tok = secrets.token_urlsafe(12)
                     live_proxies[tok] = {"connector": connector, "url": variant, "key": key}
                     while len(live_proxies) > 24:
@@ -428,10 +428,41 @@ def register_api(
                 })
         return web.json_response({"ok": False, "msg": "Esa grabación ya no está en directo."})
 
+    # ------------------------------------------------------------------ perfil público de la modelo
+    def _split_model(request: web.Request) -> tuple[str, str]:
+        key = request.query.get("model", "")
+        plat, _, user = key.partition("::")
+        # el usuario con sus mayúsculas (Stripchat las distingue) si la app lo manda
+        u = request.query.get("user", "")
+        return plat.lower(), (u if u and u.lower() == user.lower() else user)
+
+    async def get_profile(request: web.Request) -> web.Response:
+        import main as _main
+        plat, user = _split_model(request)
+        res = await profiles.get_profile(_main.RUNTIME.get("connectors") or {}, plat, user,
+                                         refresh=request.query.get("refresh") == "1")
+        return web.json_response(res)
+
+    async def get_avatar(request: web.Request) -> web.StreamResponse:
+        plat, user = _split_model(request)
+        if not profiles.VALID_USER.match(user or ""):
+            raise web.HTTPNotFound()
+        f = profiles.avatar_file(plat, user)
+        if not f:
+            raise web.HTTPNotFound()
+        return web.FileResponse(f, headers={"Cache-Control": "max-age=3600",
+                                           "Content-Type": profiles.image_mime(f)})
+
+    async def get_avatars(request: web.Request) -> web.Response:
+        return web.json_response({"keys": profiles.avatar_keys()})
+
     async def ping(request: web.Request) -> web.Response:
         return web.json_response({"ok": True, "app": "StreamRecorder", "time": time.time()})
 
     app.router.add_get("/api/ping", ping)
+    app.router.add_get("/api/profile", get_profile)
+    app.router.add_get("/api/profile/avatar", get_avatar)
+    app.router.add_get("/api/profile/avatars", get_avatars)
     app.router.add_get("/api/live", live)
     app.router.add_get("/api/live/hls/{tok}.m3u8", live_hls)
     app.router.add_get("/api/state", get_state)

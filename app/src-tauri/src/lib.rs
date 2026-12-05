@@ -366,6 +366,7 @@ pub fn run() {
             mpv::mpv_command,
             mpv::mpv_stop,
             mosaic::mosaic_open,
+            mosaic::mosaic_add,
             mosaic::mosaic_rects,
             mosaic::mosaic_audio,
             mosaic::mosaic_status,
