@@ -1,19 +1,19 @@
 <script lang="ts">
-  // Visor de Directo: hasta 4 emisiones a la vez. Cada una es un mpv ligero (sin skin) colocado
-  // encima de su hueco; el audio suena solo en la elegida. Los controles van fuera de la imagen
-  // porque mpv es una ventana nativa y el HTML no puede dibujarse encima.
+  // Visor de Directo: hasta 4 emisiones a la vez con el mismo reproductor web en todas las
+  // plataformas. HLS: nativo si el navegador lo soporta (WKWebView en macOS); si no, hls.js
+  // (WebView2 en Windows). El audio suena solo en la casilla elegida.
   import { onDestroy, tick } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { app, covered, openSheet, parseSession, toast } from "./store.svelte";
+  import Hls from "hls.js";
+  import { app, openSheet, parseSession, toast } from "./store.svelte";
   import { get } from "./api";
   import { age, ageLevel } from "./format";
   import Icon from "./Icon.svelte";
 
   let { watching = $bindable([]) }: { watching?: string[] } = $props();
 
-  type Live = { ok: boolean; msg?: string; url?: string; user_agent?: string; referrer?: string };
-  type Cell = { name: string; user: string; platform: string; index: number | null; status: "loading" | "playing" | "ended" | "error" | "closed"; msg?: string };
+  type Live = { ok: boolean; msg?: string; url?: string };
+  type Cell = { name: string; user: string; platform: string; status: "loading" | "playing" | "ended" | "error" | "closed"; msg?: string };
 
   const MAX = 4;
   let cells = $state<Cell[]>([]);
@@ -21,48 +21,50 @@
   let muted = $state(false);
   let volume = $state((() => { try { return Math.round(Number(localStorage.getItem("sr_volume") ?? 1) * 100); } catch { return 100; } })());
   let full = $state(false);
-  const els: Record<string, HTMLDivElement | undefined> = $state({});
-  let rustLen = 0; // casillas que conoce el lado nativo (las cerradas dejan hueco)
   let poll: ReturnType<typeof setInterval> | null = null;
+  const videos: Record<string, HTMLVideoElement | undefined> = $state({});
+  const urls: Record<string, string> = $state({});
+  const players: Record<string, Hls | undefined> = {};
 
   const visible = $derived(cells.filter((c) => c.status !== "closed"));
   $effect(() => { watching = visible.map((c) => c.name); });
   const curCell = $derived(visible.find((c) => c.name === cur) ?? visible[0] ?? null);
   const rec = $derived(curCell ? app.engine?.active.find((a) => a.name === curCell.name) ?? null : null);
-  const hidden = $derived(covered());
 
-  function rectOf(el: HTMLDivElement | undefined) {
-    if (!el || hidden) return { x: 0, y: 0, w: 0, h: 0 };
-    const r = el.getBoundingClientRect();
-    const k = window.devicePixelRatio || 1;
-    return { x: Math.round(r.left * k), y: Math.round(r.top * k), w: Math.round(r.width * k), h: Math.round(r.height * k) };
-  }
-  /** Recoloca los vídeos (p. ej. si algo de encima cambia de alto). */
-  export function sync() {
-    if (!rustLen) return;
-    const rects = Array.from({ length: rustLen }, () => ({ x: 0, y: 0, w: 0, h: 0 }));
-    for (const c of cells) if (c.index != null && c.status === "playing") rects[c.index] = rectOf(els[c.name]);
-    invoke("mosaic_rects", { rects }).catch(() => {});
-  }
-  $effect(() => {
-    void hidden; void full; void visible.length;
-    requestAnimationFrame(() => requestAnimationFrame(sync));
-  });
-  $effect(() => {
-    const ro = new ResizeObserver(() => sync());
-    for (const c of visible) { const el = els[c.name]; if (el) ro.observe(el); }
-    window.addEventListener("resize", sync);
-    return () => { ro.disconnect(); window.removeEventListener("resize", sync); };
-  });
+  const isClosed = (c: Cell) => c.status === "closed";
 
   function applyAudio() {
-    const idx = !muted && curCell?.index != null ? curCell.index : null;
-    if (rustLen) invoke("mosaic_audio", { index: idx, volume }).catch(() => {});
+    for (const c of cells) {
+      const v = videos[c.name];
+      if (!v) continue;
+      v.muted = muted || c.name !== curCell?.name;
+      v.volume = volume / 100;
+    }
   }
   function onVolume() {
     muted = false;
     try { localStorage.setItem("sr_volume", String(volume / 100)); } catch {}
     applyAudio();
+  }
+
+  function fail(c: Cell, msg: string) {
+    c.status = "error";
+    c.msg = msg;
+  }
+
+  /** Abre la emisión en el <video> de su casilla: HLS nativo o hls.js si el navegador no puede. */
+  function attach(c: Cell, video: HTMLVideoElement, url: string) {
+    const isHls = url.includes(".m3u8");
+    if (isHls && !video.canPlayType("application/vnd.apple.mpegurl") && Hls.isSupported()) {
+      const hls = new Hls({ enableWorker: true });
+      hls.on(Hls.Events.ERROR, (_event, data) => { if (data.fatal) fail(c, "No se pudo abrir el directo."); });
+      hls.loadSource(url);
+      hls.attachMedia(video);
+      players[c.name] = hls;
+    } else {
+      video.src = url;
+    }
+    video.play().catch(() => {});
   }
 
   /** Abre (o enfoca) un directo en el visor. */
@@ -71,76 +73,73 @@
     if (open) { cur = name; applyAudio(); return; }
     if (visible.length >= MAX) { toast(`Como máximo ${MAX} directos a la vez: cierra uno antes.`, "warn"); return; }
     const info = parseSession(name);
-    const cell: Cell = { name, user: info.user, platform: info.platform, index: null, status: "loading" };
+    const cell: Cell = { name, user: info.user, platform: info.platform, status: "loading" };
     cells.push(cell);
     cur = name;
     const c = cells[cells.length - 1];
-    // Se abren de uno en uno: si no, dos a la vez podrían crear el visor dos veces
     opening = opening.then(() => openCell(c, name));
     return opening;
   }
   let opening: Promise<void> = Promise.resolve();
 
-  const isClosed = (c: Cell) => c.status === "closed";
-
   async function openCell(c: Cell, name: string) {
-    if (c.status === "closed") return;
+    if (isClosed(c)) return;
     // Enlace nuevo cada vez: Chaturbate los da de un solo uso
     const res: Live = await get<Live>(`/api/live?name=${encodeURIComponent(name)}`).catch(() => ({ ok: false, msg: "Sin conexión con el motor." }));
     if (isClosed(c)) return;
-    if (!res.ok || !res.url) { c.status = "error"; c.msg = res.msg || "Ya no está en directo."; return; }
+    if (!res.ok || !res.url) { fail(c, res.msg || "Ya no está en directo."); return; }
+    urls[name] = res.url;
+    c.status = "playing";
     await tick();
-    await new Promise((r) => requestAnimationFrame(r));
-    const spec = { url: res.url, user_agent: res.user_agent ?? null, referrer: res.referrer ?? null, rect: rectOf(els[name]) };
-    try {
-      if (!rustLen) {
-        const errors = await invoke<(string | null)[]>("mosaic_open", { tiles: [spec], audio: muted ? null : 0, volume });
-        if (errors[0]) throw errors[0];
-        c.index = 0;
-        rustLen = 1;
-      } else {
-        c.index = await invoke<number>("mosaic_add", { tile: spec, muted: true, volume });
-        rustLen = c.index + 1;
-      }
-      if (isClosed(c)) { invoke("mosaic_close_tile", { index: c.index }).catch(() => {}); return; }
-      c.status = "playing";
-      applyAudio();
-      sync();
-      if (!poll) poll = setInterval(checkAlive, 2000);
-    } catch (e) {
-      c.status = "error";
-      c.msg = `No se pudo abrir: ${e}`;
+    applyAudio(); // silencio antes de reproducir: los navegadores no dejan autoplay con sonido
+    const v = videos[name];
+    if (v) attach(c, v, res.url);
+    if (!poll) poll = setInterval(checkAlive, 2000);
+  }
+
+  function checkAlive() {
+    for (const c of cells) {
+      if (c.status !== "playing") continue;
+      const v = videos[c.name];
+      if (v && v.error) fail(c, "El reproductor no pudo abrir el directo.");
+      else if (v && v.ended) c.status = "ended";
     }
   }
 
-  async function checkAlive() {
-    const alive = await invoke<boolean[]>("mosaic_status").catch(() => null);
-    if (!alive) return;
-    for (const c of cells) if (c.index != null && c.status === "playing" && !alive[c.index]) c.status = "ended";
+  function dropVideo(name: string) {
+    players[name]?.destroy();
+    delete players[name];
+    const v = videos[name];
+    if (v) {
+      v.pause();
+      v.removeAttribute("src");
+      v.load();
+      delete videos[name];
+    }
+    delete urls[name];
   }
 
   export function close(name: string) {
     const c = cells.find((x) => x.name === name && x.status !== "closed");
     if (!c) return;
-    if (c.index != null) invoke("mosaic_close_tile", { index: c.index }).catch(() => {});
+    dropVideo(name);
     c.status = "closed";
     if (cur === name) cur = visible[0]?.name ?? null;
     if (!visible.length) closeAll();
-    else { applyAudio(); requestAnimationFrame(sync); }
+    else applyAudio();
   }
 
   export function closeAll() {
     if (poll) clearInterval(poll);
     poll = null;
-    if (rustLen) invoke("mosaic_close").catch(() => {});
-    rustLen = 0;
+    for (const c of cells) dropVideo(c.name);
     cells = [];
     cur = null;
     if (full) setFull(false);
   }
   onDestroy(() => {
     if (poll) clearInterval(poll);
-    if (rustLen) invoke("mosaic_close").catch(() => {});
+    for (const c of cells) dropVideo(c.name);
     if (full) getCurrentWindow().setFullscreen(false).catch(() => {});
   });
 
@@ -152,7 +151,6 @@
   async function setFull(on: boolean) {
     full = on;
     try { await getCurrentWindow().setFullscreen(on); } catch {}
-    requestAnimationFrame(() => requestAnimationFrame(sync));
   }
 
   function onKey(e: KeyboardEvent) {
@@ -176,9 +174,18 @@
     <div class="stage n{visible.length}">
       {#each visible as c (c.name)}
         <div class="cell" class:cur={visible.length > 1 && c.name === curCell?.name} role="presentation" onclick={() => pick(c.name)}>
-          <div class="mpv" bind:this={els[c.name]}>
-            {#if hidden && c.status === "playing"}<span class="state">El vídeo vuelve al cerrar el menú</span>
-            {:else if c.status !== "playing"}<span class="state">{statusText(c)}</span>{/if}
+          <div class="mpv">
+            {#if c.status === "playing"}
+              <video
+                bind:this={videos[c.name]}
+                playsinline
+                muted={muted || c.name !== curCell?.name}
+                onended={() => (c.status = "ended")}
+                onerror={() => fail(c, "El reproductor no pudo abrir el directo.")}
+              ></video>
+            {:else}
+              <span class="state">{statusText(c)}</span>
+            {/if}
           </div>
         </div>
       {/each}
@@ -227,7 +234,8 @@
   .stage.n3, .stage.n4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
   .cell { position: relative; min-height: 0; min-width: 0; display: flex; }
   .cell.cur { box-shadow: inset 0 0 0 2px var(--accent); }
-  .mpv { flex: 1; min-height: 0; position: relative; margin: 2px; }
+  .mpv { flex: 1; min-height: 0; position: relative; margin: 2px; display: flex; }
+  .mpv video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
   .state { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 10px; color: var(--muted); }
   .empty-slot { display: grid; place-items: center; color: var(--faint); font-size: 13px; text-align: center; padding: 10px; background: #07080a; }
   .ctrl { display: flex; align-items: center; gap: 6px; padding: 9px 12px; background: var(--panel); border: 1px solid var(--border); border-top: 0; border-radius: 0 0 var(--radius) var(--radius); }
