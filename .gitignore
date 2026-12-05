@@ -4,6 +4,9 @@ dist/
 *.exe
 __pycache__/
 *.pyc
+.venv/
+.pytest_cache/
+.DS_Store
 
 # Tauri / Node
 app/node_modules/
@@ -14,6 +17,7 @@ app/src-tauri/binaries/
 # Datos personales y de ejecución (no se suben hasta confirmarlo)
 urls.txt
 app_state.json
+config.yaml
 logs/
 *.log
 
