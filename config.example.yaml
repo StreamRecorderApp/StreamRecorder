@@ -1,0 +1,17 @@
+# Copia este archivo como config.yaml y ajusta las rutas a tu equipo.
+paths:
+  temp_dir: "./tmp"
+  output_dir: "./grabaciones"
+  ffmpeg_path: "ffmpeg"
+
+settings:
+  check_interval_seconds: 30
+  max_concurrent_renders: 2
+  grace_period_seconds: 40
+  segment_poll_seconds: 2.0
+  nvenc_preset: "p4"
+  nvenc_cq: 23
+  timezone_offset_hours: 1
+  timezone_label: "+01_00"
+
+models: []
