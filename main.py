@@ -675,6 +675,7 @@ async def main(start_recording: bool = False, port: int = 8085):
             "es.amateur": amateur_tv,
             "camsoda": CamSodaPlatform(http_session, settings),
         }
+        RUNTIME["connectors"] = connectors  # la API los usa para leer perfiles públicos
 
         print("=== StreamRecorder iniciado (Ctrl+C para detener) ===")
         print(f"[i] Panel web: http://127.0.0.1:{port}")
