@@ -11,10 +11,12 @@
   import Icon from "./Icon.svelte";
   import PlaylistMenu from "./PlaylistMenu.svelte";
 
-  // ---------- motor: mpv integrado (si está) o el reproductor de la web (respaldo)
+  // ---------- motor: el mismo reproductor web en todas las plataformas
+  // mpv solo existe incrustado en Windows; para que la app sea igual en Mac y Windows se usa
+  // siempre el <video> de la web (WKWebView en Mac, WebView2 en Windows).
   let mpvReady = $state<boolean | null>(null);
   let mpvFailed = $state(false);
-  const useMpv = $derived(mpvReady === true && !mpvFailed);
+  const useMpv = false;
   let outputDir = "";
 
   let video: HTMLVideoElement | undefined = $state();
@@ -91,10 +93,14 @@
   function setVolume(v: number) {
     volume = v;
     muted = false;
-    mpv(["set_property", "volume", v]);
-    mpv(["set_property", "mute", false]);
+    if (video) { video.volume = v / 100; video.muted = false; }
+    if (useMpv) { mpv(["set_property", "volume", v]); mpv(["set_property", "mute", false]); }
   }
-  function toggleMute() { muted = !muted; mpv(["set_property", "mute", muted]); }
+  function toggleMute() {
+    muted = !muted;
+    if (video) video.muted = muted;
+    if (useMpv) mpv(["set_property", "mute", muted]);
+  }
   const SPEEDS = [1, 1.25, 1.5, 2, 0.5, 0.75];
   function nextSpeed() {
     speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length] ?? 1;
@@ -155,16 +161,30 @@
   }
   function barLeave() {
     hoverT = null;
+    thumbUrl = null;
+    thumbBucket = -1;
+    if (thumbTimer) { clearTimeout(thumbTimer); thumbTimer = null; }
     if (useMpv) mpv(["script-message", "clear"]);
   }
+  // Miniatura del segundo sobre el que está el ratón: la genera el motor con ffmpeg y se
+  // guarda en caché, así no hay que decodificar el vídeo dos veces en el reproductor.
+  let thumbUrl = $state<string | null>(null);
+  let thumbX = $state(0);
+  let thumbBucket = -1;
+  let thumbTimer: ReturnType<typeof setTimeout> | null = null;
   function showThumb(t: number, clientX: number) {
-    if (!useMpv || !stage || !thumbInfo || thumbInfo.disabled || covered()) return;
-    const k = window.devicePixelRatio || 1;
-    const r = stage.getBoundingClientRect();
-    const w = thumbInfo.width, h = thumbInfo.height;
-    const x = Math.round(Math.max(8 * k, Math.min(r.width * k - w - 8 * k, (clientX - r.left) * k - w / 2)));
-    const y = Math.round(r.height * k - h - 12 * k);
-    mpv(["script-message", "thumb", String(t), String(x), String(y)]);
+    if (!current || covered() || !bar) return;
+    const r = bar.getBoundingClientRect();
+    thumbX = Math.max(48, Math.min(r.width - 48, clientX - r.left));
+    const bucket = Math.max(0, Math.round(t));
+    if (bucket === thumbBucket) return;
+    thumbBucket = bucket;
+    if (thumbTimer) clearTimeout(thumbTimer);
+    const p = current.p;
+    thumbTimer = setTimeout(() => {
+      if (hoverT == null) return;
+      thumbUrl = url(`/library/frame?p=${encodeURIComponent(p)}&t=${bucket}`);
+    }, 120);
   }
 
   // ---------- posición guardada por vídeo
@@ -271,8 +291,10 @@
 
   // ---------- cargar el vídeo cuando cambia el elemento actual
   $effect(() => {
-    if (!current || mpvReady === null) return;
+    if (!current) return;
     const item = current;
+    thumbBucket = -1;
+    thumbUrl = null;
     untrack(() => {
       error = false;
       resetTrim();
@@ -404,12 +426,12 @@
         <span class="muted small">{app.player.idx + 1} de {app.player.list.length}</span>
       </div>
 
-      <div class="stage" bind:this={stage} role="presentation" ondblclick={() => !useMpv && setFull(!full)}>
+      <div class="stage" bind:this={stage} role="presentation" ondblclick={() => setFull(!full)}>
         {#if useMpv}
           {#if coverHidden}<div class="cover muted">El vídeo vuelve al cerrar el menú</div>{/if}
-        {:else if mpvReady !== null}
+        {:else}
           <!-- svelte-ignore a11y_media_has_caption -->
-          <video bind:this={video} controls preload="metadata"
+          <video bind:this={video} controls={full} preload="metadata"
             onerror={() => { if (video?.getAttribute("src")) error = true; }}
             onvolumechange={() => { try { localStorage.setItem("sr_volume", String(video?.volume ?? 1)); } catch {} }}
             ontimeupdate={() => (now = video?.currentTime ?? 0)}
@@ -425,7 +447,7 @@
         {/if}
       </div>
 
-      {#if useMpv && !full}
+      {#if !full}
         <div class="pbar">
           <div class="tl" bind:this={bar} role="slider" tabindex="-1" aria-label="Posición" aria-valuemin={0} aria-valuemax={Math.round(total)} aria-valuenow={Math.round(now)}
             onpointerdown={barDown} onpointermove={barMove} onpointerup={barUp} onpointerleave={barLeave}>
@@ -435,6 +457,9 @@
               {#if hoverT != null}<span class="ghostline" style:left={pct(hoverT)}></span>{/if}
               <span class="knob" style:left={pct(now)}></span>
             </div>
+            {#if thumbUrl && hoverT != null}
+              <div class="thumb-pop" style:left="{thumbX}px"><img src={thumbUrl} alt="" onerror={() => (thumbUrl = null)} /></div>
+            {/if}
           </div>
           <div class="ctl">
             <button class="ghost play" title={paused ? "Reproducir (espacio)" : "Pausa (espacio)"} onclick={togglePause}><Icon name={paused ? "play" : "pause"} size={18} /></button>
@@ -448,7 +473,7 @@
             <button class="ghost speed num" title="Velocidad (clic para cambiar)" onclick={nextSpeed}>{speed}×</button>
             <button class="ghost" title={muted ? "Activar sonido (M)" : "Silenciar (M)"} onclick={toggleMute}><Icon name={muted || !volume ? "mute" : "volume"} size={17} /></button>
             <input class="vol" type="range" min="0" max="100" value={volume} oninput={(e) => setVolume(Number((e.currentTarget as HTMLInputElement).value))} aria-label="Volumen" />
-            <button class="ghost" title="Pantalla completa (F o doble clic en el vídeo)" onclick={() => mpv(["set_property", "fullscreen", true])}><Icon name="expand" size={17} /></button>
+            <button class="ghost" title="Pantalla completa (F o doble clic en el vídeo)" onclick={() => setFull(!full)}><Icon name="expand" size={17} /></button>
           </div>
         </div>
       {/if}
@@ -552,6 +577,8 @@
   .ghostline { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: rgba(255,255,255,.7); }
   .knob { position: absolute; top: 50%; width: 13px; height: 13px; margin: -6.5px 0 0 -6.5px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.5); opacity: 0; transition: opacity .1s; }
   .tl:hover .knob, .tl:active .knob { opacity: 1; }
+  .thumb-pop { position: absolute; bottom: 26px; transform: translateX(-50%); pointer-events: none; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: #000; box-shadow: 0 6px 18px rgba(0,0,0,.55); z-index: 3; }
+  .thumb-pop img { display: block; width: 160px; height: auto; }
   .ctl { display: flex; align-items: center; gap: 2px; }
   .ctl .ghost { padding: 7px; }
   .ctl .play { color: var(--text); }

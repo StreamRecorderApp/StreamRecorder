@@ -1522,59 +1522,50 @@ def _extract_frame_sync(ffmpeg_bin: str, v_dir: Path, out_jpg: Path) -> bool:
 
     latest_seg = segs[-1]
     inits = [f for f in _segment_files(v_dir, include_init=True) if _is_init_segment(f)]
-    init_seg = inits[0] if inits else Path()
+    init_seg = inits[0] if inits else None
+    # Emisiones cifradas (SAMPLE-AES/ClearKey): la clave hex va junto a los fragmentos
+    key_file = v_dir / "000000_key.bin"
+    k = key_file.read_text().strip() if key_file.exists() else ""
+    decrypt = ["-decryption_key", k] if len(k) == 32 else []
 
     out_jpg.parent.mkdir(parents=True, exist_ok=True)
     tmp_jpg = out_jpg.with_suffix(".tmp.jpg")
 
-    try:
-        if init_seg and init_seg.exists() and init_seg.stat().st_size > 0:
-            merged_ts = out_jpg.with_suffix(".tmp" + latest_seg.suffix.lower())
-            with merged_ts.open("wb") as dst:
-                dst.write(init_seg.read_bytes())
-                dst.write(latest_seg.read_bytes())
-            cmd = [
-                ffmpeg_bin,
-                "-y",
-                "-loglevel",
-                "error",
-                "-i",
-                str(merged_ts),
-                "-frames:v",
-                "1",
-                "-vf",
-                "scale=320:-1",
-                "-q:v",
-                "5",
-                str(tmp_jpg),
-            ]
-            res = subprocess.run(cmd, capture_output=True, timeout=6)
-            merged_ts.unlink(missing_ok=True)
-        else:
-            cmd = [
-                ffmpeg_bin,
-                "-y",
-                "-loglevel",
-                "error",
-                "-i",
-                str(latest_seg),
-                "-frames:v",
-                "1",
-                "-vf",
-                "scale=320:-1",
-                "-q:v",
-                "5",
-                str(tmp_jpg),
-            ]
-            res = subprocess.run(cmd, capture_output=True, timeout=6)
+    def grab(source: Path) -> bool:
+        cmd = [
+            ffmpeg_bin, "-y", "-loglevel", "error", *decrypt,
+            "-i", str(source),
+            "-frames:v", "1", "-vf", "scale=320:-1", "-q:v", "5", str(tmp_jpg),
+        ]
+        res = subprocess.run(cmd, capture_output=True, timeout=6)
+        return res.returncode == 0 and tmp_jpg.exists() and tmp_jpg.stat().st_size > 0
 
-        if res.returncode == 0 and tmp_jpg.exists() and tmp_jpg.stat().st_size > 0:
-            tmp_jpg.replace(out_jpg)
-            return True
+    merged_ts: Path | None = None
+    try:
+        if init_seg is not None and init_seg.exists() and init_seg.stat().st_size > 0:
+            # Un fragmento fMP4 suelto suele ser un fotograma P: hacen falta varios hasta el
+            # siguiente fotograma clave. Se prueba con más y más si aún no hay ninguno.
+            merged_ts = out_jpg.with_suffix(".tmp" + latest_seg.suffix.lower())
+            for count in (40, 120):
+                with merged_ts.open("wb") as dst:
+                    dst.write(init_seg.read_bytes())
+                    for seg in segs[-count:]:
+                        dst.write(seg.read_bytes())
+                if grab(merged_ts):
+                    tmp_jpg.replace(out_jpg)
+                    return True
+        else:
+            # El último trozo puede estar a medio escribir: se prueban los más recientes
+            for seg in reversed(segs[-5:]):
+                if grab(seg):
+                    tmp_jpg.replace(out_jpg)
+                    return True
     except Exception:
         pass
     finally:
         tmp_jpg.unlink(missing_ok=True)
+        if merged_ts is not None:
+            merged_ts.unlink(missing_ok=True)
 
     return False
 
@@ -2702,6 +2693,24 @@ def create_web_app(
         return web.Response(body=thumb.read_bytes(), content_type="image/jpeg",
                             headers={"Cache-Control": "max-age=86400"})
 
+    async def library_frame(request: web.Request) -> web.Response:
+        """Miniatura de un segundo concreto, para la vista previa de la línea de tiempo."""
+        out, tmp, ffmpeg = _lib_dirs()
+        p = library.resolve_library_path(out, request.query.get("p", ""))
+        if p is None:
+            raise web.HTTPNotFound()
+        try:
+            at = float(request.query.get("t", "0"))
+        except ValueError:
+            at = 0.0
+        parsed = library.parse_session_name(p.stem)
+        v = library.Video(p, parsed[0], parsed[1], p.stat().st_size)
+        frame = await asyncio.to_thread(library.make_frame, v, ffmpeg, tmp / ".libframes", at)
+        if frame is None:
+            raise web.HTTPNotFound()
+        return web.Response(body=await asyncio.to_thread(frame.read_bytes), content_type="image/jpeg",
+                            headers={"Cache-Control": "max-age=86400"})
+
     async def library_video(request: web.Request) -> web.StreamResponse:
         out, _, _ = _lib_dirs()
         p = library.resolve_library_path(out, request.query.get("p", ""))
@@ -2904,6 +2913,7 @@ def create_web_app(
     app.router.add_post("/notify/test", notify_test)
     app.router.add_get("/library/list", library_list)
     app.router.add_get("/library/thumb", library_thumb)
+    app.router.add_get("/library/frame", library_frame)
     app.router.add_post("/library/action", library_action)
     app.router.add_get("/library/video", library_video)
     app.router.add_get("/library/stats", library_stats)

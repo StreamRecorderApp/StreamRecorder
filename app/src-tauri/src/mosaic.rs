@@ -1,7 +1,6 @@
 //! Mosaico: varios directos a la vez, cada uno en su propio mpv (ligero, sin skin) dentro de una
 //! ventana hija colocada sobre su casilla de la interfaz. El audio solo suena en la casilla elegida.
 
-use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,13 +11,17 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 
-use crate::mpv::{kill_tree, mpv_dir, on_main, tie_to_app, win, Rect};
+use crate::mpv::{
+    connect_pipe, kill_tree, main_window_handle, mpv_dir, mpv_exe, on_main, pipe_name, win, Pipe, Rect,
+};
+#[cfg(windows)]
+use crate::mpv::tie_to_app;
 
 struct Tile {
     child: Child,
     host: isize,
-    writer: File,
-    reader: BufReader<File>,
+    writer: Pipe,
+    reader: BufReader<Pipe>,
 }
 
 #[derive(Default)]
@@ -64,16 +67,6 @@ impl Tile {
     }
 }
 
-fn open_pipe(name: &str, deadline: Instant) -> Result<File, String> {
-    loop {
-        match OpenOptions::new().read(true).write(true).open(name) {
-            Ok(f) => return Ok(f),
-            Err(e) if Instant::now() > deadline => return Err(format!("mpv no respondió: {e}")),
-            Err(_) => std::thread::sleep(Duration::from_millis(50)),
-        }
-    }
-}
-
 impl MosaicState {
     fn spawn(&self, app: &AppHandle, parent: isize, spec: &TileSpec, muted: bool, volume: f64) -> Result<Tile, String> {
         let dir = mpv_dir(app).ok_or("El reproductor mpv no está en el programa.")?;
@@ -84,10 +77,11 @@ impl MosaicState {
         let r = spec.rect;
         let _ = on_main(app, move || win::place(host, r.x, r.y, r.w, r.h));
         let n = self.counter.fetch_add(1, Ordering::SeqCst);
-        let pipe = format!(r"\\.\pipe\streamrecorder-mosaic-{}-{}", std::process::id(), n);
-        let mut cmd = Command::new(dir.join("mpv.exe"));
+        let pipe = pipe_name(&format!("mosaic-{}-{n}", std::process::id()));
+        let mut cmd = Command::new(mpv_exe(&dir));
+        #[cfg(windows)]
+        cmd.arg(format!("--wid={host}"));
         cmd.args([
-            format!("--wid={host}"),
             format!("--input-ipc-server={pipe}"),
             "--no-config".into(),
             "--force-window=yes".into(),
@@ -126,7 +120,7 @@ impl MosaicState {
         };
         #[cfg(windows)]
         tie_to_app(&child);
-        let mut tile = match open_pipe(&pipe, Instant::now() + Duration::from_secs(8)).and_then(|p| {
+        let mut tile = match connect_pipe(&pipe, Instant::now() + Duration::from_secs(8)).and_then(|p| {
             let writer = p.try_clone().map_err(|e| e.to_string())?;
             Ok((writer, BufReader::new(p)))
         }) {
@@ -163,12 +157,7 @@ impl MosaicState {
 pub async fn mosaic_open(app: AppHandle, tiles: Vec<TileSpec>, audio: Option<usize>, volume: f64) -> Result<Vec<Option<String>>, String> {
     let state = app.state::<MosaicState>();
     state.shutdown(&app);
-    let parent = app
-        .get_webview_window("main")
-        .ok_or("No hay ventana principal.")?
-        .hwnd()
-        .map_err(|e| e.to_string())?
-        .0 as isize;
+    let parent = main_window_handle(&app)?;
     let mut errors = Vec::new();
     let mut opened = Vec::new();
     for (i, spec) in tiles.iter().enumerate() {
@@ -197,12 +186,7 @@ pub async fn mosaic_open(app: AppHandle, tiles: Vec<TileSpec>, audio: Option<usi
 #[tauri::command]
 pub async fn mosaic_add(app: AppHandle, tile: TileSpec, muted: bool, volume: f64) -> Result<usize, String> {
     let state = app.state::<MosaicState>();
-    let parent = app
-        .get_webview_window("main")
-        .ok_or("No hay ventana principal.")?
-        .hwnd()
-        .map_err(|e| e.to_string())?
-        .0 as isize;
+    let parent = main_window_handle(&app)?;
     let t = state.spawn(&app, parent, &tile, muted, volume)?;
     let mut tiles = state.tiles.lock().unwrap();
     tiles.push(Some(t));

@@ -8,9 +8,10 @@
 //! Usa solo el mpv que va dentro del programa (recursos/mpv), con su configuración y la skin
 //! suji: no depende de que el equipo tenga mpv instalado.
 
-use std::fs::{File, OpenOptions};
+#[cfg(windows)]
+use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 use std::sync::{mpsc, Mutex};
@@ -28,10 +29,16 @@ pub struct Rect {
     pub h: i32,
 }
 
+/// Conexión con la tubería de órdenes de mpv: named pipe en Windows, socket Unix en el resto.
+#[cfg(windows)]
+pub(crate) type Pipe = File;
+#[cfg(not(windows))]
+pub(crate) type Pipe = std::os::unix::net::UnixStream;
+
 struct Running {
     child: Child,
-    writer: File,
-    reader: BufReader<File>,
+    writer: Pipe,
+    reader: BufReader<Pipe>,
 }
 
 /// Regla para no bloquear la app: el hilo de la interfaz nunca toma `inner` (solo lee `host`,
@@ -43,14 +50,67 @@ pub struct MpvState {
     next_id: AtomicU64,
 }
 
+#[cfg(windows)]
+const MPV_EXE: &str = "mpv.exe";
+#[cfg(not(windows))]
+const MPV_EXE: &str = "mpv";
+
 pub(crate) fn mpv_dir(app: &AppHandle) -> Option<PathBuf> {
     let dir = app.path().resource_dir().ok()?.join("mpv");
     let dir = PathBuf::from(dir.to_string_lossy().trim_start_matches(r"\\?\").to_string());
-    dir.join("mpv.exe").exists().then_some(dir)
+    dir.join(MPV_EXE).exists().then_some(dir)
 }
 
-fn pipe_name() -> String {
-    format!(r"\\.\pipe\streamrecorder-mpv-{}", std::process::id())
+pub(crate) fn mpv_exe(dir: &Path) -> PathBuf {
+    dir.join(MPV_EXE)
+}
+
+/// Nombre único de la tubería/socket de control de mpv.
+pub(crate) fn pipe_name(tag: &str) -> String {
+    #[cfg(windows)]
+    {
+        format!(r"\\.\pipe\streamrecorder-{tag}")
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::temp_dir()
+            .join(format!("streamrecorder-{tag}.sock"))
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+pub(crate) fn connect_pipe(name: &str, deadline: Instant) -> Result<Pipe, String> {
+    loop {
+        #[cfg(windows)]
+        let attempt = std::fs::OpenOptions::new().read(true).write(true).open(name);
+        #[cfg(not(windows))]
+        let attempt = std::os::unix::net::UnixStream::connect(name);
+        match attempt {
+            Ok(pipe) => return Ok(pipe),
+            Err(e) if Instant::now() > deadline => return Err(format!("mpv no respondió: {e}")),
+            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
+/// Ventana nativa donde se dibuja mpv. En Windows es una ventana hija de la app; en macOS
+/// mpv abre su propia ventana (no admite incrustarse), así que no hay ventana anfitriona.
+pub(crate) fn main_window_handle(app: &AppHandle) -> Result<isize, String> {
+    #[cfg(windows)]
+    {
+        Ok(app
+            .get_webview_window("main")
+            .ok_or("No hay ventana principal.")?
+            .hwnd()
+            .map_err(|e| e.to_string())?
+            .0 as isize)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        Ok(0)
+    }
 }
 
 // ---------------------------------------------------------------- ventana hija (Win32)
@@ -163,6 +223,26 @@ pub(crate) mod win {
     }
 }
 
+/// En macOS/Linux no hay ventana hija: mpv abre la suya. Estas funciones existen para que el
+/// resto del código sea el mismo en todas las plataformas.
+#[cfg(not(windows))]
+pub(crate) mod win {
+    pub fn create_host(_parent: isize) -> isize {
+        1 // identificador ficticio: no hay ventana anfitriona
+    }
+
+    pub fn place(_host: isize, _x: i32, _y: i32, _w: i32, _h: i32) {}
+
+    pub fn hide(_host: isize) {}
+
+    #[allow(dead_code)]
+    pub fn enable_mpv_window(_host: isize) -> bool {
+        false
+    }
+
+    pub fn destroy(_host: isize) {}
+}
+
 /// mpv (y el mpv de las miniaturas) se cierran solos si la app desaparece, aunque sea de golpe:
 /// van dentro de un "trabajo" de Windows que se cierra con la app.
 #[cfg(windows)]
@@ -206,16 +286,6 @@ pub(crate) fn on_main<T: Send + 'static>(app: &AppHandle, f: impl FnOnce() -> T 
     rx.recv_timeout(Duration::from_secs(5)).ok()
 }
 
-fn open_pipe(deadline: Instant) -> Result<File, String> {
-    loop {
-        match OpenOptions::new().read(true).write(true).open(pipe_name()) {
-            Ok(f) => return Ok(f),
-            Err(e) if Instant::now() > deadline => return Err(format!("mpv no respondió: {e}")),
-            Err(_) => std::thread::sleep(Duration::from_millis(50)),
-        }
-    }
-}
-
 pub(crate) fn kill_tree(pid: u32) {
     #[cfg(windows)]
     {
@@ -224,6 +294,10 @@ pub(crate) fn kill_tree(pid: u32) {
             .args(["/PID", &pid.to_string(), "/T", "/F"])
             .creation_flags(0x0800_0000)
             .status();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = Command::new("pkill").args(["-P", &pid.to_string()]).status();
     }
 }
 
@@ -242,22 +316,18 @@ impl MpvState {
             *guard = None;
         }
         let dir = mpv_dir(app).ok_or("El reproductor mpv no está en el programa.")?;
-        let exe = dir.join("mpv.exe");
-        let parent = app
-            .get_webview_window("main")
-            .ok_or("No hay ventana principal.")?
-            .hwnd()
-            .map_err(|e| e.to_string())?
-            .0 as isize;
+        let exe = mpv_exe(&dir);
+        let parent = main_window_handle(app)?;
         let host = on_main(app, move || win::create_host(parent)).ok_or("No se pudo crear la zona del vídeo.")?;
         if host == 0 {
             return Err("No se pudo crear la zona del vídeo.".into());
         }
 
         let mut cmd = Command::new(&exe);
+        #[cfg(windows)]
+        cmd.arg(format!("--wid={host}"));
         cmd.args([
-            format!("--wid={host}"),
-            format!("--input-ipc-server={}", pipe_name()),
+            format!("--input-ipc-server={}", pipe_name(&format!("mpv-{}", std::process::id()))),
             format!("--config-dir={}", dir.join("portable_config").display()),
             format!("--script-opts-append=thumbfast-mpv_path={}", exe.display()),
             "--idle=yes".into(),
@@ -278,8 +348,9 @@ impl MpvState {
 
         // Conexión de órdenes (sin eventos) y conexión de eventos (hilo aparte)
         let deadline = Instant::now() + Duration::from_secs(8);
-        let cmd_pipe = open_pipe(deadline)?;
-        let ev_pipe = open_pipe(deadline)?;
+        let pipe = pipe_name(&format!("mpv-{}", std::process::id()));
+        let cmd_pipe = connect_pipe(&pipe, deadline)?;
+        let ev_pipe = connect_pipe(&pipe, deadline)?;
         let mut writer = cmd_pipe.try_clone().map_err(|e| e.to_string())?;
         let reader = BufReader::new(cmd_pipe);
         writer
@@ -289,18 +360,22 @@ impl MpvState {
         let app2 = app.clone();
         std::thread::spawn(move || events_loop(app2, ev_pipe));
 
-        // Vigilante: mientras viva este mpv, su ventana se mantiene activa (para que reciba el ratón)
-        let app3 = app.clone();
-        std::thread::spawn(move || {
-            loop {
-                std::thread::sleep(Duration::from_millis(300));
-                let state = app3.state::<MpvState>();
-                if state.host.load(Ordering::SeqCst) != host {
-                    break; // mpv cerrado o sustituido
+        // Vigilante: mientras viva este mpv, su ventana se mantiene activa (para que reciba el ratón).
+        // Solo hace falta cuando mpv va incrustado (Windows).
+        #[cfg(windows)]
+        {
+            let app3 = app.clone();
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(Duration::from_millis(300));
+                    let state = app3.state::<MpvState>();
+                    if state.host.load(Ordering::SeqCst) != host {
+                        break; // mpv cerrado o sustituido
+                    }
+                    win::enable_mpv_window(host);
                 }
-                win::enable_mpv_window(host);
-            }
-        });
+            });
+        }
 
         self.host.store(host, Ordering::SeqCst);
         *guard = Some(Running { child, writer, reader });
@@ -353,7 +428,7 @@ impl MpvState {
     }
 }
 
-fn events_loop(app: AppHandle, pipe: File) {
+fn events_loop(app: AppHandle, pipe: Pipe) {
     let mut writer = match pipe.try_clone() {
         Ok(w) => w,
         Err(_) => return,
