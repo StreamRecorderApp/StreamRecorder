@@ -193,6 +193,28 @@ def resolve_library_path(output_dir: Path, rel: str) -> Path | None:
     return p
 
 
+def frame_path(v: Video, frames_dir: Path, at: float) -> Path:
+    digest = hashlib.sha1(_cache_key(v).encode("utf-8")).hexdigest()[:16]
+    return frames_dir / f"{digest}_{int(max(0.0, at))}.jpg"
+
+
+def make_frame(v: Video, ffmpeg_path: str, frames_dir: Path, at: float) -> Path | None:
+    """Un fotograma en el segundo `at`, para la miniatura al pasar el ratón por la línea de tiempo."""
+    out = frame_path(v, frames_dir, at)
+    if out.exists() and out.stat().st_size > 0:
+        return out
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        subprocess.run(
+            [ffmpeg_path, "-y", "-v", "error", "-ss", f"{max(0.0, at):.1f}", "-i", str(v.path),
+             "-frames:v", "1", "-vf", "scale=320:-2", "-q:v", "6", str(out)],
+            capture_output=True, timeout=20,
+        )
+    except Exception:
+        return None
+    return out if out.exists() and out.stat().st_size > 0 else None
+
+
 def make_preview(v: Video, ffmpeg_path: str, thumbs_dir: Path, duration: float | None, frames: int = 10) -> Path | None:
     """Tira de `frames` fotogramas repartidos por el vídeo (vista previa al pasar el ratón)."""
     digest = hashlib.sha1(_cache_key(v).encode("utf-8")).hexdigest()[:16]

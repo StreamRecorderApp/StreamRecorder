@@ -133,12 +133,16 @@ fn start_engine(app: &AppHandle) {
         "--port".to_string(),
         engine_port().to_string(),
     ];
-    // En desarrollo se puede usar el motor Python directamente: STREAMRECORDER_ENGINE_PY=ruta\engine.py
+    // En desarrollo se puede usar el motor Python directamente: STREAMRECORDER_ENGINE_PY=ruta/engine.py
+    #[cfg(windows)]
+    let python = "python";
+    #[cfg(not(windows))]
+    let python = "python3";
     let command = match std::env::var("STREAMRECORDER_ENGINE_PY") {
         Ok(script) => {
             let mut all = vec![script];
             all.extend(args);
-            Ok(app.shell().command("python").args(all))
+            Ok(app.shell().command(python).args(all))
         }
         Err(_) => app.shell().sidecar(ENGINE_SIDECAR).map(|c| c.args(args)),
     };

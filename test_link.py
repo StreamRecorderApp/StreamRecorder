@@ -36,12 +36,15 @@ async def main():
     platform, user = parse_url(URL_PRUEBA)
     print(f"Detectado -> Plataforma: {platform} | Usuario: {user}")
 
+    settings = {**cfg.data["settings"],
+                "ffmpeg_path": cfg.data["paths"].get("ffmpeg_path", "ffmpeg")}
+
     async with aiohttp.ClientSession() as session:
         connectors = {
-            "chaturbate": ChaturbatePlatform(session, cfg.data["settings"]),
-            "stripchat": StripchatPlatform(session, cfg.data["settings"]),
-            "amateurtv": AmateurTVPlatform(session, cfg.data["settings"]),
-            "camsoda": CamSodaPlatform(session, cfg.data["settings"]),
+            "chaturbate": ChaturbatePlatform(session, settings),
+            "stripchat": StripchatPlatform(session, settings),
+            "amateurtv": AmateurTVPlatform(session, settings),
+            "camsoda": CamSodaPlatform(session, settings),
         }
         connector = connectors.get(platform.lower())
         if not connector:

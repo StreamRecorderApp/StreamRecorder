@@ -136,12 +136,25 @@ class NvencWorker:
         except Exception:
             return None
 
-    def _resolution_runs(self, media: Path) -> list[tuple[float, float | None, int, int]] | None:
+    @staticmethod
+    def _decryption_key(video_dir: Path) -> str | None:
+        """Clave hex guardada junto a los fragmentos (SAMPLE-AES/ClearKey), si la hay."""
+        key_file = video_dir / "000000_key.bin"
+        if not key_file.exists():
+            return None
+        try:
+            key = key_file.read_text().strip()
+        except OSError:
+            return None
+        return key if len(key) == 32 and all(c in "0123456789abcdefABCDEF" for c in key) else None
+
+    def _resolution_runs(self, media: Path, key: str | None = None) -> list[tuple[float, float | None, int, int]] | None:
         """Tramos de resolución constante del vídeo unido: [(inicio, fin, ancho, alto)] en segundos
         desde el principio. Solo decodifica los fotogramas clave (rápido). None si no se pudo medir."""
         try:
             res = subprocess.run(
-                [self._ffprobe_path(), "-v", "error", "-select_streams", "v:0", "-skip_frame", "nokey",
+                [self._ffprobe_path(), "-v", "error", *(["-decryption_key", key] if key else []),
+                 "-select_streams", "v:0", "-skip_frame", "nokey",
                  "-show_entries", "frame=pts_time,width,height", "-of", "json", str(media)],
                 capture_output=True, text=True, timeout=900,
             )
@@ -217,10 +230,11 @@ class NvencWorker:
         return feed
 
     async def _copy_render(self, video_input: str, merged_audio: Path | None, formatted_name: str,
-                           out_file: Path, job_id: str, runs, feed=None) -> bool:
+                           out_file: Path, job_id: str, runs, feed=None, key: str | None = None) -> bool:
         """Une sin recodificar. Si la resolución cambia a mitad, crea un vídeo por cada tramo.
         `video_input` es un archivo o "pipe:0" (entonces `feed` le manda los trozos)."""
-        inputs = ["-i", video_input] + (["-i", str(merged_audio)] if merged_audio else [])
+        inputs = [*(["-decryption_key", key] if key else []), "-i", video_input] + (
+            ["-i", str(merged_audio)] if merged_audio else [])
         maps = ["-map", "0:v:0", "-map", "1:a?" if merged_audio else "0:a?"]
 
         # [(archivo temporal, destino, nombre)]
@@ -302,6 +316,10 @@ class NvencWorker:
                 print(f"[!] Sin fragmentos reales de video en: {session_dir.name}")
                 return False
 
+            key = await asyncio.to_thread(self._decryption_key, video_dir)
+            if key:
+                print(f"[i] {formatted_name}: emisión cifrada (SAMPLE-AES), se descifra al unir")
+
             copy_mode = self.render_mode == "copy"
             if copy_mode:
                 print(f"[>] Uniendo sin recodificar: {formatted_name}")
@@ -331,7 +349,7 @@ class NvencWorker:
                             print(f"[i] {formatted_name}: corregidos {scan['jumps']} reinicio(s) de tiempo de la emisión")
                         report(stage="Uniendo sin recodificar", done=None, total=total, speed=None)
                         if await self._copy_render("pipe:0", audio_arg, formatted_name, out_file, job_id,
-                                                   scan["runs"], feed=self._make_feed(video_chunks)):
+                                                   scan["runs"], feed=self._make_feed(video_chunks), key=key):
                             report(stage="Uniendo sin recodificar", done=total, total=total, speed=None)
                             await asyncio.to_thread(self._cleanup_session, session_dir, formatted_name)
                             return True
@@ -343,8 +361,8 @@ class NvencWorker:
 
                 if copy_mode:
                     report(stage="Uniendo sin recodificar", done=None, total=total, speed=None)
-                    runs = await asyncio.to_thread(self._resolution_runs, merged_video)
-                    if await self._copy_render(str(merged_video), audio_arg, formatted_name, out_file, job_id, runs):
+                    runs = await asyncio.to_thread(self._resolution_runs, merged_video, key)
+                    if await self._copy_render(str(merged_video), audio_arg, formatted_name, out_file, job_id, runs, key=key):
                         report(stage="Uniendo sin recodificar", done=total, total=total, speed=None)
                         await asyncio.to_thread(self._cleanup_session, session_dir, formatted_name)
                         return True
@@ -352,7 +370,8 @@ class NvencWorker:
 
                 report(stage="Renderizando", done=0.0, total=total, speed=None)
 
-                cmd = [self.ffmpeg_path, "-y", "-nostats", "-progress", "pipe:1", "-i", str(merged_video)]
+                cmd = [self.ffmpeg_path, "-y", "-nostats", "-progress", "pipe:1",
+                       *(["-decryption_key", key] if key else []), "-i", str(merged_video)]
                 if has_separate_audio:
                     cmd.extend(["-i", str(merged_audio)])
 
