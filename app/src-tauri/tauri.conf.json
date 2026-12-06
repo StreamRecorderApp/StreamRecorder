@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "StreamRecorder",
-  "version": "0.9.2",
+  "version": "0.10.0-beta.1",
   "identifier": "com.streamrecorder.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
