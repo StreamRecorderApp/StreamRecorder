@@ -1,16 +1,16 @@
-# App de escritorio (Tauri + SvelteKit)
+# Desktop app (Tauri + SvelteKit)
 
-Interfaz de StreamRecorder. Habla con el motor por HTTP en `127.0.0.1:8085` y lo arranca como
-proceso acompañante.
+StreamRecorder's interface. It talks to the engine over HTTP on `127.0.0.1:8085` and starts it as
+a companion process.
 
 ```bash
 npm install
-npm run tauri dev      # desarrollo
-npm run tauri build    # instalador de la plataforma
+npm run tauri dev      # development
+npm run tauri build    # installer for the current platform
 ```
 
-- `src/` es la interfaz (Svelte 5).
-- `src-tauri/` es el código Rust y la configuración de empaquetado.
-- `src-tauri/tauri.windows.conf.json` aplica solo en Windows (instalador NSIS y ffmpeg incluido).
+- `src/` is the interface (Svelte 5).
+- `src-tauri/` is the Rust code and the packaging configuration.
+- `src-tauri/tauri.windows.conf.json` only applies on Windows (NSIS installer and bundled ffmpeg).
 
-Los instaladores de las tres plataformas los compila `.github/workflows/build.yml`.
+Installers for all three platforms are built by `.github/workflows/build.yml`.

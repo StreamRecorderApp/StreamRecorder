@@ -1,3 +1,5 @@
+import { t, tp } from "./i18n.svelte";
+
 export function duration(sec: number | null | undefined): string {
   if (sec == null || !isFinite(sec) || sec < 0) return "--:--";
   const s = Math.round(sec);
@@ -42,8 +44,8 @@ export function hm(sec: number): string {
 /** Hace cuánto (epoch en segundos) en palabras */
 export function since(epoch: number): string {
   const d = (Date.now() / 1000 - epoch) / 86400;
-  if (d < 1) return "hoy";
-  if (d < 2) return "ayer";
-  if (d < 30) return `hace ${Math.floor(d)} días`;
-  return `hace ${Math.floor(d / 30)} mes${d >= 60 ? "es" : ""}`;
+  if (d < 1) return t("time.today");
+  if (d < 2) return t("time.yesterday");
+  if (d < 30) return t("time.daysAgo", { n: Math.floor(d) });
+  return tp("time.monthsAgo", Math.floor(d / 30));
 }

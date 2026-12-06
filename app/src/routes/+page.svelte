@@ -6,6 +6,7 @@
   import { app, confirmDialog, go, report, toast, type Section } from "$lib/store.svelte";
   import { loadEngineInfo, ping, post, subscribe, get } from "$lib/api";
   import { checkUpdates, loadVersion, updates } from "$lib/updates.svelte";
+  import { t } from "$lib/i18n.svelte";
   import { gb } from "$lib/format";
   import Icon from "$lib/Icon.svelte";
   import Dialogs from "$lib/Dialogs.svelte";
@@ -19,16 +20,16 @@
   import SettingsView from "$lib/views/SettingsView.svelte";
   import ModelView from "$lib/views/ModelView.svelte";
 
-  const top: { id: Section; label: string; icon: string }[] = [
-    { id: "live", label: "Directo", icon: "rec" },
-    { id: "library", label: "Biblioteca", icon: "library" },
-    { id: "render", label: "Renderizado", icon: "render" },
-    { id: "stats", label: "Estadísticas", icon: "chart" },
-  ];
-  const bottom: { id: Section; label: string; icon: string }[] = [
-    { id: "system", label: "Sistema", icon: "system" },
-    { id: "settings", label: "Ajustes", icon: "settings" },
-  ];
+  const top = $derived<{ id: Section; label: string; icon: string }[]>([
+    { id: "live", label: t("nav.live"), icon: "rec" },
+    { id: "library", label: t("nav.library"), icon: "library" },
+    { id: "render", label: t("nav.render"), icon: "render" },
+    { id: "stats", label: t("nav.stats"), icon: "chart" },
+  ]);
+  const bottom = $derived<{ id: Section; label: string; icon: string }[]>([
+    { id: "system", label: t("nav.system"), icon: "system" },
+    { id: "settings", label: t("nav.settings"), icon: "settings" },
+  ]);
 
   const e = $derived(app.engine);
   const working = $derived(e?.render.items.find((i) => i.is_working) ?? null);
@@ -132,8 +133,8 @@
 <div class="app" class:rail>
   <aside class="side">
     <div class="brand"><span class="logo"><span class="logo-dot"></span></span><span class="lbl">StreamRecorder</span></div>
-    <button class="find" title="Buscar modelos, vídeos y órdenes (Ctrl K)" onclick={() => (app.palette = true)}>
-      <Icon name="search" size={15} /><span class="lbl grow">Buscar</span><kbd class="lbl">Ctrl K</kbd>
+    <button class="find" title={t("nav.searchTitle")} onclick={() => (app.palette = true)}>
+      <Icon name="search" size={15} /><span class="lbl grow">{t("nav.search")}</span><kbd class="lbl">Ctrl K</kbd>
     </button>
 
     {#each top as s (s.id)}
@@ -163,9 +164,9 @@
     <div class="sep"></div>
     {#if e}
       <button class="watch" class:on={e.recording.enabled} onclick={() => toggleRecording()}
-        title={e.recording.enabled ? "Vigilancia activa: clic para detenerla" : "Vigilancia detenida: clic para iniciarla"}>
+        title={e.recording.enabled ? t("nav.watchTitleOn") : t("nav.watchTitleOff")}>
         <span class="d"></span>
-        <span class="lbl grow">{e.recording.enabled ? "Vigilando" : "Vigilancia detenida"}</span>
+        <span class="lbl grow">{e.recording.enabled ? t("nav.watching") : t("nav.watchStopped")}</span>
         {#if e.recording.enabled}<small class="lbl">{e.recording.total_models}</small>{/if}
       </button>
     {/if}
@@ -175,13 +176,13 @@
     {#if app.engineError}
       <div class="blocker">
         <div class="card blocker-card">
-          <h2><Icon name="alert" /> El motor no está disponible</h2>
+          <h2><Icon name="alert" /> {t("shell.engineUnavailable")}</h2>
           <p class="muted">{app.engineError}</p>
-          <button class="primary" onclick={retryEngine}><Icon name="refresh" />Reintentar</button>
+          <button class="primary" onclick={retryEngine}><Icon name="refresh" />{t("shell.retry")}</button>
         </div>
       </div>
     {:else if !app.engine}
-      <div class="blocker"><div class="spinner"></div><span class="muted">{booting ? "Iniciando el motor…" : "Conectando…"}</span></div>
+      <div class="blocker"><div class="spinner"></div><span class="muted">{booting ? t("shell.startingEngine") : t("shell.connecting")}</span></div>
     {:else if app.player}
       <Player />
     {:else if app.section === "live"}<LiveView />
@@ -195,19 +196,19 @@
 
   <footer class="status">
     {#if e}
-      <span class="s"><span class="d" class:rec={e.recording.active_count > 0}></span>{e.recording.active_count} grabando{e.recording.waiting ? ` · ${e.recording.waiting} en espera` : ""}</span>
-      {#if e.recording.focus?.length}<span class="s focus"><Icon name="target" size={13} />Modo solo</span>{/if}
+      <span class="s"><span class="d" class:rec={e.recording.active_count > 0}></span>{t("shell.recording", { n: e.recording.active_count })}{e.recording.waiting ? ` · ${t("shell.waiting", { n: e.recording.waiting })}` : ""}</span>
+      {#if e.recording.focus?.length}<span class="s focus"><Icon name="target" size={13} />{t("shell.focusMode")}</span>{/if}
       {#if working}
-        <span class="s">Render {working.pct != null ? Math.round(working.pct) + " %" : working.label}{e.render.queue_count > 1 ? ` · ${e.render.queue_count - 1} en cola` : ""}</span>
+        <span class="s">Render {working.pct != null ? Math.round(working.pct) + " %" : working.label}{e.render.queue_count > 1 ? ` · ${t("shell.queueOne", { n: e.render.queue_count - 1 })}` : ""}</span>
       {:else if e.render.queue_count}
-        <span class="s">{e.render.queue_count} en cola de render</span>
+        <span class="s">{t("shell.queue", { n: e.render.queue_count })}</span>
       {/if}
       {#each e.disks as d (d.drive)}
-        <span class="s disk {d.level}" title={d.label}><Icon name="disk" size={13} />{d.drive} {gb(d.free_gb)} libres</span>
+        <span class="s disk {d.level}" title={d.label}><Icon name="disk" size={13} />{t("shell.free", { drive: d.drive, size: gb(d.free_gb) })}</span>
       {/each}
       {#if e.recording.disk_warning}<span class="s warn"><Icon name="alert" size={13} />{e.recording.disk_warning}</span>{/if}
     {/if}
-    <span class="s r"><span class="d" class:ok={app.connected}></span>{app.connected ? "Motor conectado" : "Conectando con el motor…"}</span>
+    <span class="s r"><span class="d" class:ok={app.connected}></span>{app.connected ? t("shell.engineConnected") : t("shell.engineConnecting")}</span>
   </footer>
 </div>
 

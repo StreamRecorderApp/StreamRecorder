@@ -4,6 +4,7 @@
   import { app, go, openPlayer, openSheet, parseSession, report, watchLive, type PlayItem, type Section } from "./store.svelte";
   import { get, post } from "./api";
   import { platformName } from "./format";
+  import { t } from "./i18n.svelte";
   import Icon from "./Icon.svelte";
 
   type Entry = { group: string; icon: string; label: string; hint?: string; run: () => void };
@@ -22,14 +23,14 @@
     }
   });
 
-  const sections: { id: Section; label: string; icon: string }[] = [
-    { id: "live", label: "Directo", icon: "rec" },
-    { id: "library", label: "Biblioteca", icon: "library" },
-    { id: "render", label: "Renderizado", icon: "render" },
-    { id: "stats", label: "Estadísticas", icon: "chart" },
-    { id: "system", label: "Sistema y registro", icon: "system" },
-    { id: "settings", label: "Ajustes", icon: "settings" },
-  ];
+  const sections = $derived<{ id: Section; label: string; icon: string }[]>([
+    { id: "live", label: t("nav.live"), icon: "rec" },
+    { id: "library", label: t("nav.library"), icon: "library" },
+    { id: "render", label: t("nav.render"), icon: "render" },
+    { id: "stats", label: t("nav.stats"), icon: "chart" },
+    { id: "system", label: t("nav.systemLog"), icon: "system" },
+    { id: "settings", label: t("nav.settings"), icon: "settings" },
+  ]);
 
   const close = () => (app.palette = false);
   const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
@@ -44,25 +45,25 @@
       const models = e.models.filter((m) => s && has(m.user)).slice(0, 6);
       for (const m of models) {
         const live = recording.get(m.user.toLowerCase());
-        if (live) out.push({ group: "Modelos", icon: "eye", label: `Ver en directo a ${m.user}`, hint: platformName(m.platform), run: () => watchLive(live) });
-        out.push({ group: "Modelos", icon: "user", label: m.user, hint: `${platformName(m.platform)} · ${m.state.toLowerCase()}`, run: () => openSheet(m.key) });
+        if (live) out.push({ group: t("palette.models"), icon: "eye", label: t("palette.watchLive", { user: m.user }), hint: platformName(m.platform), run: () => watchLive(live) });
+        out.push({ group: t("palette.models"), icon: "user", label: m.user, hint: `${platformName(m.platform)} · ${m.state.toLowerCase()}`, run: () => openSheet(m.key) });
       }
     }
     for (const v of vids)
-      out.push({ group: "Vídeos", icon: "play", label: `${v.user} · ${v.date}`, hint: `${v.duration} · ${v.size}`, run: () => openPlayer(vids, vids.indexOf(v)) });
-    if (s) out.push({ group: "Vídeos", icon: "search", label: `Buscar «${q.trim()}» en la Biblioteca`, run: () => { app.libraryQuery = q.trim(); go("library"); } });
+      out.push({ group: t("palette.videos"), icon: "play", label: `${v.user} · ${v.date}`, hint: `${v.duration} · ${v.size}`, run: () => openPlayer(vids, vids.indexOf(v)) });
+    if (s) out.push({ group: t("palette.videos"), icon: "search", label: t("palette.searchInLibrary", { q: q.trim() }), run: () => { app.libraryQuery = q.trim(); go("library"); } });
 
     const cmds: Entry[] = [];
     if (e) {
       cmds.push(e.recording.enabled
-        ? { group: "Órdenes", icon: "stop", label: "Detener la vigilancia", run: async () => report(await post("/api/recording", { action: "stop" })) }
-        : { group: "Órdenes", icon: "rec", label: "Iniciar la vigilancia", run: async () => report(await post("/api/recording", { action: "start" })) });
-      if (e.recording.focus?.length) cmds.push({ group: "Órdenes", icon: "target", label: "Salir del modo solo (vigilar a todas)", run: async () => report(await post("/api/model", { action: "focus_clear" })) });
+        ? { group: t("palette.commands"), icon: "stop", label: t("palette.stopWatching"), run: async () => report(await post("/api/recording", { action: "stop" })) }
+        : { group: t("palette.commands"), icon: "rec", label: t("palette.startWatching"), run: async () => report(await post("/api/recording", { action: "start" })) });
+      if (e.recording.focus?.length) cmds.push({ group: t("palette.commands"), icon: "target", label: t("palette.exitFocus"), run: async () => report(await post("/api/model", { action: "focus_clear" })) });
     }
-    cmds.push({ group: "Órdenes", icon: "plus", label: "Añadir modelo", run: () => { app.addRequest = true; go("live"); } });
-    cmds.push({ group: "Órdenes", icon: "refresh", label: "Buscar temporales sin renderizar", run: async () => report(await post("/api/recover-temp")) });
+    cmds.push({ group: t("palette.commands"), icon: "plus", label: t("palette.addModel"), run: () => { app.addRequest = true; go("live"); } });
+    cmds.push({ group: t("palette.commands"), icon: "refresh", label: t("palette.recoverTemp"), run: async () => report(await post("/api/recover-temp")) });
     out.push(...cmds.filter((c) => has(c.label)));
-    out.push(...sections.filter((x) => has(x.label)).map((x) => ({ group: "Ir a", icon: x.icon, label: x.label, run: () => go(x.id) })));
+    out.push(...sections.filter((x) => has(x.label)).map((x) => ({ group: t("palette.goTo"), icon: x.icon, label: x.label, run: () => go(x.id) })));
     return out;
   });
 
@@ -99,10 +100,10 @@
 
 {#if app.palette}
   <div class="scrim" role="presentation" onclick={close}></div>
-  <div class="pal" role="dialog" aria-label="Buscar">
+  <div class="pal" role="dialog" aria-label={t("palette.searchAria")}>
     <label class="in">
       <Icon name="search" size={18} />
-      <input bind:this={input} bind:value={q} oninput={onInput} placeholder="Busca una modelo, un vídeo o una orden" aria-label="Buscar" />
+      <input bind:this={input} bind:value={q} oninput={onInput} placeholder={t("palette.placeholder")} aria-label={t("palette.searchAria")} />
       <kbd>Esc</kbd>
     </label>
     <div class="list">
@@ -114,10 +115,10 @@
           {#if i === sel}<kbd class="enter">↵</kbd>{/if}
         </button>
       {:else}
-        <div class="none">Nada coincide con «{q}».</div>
+        <div class="none">{t("palette.nothing", { q })}</div>
       {/each}
     </div>
-    <div class="ft"><span>↑↓ elegir</span><span>↵ abrir</span><span>Esc cerrar</span></div>
+    <div class="ft"><span>{t("palette.footerPick")}</span><span>{t("palette.footerOpen")}</span><span>{t("palette.footerClose")}</span></div>
   </div>
 {/if}
 

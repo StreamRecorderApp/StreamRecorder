@@ -5,6 +5,7 @@
   import { get } from "../api";
   import { gb } from "../format";
   import { checkUpdates, installUpdate, loadVersion, updates } from "../updates.svelte";
+  import { t } from "../i18n.svelte";
   import Icon from "../Icon.svelte";
 
   type Line = { t: string; level: "info" | "warn" | "error"; text: string };
@@ -29,10 +30,10 @@
 
   async function restart() {
     const n = e.recording.active_count;
-    const ok = await confirmDialog("¿Reiniciar el motor?", n ? `Se cortarán ${n} grabación(es); lo grabado se conserva y se renderiza al volver.` : "Tarda unos segundos.", { ok: "Reiniciar", danger: n > 0 });
+    const ok = await confirmDialog(t("system.restartTitle"), n ? t("system.restartTextActive", { n }) : t("system.restartTextIdle"), { ok: t("system.restartOk"), danger: n > 0 });
     if (!ok) return;
     restarting = true;
-    try { await invoke("restart_engine"); toast("Motor reiniciado."); } catch (err) { toast(`No se pudo reiniciar: ${err}`, "warn"); }
+    try { await invoke("restart_engine"); toast(t("system.restartDone")); } catch (err) { toast(t("system.restartError", { error: String(err) }), "warn"); }
     restarting = false;
   }
   const lvName = { info: "Info", warn: "Aviso", error: "Error" };
@@ -40,31 +41,31 @@
 </script>
 
 <div class="page">
-  <div class="ph"><h1>Sistema</h1><span class="sub">Motor, discos y registro</span></div>
+  <div class="ph"><h1>{t("system.title")}</h1><span class="sub">{t("system.sub")}</span></div>
 
   <div class="cards">
     <section class="card">
-      <h3><Icon name="system" size={15} />Motor</h3>
+      <h3><Icon name="system" size={15} />{t("system.engine")}</h3>
       <dl class="kv">
-        <dt>Estado</dt><dd class:ok={app.connected}>{app.connected ? "Conectado" : "Sin conexión"}</dd>
-        <dt>Vigilancia</dt><dd>{e.recording.enabled ? "Activa" : "Detenida"}</dd>
-        <dt>Grabando</dt><dd class="num">{e.recording.active_count}{e.recording.limit ? ` de ${e.recording.limit} como máximo` : ""}</dd>
-        <dt>Cola de render</dt><dd class="num">{e.render.queue_count}</dd>
+        <dt>{t("system.state")}</dt><dd class:ok={app.connected}>{app.connected ? t("system.connected") : t("system.disconnected")}</dd>
+        <dt>{t("system.watching")}</dt><dd>{e.recording.enabled ? t("system.watchingOn") : t("system.watchingOff")}</dd>
+        <dt>{t("system.recording")}</dt><dd class="num">{e.recording.active_count}{e.recording.limit ? ` · ${t("system.recordingMax", { n: e.recording.active_count, limit: e.recording.limit })}` : ""}</dd>
+        <dt>{t("system.renderQueue")}</dt><dd class="num">{e.render.queue_count}</dd>
       </dl>
       <div class="btns">
-        <button class="sm" onclick={restart} disabled={restarting}><Icon name="refresh" size={14} />{restarting ? "Reiniciando…" : "Reiniciar motor"}</button>
+        <button class="sm" onclick={restart} disabled={restarting}><Icon name="refresh" size={14} />{restarting ? t("system.restarting") : t("system.restartEngine")}</button>
       </div>
-      {#if app.dataDir}<div class="faint small data" title="Carpeta de datos (config.yaml, urls.txt)">Datos: <span class="mono">{app.dataDir}</span></div>{/if}
+      {#if app.dataDir}<div class="faint small data" title={t("set.dataDir")}>{t("system.data")} <span class="mono">{app.dataDir}</span></div>{/if}
     </section>
 
     <section class="card">
-      <h3><Icon name="download" size={15} />Actualizaciones</h3>
+      <h3><Icon name="download" size={15} />{t("upd.title")}</h3>
       <dl class="kv">
-        <dt>Versión instalada</dt><dd>{updates.current || "—"}</dd>
+        <dt>{t("upd.installed")}</dt><dd>{updates.current || "—"}</dd>
         {#if updates.available}
-          <dt>Nueva versión</dt><dd class="ok">{updates.available.version}</dd>
+          <dt>{t("upd.available")}</dt><dd class="ok">{updates.available.version}</dd>
         {:else if updates.checked && !updates.error}
-          <dt>Estado</dt><dd>Al día</dd>
+          <dt>{t("upd.status")}</dt><dd>{t("upd.upToDate")}</dd>
         {/if}
       </dl>
       {#if updates.available?.notes}
@@ -73,16 +74,16 @@
       {#if updates.installing}
         <div class="prog"><span style:width="{updates.progress < 0 ? 15 : updates.progress}%"></span></div>
         <div class="faint small">
-          {updates.progress < 0 ? "Descargando…" : `Descargando… ${updates.progress} %`} La app se reiniciará al terminar.
+          {updates.progress < 0 ? t("upd.downloading") : t("upd.downloadingPct", { pct: updates.progress })} {t("upd.restartNote")}
         </div>
       {:else}
         <div class="btns">
           <button class="sm" onclick={() => checkUpdates(true)} disabled={updates.checking}>
-            <Icon name="refresh" size={14} />{updates.checking ? "Buscando…" : "Buscar actualizaciones"}
+            <Icon name="refresh" size={14} />{updates.checking ? t("upd.searching") : t("upd.check")}
           </button>
           {#if updates.available}
             <button class="sm primary" onclick={installUpdate}>
-              <Icon name="download" size={14} />Actualizar a {updates.available.version}
+              <Icon name="download" size={14} />{t("upd.updateTo", { version: updates.available.version })}
             </button>
           {/if}
         </div>
@@ -91,35 +92,35 @@
     </section>
 
     <section class="card">
-      <h3><Icon name="disk" size={15} />Discos</h3>
+      <h3><Icon name="disk" size={15} />{t("system.disks")}</h3>
       {#each e.disks as d (d.drive)}
         <div class="disk {d.level}">
           <span class="dl"><b>{d.drive}</b> {d.label}</span>
-          <span class="num">{gb(d.free_gb)} libres</span>
-          <span class="st">{d.level === "low" ? "Casi lleno" : d.level === "warn" ? "Queda poco" : "Bien"}</span>
+          <span class="num">{t("system.free", { size: gb(d.free_gb) })}</span>
+          <span class="st">{d.level === "low" ? t("system.diskLow") : d.level === "warn" ? t("system.diskWarn") : t("system.diskGood")}</span>
         </div>
       {:else}
-        <div class="muted">Sin datos de los discos.</div>
+        <div class="muted">{t("system.noDisks")}</div>
       {/each}
       {#if e.recording.disk_warning}<div class="warn small">{e.recording.disk_warning}</div>{/if}
     </section>
   </div>
 
   <div class="ph loghead">
-    <h2>Registro</h2>
+    <h2>{t("system.log")}</h2>
     <div class="r">
       <div class="seg">
-        <button class:on={level === "all"} onclick={() => (level = "all")}>Todo</button>
-        <button class:on={level === "warn"} onclick={() => (level = "warn")}>Avisos y errores {nWarn + nErr}</button>
-        <button class:on={level === "error"} onclick={() => (level = "error")}>Errores {nErr}</button>
+        <button class:on={level === "all"} onclick={() => (level = "all")}>{t("system.logAll")}</button>
+        <button class:on={level === "warn"} onclick={() => (level = "warn")}>{t("system.logWarn", { n: nWarn + nErr })}</button>
+        <button class:on={level === "error"} onclick={() => (level = "error")}>{t("system.logError", { n: nErr })}</button>
       </div>
     </div>
   </div>
   <div class="log">
     {#each shown as l, i (i)}
-      <div class="line {l.level}"><span class="t num">{l.t}</span><span class="lv"><Icon name={lvIcon[l.level]} size={13} />{lvName[l.level]}</span><span class="tx">{l.text}</span></div>
+      <div class="line {l.level}"><span class="t num">{l.t}</span><span class="lv"><Icon name={lvIcon[l.level]} size={13} />{t("system.level" + l.level.charAt(0).toUpperCase() + l.level.slice(1))}</span><span class="tx">{l.text}</span></div>
     {:else}
-      <div class="empty">Sin mensajes.</div>
+      <div class="empty">{t("system.logEmpty")}</div>
     {/each}
   </div>
 </div>
