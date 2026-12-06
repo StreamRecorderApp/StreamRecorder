@@ -1,7 +1,7 @@
-# Copia este archivo como config.yaml y ajusta las rutas a tu equipo.
+# Copy this file to config.yaml and adjust the paths to your machine.
 paths:
   temp_dir: "./tmp"
-  output_dir: "./grabaciones"
+  output_dir: "./recordings"
   ffmpeg_path: "ffmpeg"
 
 settings:
@@ -14,4 +14,4 @@ settings:
   timezone_offset_hours: 1
   timezone_label: "+01_00"
 
-# La lista de modelos ya no va aquí: vive en models.yaml (modelos.example.yaml).
+# The model list no longer lives here: it is in models.yaml (see models.example.yaml).

@@ -2,6 +2,7 @@
   import { app, openPlayer, parseSession, report } from "../store.svelte";
   import { post } from "../api";
   import { duration, mb } from "../format";
+  import { t, tp } from "../i18n.svelte";
   import Icon from "../Icon.svelte";
 
   const r = $derived(app.engine!.render);
@@ -20,21 +21,21 @@
 
 <div class="page">
   <div class="ph">
-    <h1>Renderizado</h1>
+    <h1>{t("render.title")}</h1>
     <span class="sub">
-      {r.merge_gap_minutes > 0 ? `Une cortes separados menos de ${r.merge_gap_minutes} min` : "No une cortes"} ·
-      {r.min_recording_seconds > 0 ? `descarta vídeos de menos de ${r.min_recording_seconds} s` : "no descarta vídeos cortos"} · funciona aunque la vigilancia esté detenida
+      {r.merge_gap_minutes > 0 ? t("render.mergeGap", { n: r.merge_gap_minutes }) : t("render.noMerge")} ·
+      {r.min_recording_seconds > 0 ? t("render.discardShort", { n: r.min_recording_seconds }) : t("render.noDiscard")} · {t("render.worksStopped")}
     </span>
     <div class="r">
-      <button onclick={scan} disabled={scanning} title="Busca grabaciones que se quedaron sin renderizar (por ejemplo, tras un corte de luz)"><Icon name="refresh" size={15} />Buscar temporales</button>
+      <button onclick={scan} disabled={scanning} title={t("render.recoverHint")}><Icon name="refresh" size={15} />{t("render.recover")}</button>
     </div>
   </div>
 
   {#if r.pending_merge}
-    <div class="banner"><Icon name="render" size={16} /><span><b>{r.pending_merge}</b> vídeo{r.pending_merge === 1 ? "" : "s"} esperando por si llega otro trozo de la misma emisión para unirlo.</span></div>
+    <div class="banner"><Icon name="render" size={16} /><span>{@html tp("render.pendingMerge", r.pending_merge)}</span></div>
   {/if}
 
-  <h2 class="sec">Ahora <span class="c">{now.length}</span><span class="line"></span></h2>
+  <h2 class="sec">{t("render.now")} <span class="c">{now.length}</span><span class="line"></span></h2>
   {#if now.length}
     <div class="jobs">
       {#each now as it (it.name)}
@@ -52,14 +53,14 @@
       {/each}
     </div>
   {:else}
-    <div class="none">No se está renderizando nada.</div>
+    <div class="none">{t("render.nothingRendering")}</div>
   {/if}
 
-  <h2 class="sec">En cola <span class="c">{queued.length}</span><span class="line"></span></h2>
+  <h2 class="sec">{t("render.queue")} <span class="c">{queued.length}</span><span class="line"></span></h2>
   {#if queued.length}
     <div class="tbox">
       <table class="t">
-        <thead><tr><th>Modelo</th><th>Sesión</th><th>Estado</th><th class="n">Duración</th></tr></thead>
+        <thead><tr><th>{t("render.colModel")}</th><th>{t("render.colSession")}</th><th>{t("render.colState")}</th><th class="n">{t("render.colDuration")}</th></tr></thead>
         <tbody>
           {#each queued as it (it.name)}
             {@const s = who(it.name)}
@@ -74,33 +75,33 @@
       </table>
     </div>
   {:else}
-    <div class="none">La cola está vacía.</div>
+    <div class="none">{t("render.queueEmpty")}</div>
   {/if}
 
-  <h2 class="sec">Terminados <span class="c">{r.history.length}{r.history.length && okCount < r.history.length ? ` · ${r.history.length - okCount} con fallo` : ""}</span><span class="line"></span></h2>
+  <h2 class="sec">{t("render.finished")} <span class="c">{r.history.length}{r.history.length && okCount < r.history.length ? t("render.withErrors", { n: r.history.length - okCount }) : ""}</span><span class="line"></span></h2>
   {#if r.history.length}
     <div class="tbox">
       <table class="t">
-        <thead><tr><th>Vídeo</th><th>Resultado</th><th class="n">Duración</th><th class="n">Tardó</th><th class="n">Tamaño</th><th class="n">Códec</th><th class="n">Hora</th><th></th></tr></thead>
+        <thead><tr><th>{t("render.colVideo")}</th><th>{t("render.colResult")}</th><th class="n">{t("render.colDuration")}</th><th class="n">{t("render.colTook")}</th><th class="n">{t("render.colSize")}</th><th class="n">{t("render.colCodec")}</th><th class="n">{t("render.colTime")}</th><th></th></tr></thead>
         <tbody>
           {#each r.history as h, i (h.name + h.finished + i)}
             {@const s = who(h.name)}
             <tr>
               <td><div class="row"><b class="ellipsis" title={h.name}>{s.user}</b>{#if s.platform}<span class="plat-tag {s.platform.toLowerCase()}">{s.platform}</span>{/if}</div></td>
-              <td>{#if h.ok}<span class="res ok"><Icon name="check" size={14} />Listo</span>{:else}<span class="res bad"><Icon name="alert" size={14} />Falló</span>{/if}</td>
+              <td>{#if h.ok}<span class="res ok"><Icon name="check" size={14} />{t("render.ready")}</span>{:else}<span class="res bad"><Icon name="alert" size={14} />{t("render.failed")}</span>{/if}</td>
               <td class="n">{duration(h.video_secs)}</td>
               <td class="n">{duration(h.render_secs)}{h.video_secs && h.render_secs ? ` · ${(h.video_secs / h.render_secs).toFixed(1)}×` : ""}</td>
               <td class="n">{mb(h.size_mb)}</td>
               <td class="n">{h.codec.toUpperCase()}</td>
               <td class="n">{h.finished}</td>
-              <td class="n">{#if h.p}<button class="ghost sm" title="Reproducir" onclick={() => openPlayer([{ p: h.p!, name: h.name, user: s.user, platform: s.platform }], 0)}><Icon name="play" size={13} />Ver</button>{/if}</td>
+              <td class="n">{#if h.p}<button class="ghost sm" title={t("render.play")} onclick={() => openPlayer([{ p: h.p!, name: h.name, user: s.user, platform: s.platform }], 0)}><Icon name="play" size={13} />{t("render.watch")}</button>{/if}</td>
             </tr>
           {/each}
         </tbody>
       </table>
     </div>
   {:else}
-    <div class="none">Todavía no ha terminado ningún render desde que se abrió la app.</div>
+    <div class="none">{t("render.noHistory")}</div>
   {/if}
 </div>
 
