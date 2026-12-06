@@ -51,6 +51,8 @@ class BasePlatform(ABC):
             "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
         }
         self._mouflon_secret: str | None = None
+        # nombre de sesión -> (playlist de vídeo, playlist de audio) ya resueltas y en uso
+        self.media_urls: dict[str, tuple[str, str | None]] = {}
         # usuario (minúsculas) -> motivo por el que no se puede grabar aunque esté en directo
         self.unrecordable: dict[str, str] = {}
 
@@ -114,27 +116,30 @@ class BasePlatform(ABC):
         except Exception:
             return url
 
-    async def _resolve_playlists(self, master_url: str) -> tuple[str, str | None]:
+    async def _resolve_playlists(self, master_url: str, text: str | None = None) -> tuple[str, str | None]:
         """Resuelve la variante de vídeo de mayor bitrate y, si existe, su playlist de audio.
 
         Valida que sea una lista HLS válida (#EXTM3U) y gestiona esquemas anti-adblock como Mouflon.
+        Si ya se descargó la lista (`text`), no se vuelve a pedir: hay plataformas (Chaturbate)
+        que dan enlaces de un solo uso y la segunda petición devolvería 403.
         """
-        parsed_master = urlparse(master_url)
-        headers = {
-            **self.headers,
-            "Referer": f"{parsed_master.scheme}://{parsed_master.netloc}/",
-            "Origin": f"{parsed_master.scheme}://{parsed_master.netloc}",
-        }
+        if not text:
+            parsed_master = urlparse(master_url)
+            headers = {
+                **self.headers,
+                "Referer": f"{parsed_master.scheme}://{parsed_master.netloc}/",
+                "Origin": f"{parsed_master.scheme}://{parsed_master.netloc}",
+            }
 
-        try:
-            async with self.session.get(master_url, headers=headers, timeout=15) as resp:
-                if resp.status != 200:
-                    print(f"[!] Error HTTP {resp.status} al solicitar master playlist: {master_url}")
-                    return (master_url, None)
-                text = await resp.text()
-        except Exception as exc:
-            print(f"[!] Excepción de red al resolver master playlist: {exc}")
-            return (master_url, None)
+            try:
+                async with self.session.get(master_url, headers=headers, timeout=15) as resp:
+                    if resp.status != 200:
+                        print(f"[!] Error HTTP {resp.status} al solicitar master playlist: {master_url}")
+                        return (master_url, None)
+                    text = await resp.text()
+            except Exception as exc:
+                print(f"[!] Excepción de red al resolver master playlist: {exc}")
+                return (master_url, None)
 
         if not text or "#EXTM3U" not in text:
             print(f"[!] Respuesta no válida como HLS (#EXTM3U ausente): {master_url}")
@@ -357,7 +362,7 @@ class BasePlatform(ABC):
 
             # Si nos dan una master playlist (lista de calidades), pasar a la mejor variante
             if "#EXT-X-STREAM-INF" in playlist_text:
-                resolved, _ = await self._resolve_playlists(playlist_url)
+                resolved, _ = await self._resolve_playlists(playlist_url, playlist_text)
                 if resolved and resolved != playlist_url:
                     playlist_url = resolved
                 await asyncio.sleep(poll_interval)
@@ -436,6 +441,7 @@ class BasePlatform(ABC):
         video_dir.mkdir(parents=True, exist_ok=True)
 
         video_playlist_url, audio_playlist_url = await self._resolve_playlists(stream_url)
+        self.media_urls[Path(session_dir).name] = (video_playlist_url, audio_playlist_url)
         grace_period = float(self.settings.get("grace_period_seconds", 40))
         poll_interval = float(self.settings.get("segment_poll_seconds", 2.0))
 
