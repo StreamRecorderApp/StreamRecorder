@@ -5,7 +5,7 @@ app de escritorio (Tauri + Svelte) para Windows, macOS y Linux.
 
 ## Qué hace
 
-- Vigila los modelos de `urls.txt` y graba cuando están en directo y en público.
+- Vigila los modelos de `models.yaml` y graba cuando están en directo y en público.
 - Une los fragmentos y renderiza a MP4, sin recodificar o con NVENC (H.264, HEVC o AV1).
 - Biblioteca con reproductor integrado, miniaturas, recortes, favoritos y listas.
 - Visor de hasta 4 directos a la vez.
@@ -21,10 +21,14 @@ app de escritorio (Tauri + Svelte) para Windows, macOS y Linux.
 
 ```bash
 pip install -r requirements.txt
-cp config.example.yaml config.yaml   # ajusta las rutas a tu equipo
-printf 'https://chaturbate.com/alguien\n' > urls.txt
+cp config.example.yaml config.yaml     # ajusta las rutas a tu equipo
+cp models.example.yaml models.yaml     # lista de modelos (también se edita desde la app)
 python engine.py --data-dir . --port 8085
 ```
+
+`models.yaml` es el único sitio donde viven los modelos y sus ajustes (pausado, avisos,
+prioridad, etiquetas y notas). Si vienes de una versión con `urls.txt`, la primera vez se
+migra solo y el original queda como `urls.txt.bak`.
 
 Para la interfaz de escritorio:
 

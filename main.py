@@ -12,6 +12,7 @@ from core.config_manager import ConfigManager
 from core.nvenc_worker import NvencWorker
 from core.session_manager import SessionManager
 from core.app_state import model_key
+from core import models_store
 from core.postprocess import PostProcessor, clean_model_key, parse_session_name
 from core.system_utils import drive_label, free_gb
 from core import library, log_buffer
@@ -82,33 +83,11 @@ def parse_stream_url(raw_url: str) -> tuple[str, str] | None:
     return (clean_domain.capitalize(), parts[0])
 
 
-def load_targets_from_urls_file(urls_path: Path) -> list[dict]:
-    """Lee enlaces desde urls.txt y devuelve una lista de modelos activos."""
-    if not urls_path.exists():
-        urls_path.write_text("# Añade un enlace por línea\n", encoding="utf-8")
-        return []
-
-    targets = []
-    seen = set()
-
-    for line in urls_path.read_text(encoding="utf-8").splitlines():
-        parsed = parse_stream_url(line)
-        if not parsed:
-            continue
-
-        platform_name, username = parsed
-        key = f"{platform_name.lower()}::{username.lower()}"
-        if key in seen:
-            continue
-
-        seen.add(key)
-        targets.append({
-            "username": username,
-            "platform": platform_name,
-            "enabled": True,
-        })
-
-    return targets
+def load_targets() -> list[dict]:
+    """Modelos vigilados, leídos de models.yaml (se recarga si se editó a mano)."""
+    store = models_store.get_store()
+    store.reload_if_changed()
+    return [model.to_target() for model in store.enabled()]
 
 
 async def record_worker(
@@ -466,7 +445,6 @@ async def poll_loop(
     session_mgr: SessionManager,
     connectors: dict,
     stop_event: asyncio.Event,
-    urls_file: Path = Path("urls.txt"),
 ):
     last_summary = ""
 
@@ -496,16 +474,7 @@ async def poll_loop(
             await _wait_poll_interval(session_mgr, stop_event, interval)
             continue
 
-        models = load_targets_from_urls_file(urls_file)
-        existing_keys = {
-            f"{m['platform'].lower()}::{m['username'].lower()}" for m in models
-        }
-
-        for extra_model in config_mgr.get_models(enabled_only=True):
-            key = f"{extra_model['platform'].lower()}::{extra_model['username'].lower()}"
-            if key not in existing_keys:
-                existing_keys.add(key)
-                models.append(extra_model)
+        models = load_targets()
 
         active_keys = [
             key for key, task in session_mgr.active_sessions.items() if not task.done()
@@ -526,8 +495,8 @@ async def poll_loop(
             last_summary = summary
 
         # Las de prioridad alta se comprueban (y ocupan hueco) antes
-        prio = session_mgr.state.get_priority
-        models.sort(key=lambda m: -prio(model_key(m["platform"], m["username"])))
+        store = models_store.get_store()
+        models.sort(key=lambda m: -store.get_priority(model_key(m["platform"], m["username"])))
         limit = int(float(config_mgr.data["settings"].get("max_concurrent_recordings", 0) or 0))
         waiting: set[str] = set()
 
@@ -541,9 +510,6 @@ async def poll_loop(
 
             if connector is None:
                 print(f"[!] Sin conector para plataforma '{platform_name}' ({username})")
-                continue
-
-            if session_mgr.state.is_paused(model_key(platform_name, username)):
                 continue
 
             if not session_mgr.state.in_focus(model_key(platform_name, username)):
@@ -576,7 +542,7 @@ async def poll_loop(
 
             if (
                 config_mgr.data["settings"].get("notify_on_live", True)
-                and session_mgr.state.wants_notify(model_key(platform_name, username))
+                and store.wants_notify(model_key(platform_name, username))
             ):
                 session_mgr.notify("En directo", f"{username} ({platform_name}) está emitiendo. Grabando.")
 
@@ -601,7 +567,7 @@ async def poll_loop(
 def _make_room(session_mgr: SessionManager, key: str, limit: int, username: str) -> bool:
     """¿Puede empezar a grabarse `key` con el límite de grabaciones a la vez? Si no hay hueco
     pero hay una grabación de menos prioridad, se corta la más reciente de las de menor prioridad."""
-    prio = session_mgr.state.get_priority
+    prio = models_store.get_store().get_priority
     active = [
         k for k, t in session_mgr.active_sessions.items()
         if not t.done() and k not in session_mgr.preempted_keys
@@ -639,8 +605,13 @@ async def main(start_recording: bool = False, port: int = 8085):
     if callable(RUNTIME.get("pending_notifier")):
         session_mgr.notifier = RUNTIME.pop("pending_notifier")
     stop_event = asyncio.Event()
-    urls_file = Path("urls.txt")
     temp_root = Path(config_mgr.data["paths"]["temp_dir"])
+
+    # La lista vive en models.yaml; la primera vez se migra desde urls.txt/config/app_state.json
+    store = models_store.get_store()
+    if store.migrate(parse_stream_url, Path("urls.txt"), Path("app_state.json"),
+                     config_mgr.get_models(enabled_only=False)):
+        print("[i] Lista de modelos migrada a models.yaml (el urls.txt original queda en urls.txt.bak)")
 
     # Varios puestos de render; cuántos trabajan lo decide el ajuste "renders a la vez" (en vivo)
     consumer_task = asyncio.gather(*(
@@ -660,7 +631,6 @@ async def main(start_recording: bool = False, port: int = 8085):
         config_mgr=config_mgr,
         session_mgr=session_mgr,
         render_queue=render_queue,
-        urls_path=urls_file,
         host="127.0.0.1",
         port=port,
     )
@@ -680,10 +650,10 @@ async def main(start_recording: bool = False, port: int = 8085):
 
         print("=== StreamRecorder iniciado (Ctrl+C para detener) ===")
         print(f"[i] Panel web: http://127.0.0.1:{port}")
-        print(f"[i] Archivo de enlaces: {urls_file.resolve()}")
+        print(f"[i] Lista de modelos: {store.path.resolve()}")
 
         try:
-            await poll_loop(config_mgr, session_mgr, connectors, stop_event, urls_file=urls_file)
+            await poll_loop(config_mgr, session_mgr, connectors, stop_event)
         except asyncio.CancelledError:
             pass
         finally:
