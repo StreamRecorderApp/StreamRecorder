@@ -14,8 +14,7 @@
     },
     "resources": {
       "resources/ffmpeg/ffmpeg.exe": "ffmpeg/ffmpeg.exe",
-      "resources/ffmpeg/ffprobe.exe": "ffmpeg/ffprobe.exe",
-      "resources/mpv/": "mpv/"
+      "resources/ffmpeg/ffprobe.exe": "ffmpeg/ffprobe.exe"
     }
   }
 }
