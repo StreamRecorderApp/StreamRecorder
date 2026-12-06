@@ -3,7 +3,7 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
-## 0.9.0 - 2026-12-06
+## 0.9.1 - 2026-12-06
 
 ### Added
 - AmateurTV recording: HLS shows are captured with ffmpeg (SAMPLE-AES with a public key is
@@ -17,6 +17,9 @@ offering an update).
   (app/dmg) and Linux (deb/rpm/AppImage).
 - `models.yaml`: single model list with per-model settings, migrated automatically from
   `urls.txt`, `config.yaml` and `app_state.json`.
+
+### Fixed
+- Release workflow permissions on GitHub Actions (`contents: write`).
 
 ### Changed
 - One web player for every platform (native HLS or hls.js); the native mpv integration is gone.
