@@ -73,6 +73,7 @@ DEFAULT_CONFIG = {
         "folder_per_model": True,         # guardar cada modelo en su subcarpeta
         "cleanup_max_age_days": 0,        # borrar vídeos de más de X días (0 = nunca)
         "cleanup_max_gb_per_model": 0,    # máximo de GB por modelo, borra los más antiguos (0 = sin límite)
+        "update_channel": "stable",      # stable | beta (las betas incluyen pre-lanzamientos)
     },
     "models": [],
 }

@@ -2004,6 +2004,8 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
     st["folder_per_model"] = form.get("folder_per_model") is not None
     launch = str(form.get("recording_on_launch", st.get("recording_on_launch", "off")))
     st["recording_on_launch"] = launch if launch in ("off", "on", "last") else "off"
+    channel = str(form.get("update_channel", st.get("update_channel", "stable")) or "stable").lower()
+    st["update_channel"] = channel if channel in ("stable", "beta") else "stable"
     for flag in ("notify_on_live", "notify_on_render", "close_to_tray"):
         st[flag] = form.get(flag) is not None
     config_mgr.save()
