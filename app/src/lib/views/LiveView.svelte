@@ -105,15 +105,6 @@
     report(await post("/api/model", { action: "priority", platform: m.platform, username: m.user, value }));
   }
 
-  // Si cambia el alto de la cabecera (formulario, avisos), los vídeos se mueven: se recolocan
-  let topEl: HTMLDivElement | undefined = $state();
-  $effect(() => {
-    if (!topEl) return;
-    const ro = new ResizeObserver(() => viewer?.sync());
-    ro.observe(topEl);
-    return () => ro.disconnect();
-  });
-
   function watch(name: string) {
     viewer?.add(name);
   }
@@ -140,7 +131,7 @@
 </script>
 
 <div class="live" class:watching={watching.length > 0}>
-  <div class="top" bind:this={topEl}>
+  <div class="top">
     <div class="ph">
       <h1>Directo</h1>
       <span class="sub">

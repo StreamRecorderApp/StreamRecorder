@@ -666,7 +666,8 @@ async def main(start_recording: bool = False, port: int = 8085):
     )
 
     async with aiohttp.ClientSession() as http_session:
-        settings = config_mgr.data["settings"]
+        settings = {**config_mgr.data["settings"],
+                    "ffmpeg_path": config_mgr.data["paths"].get("ffmpeg_path", "ffmpeg")}
         amateur_tv = AmateurTVPlatform(http_session, settings)
         connectors = {
             "chaturbate": ChaturbatePlatform(http_session, settings),

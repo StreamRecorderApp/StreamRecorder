@@ -5,6 +5,7 @@
   import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
   import { app, confirmDialog, go, report, toast, type Section } from "$lib/store.svelte";
   import { loadEngineInfo, ping, post, subscribe, get } from "$lib/api";
+  import { checkUpdates, loadVersion, updates } from "$lib/updates.svelte";
   import { gb } from "$lib/format";
   import Icon from "$lib/Icon.svelte";
   import Dialogs from "$lib/Dialogs.svelte";
@@ -96,6 +97,13 @@
     const unlisten: Promise<() => void>[] = [];
     (async () => {
       await waitEngine();
+      // Aviso de versión nueva (en segundo plano, sin molestar si no hay red)
+      loadVersion();
+      checkUpdates(false).then((found) => {
+        if (found && updates.available) {
+          toast(`Nueva versión ${updates.available.version}: se actualiza desde Sistema.`, "ok", 9000);
+        }
+      });
       // La X minimiza a la bandeja según el ajuste
       try {
         const s = await get<{ settings: Record<string, unknown> }>("/api/settings");
