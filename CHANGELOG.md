@@ -3,6 +3,13 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.10.1 - 2026-12-07
+
+### Fixed
+- Live viewer: AmateurTV streams could start playing and then fail. The remux now keeps a
+  larger HLS window, never reuses segment names after an ffmpeg restart, keeps buffered
+  segments available, reconnects on source hiccups and logs ffmpeg errors for diagnosis.
+
 ## 0.10.0 - 2026-12-07
 
 ### Added
