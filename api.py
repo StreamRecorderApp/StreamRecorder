@@ -609,7 +609,44 @@ def register_api(
     async def ping(request: web.Request) -> web.Response:
         return web.json_response({"ok": True, "app": "StreamRecorder", "time": time.time()})
 
+    # ------------------------------------------------------------------ actualizaciones
+    # El actualizador de la app pide el manifiesto al motor: según el canal configurado
+    # (Ajustes → General) devuelve el último release estable o la última beta publicada.
+    UPDATE_REPO = "StreamRecorderApp/StreamRecorder"
+    UPDATE_STABLE = f"https://github.com/{UPDATE_REPO}/releases/latest/download/latest.json"
+    UPDATE_RELEASES = f"https://api.github.com/repos/{UPDATE_REPO}/releases?per_page=30"
+
+    async def _fetch_json(session: aiohttp.ClientSession, url: str):
+        async with session.get(url, headers={"Accept": "application/json", "User-Agent": "StreamRecorder"}) as resp:
+            if resp.status != 200:
+                return None
+            return await resp.json(content_type=None)
+
+    async def update_manifest(request: web.Request) -> web.Response:
+        config_mgr.reload()
+        channel = str(config_mgr.data["settings"].get("update_channel", "stable")).lower()
+        async with aiohttp.ClientSession() as session:
+            manifest = None
+            if channel == "beta":
+                # Las betas son pre-lanzamientos: se coge la más nueva con su latest.json
+                releases = await _fetch_json(session, UPDATE_RELEASES) or []
+                for rel in releases:
+                    if not isinstance(rel, dict) or rel.get("draft") or not rel.get("prerelease"):
+                        continue
+                    for asset in rel.get("assets") or []:
+                        if asset.get("name") == "latest.json" and asset.get("browser_download_url"):
+                            manifest = await _fetch_json(session, asset["browser_download_url"])
+                            break
+                    if manifest is not None:
+                        break
+            else:
+                manifest = await _fetch_json(session, UPDATE_STABLE)
+        if not isinstance(manifest, dict):
+            raise web.HTTPNotFound()
+        return web.json_response(manifest)
+
     app.router.add_get("/api/ping", ping)
+    app.router.add_get("/api/updates/latest.json", update_manifest)
     app.router.add_get("/api/profile", get_profile)
     app.router.add_get("/api/profile/avatar", get_avatar)
     app.router.add_get("/api/profile/avatars", get_avatars)

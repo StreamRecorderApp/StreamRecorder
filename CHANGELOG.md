@@ -3,6 +3,13 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## Unreleased
+
+### Added
+- Beta update channel (Settings → General): the engine serves the update manifest and can offer
+  the latest pre-release instead of the latest stable release.
+- `dev` branch for ongoing work; hyphenated tags (e.g. `0.10.0-beta.1`) build pre-releases.
+
 ## 0.9.2 - 2026-12-06
 
 ### Fixed
