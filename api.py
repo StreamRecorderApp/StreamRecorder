@@ -7,8 +7,11 @@ en el navegador pueda manejar el programa.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import re
 import secrets
+import shutil
 import time
 from pathlib import Path
 from typing import Any
@@ -348,6 +351,9 @@ def register_api(
         import main as _main
         _main.RUNTIME["fast_exit"] = True
         closing.set()
+        for r in list(remuxes.values()):
+            with contextlib.suppress(Exception):
+                r["proc"].kill()
         for q in list(listeners):
             q.put_nowait(("bye", {}))  # despierta las conexiones de eventos para que terminen
         fn = _main.RUNTIME.get("request_shutdown")
@@ -355,76 +361,22 @@ def register_api(
             asyncio.get_running_loop().call_later(0.2, fn)
         return ok("Cerrando el motor.")
 
-    live_proxies: dict[str, dict] = {}  # token -> {connector, url (variante), key, easy?}
+    live_proxies: dict[str, dict] = {}  # token -> {connector, url, key, urls, audio, easy, resolved}
+    remuxes: dict[str, dict] = {}       # clave de sesión -> ffmpeg que descifra para el visor
 
-    async def easy_playlist(request: web.Request) -> web.Response:
-        """HLS local con los fragmentos que va dejando la captura EasyStream de una sala."""
-        e = live_proxies.get(request.match_info["tok"])
-        if not e or not e.get("easy"):
-            raise web.HTTPNotFound()
-        sdir = session_mgr.session_dirs.get(e["key"])
-        if not sdir:
-            raise web.HTTPNotFound()
-        video = Path(sdir) / "video"
-        init = video / "000000_init.mp4"
-        key_file = video / "000000_key.bin"
-        # Al abrir el visor puede que aún no haya fragmentos: espera unos segundos
-        for _ in range(20):
-            segs = sorted(video.glob("*.m4s")) if video.exists() else []
-            if init.exists() and segs:
-                break
-            await asyncio.sleep(0.5)
-        else:
-            raise web.HTTPServiceUnavailable()
-        window = segs[-8:]
-        first = int(window[0].stem)
-        base = f"{request.url.origin()}/api/live/easy/{request.match_info['tok']}"
-        lines = [
-            "#EXTM3U",
-            "#EXT-X-VERSION:7",
-            "#EXT-X-TARGETDURATION:2",
-            f"#EXT-X-MEDIA-SEQUENCE:{first}",
-            f'#EXT-X-MAP:URI="{base}/init.mp4"',
-        ]
-        if key_file.exists():
-            lines.append(f'#EXT-X-KEY:METHOD=SAMPLE-AES,URI="{base}/key.bin"')
-        for seg in window:
-            lines += ["#EXTINF:2.0,", f"{base}/{int(seg.stem)}.m4s"]
-        return web.Response(text="\n".join(lines) + "\n",
-                            content_type="application/vnd.apple.mpegurl",
-                            headers={"Cache-Control": "no-store"})
+    def _live_headers(conn, url: str) -> dict:
+        from urllib.parse import urlparse
+        pu = urlparse(url)
+        return {**conn.headers,
+                "Referer": f"{pu.scheme}://{pu.netloc}/",
+                "Origin": f"{pu.scheme}://{pu.netloc}"}
 
-    async def easy_file(request: web.Request) -> web.Response:
-        """Inicio, clave o fragmento de una captura EasyStream para el visor en directo."""
-        e = live_proxies.get(request.match_info["tok"])
-        if not e or not e.get("easy"):
-            raise web.HTTPNotFound()
-        sdir = session_mgr.session_dirs.get(e["key"])
-        if not sdir:
-            raise web.HTTPNotFound()
-        video = Path(sdir) / "video"
-        name = request.match_info["name"]
-        if name == "init.mp4":
-            path, ctype = video / "000000_init.mp4", "video/mp4"
-        elif name == "key.bin":
-            key_file = video / "000000_key.bin"
-            if not key_file.exists():
-                raise web.HTTPNotFound()
-            try:
-                body = bytes.fromhex(key_file.read_text().strip())
-            except ValueError:
-                raise web.HTTPNotFound()
-            return web.Response(body=body, content_type="application/octet-stream",
-                                headers={"Cache-Control": "no-store"})
-        else:
-            stem, _, ext = name.partition(".")
-            if not stem.isdigit() or ext != "m4s":
-                raise web.HTTPNotFound()
-            path, ctype = video / f"{int(stem):06d}.m4s", "video/mp4"
-        if not path.exists():
-            raise web.HTTPNotFound()
-        return web.Response(body=await asyncio.to_thread(path.read_bytes), content_type=ctype,
-                            headers={"Cache-Control": "no-store"})
+    async def _fetch_playlist(conn, url: str) -> str:
+        try:
+            async with conn.session.get(url, headers=_live_headers(conn, url), timeout=10) as resp:
+                return await resp.text() if resp.status == 200 else ""
+        except Exception:
+            return ""
 
     def _proxy_urls(tok: str, playlist: str, base: str, origin: str) -> str:
         """Cambia las direcciones de la lista por las del proxy del motor.
@@ -466,35 +418,70 @@ def register_api(
                 out.append(wrap(line, ".mp4"))
         return "\n".join(out) + "\n"
 
-    async def live_hls(request: web.Request) -> web.Response:
-        """Lista HLS en directo servida por el motor, con todos sus enlaces pasados por el proxy."""
-        from urllib.parse import urlparse
-        e = live_proxies.get(request.match_info["tok"])
+    async def _serve_media(request: web.Request, tok: str, track: str) -> web.Response:
+        """Sirve una lista de medios (vídeo o audio) con sus enlaces pasados por el proxy."""
+        e = live_proxies.get(tok)
         if not e or e["key"] not in session_mgr.live_urls:
             raise web.HTTPNotFound()
-        conn, url = e["connector"], e["url"]
-        pu = urlparse(url)
-        headers = {**conn.headers, "Referer": f"{pu.scheme}://{pu.netloc}/", "Origin": f"{pu.scheme}://{pu.netloc}"}
+        conn = e["connector"]
         for _ in range(15):  # al empezar puede dar el anuncio unos segundos
-            try:
-                async with conn.session.get(url, headers=headers, timeout=10) as resp:
-                    text = await resp.text() if resp.status == 200 else ""
-            except Exception:
-                text = ""
-            if text and "#EXT-X-STREAM-INF" in text:
+            url = e["url"] if track == "video" else e.get("audio")
+            if not url:
+                raise web.HTTPNotFound()
+            text = await _fetch_playlist(conn, url)
+            if text and "#EXT-X-STREAM-INF" in text and track == "video":
                 # Lista maestra: pasar a la mejor variante y seguir con ella
-                variant, _audio = await conn._resolve_playlists(url)
+                variant, audio = await conn._resolve_playlists(url, text)
                 if variant and variant != url:
                     e["url"] = url = variant
-                await asyncio.sleep(0.5)
+                if audio:
+                    e["audio"] = audio
+                await asyncio.sleep(0.3)
                 continue
             out = conn.live_rewrite(text, url) if text else None
             if out:
-                out = _proxy_urls(request.match_info["tok"], out, url, request.url.origin())
+                out = _proxy_urls(tok, out, url, request.url.origin())
                 return web.Response(text=out, content_type="application/vnd.apple.mpegurl",
                                     headers={"Cache-Control": "no-store"})
             await asyncio.sleep(1)
         raise web.HTTPServiceUnavailable()
+
+    async def live_hls(request: web.Request) -> web.Response:
+        """Lista en directo: maestra (vídeo + audio) si la emisión trae pista de audio aparte."""
+        tok = request.match_info["tok"]
+        e = live_proxies.get(tok)
+        if not e or e["key"] not in session_mgr.live_urls:
+            raise web.HTTPNotFound()
+        if not e.get("resolved"):
+            url = e["url"]
+            text = await _fetch_playlist(e["connector"], url)
+            if text and "#EXT-X-STREAM-INF" in text:
+                variant, audio = await e["connector"]._resolve_playlists(url, text)
+                if variant and variant != url:
+                    e["url"] = variant
+                    e["resolved"] = True
+                e["audio"] = audio or e.get("audio")
+            elif text:
+                e["resolved"] = True
+        if e.get("audio"):
+            base = f"{request.url.origin()}/api/live/hls/{tok}"
+            body = "\n".join([
+                "#EXTM3U",
+                "#EXT-X-VERSION:3",
+                f'#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Audio",DEFAULT=YES,AUTOSELECT=YES,URI="{base}/audio.m3u8"',
+                '#EXT-X-STREAM-INF:BANDWIDTH=2000000,AUDIO="aud"',
+                f"{base}/video.m3u8",
+                "",
+            ])
+            return web.Response(text=body, content_type="application/vnd.apple.mpegurl",
+                                headers={"Cache-Control": "no-store"})
+        return await _serve_media(request, tok, "video")
+
+    async def live_video(request: web.Request) -> web.Response:
+        return await _serve_media(request, request.match_info["tok"], "video")
+
+    async def live_audio(request: web.Request) -> web.Response:
+        return await _serve_media(request, request.match_info["tok"], "audio")
 
     async def live_seg(request: web.Request) -> web.StreamResponse:
         """Reenvía un segmento (o la clave) del directo con las cabeceras de la plataforma.
@@ -537,6 +524,136 @@ def register_api(
                 pass
             return response
 
+    def _remux_dir(key: str) -> Path:
+        safe = re.sub(r"[^\w.-]+", "_", key)
+        return Path(config_mgr.data["paths"]["temp_dir"]) / ".live" / safe
+
+    async def _feed_easy(proc, video: Path) -> None:
+        """Pasa al ffmpeg los fragmentos cifrados que la grabación EasyStream va dejando."""
+        try:
+            init = video / "000000_init.mp4"
+            for _ in range(50):
+                if init.exists():
+                    break
+                await asyncio.sleep(0.2)
+            if init.exists():
+                proc.stdin.write(await asyncio.to_thread(init.read_bytes))
+                await proc.stdin.drain()
+            n = 0
+            while proc.returncode is None:
+                frag = video / f"{n + 1:06d}.m4s"
+                if frag.exists():
+                    proc.stdin.write(await asyncio.to_thread(frag.read_bytes))
+                    await proc.stdin.drain()
+                    n += 1
+                else:
+                    await asyncio.sleep(0.3)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            with contextlib.suppress(Exception):
+                proc.stdin.close()
+
+    async def _reap_remux(key: str, r: dict) -> None:
+        """Cierra el ffmpeg cuando el visor deja de pedir la lista."""
+        proc = r["proc"]
+        while proc.returncode is None:
+            await asyncio.sleep(5)
+            if time.time() - r["last_seen"] > 120:
+                proc.terminate()
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(proc.wait(), timeout=10)
+                break
+        if proc.returncode is None:
+            with contextlib.suppress(Exception):
+                proc.kill()
+        if r.get("feed"):
+            r["feed"].cancel()
+        if remuxes.get(key) is r:
+            remuxes.pop(key, None)
+            await asyncio.to_thread(shutil.rmtree, r["dir"], ignore_errors=True)
+
+    async def _start_remux(e: dict) -> dict:
+        """Arranca (o reutiliza) el ffmpeg que convierte la captura en un HLS en claro."""
+        key = e["key"]
+        r = remuxes.get(key)
+        if r and r["proc"].returncode is None:
+            r["last_seen"] = time.time()
+            return r
+        out = _remux_dir(key)
+        await asyncio.to_thread(shutil.rmtree, out, ignore_errors=True)
+        out.mkdir(parents=True, exist_ok=True)
+        ffmpeg_bin = wp._resolve_ffmpeg_bin(config_mgr)
+        tail = [
+            "-c", "copy", "-f", "hls",
+            "-hls_time", "2", "-hls_list_size", "6",
+            "-hls_flags", "delete_segments+omit_endlist+independent_segments",
+            "-hls_segment_filename", str(out / "seg%06d.ts"),
+            str(out / "index.m3u8"),
+        ]
+        feed = None
+        if e.get("easy"):
+            sdir = session_mgr.session_dirs.get(key)
+            if not sdir:
+                raise web.HTTPNotFound()
+            video = Path(sdir) / "video"
+            key_file = video / "000000_key.bin"
+            key_hex = (await asyncio.to_thread(key_file.read_text)).strip() if key_file.exists() else ""
+            cmd = [ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y",
+                   *(["-decryption_key", key_hex] if key_hex else []),
+                   "-f", "mp4", "-i", "pipe:0", *tail]
+            proc = await asyncio.create_subprocess_exec(
+                *cmd, stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+            feed = asyncio.create_task(_feed_easy(proc, video))
+        else:
+            conn, url = e["connector"], e["url"]
+            headers = "".join(f"{k}: {v}\r\n" for k, v in conn.headers.items())
+            cmd = [ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y", "-nostdin",
+                   "-user_agent", conn.headers.get("User-Agent", ""),
+                   "-headers", headers, "-i", url, *tail]
+            proc = await asyncio.create_subprocess_exec(
+                *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        r = {"proc": proc, "dir": out, "last_seen": time.time(), "feed": feed}
+        remuxes[key] = r
+        asyncio.create_task(_reap_remux(key, r))
+        return r
+
+    async def remux_playlist(request: web.Request) -> web.Response:
+        tok = request.match_info["tok"]
+        e = live_proxies.get(tok)
+        if not e or e["key"] not in session_mgr.live_urls:
+            raise web.HTTPNotFound()
+        r = await _start_remux(e)
+        playlist = r["dir"] / "index.m3u8"
+        for _ in range(60):
+            if playlist.exists() and playlist.stat().st_size:
+                break
+            if r["proc"].returncode is not None:
+                raise web.HTTPServiceUnavailable()
+            await asyncio.sleep(0.25)
+        else:
+            raise web.HTTPServiceUnavailable()
+        r["last_seen"] = time.time()
+        text = await asyncio.to_thread(playlist.read_text, errors="ignore")
+        return web.Response(text=text, content_type="application/vnd.apple.mpegurl",
+                            headers={"Cache-Control": "no-store"})
+
+    async def remux_file(request: web.Request) -> web.StreamResponse:
+        tok = request.match_info["tok"]
+        e = live_proxies.get(tok)
+        if not e or e["key"] not in session_mgr.live_urls:
+            raise web.HTTPNotFound()
+        r = remuxes.get(e["key"])
+        name = request.match_info["name"]
+        if not r or not re.fullmatch(r"seg\d+\.ts", name):
+            raise web.HTTPNotFound()
+        path = r["dir"] / name
+        if not path.exists():
+            raise web.HTTPNotFound()
+        r["last_seen"] = time.time()
+        return web.FileResponse(path, headers={"Cache-Control": "no-store"})
+
     async def live(request: web.Request) -> web.Response:
         """Dirección en directo de una grabación en curso (por nombre de sesión), para el reproductor."""
         name = request.query.get("name", "")
@@ -545,6 +662,19 @@ def register_api(
                 url, headers, connector = session_mgr.live_urls[key]
                 h = {k.lower(): v for k, v in headers.items()}
                 plat, _, user = key.partition("::")
+                # Si el grabador ya tiene una lista resuelta para esta sesión, se usa esa:
+                # sigue viva y evita pedir otra a la API (rate limits, enlaces de un solo uso).
+                cached = getattr(connector, "media_urls", {}).get(name)
+                if cached and cached[0]:
+                    tok = secrets.token_urlsafe(12)
+                    live_proxies[tok] = {"connector": connector, "url": cached[0], "key": key,
+                                         "urls": {}, "audio": cached[1], "resolved": True}
+                    while len(live_proxies) > 24:
+                        live_proxies.pop(next(iter(live_proxies)))
+                    return web.json_response({
+                        "ok": True, "url": f"{request.url.origin()}/api/live/hls/{tok}.m3u8",
+                        "user": user, "platform": plat, "user_agent": "", "referrer": "", "headers": [],
+                    })
                 # Chaturbate da enlaces de un solo uso (el grabador ya gastó el suyo): se pide uno nuevo
                 try:
                     fresh = await asyncio.wait_for(connector.get_stream_url(user), timeout=12)
@@ -554,20 +684,24 @@ def register_api(
                     print(f"[i] Ver en directo: no se pudo pedir un enlace nuevo para {user} ({exc}); se usa el de la grabación")
                 if not url:
                     return web.json_response({"ok": False, "msg": "No se pudo obtener el enlace del directo."})
-                # EasyStream no es HLS: el motor sirve la captura en curso como HLS local
-                if url.startswith("easystream://"):
+                # AmateurTV: el visor no puede descifrar la emisión (SAMPLE-AES/cbcs en fMP4),
+                # así que el motor la convierte con ffmpeg en un HLS en claro.
+                easy = url.startswith("easystream://")
+                if easy or plat == "amateurtv":
                     tok = secrets.token_urlsafe(12)
-                    live_proxies[tok] = {"connector": connector, "url": url, "key": key, "easy": True}
+                    live_proxies[tok] = {"connector": connector, "url": url, "key": key,
+                                         "easy": easy, "urls": {}}
                     while len(live_proxies) > 24:
                         live_proxies.pop(next(iter(live_proxies)))
                     return web.json_response({
-                        "ok": True, "url": f"{request.url.origin()}/api/live/easy/{tok}.m3u8",
+                        "ok": True, "url": f"{request.url.origin()}/api/live/remux/{tok}/index.m3u8",
                         "user": user, "platform": plat, "user_agent": "", "referrer": "", "headers": [],
                     })
                 # El motor sirve la lista y los segmentos: el navegador no puede mandar
                 # cabeceras como Referer, y algunas plataformas las exigen.
                 tok = secrets.token_urlsafe(12)
-                live_proxies[tok] = {"connector": connector, "url": url, "key": key, "urls": {}}
+                live_proxies[tok] = {"connector": connector, "url": url, "key": key,
+                                     "urls": {}, "audio": None, "resolved": False}
                 while len(live_proxies) > 24:
                     live_proxies.pop(next(iter(live_proxies)))
                 url = f"{request.url.origin()}/api/live/hls/{tok}.m3u8"
@@ -652,9 +786,11 @@ def register_api(
     app.router.add_get("/api/profile/avatars", get_avatars)
     app.router.add_get("/api/live", live)
     app.router.add_get("/api/live/hls/{tok}.m3u8", live_hls)
+    app.router.add_get("/api/live/hls/{tok}/video.m3u8", live_video)
+    app.router.add_get("/api/live/hls/{tok}/audio.m3u8", live_audio)
     app.router.add_get("/api/live/seg/{tok}/{name}", live_seg)
-    app.router.add_get("/api/live/easy/{tok}.m3u8", easy_playlist)
-    app.router.add_get("/api/live/easy/{tok}/{name}", easy_file)
+    app.router.add_get("/api/live/remux/{tok}/index.m3u8", remux_playlist)
+    app.router.add_get("/api/live/remux/{tok}/{name}", remux_file)
     app.router.add_get("/api/state", get_state)
     app.router.add_get("/api/events", events)
     app.router.add_get("/api/log", get_log)
