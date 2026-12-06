@@ -3,6 +3,23 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.10.0 - 2026-12-07
+
+### Added
+- Live list: the order selector has a "platform" option that splits each list into sections
+  with the platform name (Chaturbate, Stripchat, AmateurTV...) and sorts models alphabetically
+  inside each section.
+- Beta update channel (Settings → General) and `dev` branch for pre-releases (see
+  0.10.0-beta.1).
+
+### Fixed
+- Live viewer: Chaturbate streams often failed to open because their master playlist URL is
+  single-use and it was requested twice.
+- Live viewer: AmateurTV streams could not be watched live (the web player cannot decrypt
+  SAMPLE-AES/cbcs fMP4); the engine now decrypts with ffmpeg and serves clear HLS.
+- Live viewer now reuses the playlist the recorder already resolved, so it keeps working under
+  API rate limits or when a model's status changes.
+
 ## 0.10.0-beta.1 - 2026-12-06
 
 ### Added
