@@ -14,4 +14,4 @@ settings:
   timezone_offset_hours: 1
   timezone_label: "+01_00"
 
-models: []
+# La lista de modelos ya no va aquí: vive en models.yaml (modelos.example.yaml).
