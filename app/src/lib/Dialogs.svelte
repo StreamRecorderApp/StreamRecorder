@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app } from "./store.svelte";
+  import { t } from "./i18n.svelte";
   import Icon from "./Icon.svelte";
 
   function answer(v: boolean) {
@@ -23,7 +24,7 @@
       <h2>{app.confirm.title}</h2>
       <p class="muted">{app.confirm.text}</p>
       <div class="actions">
-        <button onclick={() => answer(false)}>Cancelar</button>
+        <button onclick={() => answer(false)}>{t("common.cancel")}</button>
         <button class={app.confirm.danger ? "danger" : "primary"} onclick={() => answer(true)}>{app.confirm.ok}</button>
       </div>
     </div>

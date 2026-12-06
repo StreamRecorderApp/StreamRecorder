@@ -2,6 +2,7 @@
   // Menú «…» de una modelo: ficha, prioridad, aviso, modo solo, pausa y quitar.
   import { app, confirmDialog, openSheet, report } from "./store.svelte";
   import { post, type Model } from "./api";
+  import { t } from "./i18n.svelte";
   import Icon from "./Icon.svelte";
 
   let { m, label = "" }: { m: Model; label?: string } = $props();
@@ -27,7 +28,7 @@
   async function act(action: string, extra: Record<string, unknown> = {}) {
     open = false;
     if (action === "remove") {
-      const ok = await confirmDialog(`¿Quitar a ${m.user}?`, `Se quitará de ${m.source}. Los vídeos ya grabados no se borran.`, { ok: "Quitar", danger: true });
+      const ok = await confirmDialog(t("modelMenu.removeTitle", { user: m.user }), t("modelMenu.removeText", { source: m.source }), { ok: t("common.remove"), danger: true });
       if (!ok) return;
     }
     report(await post("/api/model", { action, platform: m.platform, username: m.user, ...extra }));
@@ -42,24 +43,24 @@
 
 <svelte:window onmousedown={outside} onkeydown={onKey} onresize={() => (open = false)} />
 
-<button class="ghost more" class:open bind:this={btn} title="Más acciones" onclick={toggle}><Icon name="more" size={17} />{label}</button>
+<button class="ghost more" class:open bind:this={btn} title={t("modelMenu.more")} onclick={toggle}><Icon name="more" size={17} />{label}</button>
 {#if open}
   <div class="menu" bind:this={menu} style:left="{pos.x}px" style:top={pos.up ? "auto" : `${pos.y}px`} style:bottom={pos.up ? `${pos.y}px` : "auto"}>
-    <button onclick={() => { open = false; openSheet(m.key); }}><Icon name="user" size={16} />Ver su ficha</button>
+    <button onclick={() => { open = false; openSheet(m.key); }}><Icon name="user" size={16} />{t("modelMenu.profile")}</button>
     <div class="sep"></div>
     <div class="prio">
-      <span>Prioridad</span>
+      <span>{t("common.priority")}</span>
       <div class="seg">
-        <button class:on={prio === 0} onclick={() => act("priority", { value: 0 })}>Baja</button>
-        <button class:on={prio === 1} onclick={() => act("priority", { value: 1 })}>Normal</button>
-        <button class:on={prio === 2} onclick={() => act("priority", { value: 2 })}>Alta</button>
+        <button class:on={prio === 0} onclick={() => act("priority", { value: 0 })}>{t("common.low")}</button>
+        <button class:on={prio === 1} onclick={() => act("priority", { value: 1 })}>{t("common.normal")}</button>
+        <button class:on={prio === 2} onclick={() => act("priority", { value: 2 })}>{t("common.high")}</button>
       </div>
     </div>
-    <button onclick={() => act("notify")}><Icon name="bell" size={16} />{m.notify ? "Quitar el aviso" : "Avisarme cuando se conecte"}</button>
-    <button onclick={() => act("focus")}><Icon name="target" size={16} />{m.focus ? "Quitar del modo solo" : app.engine?.recording.focus?.length ? "Añadir al modo solo" : "Vigilar solo a esta (modo solo)"}</button>
-    <button onclick={() => act("pause")}><Icon name={m.paused ? "play" : "pause"} size={16} />{m.paused ? "Reanudar" : "Pausar a esta modelo"}</button>
+    <button onclick={() => act("notify")}><Icon name="bell" size={16} />{m.notify ? t("modelMenu.notifyOff") : t("modelMenu.notifyOn")}</button>
+    <button onclick={() => act("focus")}><Icon name="target" size={16} />{m.focus ? t("modelMenu.focusRemove") : app.engine?.recording.focus?.length ? t("modelMenu.focusAdd") : t("modelMenu.focusOnly")}</button>
+    <button onclick={() => act("pause")}><Icon name={m.paused ? "play" : "pause"} size={16} />{m.paused ? t("modelMenu.resume") : t("modelMenu.pause")}</button>
     <div class="sep"></div>
-    <button class="danger-item" onclick={() => act("remove")}><Icon name="trash" size={16} />Quitar de la lista</button>
+    <button class="danger-item" onclick={() => act("remove")}><Icon name="trash" size={16} />{t("modelMenu.remove")}</button>
   </div>
 {/if}
 
