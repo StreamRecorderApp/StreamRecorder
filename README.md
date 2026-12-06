@@ -66,7 +66,9 @@ ffmpeg is used.
 ## Updates
 
 The app checks the latest published release and shows in «System» whether a new version exists,
-with a button to download and install it. The manifest (`latest.json`) and the signatures are
+with a button to download and install it. The engine serves the manifest
+(`/api/updates/latest.json`) and, in Settings → General, you can choose the **Stable** or **Beta**
+update channel; the beta channel offers the latest pre-release instead of the latest stable one. The manifest (`latest.json`) and the signatures are
 produced by the build workflow; the private signing key is stored as the
 `TAURI_SIGNING_PRIVATE_KEY` secret on GitHub. On Linux only the AppImage updates itself; `.deb`
 and `.rpm` packages are reinstalled.
