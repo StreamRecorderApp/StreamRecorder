@@ -169,6 +169,7 @@ export const en: Record<string, string> = {
   "live.orderAria": "Order",
   "live.orderPriority": "Order: priority",
   "live.orderName": "Order: name",
+  "live.orderPlatform": "Order: platform",
   "live.recordedAgo": "recorded {when}",
   "live.noVideosYet": "no videos yet",
   "live.alreadyInViewer": "Already in the viewer",
