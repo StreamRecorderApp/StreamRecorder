@@ -39,6 +39,17 @@ npm install
 npm run tauri dev
 ```
 
+## Install (prebuilt)
+
+Download the installer from the GitHub releases page: the `.exe` on Windows, the `.dmg` on macOS
+and the `.deb`, `.rpm` or `.AppImage` on Linux.
+
+The builds are not signed with a paid developer certificate, so the system warns the first time:
+
+- **macOS**: if it says the app is damaged or cannot be verified, open Terminal and run
+  `xattr -dr com.apple.quarantine /Applications/StreamRecorder.app`, then open it.
+- **Windows**: SmartScreen may ask; choose «More info» → «Run anyway».
+
 ## Build
 
 The installers (`.exe`, `.app`/`.dmg`, `.deb`/`.rpm`/`.AppImage`) are produced by
