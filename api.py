@@ -17,7 +17,7 @@ import aiohttp
 from aiohttp import web
 
 import web_panel as wp
-from core import library, log_buffer, profiles, system_utils
+from core import library, log_buffer, models_store, profiles, system_utils
 from core.config_manager import ConfigManager, bundled_ffmpeg
 from core.nvenc_worker import CODECS
 from core.session_manager import SessionManager
@@ -57,7 +57,6 @@ def register_api(
     config_mgr: ConfigManager,
     session_mgr: SessionManager,
     render_queue: asyncio.Queue,
-    urls_path: Path,
 ) -> None:
     app.middlewares.append(origin_guard)
     listeners: set[asyncio.Queue] = set()
@@ -117,34 +116,23 @@ def register_api(
             })
 
         # Modelos
-        parse = wp._parse_url_fn()
-        models, seen = [], set()
-
-        def add_model(plat: str, user: str, source: str) -> None:
-            key = f"{plat.lower()}::{user.lower()}"
-            if key in seen:
-                return
-            seen.add(key)
+        store = models_store.get_store()
+        store.reload_if_changed()
+        models = []
+        for m in store.all():
+            key = m.key
             state = wp._model_state(session_mgr, key, active_keys)
             thumb = None
             if state == "Grabando":
-                latest = wp._find_latest_session_for_model(rows, plat, user)
+                latest = wp._find_latest_session_for_model(rows, m.platform, m.username)
                 thumb = thumb_by_session.get(latest) if latest else None
             models.append({
-                "key": key, "platform": plat, "user": user, "source": source, "state": state,
-                "paused": session_mgr.state.is_paused(key), "notify": session_mgr.state.wants_notify(key),
+                "key": key, "platform": m.platform, "user": m.username, "source": "models.yaml",
+                "state": state, "paused": not m.enabled, "notify": m.notify,
                 "focus": key in session_mgr.state.focus_models,
-                "priority": session_mgr.state.get_priority(key),
+                "priority": m.priority,
                 "reason": session_mgr.unrecordable.get(key), "thumb": thumb,
             })
-
-        if urls_path.exists():
-            for line in urls_path.read_text(encoding="utf-8").splitlines():
-                parsed = parse(line)
-                if parsed:
-                    add_model(parsed[0], parsed[1], "urls.txt")
-        for m in config_mgr.get_models(enabled_only=True):
-            add_model(str(m.get("platform", "")), str(m.get("username", "")), "config.yaml")
 
         # Render
         total_q, items = await wp._extract_nvenc_progress(session_mgr, render_queue, temp_root, ffprobe_bin)
@@ -276,7 +264,7 @@ def register_api(
             return fail("Falta la plataforma o el usuario.")
         key = f"{plat.lower()}::{user.lower()}"
         if action == "pause":
-            paused = session_mgr.state.toggle_paused(key)
+            paused = not models_store.get_store().toggle_enabled(key)
             return ok(f"{user} ({plat}) pausado." if paused else f"{user} ({plat}) se vuelve a vigilar.", paused=paused)
         if action == "focus":
             on = session_mgr.state.toggle_focus(key)
@@ -288,7 +276,7 @@ def register_api(
             return ok(f"{user} sale del modo solo." + ("" if n else " Se vuelven a vigilar todos."), focus=on)
         if action == "priority":
             try:
-                v = session_mgr.state.set_priority(key, int(d.get("value", 1)))
+                v = models_store.get_store().set_priority(key, int(d.get("value", 1)))
             except (TypeError, ValueError):
                 return fail("Prioridad no válida.")
             if getattr(session_mgr, "wake_event", None) is not None:
@@ -296,10 +284,10 @@ def register_api(
             label = {2: "alta", 1: "normal", 0: "baja"}[v]
             return ok(f"{user}: prioridad {label}.", priority=v)
         if action == "notify":
-            on = session_mgr.state.toggle_notify(key)
+            on = models_store.get_store().toggle_notify(key)
             return ok(f"Te avisaré cuando {user} ({plat}) se conecte." if on else f"Aviso desactivado para {user}.", notify=on)
         if action == "remove":
-            removed = wp._remove_model_everywhere(urls_path, config_mgr, plat, user)
+            removed = wp._remove_model_everywhere(plat, user)
             session_mgr.state.forget(key)
             if not removed:
                 return fail(f"No se encontró {user} ({plat}) en la lista.")
@@ -316,14 +304,10 @@ def register_api(
         if not parsed or not parsed[1]:
             return fail("No se pudo interpretar la plataforma o el usuario.")
         plat, user = parsed[0].strip(), parsed[1].strip()
-        existing = wp._find_existing_entry(urls_path, config_mgr, plat, user)
+        existing = wp._find_existing_entry(plat, user)
         if existing:
             return fail(f"{user} ({plat}) ya está en {existing}.")
-        if not urls_path.exists():
-            urls_path.write_text("# Añade un enlace por línea\n", encoding="utf-8")
-        line = raw if raw.startswith(("http://", "https://")) else wp._build_canonical_url(plat, user)
-        with urls_path.open("a", encoding="utf-8") as f:
-            f.write(f"{line}\n")
+        models_store.get_store().add(plat, user)
         session_mgr.wake_event.set()  # comprobarlo ya, sin esperar al intervalo
         return ok(f"Añadido {user} ({plat}).")
 
