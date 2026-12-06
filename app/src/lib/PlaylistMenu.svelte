@@ -2,6 +2,7 @@
   // Botón «Añadir a lista»: menú con las listas existentes y un campo para crear una nueva.
   import { get, post } from "./api";
   import { app, report, toast } from "./store.svelte";
+  import { t } from "./i18n.svelte";
   import Icon from "./Icon.svelte";
 
   let { ps, label = "", up = false, onDone }: { ps: () => string[]; label?: string; up?: boolean; onDone?: () => void } = $props();
@@ -24,14 +25,14 @@
     const items = ps();
     if (!items.length) return;
     const res = await post("/library/playlist", { action: create ? "create" : "add", name, ps: items })
-      .catch(() => ({ ok: false, msg: "No se pudo contactar con el motor." }));
+      .catch(() => ({ ok: false, msg: t("common.engineDown") }));
     report(res);
     if (res.ok) { open = false; onDone?.(); }
   }
 
   function createNew(e: SubmitEvent) {
     e.preventDefault();
-    if (!newName.trim()) { toast("Escribe un nombre.", "warn"); return; }
+    if (!newName.trim()) { toast(t("playlist.nameRequired"), "warn"); return; }
     addTo(newName.trim(), true);
   }
 
@@ -43,19 +44,19 @@
 <svelte:window onmousedown={outside} />
 
 <div class="plm" bind:this={root}>
-  <button class="ghost" class:on={open} title="Añadir a una lista de reproducción" onclick={toggle}><Icon name="playlist-add" size={16} />{label}</button>
+  <button class="ghost" class:on={open} title={t("playlist.addTitle")} onclick={toggle}><Icon name="playlist-add" size={16} />{label}</button>
   {#if open}
     <div class="menu card" class:up>
-      <div class="muted small hdr">Añadir a la lista…</div>
+      <div class="muted small hdr">{t("playlist.addHint")}</div>
       {#each lists as l (l.name)}
         <button class="item" onclick={() => addTo(l.name)}><Icon name="playlist" size={15} /><span class="ellipsis grow">{l.name}</span><span class="faint small">{l.count}</span></button>
       {:else}
-        <div class="faint small empty">Aún no tienes listas.</div>
+        <div class="faint small empty">{t("playlist.empty")}</div>
       {/each}
       <form class="new" onsubmit={createNew}>
         <!-- svelte-ignore a11y_autofocus -->
-        <input type="text" placeholder="Nueva lista…" maxlength="60" bind:value={newName} autofocus />
-        <button class="primary" type="submit" disabled={!newName.trim()}>Crear</button>
+        <input type="text" placeholder={t("playlist.newPlaceholder")} maxlength="60" bind:value={newName} autofocus />
+        <button class="primary" type="submit" disabled={!newName.trim()}>{t("common.create")}</button>
       </form>
     </div>
   {/if}

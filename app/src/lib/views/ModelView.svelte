@@ -5,6 +5,7 @@
   import { get, post, url, type ModelStats, type Profile, type StatsResponse } from "../api";
   import { age, ageLevel, hm, platformName, since } from "../format";
   import BarChart from "../BarChart.svelte";
+  import { i18n, t } from "../i18n.svelte";
   import Icon from "../Icon.svelte";
   import ModelMenu from "../ModelMenu.svelte";
 
@@ -44,12 +45,12 @@
     profBusy = true;
     const u = m?.user ?? k.split("::")[1];
     const r = await get<Profile>(`/api/profile?model=${encodeURIComponent(k)}&user=${encodeURIComponent(u)}${refresh ? "&refresh=1" : ""}`)
-      .catch(() => ({ ok: false, msg: "Sin conexión con el motor." }) as Profile);
+      .catch(() => ({ ok: false, msg: t("common.engineDown") }) as Profile);
     if (app.model !== k) return;
     profBusy = false;
     if (r.ok || !prof) prof = r;
-    if (refresh && !r.ok) report({ ok: false, msg: r.msg ?? "No se pudo actualizar el perfil." });
-    else if (refresh && r.stale) report({ ok: false, msg: r.msg ?? "No se pudo actualizar; se muestra el guardado." });
+    if (refresh && !r.ok) report({ ok: false, msg: r.msg ?? t("model.profileError") });
+    else if (refresh && r.stale) report({ ok: false, msg: r.msg ?? t("model.profileStale") });
   }
   $effect(() => {
     void key;
@@ -58,22 +59,22 @@
   const avatarSrc = $derived(prof?.ok && prof.fetched_at ? url(`/api/profile/avatar?model=${encodeURIComponent(key)}&user=${encodeURIComponent(m?.user ?? userKey ?? "")}&t=${Math.floor(prof.fetched_at)}`) : null);
   let avatarFailed = $state(false);
   $effect(() => { void avatarSrc; avatarFailed = false; });
-  const fmtNum = (n: number) => n.toLocaleString("es-ES");
-  const ago = (t?: number) => {
-    if (!t) return "";
-    const s = Date.now() / 1000 - t;
-    return s < 3600 ? `hace ${Math.max(1, Math.round(s / 60))} min` : s < 86400 ? `hace ${Math.round(s / 3600)} h` : `hace ${Math.round(s / 86400)} días`;
+  const fmtNum = (n: number) => n.toLocaleString(i18n.lang === "es" ? "es-ES" : "en-GB");
+  const ago = (epoch?: number) => {
+    if (!epoch) return "";
+    const s = Date.now() / 1000 - epoch;
+    return s < 3600 ? t("model.agoMin", { n: Math.max(1, Math.round(s / 60)) }) : s < 86400 ? t("model.agoHour", { n: Math.round(s / 3600) }) : t("model.agoDays", { n: Math.round(s / 86400) });
   };
   const lastBroadcast = $derived.by(() => {
     const v = prof?.last_broadcast;
     if (!v) return null;
     const d = new Date(v);
-    return isNaN(d.getTime()) ? null : d.toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    return isNaN(d.getTime()) ? null : d.toLocaleString(i18n.lang === "es" ? "es-ES" : "en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   });
 
   const user = $derived(m?.user ?? data?.user ?? userKey ?? "");
   const plat = $derived(platformName(m?.platform ?? data?.platform ?? platKey ?? ""));
-  const DAYS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
+  const DAYS = $derived(t("stats.weekdays").split(","));
   const pad = (h: number) => String(h % 24).padStart(2, "0") + ":00";
   const hourLabels = Array.from({ length: 24 }, (_, i) => String(i));
   const bestWindow = $derived.by(() => {
@@ -94,7 +95,8 @@
     if (!m) return;
     report(await post("/api/model", { action, platform: m.platform, username: m.user, ...extra }));
   }
-  const backLabel = $derived(({ live: "Directo", library: "Biblioteca", render: "Renderizado", stats: "Estadísticas", system: "Sistema", settings: "Ajustes", model: "Directo" } as Record<string, string>)[app.back]);
+  const backLabel = $derived(({ live: t("nav.live"), library: t("nav.library"), render: t("nav.render"), stats: t("nav.stats"), system: t("nav.system"), settings: t("nav.settings"), model: t("nav.live") } as Record<string, string>)[app.back]);
+  const stateLabel = (s: string) => ({ "Grabando": t("state.recording"), "En espera (límite)": t("state.waiting"), "No grabable": t("state.unrecordable"), "Pausado": t("state.paused"), "En pausa": t("state.unwatched"), "Fuera del modo solo": t("state.outFocus"), "Vigilando": t("state.watching") } as Record<string, string>)[s] ?? s;
 </script>
 
 <div class="page">
@@ -108,22 +110,22 @@
       <h1 class="row">{user} {#if plat}<span class="plat-tag {plat.toLowerCase()}">{plat}</span>{/if}</h1>
       {#if prof?.display_name && prof.display_name.toLowerCase() !== user.toLowerCase()}<div class="dname">{prof.display_name}</div>{/if}
       <div class="meta">
-        {#if m}<span class="pill {stateCls(m.state)}">{m.state === "En pausa" ? "Sin vigilar" : m.state}</span>{:else}<span class="pill">Ya no está en tu lista</span>{/if}
-        {#if live}<span class="num">{live.media} · <span class="age {ageLevel(live.age)}">último dato hace {age(live.age)}</span></span>{/if}
-        {#if data}<span>Grabando desde el {data.first} · última vez {since(data.last_epoch)}</span>{/if}
+        {#if m}<span class="pill {stateCls(m.state)}">{stateLabel(m.state)}</span>{:else}<span class="pill">{t("model.notInList")}</span>{/if}
+        {#if live}<span class="num">{live.media} · <span class="age {ageLevel(live.age)}">{t("viewer.lastData", { age: age(live.age) })}</span></span>{/if}
+        {#if data}<span>{t("model.recordedSince", { date: data.first, when: since(data.last_epoch) })}</span>{/if}
       </div>
       {#if m?.reason}<div class="reason">{m.reason}</div>{/if}
     </div>
     {#if m}
       <div class="acts">
-        {#if live}<button class="primary" onclick={() => watchLive(live.name)}><Icon name="eye" size={15} />Ver en directo</button>{/if}
-        <div class="seg" title="Prioridad: con límite de grabaciones, las de prioridad alta pasan delante">
-          <button class:on={m.priority === 0} onclick={() => act("priority", { value: 0 })}>Baja</button>
-          <button class:on={(m.priority ?? 1) === 1} onclick={() => act("priority", { value: 1 })}>Normal</button>
-          <button class:on={m.priority === 2} onclick={() => act("priority", { value: 2 })}>Alta</button>
+        {#if live}<button class="primary" onclick={() => watchLive(live.name)}><Icon name="eye" size={15} />{t("model.watchLive")}</button>{/if}
+        <div class="seg" title={t("model.priorityHint")}>
+          <button class:on={m.priority === 0} onclick={() => act("priority", { value: 0 })}>{t("common.low")}</button>
+          <button class:on={(m.priority ?? 1) === 1} onclick={() => act("priority", { value: 1 })}>{t("common.normal")}</button>
+          <button class:on={m.priority === 2} onclick={() => act("priority", { value: 2 })}>{t("common.high")}</button>
         </div>
-        <button class:on-bell={m.notify} onclick={() => act("notify")} title="Aviso de Windows cuando se conecte"><Icon name="bell" size={15} />{m.notify ? "Aviso activado" : "Avisarme"}</button>
-        <button onclick={() => act("pause")}><Icon name={m.paused ? "play" : "pause"} size={15} />{m.paused ? "Reanudar" : "Pausar"}</button>
+        <button class:on-bell={m.notify} onclick={() => act("notify")} title={t("model.notifyHint")}><Icon name="bell" size={15} />{m.notify ? t("model.notifyOn") : t("model.notifyOff")}</button>
+        <button onclick={() => act("pause")}><Icon name={m.paused ? "play" : "pause"} size={15} />{m.paused ? t("modelMenu.resume") : t("model.pause")}</button>
         <ModelMenu {m} />
       </div>
     {/if}
@@ -132,65 +134,65 @@
   {#if prof?.ok}
     <section class="profile">
       <div class="pgrid">
-        {#if prof.followers != null}<div><small>Seguidores</small><b class="num">{fmtNum(prof.followers)}</b></div>{/if}
-        {#if prof.age}<div><small>Edad</small><b>{prof.age} años</b></div>{/if}
-        {#if prof.location}<div><small>Zona</small><b>{prof.location}</b></div>{/if}
-        {#if prof.languages?.length}<div><small>Idiomas</small><b>{prof.languages.join(", ")}</b></div>{/if}
-        {#if lastBroadcast}<div><small>Última emisión</small><b>{lastBroadcast}</b></div>{/if}
+        {#if prof.followers != null}<div><small>{t("model.followers")}</small><b class="num">{fmtNum(prof.followers)}</b></div>{/if}
+        {#if prof.age}<div><small>{t("model.age")}</small><b>{t("model.years", { n: prof.age })}</b></div>{/if}
+        {#if prof.location}<div><small>{t("model.location")}</small><b>{prof.location}</b></div>{/if}
+        {#if prof.languages?.length}<div><small>{t("model.languages")}</small><b>{prof.languages.join(", ")}</b></div>{/if}
+        {#if lastBroadcast}<div><small>{t("model.lastBroadcast")}</small><b>{lastBroadcast}</b></div>{/if}
       </div>
       {#if prof.status_text}<p class="status">«{prof.status_text}»</p>{/if}
       {#if prof.about}
         <p class="about" class:open={aboutOpen}>{prof.about}</p>
-        {#if prof.about.length > 280}<button class="ghost sm" onclick={() => (aboutOpen = !aboutOpen)}>{aboutOpen ? "Ver menos" : "Ver más"}</button>{/if}
+        {#if prof.about.length > 280}<button class="ghost sm" onclick={() => (aboutOpen = !aboutOpen)}>{aboutOpen ? t("model.less") : t("model.more")}</button>{/if}
       {/if}
       {#if prof.interests?.length}
-        <div class="tags"><small>{prof.interests_label ?? "Intereses"}</small>{#each prof.interests as t}<span>{t}</span>{/each}</div>
+        <div class="tags"><small>{prof.interests_label ?? t("model.interests")}</small>{#each prof.interests as t}<span>{t}</span>{/each}</div>
       {/if}
       <div class="pfoot">
-        <span class="faint small">Datos públicos de su perfil en {plat} · {prof.cached ? `guardados ${ago(prof.fetched_at)}` : "recién descargados"}{prof.stale ? " (no se pudo actualizar)" : ""}</span>
+        <span class="faint small">{t("model.profileData", { platform: plat, cached: prof.cached ? t("model.savedAgo", { ago: ago(prof.fetched_at) }) : t("model.justFetched") })}{prof.stale ? t("model.stale") : ""}</span>
         <span class="grow"></span>
-        {#if prof.room_url}<button class="ghost sm" onclick={() => openUrl(prof!.room_url!)}><Icon name="external" size={14} />Abrir su sala</button>{/if}
-        <button class="ghost sm" disabled={profBusy} onclick={() => loadProfile(true)}><Icon name="refresh" size={14} />{profBusy ? "Actualizando…" : "Actualizar perfil"}</button>
+        {#if prof.room_url}<button class="ghost sm" onclick={() => openUrl(prof!.room_url!)}><Icon name="external" size={14} />{t("model.openRoom")}</button>{/if}
+        <button class="ghost sm" disabled={profBusy} onclick={() => loadProfile(true)}><Icon name="refresh" size={14} />{profBusy ? t("model.updating") : t("model.refreshProfile")}</button>
       </div>
     </section>
   {:else if profBusy}
-    <div class="faint small pload">Buscando su perfil público…</div>
+    <div class="faint small pload">{t("model.searchingProfile")}</div>
   {:else if prof && !prof.ok}
-    <div class="faint small pload">Perfil: {prof.msg} <button class="ghost sm" onclick={() => loadProfile(true)}>Reintentar</button></div>
+    <div class="faint small pload">{t("model.profile", { msg: prof.msg ?? "" })} <button class="ghost sm" onclick={() => loadProfile(true)}>{t("shell.retry")}</button></div>
   {/if}
 
   {#if loading}
-    <div class="empty">Cargando…</div>
+    <div class="empty">{t("set.loading")}</div>
   {:else if !data}
-    <div class="empty">Todavía no hay vídeos de {user} en la Biblioteca.</div>
+    <div class="empty">{t("model.noVideos", { user })}</div>
   {:else}
     <div class="facts">
-      <div><small>Grabado</small><b>{hm(data.seconds)}</b></div>
-      <div><small>Vídeos</small><b>{data.count} · {data.size}</b></div>
-      <div><small>Duración media</small><b>{data.avg}</b></div>
-      <div><small>Suele estar en directo</small><b>{bestWindow ? `${bestWindow.from}–${bestWindow.to}` : "—"}</b></div>
+      <div><small>{t("model.recorded")}</small><b>{hm(data.seconds)}</b></div>
+      <div><small>{t("stats.videos")}</small><b>{data.count} · {data.size}</b></div>
+      <div><small>{t("model.avgDuration")}</small><b>{data.avg}</b></div>
+      <div><small>{t("model.oftenLive")}</small><b>{bestWindow ? `${bestWindow.from}–${bestWindow.to}` : "—"}</b></div>
     </div>
     {#if bestWindow}
-      <p class="insight"><Icon name="chart" size={15} /><span>El {bestWindow.share} % de lo grabado cae entre las <b>{bestWindow.from}</b> y las <b>{bestWindow.to}</b>{#if bestDay}, sobre todo los <b>{bestDay.toLowerCase()}{bestDay.endsWith("s") ? "" : "s"}</b>{/if}.</span></p>
+      <p class="insight"><Icon name="chart" size={15} /><span>{t("model.insightEs", { share: bestWindow.share, from: bestWindow.from, to: bestWindow.to })}{#if bestDay}{t("model.insightDay", { day: bestDay })}{/if}</span></p>
     {/if}
     <div class="charts">
-      <section class="chart"><h3>Por hora del día</h3>
+      <section class="chart"><h3>{t("model.byHour")}</h3>
         <BarChart values={data.hours} labels={hourLabels} tickEvery={3} format={hm} tipLabel={(_, i) => `${pad(i)} – ${pad(i + 1)}`} height={110} /></section>
-      <section class="chart"><h3>Por día de la semana</h3>
-        <BarChart values={data.weekdays} labels={["L", "M", "X", "J", "V", "S", "D"]} format={hm} tipLabel={(_, i) => DAYS[i]} height={110} /></section>
+      <section class="chart"><h3>{t("model.byWeekday")}</h3>
+        <BarChart values={data.weekdays} labels={t("stats.weekdayShort").split(",")} format={hm} tipLabel={(_, i) => DAYS[i]} height={110} /></section>
     </div>
   {/if}
 
   {#if vids.length}
-    <h2 class="sec">Sus vídeos <span class="c">{data?.count ?? vids.length}</span><span class="line"></span>
-      <button class="ghost sm" onclick={() => showModelVideos(user)}>Ver todos en la Biblioteca<Icon name="chevron" size={14} /></button></h2>
+    <h2 class="sec">{t("model.theirVideos")} <span class="c">{data?.count ?? vids.length}</span><span class="line"></span>
+      <button class="ghost sm" onclick={() => showModelVideos(user)}>{t("model.seeAll")}<Icon name="chevron" size={14} /></button></h2>
     <div class="grid">
       {#each vids as v, i (v.p)}
-        <button class="vc" onclick={() => openPlayer(vids, i)} title="Reproducir">
+        <button class="vc" onclick={() => openPlayer(vids, i)} title={t("render.play")}>
           <span class="im"><img loading="lazy" src={url(`/library/thumb?p=${encodeURIComponent(v.p)}`)} alt="" />
-            {#if v.seen === false}<span class="new">NUEVO</span>{/if}<span class="dur num">{v.duration}</span>
+            {#if v.seen === false}<span class="new">{t("model.new")}</span>{/if}<span class="dur num">{v.duration}</span>
             <span class="play"><span><Icon name="play" size={18} /></span></span></span>
-          <span class="m">{v.date} · {v.size}{#if v.fav} · <span class="fav">favorito</span>{/if}</span>
+          <span class="m">{v.date} · {v.size}{#if v.fav} · <span class="fav">{t("model.favorite")}</span>{/if}</span>
         </button>
       {/each}
     </div>
