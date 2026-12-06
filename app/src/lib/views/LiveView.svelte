@@ -17,7 +17,7 @@
   let filter = $state<F>((sessionStorage.getItem("sr_live_f") as F) ?? "all");
   let q = $state(sessionStorage.getItem("sr_filter") ?? "");
   let plat = $state(sessionStorage.getItem("sr_live_p") ?? "");
-  let order = $state<"prio" | "name">((sessionStorage.getItem("sr_live_o") as "prio" | "name") ?? "prio");
+  let order = $state<"prio" | "name" | "platform">((sessionStorage.getItem("sr_live_o") as "prio" | "name" | "platform") ?? "prio");
   $effect(() => {
     sessionStorage.setItem("sr_live_f", filter);
     sessionStorage.setItem("sr_filter", q);
@@ -28,8 +28,11 @@
   const match = (m: { user: string; platform: string }) =>
     (!q.trim() || m.user.toLowerCase().includes(q.trim().toLowerCase())) && (!plat || m.platform.toLowerCase() === plat);
   const byOrder = (a: Model, b: Model) =>
-    order === "name" ? a.user.localeCompare(b.user, "es", { sensitivity: "base" })
-      : (b.priority ?? 1) - (a.priority ?? 1) || a.user.localeCompare(b.user, "es", { sensitivity: "base" });
+    order === "platform"
+      ? platformName(a.platform).localeCompare(platformName(b.platform), "es", { sensitivity: "base" })
+        || a.user.localeCompare(b.user, "es", { sensitivity: "base" })
+      : order === "name" ? a.user.localeCompare(b.user, "es", { sensitivity: "base" })
+        : (b.priority ?? 1) - (a.priority ?? 1) || a.user.localeCompare(b.user, "es", { sensitivity: "base" });
 
   const modelOf = (name: string) => {
     const s = parseSession(name);
@@ -43,12 +46,34 @@
 
   const recList = $derived(
     recAll.filter((x) => match({ user: x.s.user, platform: x.s.platform }))
-      .sort((a, b) => (order === "prio" ? (b.m?.priority ?? 1) - (a.m?.priority ?? 1) : 0) || a.s.user.localeCompare(b.s.user, "es", { sensitivity: "base" })),
+      .sort((a, b) => (order === "prio" ? (b.m?.priority ?? 1) - (a.m?.priority ?? 1) : 0)
+        || (order === "platform" ? a.s.platform.localeCompare(b.s.platform, "es", { sensitivity: "base" }) : 0)
+        || a.s.user.localeCompare(b.s.user, "es", { sensitivity: "base" })),
   );
   const onlineList = $derived(onlineAll.filter(match).sort(byOrder));
   const offlineList = $derived(offlineAll.filter(match).sort(byOrder));
   const pausedList = $derived(pausedAll.filter(match).sort(byOrder));
   const show = (g: F) => filter === "all" || filter === g;
+
+  // Con "Orden: plataforma" cada lista se parte en secciones con el nombre de la plataforma
+  type Group<T> = { platform: string; items: T[] };
+  const grouped = <T,>(items: T[], of: (x: T) => string): Group<T>[] => {
+    if (order !== "platform") return [{ platform: "", items }];
+    const map = new Map<string, T[]>();
+    for (const it of items) {
+      const name = of(it);
+      const arr = map.get(name);
+      if (arr) arr.push(it);
+      else map.set(name, [it]);
+    }
+    return [...map.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0], "es", { sensitivity: "base" }))
+      .map(([platform, items]) => ({ platform, items }));
+  };
+  const recGroups = $derived(grouped(recList, (x) => x.s.platform || "—"));
+  const onlineGroups = $derived(grouped(onlineList, (m) => platformName(m.platform)));
+  const offlineGroups = $derived(grouped(offlineList, (m) => platformName(m.platform)));
+  const pausedGroups = $derived(grouped(pausedList, (m) => platformName(m.platform)));
 
   // ---------- fotos de perfil guardadas (se descargan al abrir la ficha de cada una)
   let avatars = $state(new Set<string>());
@@ -182,6 +207,7 @@
       <select bind:value={order} aria-label={t("live.orderAria")}>
         <option value="prio">{t("live.orderPriority")}</option>
         <option value="name">{t("live.orderName")}</option>
+        <option value="platform">{t("live.orderPlatform")}</option>
       </select>
     </div>
   </div>
@@ -193,8 +219,10 @@
       {#if show("rec")}
         <h2 class="sec">{t("live.recording")} <span class="c">{recList.length}</span><span class="line"></span></h2>
         {#if recList.length}
-          <div class="rec-grid">
-            {#each recList as { r, s, m } (r.name)}
+          {#each recGroups as g (g.platform)}
+            {#if g.platform}<h3 class="sec plat-sec">{g.platform} <span class="c">{g.items.length}</span><span class="line"></span></h3>{/if}
+            <div class="rec-grid">
+            {#each g.items as { r, s, m } (r.name)}
               <article class="rc" class:on={watching.includes(r.name)}>
                 <button class="shot" onclick={() => watch(r.name)} title={watching.includes(r.name) ? t("live.alreadyInViewer") : t("live.watchLiveTitle")}>
                   {#if r.thumb}<img src={url(r.thumb)} alt="" />{:else}<span class="nothumb">{t("live.noThumb")}</span>{/if}
@@ -213,7 +241,8 @@
                 </div>
               </article>
             {/each}
-          </div>
+            </div>
+          {/each}
         {:else}
           <div class="none">{e.recording.enabled ? t("live.noneNow") : t("live.watchStoppedHint")}</div>
         {/if}
@@ -221,8 +250,10 @@
 
       {#if show("online") && onlineList.length}
         <h2 class="sec">{t("live.onlineNotRecording")} <span class="c">{onlineList.length}</span><span class="line"></span></h2>
-        <div class="rows">
-          {#each onlineList as m (m.key)}
+        {#each onlineGroups as g (g.platform)}
+          {#if g.platform}<h3 class="sec plat-sec">{g.platform} <span class="c">{g.items.length}</span><span class="line"></span></h3>{/if}
+          <div class="rows">
+          {#each g.items as m (m.key)}
             <div class="orow">
               {#if avatars.has(m.key.toLowerCase())}<img class="av" src={avatarUrl(m)} alt="" loading="lazy" />{:else}<span class="av" style:--h={hue(m.user)}>{initials(m.user)}</span>{/if}
               <div class="grow">
@@ -235,14 +266,17 @@
               <ModelMenu {m} />
             </div>
           {/each}
-        </div>
+          </div>
+        {/each}
       {/if}
 
       {#if show("offline")}
         <h2 class="sec">{t("live.offline")} <span class="c">{offlineList.length}</span><span class="line"></span></h2>
         {#if offlineList.length}
-          <div class="off-grid">
-            {#each offlineList as m (m.key)}
+          {#each offlineGroups as g (g.platform)}
+            {#if g.platform}<h3 class="sec plat-sec">{g.platform} <span class="c">{g.items.length}</span><span class="line"></span></h3>{/if}
+            <div class="off-grid">
+            {#each g.items as m (m.key)}
               <div class="oc" class:out={m.state === "Fuera del modo solo"}>
                 {#if avatars.has(m.key.toLowerCase())}<img class="av" src={avatarUrl(m)} alt="" loading="lazy" />{:else}<span class="av" style:--h={hue(m.user)}>{initials(m.user)}</span>{/if}
                 <div class="t">
@@ -257,7 +291,8 @@
                 <ModelMenu {m} />
               </div>
             {/each}
-          </div>
+            </div>
+          {/each}
         {:else}
           <div class="none">{t("live.none")}</div>
         {/if}
@@ -265,8 +300,10 @@
 
       {#if show("paused") && pausedList.length}
         <h2 class="sec">{t("live.paused")} <span class="c">{pausedList.length}</span><span class="line"></span></h2>
-        <div class="off-grid paused">
-          {#each pausedList as m (m.key)}
+        {#each pausedGroups as g (g.platform)}
+          {#if g.platform}<h3 class="sec plat-sec">{g.platform} <span class="c">{g.items.length}</span><span class="line"></span></h3>{/if}
+          <div class="off-grid paused">
+          {#each g.items as m (m.key)}
             <div class="oc">
               {#if avatars.has(m.key.toLowerCase())}<img class="av" src={avatarUrl(m)} alt="" loading="lazy" />{:else}<span class="av" style:--h={hue(m.user)}>{initials(m.user)}</span>{/if}
               <div class="t">
@@ -277,7 +314,8 @@
               <ModelMenu {m} />
             </div>
           {/each}
-        </div>
+          </div>
+        {/each}
       {/if}
 
       {#if !e.models.length}
@@ -305,6 +343,8 @@
   .banner.warn { background: #2a1f0c; border: 1px solid #8a5a17; color: #ffd38a; }
 
   .none { color: var(--muted); padding: 4px 2px 6px; font-size: 13.5px; }
+  .plat-sec { margin: 14px 0 8px; font-size: 12.5px; text-transform: uppercase; letter-spacing: .04em; }
+  .plat-sec:first-child { margin-top: 0; }
   .nm { font-weight: 600; }
   .prio-hi { color: var(--amber); display: inline-flex; }
 
