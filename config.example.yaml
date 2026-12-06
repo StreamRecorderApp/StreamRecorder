@@ -1,7 +1,12 @@
 # Copy this file to config.yaml and adjust the paths to your machine.
+# If you leave a path empty (or it belongs to another OS), the program uses
+# its own default for this system:
+#   Windows: %LOCALAPPDATA%\StreamRecorder\temp  and  %USERPROFILE%\Videos\StreamRecorder
+#   macOS:   ~/Library/Caches/StreamRecorder/temp  and  ~/Movies/StreamRecorder
+#   Linux:   ~/.cache/StreamRecorder/temp  and  ~/Videos/StreamRecorder
 paths:
-  temp_dir: "./tmp"
-  output_dir: "./recordings"
+  temp_dir: ""
+  output_dir: ""
   ffmpeg_path: "ffmpeg"
 
 settings:
