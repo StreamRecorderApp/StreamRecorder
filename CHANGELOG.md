@@ -3,6 +3,12 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.9.2 - 2026-12-06
+
+### Fixed
+- macOS app signature: the bundle is now signed after packaging, so macOS no longer reports it
+  as damaged. Install notes for unsigned builds are in the README.
+
 ## 0.9.1 - 2026-12-06
 
 ### Added
