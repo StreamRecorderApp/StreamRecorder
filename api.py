@@ -557,18 +557,25 @@ def register_api(
     async def _reap_remux(key: str, r: dict) -> None:
         """Cierra el ffmpeg cuando el visor deja de pedir la lista."""
         proc = r["proc"]
-        while proc.returncode is None:
+        while True:
             await asyncio.sleep(5)
-            if time.time() - r["last_seen"] > 120:
+            idle = time.time() - r["last_seen"]
+            if proc.returncode is None and idle > 600:
                 proc.terminate()
                 with contextlib.suppress(Exception):
                     await asyncio.wait_for(proc.wait(), timeout=10)
+            # Si el ffmpeg muere, los segmentos se conservan: el reproductor puede seguir
+            # reproduciendo lo que ya tenía en el búfer y pedir los últimos segmentos.
+            if idle > 600:
                 break
         if proc.returncode is None:
             with contextlib.suppress(Exception):
                 proc.kill()
         if r.get("feed"):
             r["feed"].cancel()
+        if r.get("log"):
+            with contextlib.suppress(Exception):
+                r["log"].close()
         if remuxes.get(key) is r:
             remuxes.pop(key, None)
             await asyncio.to_thread(shutil.rmtree, r["dir"], ignore_errors=True)
@@ -581,16 +588,25 @@ def register_api(
             r["last_seen"] = time.time()
             return r
         out = _remux_dir(key)
-        await asyncio.to_thread(shutil.rmtree, out, ignore_errors=True)
         out.mkdir(parents=True, exist_ok=True)
+        # Si el ffmpeg anterior murió, se continúa la numeración: reutilizar seg000000.ts con
+        # otro contenido provoca errores de decodificación en el reproductor.
+        nums = [int(m.group(1)) for p in out.iterdir()
+                if (m := re.fullmatch(r"seg(\d+)\.ts", p.name))]
+        start = max(nums, default=-1) + 1
+        with contextlib.suppress(FileNotFoundError):
+            (out / "index.m3u8").unlink()
         ffmpeg_bin = wp._resolve_ffmpeg_bin(config_mgr)
         tail = [
             "-c", "copy", "-f", "hls",
-            "-hls_time", "2", "-hls_list_size", "6",
-            "-hls_flags", "delete_segments+omit_endlist+independent_segments",
+            "-hls_time", "2", "-hls_list_size", "30",
+            "-hls_flags", "delete_segments+omit_endlist+independent_segments+temp_file",
+            "-hls_delete_threshold", "10",
+            "-start_number", str(start),
             "-hls_segment_filename", str(out / "seg%06d.ts"),
             str(out / "index.m3u8"),
         ]
+        log = open(out / "ffmpeg.log", "ab")
         feed = None
         if e.get("easy"):
             sdir = session_mgr.session_dirs.get(key)
@@ -604,17 +620,18 @@ def register_api(
                    "-f", "mp4", "-i", "pipe:0", *tail]
             proc = await asyncio.create_subprocess_exec(
                 *cmd, stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+                stdout=asyncio.subprocess.DEVNULL, stderr=log)
             feed = asyncio.create_task(_feed_easy(proc, video))
         else:
             conn, url = e["connector"], e["url"]
             headers = "".join(f"{k}: {v}\r\n" for k, v in conn.headers.items())
             cmd = [ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y", "-nostdin",
+                   "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
                    "-user_agent", conn.headers.get("User-Agent", ""),
                    "-headers", headers, "-i", url, *tail]
             proc = await asyncio.create_subprocess_exec(
-                *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-        r = {"proc": proc, "dir": out, "last_seen": time.time(), "feed": feed}
+                *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=log)
+        r = {"proc": proc, "dir": out, "last_seen": time.time(), "feed": feed, "log": log}
         remuxes[key] = r
         asyncio.create_task(_reap_remux(key, r))
         return r
