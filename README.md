@@ -72,8 +72,14 @@ produced by the build workflow; the private signing key is stored as the
 and `.rpm` packages are reinstalled.
 
 Before publishing a version: bump the number in `app/src-tauri/tauri.conf.json` and
-`app/package.json`, and push the `vX.Y.Z` tag. The release is created as a draft for review.
+`app/package.json`, and push the `X.Y.Z` tag. The release is created as a draft for review.
 Release notes are written in English (see `CHANGELOG.md`).
+
+Branches: `main` is the stable code and `dev` is where changes land first. Every push to either
+one builds the installers as workflow artifacts. For a beta, tag `dev` with a hyphenated version
+(for example `0.10.0-beta.1`): the release is marked as a pre-release, so the app's updater
+(which follows the latest stable release) does not offer it; beta installers are downloaded
+manually from the release.
 
 ## License
 
