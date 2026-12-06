@@ -26,11 +26,16 @@
       "csp": null
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IERGRTA3MUNFOTUxOEFENTMKUldSVHJSaVZ6bkhnMzZYTGdWNFQ0SlR4NGpVcnJiWlFNM2o3anBSckMvSUZ5a2t0eU9ISXZPSUEK",
+      "endpoints": [
+        "https://github.com/StreamRecorderApp/StreamRecorder/releases/latest/download/latest.json"
+      ]
+    }
+  },
   "bundle": {
     "active": true,
-    "targets": [
-      "nsis"
-    ],
     "externalBin": [
       "binaries/StreamRecorderEngine"
     ],
@@ -40,21 +45,7 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ],
-    "windows": {
-      "nsis": {
-        "installMode": "currentUser",
-        "languages": [
-          "Spanish"
-        ],
-        "displayLanguageSelector": false
-      }
-    },
-    "resources": {
-      "resources/ffmpeg/ffmpeg.exe": "ffmpeg/ffmpeg.exe",
-      "resources/ffmpeg/ffprobe.exe": "ffmpeg/ffprobe.exe",
-      "resources/mpv/": "mpv/"
-    }
+    ]
   }
 }
 

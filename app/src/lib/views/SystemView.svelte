@@ -4,6 +4,7 @@
   import { app, confirmDialog, toast } from "../store.svelte";
   import { get } from "../api";
   import { gb } from "../format";
+  import { checkUpdates, installUpdate, loadVersion, updates } from "../updates.svelte";
   import Icon from "../Icon.svelte";
 
   type Line = { t: string; level: "info" | "warn" | "error"; text: string };
@@ -21,6 +22,7 @@
   }
   onMount(() => {
     load();
+    loadVersion();
     const t = setInterval(load, 3000);
     return () => clearInterval(t);
   });
@@ -53,6 +55,39 @@
         <button class="sm" onclick={restart} disabled={restarting}><Icon name="refresh" size={14} />{restarting ? "Reiniciando…" : "Reiniciar motor"}</button>
       </div>
       {#if app.dataDir}<div class="faint small data" title="Carpeta de datos (config.yaml, urls.txt)">Datos: <span class="mono">{app.dataDir}</span></div>{/if}
+    </section>
+
+    <section class="card">
+      <h3><Icon name="download" size={15} />Actualizaciones</h3>
+      <dl class="kv">
+        <dt>Versión instalada</dt><dd>{updates.current || "—"}</dd>
+        {#if updates.available}
+          <dt>Nueva versión</dt><dd class="ok">{updates.available.version}</dd>
+        {:else if updates.checked && !updates.error}
+          <dt>Estado</dt><dd>Al día</dd>
+        {/if}
+      </dl>
+      {#if updates.available?.notes}
+        <div class="notes">{updates.available.notes}</div>
+      {/if}
+      {#if updates.installing}
+        <div class="prog"><span style:width="{updates.progress < 0 ? 15 : updates.progress}%"></span></div>
+        <div class="faint small">
+          {updates.progress < 0 ? "Descargando…" : `Descargando… ${updates.progress} %`} La app se reiniciará al terminar.
+        </div>
+      {:else}
+        <div class="btns">
+          <button class="sm" onclick={() => checkUpdates(true)} disabled={updates.checking}>
+            <Icon name="refresh" size={14} />{updates.checking ? "Buscando…" : "Buscar actualizaciones"}
+          </button>
+          {#if updates.available}
+            <button class="sm primary" onclick={installUpdate}>
+              <Icon name="download" size={14} />Actualizar a {updates.available.version}
+            </button>
+          {/if}
+        </div>
+      {/if}
+      {#if updates.error}<div class="warn small">{updates.error}</div>{/if}
     </section>
 
     <section class="card">
@@ -95,8 +130,11 @@
   .kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 13.5px; margin: 0; }
   .kv dt { color: var(--faint); } .kv dd { margin: 0; text-align: right; }
   .kv dd.ok { color: var(--green); }
-  .btns { margin-top: 14px; display: flex; gap: 6px; }
+  .btns { margin-top: 14px; display: flex; gap: 6px; flex-wrap: wrap; }
   .data { margin-top: 10px; word-break: break-all; }
+  .notes { margin-top: 10px; font-size: 12.5px; color: var(--muted); white-space: pre-wrap; max-height: 120px; overflow: auto; }
+  .prog { margin-top: 14px; height: 6px; border-radius: 9px; background: #2a303a; overflow: hidden; }
+  .prog span { display: block; height: 100%; background: var(--accent); transition: width .3s; }
   .disk { display: grid; grid-template-columns: 1fr auto auto; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; }
   .disk:last-of-type { border-bottom: 0; }
   .disk .dl { color: var(--muted); } .disk .dl b { color: var(--text); }

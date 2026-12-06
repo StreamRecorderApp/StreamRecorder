@@ -1,7 +1,16 @@
-# Tauri + SvelteKit + TypeScript
+# App de escritorio (Tauri + SvelteKit)
 
-This template should help get you started developing with Tauri, SvelteKit and TypeScript in Vite.
+Interfaz de StreamRecorder. Habla con el motor por HTTP en `127.0.0.1:8085` y lo arranca como
+proceso acompañante.
 
-## Recommended IDE Setup
+```bash
+npm install
+npm run tauri dev      # desarrollo
+npm run tauri build    # instalador de la plataforma
+```
 
-[VS Code](https://code.visualstudio.com/) + [Svelte](https://marketplace.visualstudio.com/items?itemName=svelte.svelte-vscode) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer).
+- `src/` es la interfaz (Svelte 5).
+- `src-tauri/` es el código Rust y la configuración de empaquetado.
+- `src-tauri/tauri.windows.conf.json` aplica solo en Windows (instalador NSIS y ffmpeg incluido).
+
+Los instaladores de las tres plataformas los compila `.github/workflows/build.yml`.

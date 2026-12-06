@@ -53,7 +53,8 @@ async def run_for_url(raw_url: str, config_mgr: ConfigManager, nvenc_worker: Nve
         return
 
     platform_name, username = parsed
-    settings = config_mgr.data["settings"]
+    settings = {**config_mgr.data["settings"],
+                "ffmpeg_path": config_mgr.data["paths"].get("ffmpeg_path", "ffmpeg")}
     temp_root = Path(config_mgr.data["paths"]["temp_dir"])
     temp_root.mkdir(parents=True, exist_ok=True)
 

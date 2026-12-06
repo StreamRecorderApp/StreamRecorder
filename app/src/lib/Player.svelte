@@ -1,24 +1,15 @@
 <script lang="ts">
-  // Reproductor de la Biblioteca, dentro de la zona principal. El vídeo lo dibuja mpv (ventana nativa
-  // colocada encima del hueco); la barra de controles es de la app y va debajo, porque el HTML no
-  // puede dibujarse encima de mpv. En pantalla completa se enciende la skin de mpv (suji).
+  // Reproductor de la Biblioteca, dentro de la zona principal: el mismo <video> web en todas
+  // las plataformas (WKWebView en Mac, WebView2 en Windows), con la barra de controles propia
+  // debajo y miniaturas al pasar el ratón por la línea de tiempo.
   import { onMount, untrack } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
-  import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { app, confirmDialog, covered, openSheet, toast } from "./store.svelte";
-  import { get, post, url } from "./api";
+  import { post, url } from "./api";
   import Icon from "./Icon.svelte";
   import PlaylistMenu from "./PlaylistMenu.svelte";
 
-  // ---------- motor: mpv integrado (si está) o el reproductor de la web (respaldo)
-  let mpvReady = $state<boolean | null>(null);
-  let mpvFailed = $state(false);
-  const useMpv = $derived(mpvReady === true && !mpvFailed);
-  let outputDir = "";
-
   let video: HTMLVideoElement | undefined = $state();
-  let stage: HTMLDivElement | undefined = $state();
   let speed = $state(1);
   let error = $state(false);
   let paused = $state(false);
@@ -51,10 +42,6 @@
     app.player?.onChange?.();
   }
 
-  const mpv = (args: unknown[]) => invoke("mpv_command", { args }).catch(() => null);
-  /** suji (la skin de mpv) solo en pantalla completa: en la ventana manda la barra de la app */
-  const suji = (on: boolean) => mpv(["change-list", "script-opts", "append", `suji-enabled=${on ? "yes" : "no"}`]);
-
   // ---------- tiempo y recorte
   let trim = $state(false);
   let tIn = $state<number | null>(null);
@@ -69,37 +56,34 @@
   };
   const trimLen = $derived(tIn != null && tOut != null && tOut > tIn ? tOut - tIn : null);
 
-  const position = () => (useMpv ? now : (video?.currentTime ?? 0));
+  const position = () => video?.currentTime ?? 0;
   function seekTo(t: number) {
     t = Math.max(0, Math.min(total || t, t));
     now = t;
-    if (useMpv) mpv(["seek", t, "absolute+exact"]);
-    else if (video) video.currentTime = t;
+    if (video) video.currentTime = t;
   }
   function seekBy(d: number) {
-    if (useMpv) mpv(["seek", d, "relative"]);
-    else if (video) video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + d));
+    if (video) video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + d));
   }
   function togglePause() {
-    if (useMpv) mpv(["cycle", "pause"]);
-    else if (video) video.paused ? video.play() : video.pause();
+    if (video) video.paused ? video.play() : video.pause();
   }
   function setPaused(p: boolean) {
-    if (useMpv) mpv(["set_property", "pause", p]);
-    else if (video) p ? video.pause() : video.play().catch(() => {});
+    if (video) p ? video.pause() : video.play().catch(() => {});
   }
   function setVolume(v: number) {
     volume = v;
     muted = false;
-    mpv(["set_property", "volume", v]);
-    mpv(["set_property", "mute", false]);
+    if (video) { video.volume = v / 100; video.muted = false; }
   }
-  function toggleMute() { muted = !muted; mpv(["set_property", "mute", muted]); }
+  function toggleMute() {
+    muted = !muted;
+    if (video) video.muted = muted;
+  }
   const SPEEDS = [1, 1.25, 1.5, 2, 0.5, 0.75];
   function nextSpeed() {
     speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length] ?? 1;
-    if (useMpv) mpv(["set_property", "speed", speed]);
-    else if (video) video.playbackRate = speed;
+    if (video) video.playbackRate = speed;
   }
 
   function markIn() {
@@ -132,7 +116,6 @@
   let bar: HTMLDivElement | undefined = $state();
   let hoverT = $state<number | null>(null);
   let dragging = $state(false);
-  let thumbInfo: { width: number; height: number; disabled?: boolean; available?: boolean } | null = null;
   const timeAt = (clientX: number) => {
     const r = bar!.getBoundingClientRect();
     return Math.max(0, Math.min(1, (clientX - r.left) / r.width)) * total;
@@ -147,7 +130,7 @@
     if (!total) return;
     const t = timeAt(e.clientX);
     hoverT = t;
-    if (dragging) { now = t; if (useMpv) mpv(["seek", t, "absolute+keyframes"]); }
+    if (dragging) now = t;
     showThumb(t, e.clientX);
   }
   function barUp(e: PointerEvent) {
@@ -155,16 +138,29 @@
   }
   function barLeave() {
     hoverT = null;
-    if (useMpv) mpv(["script-message", "clear"]);
+    thumbUrl = null;
+    thumbBucket = -1;
+    if (thumbTimer) { clearTimeout(thumbTimer); thumbTimer = null; }
   }
+  // Miniatura del segundo sobre el que está el ratón: la genera el motor con ffmpeg y se
+  // guarda en caché, así no hay que decodificar el vídeo dos veces en el reproductor.
+  let thumbUrl = $state<string | null>(null);
+  let thumbX = $state(0);
+  let thumbBucket = -1;
+  let thumbTimer: ReturnType<typeof setTimeout> | null = null;
   function showThumb(t: number, clientX: number) {
-    if (!useMpv || !stage || !thumbInfo || thumbInfo.disabled || covered()) return;
-    const k = window.devicePixelRatio || 1;
-    const r = stage.getBoundingClientRect();
-    const w = thumbInfo.width, h = thumbInfo.height;
-    const x = Math.round(Math.max(8 * k, Math.min(r.width * k - w - 8 * k, (clientX - r.left) * k - w / 2)));
-    const y = Math.round(r.height * k - h - 12 * k);
-    mpv(["script-message", "thumb", String(t), String(x), String(y)]);
+    if (!current || covered() || !bar) return;
+    const r = bar.getBoundingClientRect();
+    thumbX = Math.max(48, Math.min(r.width - 48, clientX - r.left));
+    const bucket = Math.max(0, Math.round(t));
+    if (bucket === thumbBucket) return;
+    thumbBucket = bucket;
+    if (thumbTimer) clearTimeout(thumbTimer);
+    const p = current.p;
+    thumbTimer = setTimeout(() => {
+      if (hoverT == null) return;
+      thumbUrl = url(`/library/frame?p=${encodeURIComponent(p)}&t=${bucket}`);
+    }, 120);
   }
 
   // ---------- posición guardada por vídeo
@@ -195,84 +191,28 @@
   }
   const savedVolume = () => { try { return Number(localStorage.getItem("sr_volume") ?? 1); } catch { return 1; } };
 
-  // ---------- zona de mpv: se coloca encima del hueco del vídeo
-  function rect(hidden = false) {
-    if (!stage || hidden) return { x: 0, y: 0, w: 0, h: 0 };
-    const r = stage.getBoundingClientRect();
-    const k = window.devicePixelRatio || 1;
-    return { x: Math.round(r.left * k), y: Math.round(r.top * k), w: Math.round(r.width * k), h: Math.round(r.height * k) };
-  }
-  const coverHidden = $derived(covered());
-  function syncRect() {
-    if (useMpv && app.player) invoke("mpv_rect", { rect: rect(coverHidden) }).catch(() => {});
-  }
-  $effect(() => {
-    void coverHidden; void trim; void full; void tab;
-    if (!useMpv || !stage) return;
-    requestAnimationFrame(() => requestAnimationFrame(syncRect));
-  });
-  $effect(() => {
-    if (!useMpv || !stage) return;
-    const ro = new ResizeObserver(() => syncRect());
-    ro.observe(stage);
-    window.addEventListener("resize", syncRect);
-    return () => { ro.disconnect(); window.removeEventListener("resize", syncRect); };
-  });
-
   async function setFull(on: boolean) {
     if (full === on) return;
     full = on;
-    if (useMpv) suji(on);
     try { await getCurrentWindow().setFullscreen(on); } catch {}
-    requestAnimationFrame(() => requestAnimationFrame(syncRect));
-  }
-
-  function pathOf(p: string) {
-    return outputDir.replace(/[\\/]+$/, "") + "\\" + p.replace(/\//g, "\\");
   }
 
   onMount(() => {
     volume = Math.round(savedVolume() * 100);
-    invoke<boolean>("mpv_available").then((ok) => (mpvReady = ok)).catch(() => (mpvReady = false));
-    const un = listen<Record<string, unknown>>("mpv", (e) => {
-      const ev = e.payload;
-      if (ev.event === "closed") {
-        if (app.player && useMpv) { mpvFailed = true; toast("mpv se cerró: se usa el reproductor básico.", "warn"); }
-        return;
-      }
-      if (ev.event === "client-message") {
-        const args = ev.args as string[];
-        if (args?.[0] === "sr-key") key(args[1]);
-        else if (args?.[0] === "thumbfast-info") { try { thumbInfo = JSON.parse(args[1]); } catch {} }
-        return;
-      }
-      if (ev.event !== "property-change") return;
-      const v = ev.data;
-      switch (ev.name) {
-        case "time-pos": if (typeof v === "number" && !dragging) now = v; break;
-        case "duration": if (typeof v === "number") total = v; break;
-        case "pause": paused = !!v; break;
-        case "fullscreen": if (app.player) setFull(!!v); break;
-        case "volume": if (typeof v === "number") { volume = Math.round(v); try { localStorage.setItem("sr_volume", String(v / 100)); } catch {} } break;
-        case "mute": muted = !!v; break;
-        case "speed": if (typeof v === "number") speed = v; break;
-        case "eof-reached": if (v) onEnded(); break;
-      }
-    });
     return () => {
-      un.then((f) => f());
       savePos();
       if (saveTimer) clearInterval(saveTimer);
       if (full) getCurrentWindow().setFullscreen(false).catch(() => {});
-      if (useMpv) { mpv(["script-message", "clear"]); suji(true); }
       release();
     };
   });
 
   // ---------- cargar el vídeo cuando cambia el elemento actual
   $effect(() => {
-    if (!current || mpvReady === null) return;
+    if (!current) return;
     const item = current;
+    thumbBucket = -1;
+    thumbUrl = null;
     untrack(() => {
       error = false;
       resetTrim();
@@ -281,22 +221,7 @@
       const resume = Number(localStorage.getItem(posKey(item.p)) ?? 0);
       if (saveTimer) clearInterval(saveTimer);
       saveTimer = setInterval(savePos, 5000);
-      if (useMpv) {
-        requestAnimationFrame(async () => {
-          // Se pregunta al abrir: la carpeta puede haber cambiado en Ajustes
-          try { outputDir = (await get<{ paths: { output_dir: string } }>("/api/settings")).paths.output_dir; } catch {}
-          invoke("mpv_open", {
-            path: pathOf(item.p),
-            start: resume > 0 ? resume : 0,
-            rect: rect(coverHidden),
-            volume: savedVolume() * 100,
-            userAgent: null,
-            referrer: null,
-          })
-            .then(() => { suji(full); mpv(["set_property", "speed", speed]); })
-            .catch((err) => { mpvFailed = true; toast(`mpv no pudo abrir el vídeo (${err}); se usa el reproductor básico.`, "warn", 7000); });
-        });
-      } else if (video) {
+      if (video) {
         video.src = url("/library/video?p=" + encodeURIComponent(item.p));
         video.playbackRate = speed;
         video.volume = savedVolume();
@@ -304,16 +229,6 @@
         video.play().catch(() => {});
       }
     });
-  });
-
-  // Si mpv falla a mitad, el vídeo pasa al reproductor básico
-  $effect(() => {
-    if (mpvFailed && video && current && !video.getAttribute("src")) {
-      untrack(() => {
-        video!.src = url("/library/video?p=" + encodeURIComponent(current!.p));
-        video!.play().catch(() => {});
-      });
-    }
   });
 
   function go(delta: number) {
@@ -329,7 +244,6 @@
   }
 
   async function release() {
-    if (useMpv) await invoke("mpv_stop").catch(() => {});
     if (video) { video.pause(); video.removeAttribute("src"); video.load(); }
   }
 
@@ -357,14 +271,13 @@
     else app.player.idx = Math.min(app.player.idx, app.player.list.length - 1);
   }
 
-  // Teclas: las que se pulsan con el vídeo (mpv) activo llegan como "sr-key"; las demás, aquí
   function key(k: string) {
     if (!app.player || app.confirm) return;
     if (k === "next") go(1);
     else if (k === "prev") go(-1);
     else if (k === "mark-in" && trim) markIn();
     else if (k === "mark-out" && trim) markOut();
-    else if (k === "escape") full ? (useMpv ? mpv(["set_property", "fullscreen", false]) : setFull(false)) : close();
+    else if (k === "escape") full ? setFull(false) : close();
   }
 
   function onKey(e: KeyboardEvent) {
@@ -375,9 +288,9 @@
       " ": togglePause,
       ArrowRight: () => seekBy(10),
       ArrowLeft: () => seekBy(-10),
-      ArrowUp: () => (useMpv ? mpv(["add", "volume", 5]) : video && (video.volume = Math.min(1, video.volume + 0.1))),
-      ArrowDown: () => (useMpv ? mpv(["add", "volume", -5]) : video && (video.volume = Math.max(0, video.volume - 0.1))),
-      f: () => (useMpv ? mpv(["cycle", "fullscreen"]) : document.fullscreenElement ? document.exitFullscreen() : video?.requestFullscreen()),
+      ArrowUp: () => video && (video.volume = Math.min(1, video.volume + 0.1)),
+      ArrowDown: () => video && (video.volume = Math.max(0, video.volume - 0.1)),
+      f: () => (document.fullscreenElement ? document.exitFullscreen() : video?.requestFullscreen()),
       m: toggleMute,
       n: () => key("next"),
       p: () => key("prev"),
@@ -404,28 +317,24 @@
         <span class="muted small">{app.player.idx + 1} de {app.player.list.length}</span>
       </div>
 
-      <div class="stage" bind:this={stage} role="presentation" ondblclick={() => !useMpv && setFull(!full)}>
-        {#if useMpv}
-          {#if coverHidden}<div class="cover muted">El vídeo vuelve al cerrar el menú</div>{/if}
-        {:else if mpvReady !== null}
-          <!-- svelte-ignore a11y_media_has_caption -->
-          <video bind:this={video} controls preload="metadata"
+      <div class="stage" role="presentation" ondblclick={() => setFull(!full)}>
+        <!-- svelte-ignore a11y_media_has_caption -->
+        <video bind:this={video} controls={full} preload="metadata"
             onerror={() => { if (video?.getAttribute("src")) error = true; }}
             onvolumechange={() => { try { localStorage.setItem("sr_volume", String(video?.volume ?? 1)); } catch {} }}
             ontimeupdate={() => (now = video?.currentTime ?? 0)}
             ondurationchange={() => (total = Number.isFinite(video?.duration) ? video!.duration : 0)}
             onplay={() => (paused = false)} onpause={() => (paused = true)}
             onended={onEnded}></video>
-          {#if error}
-            <div class="err">
-              <p>No se puede reproducir dentro de la app. Si el vídeo se grabó en H.265/AV1, Windows necesita sus extensiones de vídeo; si no, puede que el archivo esté dañado.</p>
-              <button class="primary" onclick={() => action("play")}><Icon name="external" />Abrir en el reproductor de Windows</button>
-            </div>
-          {/if}
+        {#if error}
+          <div class="err">
+            <p>No se puede reproducir dentro de la app. Si el vídeo se grabó en H.265/AV1, el sistema puede necesitar sus extensiones de vídeo; si no, puede que el archivo esté dañado.</p>
+            <button class="primary" onclick={() => action("play")}><Icon name="external" />Abrir en el reproductor del sistema</button>
+          </div>
         {/if}
       </div>
 
-      {#if useMpv && !full}
+      {#if !full}
         <div class="pbar">
           <div class="tl" bind:this={bar} role="slider" tabindex="-1" aria-label="Posición" aria-valuemin={0} aria-valuemax={Math.round(total)} aria-valuenow={Math.round(now)}
             onpointerdown={barDown} onpointermove={barMove} onpointerup={barUp} onpointerleave={barLeave}>
@@ -435,6 +344,9 @@
               {#if hoverT != null}<span class="ghostline" style:left={pct(hoverT)}></span>{/if}
               <span class="knob" style:left={pct(now)}></span>
             </div>
+            {#if thumbUrl && hoverT != null}
+              <div class="thumb-pop" style:left="{thumbX}px"><img src={thumbUrl} alt="" onerror={() => (thumbUrl = null)} /></div>
+            {/if}
           </div>
           <div class="ctl">
             <button class="ghost play" title={paused ? "Reproducir (espacio)" : "Pausa (espacio)"} onclick={togglePause}><Icon name={paused ? "play" : "pause"} size={18} /></button>
@@ -448,7 +360,7 @@
             <button class="ghost speed num" title="Velocidad (clic para cambiar)" onclick={nextSpeed}>{speed}×</button>
             <button class="ghost" title={muted ? "Activar sonido (M)" : "Silenciar (M)"} onclick={toggleMute}><Icon name={muted || !volume ? "mute" : "volume"} size={17} /></button>
             <input class="vol" type="range" min="0" max="100" value={volume} oninput={(e) => setVolume(Number((e.currentTarget as HTMLInputElement).value))} aria-label="Volumen" />
-            <button class="ghost" title="Pantalla completa (F o doble clic en el vídeo)" onclick={() => mpv(["set_property", "fullscreen", true])}><Icon name="expand" size={17} /></button>
+            <button class="ghost" title="Pantalla completa (F o doble clic en el vídeo)" onclick={() => setFull(!full)}><Icon name="expand" size={17} /></button>
           </div>
         </div>
       {/if}
@@ -516,11 +428,11 @@
             {#if current.date}<dt>Fecha</dt><dd>{current.date}</dd>{/if}
             {#if current.duration}<dt>Duración</dt><dd class="num">{current.duration}</dd>{/if}
             {#if current.size}<dt>Tamaño</dt><dd class="num">{current.size}</dd>{/if}
-            <dt>Reproductor</dt><dd>{useMpv ? "mpv integrado" : "básico (sin mpv)"}</dd>
+            <dt>Reproductor</dt><dd>integrado</dd>
           </dl>
           <div class="keys">
             <h4>Teclas</h4>
-            <p>Espacio pausa · ←/→ ±10 s · ↑/↓ volumen · M silenciar · F pantalla completa · N/P siguiente/anterior · I/O inicio/final del recorte · Esc volver{#if useMpv} · , y . fotograma a fotograma · S captura{/if}</p>
+            <p>Espacio pausa · ←/→ ±10 s · ↑/↓ volumen · M silenciar · F pantalla completa · N/P siguiente/anterior · I/O inicio/final del recorte · Esc volver</p>
           </div>
         {/if}
       </aside>
@@ -552,6 +464,8 @@
   .ghostline { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: rgba(255,255,255,.7); }
   .knob { position: absolute; top: 50%; width: 13px; height: 13px; margin: -6.5px 0 0 -6.5px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.5); opacity: 0; transition: opacity .1s; }
   .tl:hover .knob, .tl:active .knob { opacity: 1; }
+  .thumb-pop { position: absolute; bottom: 26px; transform: translateX(-50%); pointer-events: none; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: #000; box-shadow: 0 6px 18px rgba(0,0,0,.55); z-index: 3; }
+  .thumb-pop img { display: block; width: 160px; height: auto; }
   .ctl { display: flex; align-items: center; gap: 2px; }
   .ctl .ghost { padding: 7px; }
   .ctl .play { color: var(--text); }
