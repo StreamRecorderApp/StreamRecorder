@@ -1,24 +1,54 @@
 from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
+import re
+import sys
 import yaml
 
 
 def bundled_ffmpeg() -> str | None:
     """ffmpeg que viene dentro del programa (la app indica su carpeta en SR_FFMPEG_DIR)."""
     folder = os.environ.get("SR_FFMPEG_DIR")
-    if folder:
-        exe = Path(folder) / "ffmpeg.exe"
+    if not folder:
+        return None
+    for name in ("ffmpeg.exe", "ffmpeg"):
+        exe = Path(folder) / name
         if exe.is_file():
             return str(exe)
     return None
 
+
+def platform_paths() -> dict:
+    """Carpetas por defecto de este sistema (cada SO tiene las suyas)."""
+    home = Path.home()
+    if sys.platform == "win32":
+        local = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
+        temp = local / "StreamRecorder" / "temp"
+        output = home / "Videos" / "StreamRecorder"
+    elif sys.platform == "darwin":
+        temp = home / "Library" / "Caches" / "StreamRecorder" / "temp"
+        output = home / "Movies" / "StreamRecorder"
+    else:
+        cache = Path(os.environ.get("XDG_CACHE_HOME") or home / ".cache")
+        videos = Path(os.environ.get("XDG_VIDEOS_DIR") or home / "Videos")
+        temp = cache / "StreamRecorder" / "temp"
+        output = videos / "StreamRecorder"
+    return {"temp_dir": str(temp), "output_dir": str(output), "ffmpeg_path": "ffmpeg"}
+
+
+def foreign_path(value: str) -> bool:
+    """True si la ruta es de otro sistema y aquí no puede existir (H:\\... en macOS, /... en Windows)."""
+    if not value:
+        return False
+    if os.name == "nt":
+        return value.startswith("/") and not value.startswith("//")
+    if re.match(r"^[A-Za-z]:[\\/]", value):
+        return True
+    return value.startswith("\\\\")  # ruta de red \\servidor\...
+
+
 DEFAULT_CONFIG = {
-    "paths": {
-        "temp_dir": "C:\\Temp\\stream_recorder_tmp",
-        "output_dir": "H:\\zzzzzzzzzzzzzzzzzz\\grabaciones",
-        "ffmpeg_path": "C:\\ffmpeg\\bin\\ffmpeg.exe",
-    },
+    "paths": platform_paths(),
     "settings": {
         "check_interval_seconds": 30,
         "max_concurrent_renders": 2,
@@ -62,13 +92,32 @@ class ConfigManager:
             with open(self.config_path, "r", encoding="utf-8") as f:
                 loaded = yaml.safe_load(f) or {}
             self.data = self._merge_defaults(DEFAULT_CONFIG, loaded)
+        changed = self._resolve_paths()
         self._resolve_ffmpeg()
+        if changed:
+            self.save()
         return self.data
 
+    def _resolve_paths(self) -> bool:
+        """Rutas de otro sistema (una config copiada de Windows a macOS, o al revés) -> las de este.
+        Devuelve True si cambió algo, para guardarlo."""
+        paths = self.data.setdefault("paths", {})
+        defaults = platform_paths()
+        changed = False
+        for key in ("temp_dir", "output_dir"):
+            current = str(paths.get(key) or "").strip()
+            if not current or foreign_path(current):
+                if paths.get(key) != defaults[key]:
+                    paths[key] = defaults[key]
+                    changed = True
+        return changed
+
     def _resolve_ffmpeg(self) -> None:
-        """Ruta vacía o que no existe -> ffmpeg integrado (si lo hay)."""
+        """Ruta vacía, de otro sistema o que no existe -> ffmpeg integrado (si lo hay)."""
         paths = self.data.setdefault("paths", {})
         current = str(paths.get("ffmpeg_path") or "").strip()
+        if foreign_path(current):
+            current = paths["ffmpeg_path"] = "ffmpeg"
         bundled = bundled_ffmpeg()
         if bundled and (not current or not Path(current).is_file()):
             paths["ffmpeg_path"] = bundled
