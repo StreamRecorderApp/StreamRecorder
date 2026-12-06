@@ -26,6 +26,14 @@
       "csp": null
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IERGRTA3MUNFOTUxOEFENTMKUldSVHJSaVZ6bkhnMzZYTGdWNFQ0SlR4NGpVcnJiWlFNM2o3anBSckMvSUZ5a2t0eU9ISXZPSUEK",
+      "endpoints": [
+        "https://github.com/StreamRecorderApp/StreamRecorder/releases/latest/download/latest.json"
+      ]
+    }
+  },
   "bundle": {
     "active": true,
     "externalBin": [
@@ -37,10 +45,7 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ],
-    "resources": {
-      "resources/mpv/": "mpv/"
-    }
+    ]
   }
 }
 
