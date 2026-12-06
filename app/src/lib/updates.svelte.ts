@@ -1,0 +1,74 @@
+// Aviso de versión nueva y actualización desde la propia app.
+// Usa el plugin updater de Tauri: consulta el último release publicado y, si hay
+// una versión nueva firmada, la descarga, la instala y reinicia la app.
+import { getVersion } from "@tauri-apps/api/app";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { check, type Update } from "@tauri-apps/plugin-updater";
+
+type Available = { version: string; notes: string };
+
+export const updates = $state({
+  current: "",
+  checking: false,
+  available: null as Available | null,
+  installing: false,
+  progress: -1, // % descargado; -1 mientras no se sepa
+  error: "",
+  checked: false,
+});
+
+let pending: Update | null = null;
+
+export async function loadVersion(): Promise<void> {
+  try {
+    updates.current = await getVersion();
+  } catch {
+    /* fuera de Tauri (navegador de desarrollo) no hay versión */
+  }
+}
+
+/** Busca una versión nueva. Devuelve true si la hay. `interactive` deja el error visible. */
+export async function checkUpdates(interactive = true): Promise<boolean> {
+  if (updates.checking || updates.installing) return false;
+  updates.checking = true;
+  updates.error = "";
+  try {
+    pending = await check();
+    updates.available = pending ? { version: pending.version, notes: pending.body ?? "" } : null;
+    updates.checked = true;
+    return pending !== null;
+  } catch (e) {
+    updates.available = null;
+    if (interactive) updates.error = e instanceof Error ? e.message : String(e);
+    return false;
+  } finally {
+    updates.checking = false;
+  }
+}
+
+/** Descarga e instala la versión encontrada y reinicia la app. */
+export async function installUpdate(): Promise<void> {
+  if (!pending || updates.installing) return;
+  updates.installing = true;
+  updates.progress = -1;
+  updates.error = "";
+  let total = 0;
+  let done = 0;
+  try {
+    await pending.downloadAndInstall((event) => {
+      if (event.event === "Started") {
+        total = event.data.contentLength ?? 0;
+        updates.progress = total ? 0 : -1;
+      } else if (event.event === "Progress") {
+        done += event.data.chunkLength;
+        if (total) updates.progress = Math.min(99, Math.round((done / total) * 100));
+      } else if (event.event === "Finished") {
+        updates.progress = 100;
+      }
+    });
+    await relaunch();
+  } catch (e) {
+    updates.error = e instanceof Error ? e.message : String(e);
+    updates.installing = false;
+  }
+}
