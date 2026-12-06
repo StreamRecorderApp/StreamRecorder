@@ -1,5 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 # Motor sin ventana para la app Tauri:  python -m PyInstaller --noconfirm --distpath dist StreamRecorderEngine.spec
+import sys
 from PyInstaller.utils.hooks import collect_all
 
 datas, binaries = [], []
@@ -18,4 +19,5 @@ a = Analysis(['engine.py'], pathex=['.'], binaries=binaries, datas=datas, hidden
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], name='StreamRecorderEngine', debug=False,
           bootloader_ignore_signals=False, strip=False, upx=True, runtime_tmpdir=None,
-          console=False, disable_windowed_traceback=False, icon='assets/app.ico')
+          console=False, disable_windowed_traceback=False,
+          icon='assets/app.ico' if sys.platform == 'win32' else None)
