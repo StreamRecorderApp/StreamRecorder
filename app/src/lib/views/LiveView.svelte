@@ -3,6 +3,7 @@
   import { app, openSheet, parseSession, report, toast } from "../store.svelte";
   import { get, post, url, type Model, type StatsResponse } from "../api";
   import { age, ageLevel, platformName, since } from "../format";
+  import { t } from "../i18n.svelte";
   import Icon from "../Icon.svelte";
   import LiveViewer from "../LiveViewer.svelte";
   import ModelMenu from "../ModelMenu.svelte";
@@ -124,8 +125,8 @@
   const hue = (u: string) => [...u].reduce((a, c) => a + c.charCodeAt(0) * 7, 0) % 360;
   const mbStr = (v: number) => (v >= 1024 ? `${(v / 1024).toFixed(2)} GB` : `${v.toFixed(0)} MB`);
   const lastOf = (m: Model) => {
-    const t = lastSeen[m.key.toLowerCase()];
-    return t ? `grabada ${since(t)}` : "sin vídeos todavía";
+    const when = lastSeen[m.key.toLowerCase()];
+    return when ? t("live.recordedAgo", { when: since(when) }) : t("live.noVideosYet");
   };
   const counts = $derived({ all: e.models.length, rec: e.active.length, online: onlineAll.length, offline: offlineAll.length, paused: pausedAll.length });
 </script>
@@ -133,34 +134,34 @@
 <div class="live" class:watching={watching.length > 0}>
   <div class="top">
     <div class="ph">
-      <h1>Directo</h1>
+      <h1>{t("live.title")}</h1>
       <span class="sub">
-        {#if !e.recording.enabled}Vigilancia detenida · el renderizado sigue funcionando
-        {:else}{focus.length ? `Modo solo: ${focus.length} de ${e.recording.total_models}` : `${e.recording.total_models} modelos`} · {e.recording.active_count}{e.recording.limit ? ` de ${e.recording.limit}` : ""} grabando{/if}
+        {#if !e.recording.enabled}{t("live.watchStopped")}
+        {:else}{focus.length ? t("live.focusSub", { n: focus.length, total: e.recording.total_models }) : t("live.modelsSub", { n: e.recording.total_models })} · {e.recording.limit ? t("live.recordingCountLimit", { n: e.recording.active_count, limit: e.recording.limit }) : t("live.recordingCount", { n: e.recording.active_count })}{/if}
       </span>
       <div class="r">
-        <label class="search"><Icon name="search" size={15} /><input type="search" placeholder="Buscar modelo" bind:value={q} /></label>
-        <button class="primary" onclick={openAdd}><Icon name="plus" size={16} />Añadir modelo</button>
+        <label class="search"><Icon name="search" size={15} /><input type="search" placeholder={t("live.searchPlaceholder")} bind:value={q} /></label>
+        <button class="primary" onclick={openAdd}><Icon name="plus" size={16} />{t("live.addModel")}</button>
       </div>
     </div>
 
     {#if showAdd}
       <form class="add" onsubmit={add}>
         <Icon name="plus" size={16} />
-        <input bind:this={addInput} class="grow" type="text" placeholder="Pega un enlace (https://chaturbate.com/usuario) o escribe un usuario" bind:value={raw} />
-        <select bind:value={platform} title="Plataforma si escribes solo el usuario">
+        <input bind:this={addInput} class="grow" type="text" placeholder={t("live.addPlaceholder")} bind:value={raw} />
+        <select bind:value={platform} title={t("live.platformTitle")}>
           {#each ["Chaturbate", "Stripchat", "AmateurTV", "CamSoda"] as p}<option>{p}</option>{/each}
         </select>
-        <button class="primary" type="submit" disabled={adding || !raw.trim()}>Añadir</button>
-        <button class="ghost" type="button" title="Cancelar" onclick={() => (showAdd = false)}><Icon name="close" size={16} /></button>
+        <button class="primary" type="submit" disabled={adding || !raw.trim()}>{t("live.add")}</button>
+        <button class="ghost" type="button" title={t("common.cancel")} onclick={() => (showAdd = false)}><Icon name="close" size={16} /></button>
       </form>
     {/if}
 
     {#if focus.length}
       <div class="banner focus">
         <Icon name="target" size={16} />
-        <span class="grow"><b>Modo solo</b> · solo se vigila a <b>{focusNames}</b>. Las demás no se comprueban.</span>
-        <button class="sm" onclick={async () => report(await post("/api/model", { action: "focus_clear" }))}>Volver a todas</button>
+        <span class="grow"><b>{t("shell.focusMode")}</b> · {t("live.focusOnly", { names: focusNames })}</span>
+        <button class="sm" onclick={async () => report(await post("/api/model", { action: "focus_clear" }))}>{t("live.backToAll")}</button>
       </div>
     {/if}
     {#if e.recording.disk_warning}
@@ -168,19 +169,19 @@
     {/if}
 
     <div class="chips">
-      <button class="chip" class:on={filter === "all"} onclick={() => (filter = "all")}>Todas <span class="c">{counts.all}</span></button>
-      <button class="chip" class:on={filter === "rec"} onclick={() => (filter = "rec")}><span class="sd" style:background="var(--live)"></span>Grabando <span class="c">{counts.rec}</span></button>
-      <button class="chip" class:on={filter === "online"} onclick={() => (filter = "online")}><span class="sd" style:background="var(--amber)"></span>Conectadas sin grabar <span class="c">{counts.online}</span></button>
-      <button class="chip" class:on={filter === "offline"} onclick={() => (filter = "offline")}><span class="sd" style:background="#5c6370"></span>Desconectadas <span class="c">{counts.offline}</span></button>
-      <button class="chip" class:on={filter === "paused"} onclick={() => (filter = "paused")}>Pausadas <span class="c">{counts.paused}</span></button>
+      <button class="chip" class:on={filter === "all"} onclick={() => (filter = "all")}>{t("live.all")} <span class="c">{counts.all}</span></button>
+      <button class="chip" class:on={filter === "rec"} onclick={() => (filter = "rec")}><span class="sd" style:background="var(--live)"></span>{t("live.recording")} <span class="c">{counts.rec}</span></button>
+      <button class="chip" class:on={filter === "online"} onclick={() => (filter = "online")}><span class="sd" style:background="var(--amber)"></span>{t("live.onlineNotRecording")} <span class="c">{counts.online}</span></button>
+      <button class="chip" class:on={filter === "offline"} onclick={() => (filter = "offline")}><span class="sd" style:background="#5c6370"></span>{t("live.offline")} <span class="c">{counts.offline}</span></button>
+      <button class="chip" class:on={filter === "paused"} onclick={() => (filter = "paused")}>{t("live.paused")} <span class="c">{counts.paused}</span></button>
       <span class="vs"></span>
-      <select bind:value={plat} class:on={plat} aria-label="Plataforma">
-        <option value="">Todas las plataformas</option>
+      <select bind:value={plat} class:on={plat} aria-label={t("live.platformAria")}>
+        <option value="">{t("live.allPlatforms")}</option>
         {#each ["chaturbate", "stripchat", "amateurtv", "camsoda"] as p}<option value={p}>{platformName(p)}</option>{/each}
       </select>
-      <select bind:value={order} aria-label="Orden">
-        <option value="prio">Orden: prioridad</option>
-        <option value="name">Orden: nombre</option>
+      <select bind:value={order} aria-label={t("live.orderAria")}>
+        <option value="prio">{t("live.orderPriority")}</option>
+        <option value="name">{t("live.orderName")}</option>
       </select>
     </div>
   </div>
@@ -190,46 +191,46 @@
 
     <div class="list">
       {#if show("rec")}
-        <h2 class="sec">Grabando <span class="c">{recList.length}</span><span class="line"></span></h2>
+        <h2 class="sec">{t("live.recording")} <span class="c">{recList.length}</span><span class="line"></span></h2>
         {#if recList.length}
           <div class="rec-grid">
             {#each recList as { r, s, m } (r.name)}
               <article class="rc" class:on={watching.includes(r.name)}>
-                <button class="shot" onclick={() => watch(r.name)} title={watching.includes(r.name) ? "Ya está en el visor" : "Ver en directo (la grabación sigue)"}>
-                  {#if r.thumb}<img src={url(r.thumb)} alt="" />{:else}<span class="nothumb">Sin imagen todavía</span>{/if}
-                  <span class="lt">EN DIRECTO</span>
-                  <span class="hov"><span class="vbtn"><Icon name="eye" size={15} />{watching.includes(r.name) ? "Viendo" : "Ver"}</span></span>
+                <button class="shot" onclick={() => watch(r.name)} title={watching.includes(r.name) ? t("live.alreadyInViewer") : t("live.watchLiveTitle")}>
+                  {#if r.thumb}<img src={url(r.thumb)} alt="" />{:else}<span class="nothumb">{t("live.noThumb")}</span>{/if}
+                  <span class="lt">{t("live.liveBadge")}</span>
+                  <span class="hov"><span class="vbtn"><Icon name="eye" size={15} />{watching.includes(r.name) ? t("live.watching") : t("live.watch")}</span></span>
                 </button>
                 <div class="info">
                   <div class="row">
-                    <button class="link ellipsis nm" onclick={() => s.platform && openSheet(`${s.platform}::${s.user}`)} title="Ficha de {s.user}">{s.user}</button>
+                    <button class="link ellipsis nm" onclick={() => s.platform && openSheet(`${s.platform}::${s.user}`)} title={t("player.profileTitle", { user: s.user })}>{s.user}</button>
                     {#if s.platform}<span class="plat-tag {s.platform.toLowerCase()}">{s.platform}</span>{/if}
-                    {#if m?.priority === 2}<span class="prio-hi" title="Prioridad alta"><Icon name="prio-high" size={14} /></span>{/if}
+                    {#if m?.priority === 2}<span class="prio-hi" title={t("live.highPriority")}><Icon name="prio-high" size={14} /></span>{/if}
                     <span class="grow"></span>
                     {#if m}<ModelMenu {m} />{/if}
                   </div>
-                  <div class="st num"><span>{r.media}</span><span>{mbStr(r.mb)}</span><span class="age {ageLevel(r.age)}" title="Último segmento recibido">{age(r.age)}</span></div>
+                  <div class="st num"><span>{r.media}</span><span>{mbStr(r.mb)}</span><span class="age {ageLevel(r.age)}" title={t("live.lastSegment")}>{age(r.age)}</span></div>
                 </div>
               </article>
             {/each}
           </div>
         {:else}
-          <div class="none">{e.recording.enabled ? "Ninguna modelo en directo ahora mismo." : "La vigilancia está detenida: pulsa «Vigilancia detenida» abajo a la izquierda para empezar."}</div>
+          <div class="none">{e.recording.enabled ? t("live.noneNow") : t("live.watchStoppedHint")}</div>
         {/if}
       {/if}
 
       {#if show("online") && onlineList.length}
-        <h2 class="sec">Conectadas sin grabar <span class="c">{onlineList.length}</span><span class="line"></span></h2>
+        <h2 class="sec">{t("live.onlineNotRecording")} <span class="c">{onlineList.length}</span><span class="line"></span></h2>
         <div class="rows">
           {#each onlineList as m (m.key)}
             <div class="orow">
               {#if avatars.has(m.key.toLowerCase())}<img class="av" src={avatarUrl(m)} alt="" loading="lazy" />{:else}<span class="av" style:--h={hue(m.user)}>{initials(m.user)}</span>{/if}
               <div class="grow">
                 <div class="row"><button class="link nm ellipsis" onclick={() => openSheet(m.key)}>{m.user}</button><span class="plat-tag {m.platform.toLowerCase()}">{platformName(m.platform)}</span></div>
-                <div class="why">{m.state === "No grabable" ? (m.reason ?? "No se puede grabar") : `En espera: ya hay ${e.recording.limit} grabaciones a la vez`}</div>
+                <div class="why">{m.state === "No grabable" ? (m.reason ?? t("live.cannotRecord")) : t("live.waitingLimit", { n: e.recording.limit })}</div>
               </div>
               {#if m.state === "En espera (límite)" && (m.priority ?? 1) < 2}
-                <button class="sm" title="Con prioridad alta pasa delante de las de menos prioridad" onclick={() => setPriority(m, 2)}><Icon name="prio-high" size={14} />Darle prioridad</button>
+                <button class="sm" title={t("live.priorityHint")} onclick={() => setPriority(m, 2)}><Icon name="prio-high" size={14} />{t("live.givePriority")}</button>
               {/if}
               <ModelMenu {m} />
             </div>
@@ -238,7 +239,7 @@
       {/if}
 
       {#if show("offline")}
-        <h2 class="sec">Desconectadas <span class="c">{offlineList.length}</span><span class="line"></span></h2>
+        <h2 class="sec">{t("live.offline")} <span class="c">{offlineList.length}</span><span class="line"></span></h2>
         {#if offlineList.length}
           <div class="off-grid">
             {#each offlineList as m (m.key)}
@@ -246,24 +247,24 @@
                 {#if avatars.has(m.key.toLowerCase())}<img class="av" src={avatarUrl(m)} alt="" loading="lazy" />{:else}<span class="av" style:--h={hue(m.user)}>{initials(m.user)}</span>{/if}
                 <div class="t">
                   <button class="link nm ellipsis" onclick={() => openSheet(m.key)}>{m.user}</button>
-                  <small><span class="plat-tag {m.platform.toLowerCase()}">{platformName(m.platform)}</span> <span class="ellipsis">{m.state === "Fuera del modo solo" ? "fuera del modo solo" : lastOf(m)}</span></small>
+                  <small><span class="plat-tag {m.platform.toLowerCase()}">{platformName(m.platform)}</span> <span class="ellipsis">{m.state === "Fuera del modo solo" ? t("live.outOfFocus") : lastOf(m)}</span></small>
                 </div>
                 <span class="mk">
-                  {#if m.priority === 2}<span class="prio-hi" title="Prioridad alta"><Icon name="prio-high" size={14} /></span>{/if}
-                  {#if m.priority === 0}<span title="Prioridad baja"><Icon name="prio-low" size={14} /></span>{/if}
-                  {#if m.notify}<span title="Te avisa al conectarse"><Icon name="bell" size={14} /></span>{/if}
+                  {#if m.priority === 2}<span class="prio-hi" title={t("live.highPriority")}><Icon name="prio-high" size={14} /></span>{/if}
+                  {#if m.priority === 0}<span title={t("live.lowPriority")}><Icon name="prio-low" size={14} /></span>{/if}
+                  {#if m.notify}<span title={t("live.notifies")}><Icon name="bell" size={14} /></span>{/if}
                 </span>
                 <ModelMenu {m} />
               </div>
             {/each}
           </div>
         {:else}
-          <div class="none">Ninguna.</div>
+          <div class="none">{t("live.none")}</div>
         {/if}
       {/if}
 
       {#if show("paused") && pausedList.length}
-        <h2 class="sec">Pausadas <span class="c">{pausedList.length}</span><span class="line"></span></h2>
+        <h2 class="sec">{t("live.paused")} <span class="c">{pausedList.length}</span><span class="line"></span></h2>
         <div class="off-grid paused">
           {#each pausedList as m (m.key)}
             <div class="oc">
@@ -272,7 +273,7 @@
                 <button class="link nm ellipsis" onclick={() => openSheet(m.key)}>{m.user}</button>
                 <small><span class="plat-tag {m.platform.toLowerCase()}">{platformName(m.platform)}</span> {lastOf(m)}</small>
               </div>
-              <button class="ghost" title="Reanudar" onclick={async () => report(await post("/api/model", { action: "pause", platform: m.platform, username: m.user }))}><Icon name="play" size={15} /></button>
+              <button class="ghost" title={t("live.resume")} onclick={async () => report(await post("/api/model", { action: "pause", platform: m.platform, username: m.user }))}><Icon name="play" size={15} /></button>
               <ModelMenu {m} />
             </div>
           {/each}
@@ -280,7 +281,7 @@
       {/if}
 
       {#if !e.models.length}
-        <div class="none">Todavía no hay modelos. Pulsa «Añadir modelo» y pega el enlace de su sala.</div>
+        <div class="none">{t("live.noModels")}</div>
       {/if}
     </div>
   </div>

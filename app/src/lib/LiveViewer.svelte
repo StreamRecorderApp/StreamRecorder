@@ -8,6 +8,7 @@
   import { app, openSheet, parseSession, toast } from "./store.svelte";
   import { get } from "./api";
   import { age, ageLevel } from "./format";
+  import { t } from "./i18n.svelte";
   import Icon from "./Icon.svelte";
 
   let { watching = $bindable([]) }: { watching?: string[] } = $props();
@@ -57,7 +58,7 @@
     const isHls = url.includes(".m3u8");
     if (isHls && !video.canPlayType("application/vnd.apple.mpegurl") && Hls.isSupported()) {
       const hls = new Hls({ enableWorker: true });
-      hls.on(Hls.Events.ERROR, (_event, data) => { if (data.fatal) fail(c, "No se pudo abrir el directo."); });
+      hls.on(Hls.Events.ERROR, (_event, data) => { if (data.fatal) fail(c, t("viewer.playError")); });
       hls.loadSource(url);
       hls.attachMedia(video);
       players[c.name] = hls;
@@ -71,7 +72,7 @@
   export async function add(name: string) {
     const open = visible.find((c) => c.name === name);
     if (open) { cur = name; applyAudio(); return; }
-    if (visible.length >= MAX) { toast(`Como máximo ${MAX} directos a la vez: cierra uno antes.`, "warn"); return; }
+    if (visible.length >= MAX) { toast(t("viewer.tooMany", { max: MAX }), "warn"); return; }
     const info = parseSession(name);
     const cell: Cell = { name, user: info.user, platform: info.platform, status: "loading" };
     cells.push(cell);
@@ -85,9 +86,9 @@
   async function openCell(c: Cell, name: string) {
     if (isClosed(c)) return;
     // Enlace nuevo cada vez: Chaturbate los da de un solo uso
-    const res: Live = await get<Live>(`/api/live?name=${encodeURIComponent(name)}`).catch(() => ({ ok: false, msg: "Sin conexión con el motor." }));
+    const res: Live = await get<Live>(`/api/live?name=${encodeURIComponent(name)}`).catch(() => ({ ok: false, msg: t("viewer.engineDown") }));
     if (isClosed(c)) return;
-    if (!res.ok || !res.url) { fail(c, res.msg || "Ya no está en directo."); return; }
+    if (!res.ok || !res.url) { fail(c, res.msg || t("viewer.offline")); return; }
     urls[name] = res.url;
     c.status = "playing";
     await tick();
@@ -101,7 +102,7 @@
     for (const c of cells) {
       if (c.status !== "playing") continue;
       const v = videos[c.name];
-      if (v && v.error) fail(c, "El reproductor no pudo abrir el directo.");
+      if (v && v.error) fail(c, t("viewer.playerError"));
       else if (v && v.ended) c.status = "ended";
     }
   }
@@ -164,7 +165,7 @@
   }
 
   const statusText = (c: Cell) =>
-    c.status === "loading" ? "Conectando…" : c.status === "ended" ? "El directo ha terminado" : c.status === "error" ? (c.msg ?? "No se pudo abrir") : "";
+    c.status === "loading" ? t("viewer.connecting") : c.status === "ended" ? t("viewer.ended") : c.status === "error" ? (c.msg ?? t("viewer.openError")) : "";
 </script>
 
 <svelte:window onkeydown={onKey} />
@@ -181,7 +182,7 @@
                 playsinline
                 muted={muted || c.name !== curCell?.name}
                 onended={() => (c.status = "ended")}
-                onerror={() => fail(c, "El reproductor no pudo abrir el directo.")}
+                onerror={() => fail(c, t("viewer.playerError"))}
               ></video>
             {:else}
               <span class="state">{statusText(c)}</span>
@@ -189,7 +190,7 @@
           </div>
         </div>
       {/each}
-      {#if visible.length === 3}<div class="cell empty-slot">Pulsa «Ver» en otra modelo para llenar este hueco</div>{/if}
+      {#if visible.length === 3}<div class="cell empty-slot">{t("viewer.emptySlot")}</div>{/if}
     </div>
 
     {#if curCell}
@@ -197,17 +198,17 @@
         <div class="who grow">
           <div class="row"><b class="ellipsis">{curCell.user}</b>{#if curCell.platform}<span class="plat-tag {curCell.platform.toLowerCase()}">{curCell.platform}</span>{/if}</div>
           <small class="muted num">
-            {#if rec}Grabando · {rec.media} · {rec.mb >= 1024 ? (rec.mb / 1024).toFixed(2) + " GB" : rec.mb.toFixed(0) + " MB"} · <span class="age {ageLevel(rec.age)}">último dato hace {age(rec.age)}</span>
-            {:else}{statusText(curCell) || "Ya no se está grabando"}{/if}
+            {#if rec}{t("viewer.recording", { media: rec.media, size: rec.mb >= 1024 ? (rec.mb / 1024).toFixed(2) + " GB" : rec.mb.toFixed(0) + " MB" })}<span class="age {ageLevel(rec.age)}">{t("viewer.lastData", { age: age(rec.age) })}</span>
+            {:else}{statusText(curCell) || t("viewer.notRecording")}{/if}
           </small>
         </div>
         <div class="vol">
-          <button class="ghost" title={muted ? "Activar el sonido (M)" : "Silenciar (M)"} onclick={() => { muted = !muted; applyAudio(); }}><Icon name={muted ? "mute" : "volume"} size={17} /></button>
-          <input type="range" min="0" max="100" bind:value={volume} oninput={onVolume} aria-label="Volumen" />
+          <button class="ghost" title={muted ? t("viewer.soundOn") : t("viewer.soundOff")} onclick={() => { muted = !muted; applyAudio(); }}><Icon name={muted ? "mute" : "volume"} size={17} /></button>
+          <input type="range" min="0" max="100" bind:value={volume} oninput={onVolume} aria-label={t("viewer.volume")} />
         </div>
-        <button class="ghost" title="Ficha de {curCell.user}" onclick={() => curCell?.platform && openSheet(`${curCell.platform}::${curCell.user}`)}><Icon name="user" size={17} />Ficha</button>
-        <button class="ghost" title={full ? "Salir de pantalla completa (Esc)" : "Pantalla completa (F)"} onclick={() => setFull(!full)}><Icon name="expand" size={17} /></button>
-        <button class="ghost" title="Cerrar el visor" onclick={closeAll}><Icon name="close" size={17} /></button>
+        <button class="ghost" title={t("player.profileTitle", { user: curCell.user })} onclick={() => curCell?.platform && openSheet(`${curCell.platform}::${curCell.user}`)}><Icon name="user" size={17} />{t("viewer.profile")}</button>
+        <button class="ghost" title={full ? t("viewer.fullOff") : t("viewer.fullOn")} onclick={() => setFull(!full)}><Icon name="expand" size={17} /></button>
+        <button class="ghost" title={t("viewer.close")} onclick={closeAll}><Icon name="close" size={17} /></button>
       </div>
     {/if}
 
@@ -215,11 +216,11 @@
       <div class="tabs">
         {#each visible as c, i (c.name)}
           <span class="tab" class:on={c.name === curCell?.name}>
-            <button class="tl" onclick={() => pick(c.name)} title="Escuchar esta ({i + 1})"><b>{i + 1}</b>{c.user}</button>
-            <button class="x" title="Quitar del visor" onclick={() => close(c.name)}><Icon name="close" size={13} /></button>
+            <button class="tl" onclick={() => pick(c.name)} title={t("viewer.listen", { n: i + 1 })}><b>{i + 1}</b>{c.user}</button>
+            <button class="x" title={t("viewer.removeTab")} onclick={() => close(c.name)}><Icon name="close" size={13} /></button>
           </span>
         {/each}
-        <span class="hint">{visible.length < MAX ? "Pulsa «Ver» en otra para verlas a la vez · " : ""}1–4 audio · M silenciar · F pantalla completa</span>
+        <span class="hint">{visible.length < MAX ? t("viewer.hintMore") : ""}{t("viewer.hintKeys")}</span>
       </div>
     {/if}
   </section>
