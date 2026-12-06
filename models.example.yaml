@@ -1,18 +1,18 @@
-# Copia este archivo como models.yaml. Es la lista de modelos que vigila el programa
-# y se puede editar a mano mientras corre (se recarga solo) o desde la app.
+# Copy this file to models.yaml. It is the list of models the program watches and it can be
+# edited by hand while it runs (it reloads itself) or from the app.
 #
-# enabled: false = pausado (no se vigila)
-# priority: alta | normal | baja (decide a quién se graba antes si hay límite)
+# enabled: false = paused (not watched)
+# priority: high | normal | low (who gets recorded first when there is a limit)
 models:
   - platform: chaturbate
-    username: ejemplo_modelo
+    username: example_model
     enabled: true
     notify: false
     priority: normal
-    tags: [favoritas]
+    tags: [favorites]
     notes: ""
   - platform: amateurtv
-    username: otro_ejemplo
+    username: another_example
     enabled: false
     notify: true
-    priority: alta
+    priority: high

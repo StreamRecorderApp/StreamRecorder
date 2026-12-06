@@ -6,6 +6,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { app, confirmDialog, covered, openSheet, toast } from "./store.svelte";
   import { post, url } from "./api";
+  import { t } from "./i18n.svelte";
   import Icon from "./Icon.svelte";
   import PlaylistMenu from "./PlaylistMenu.svelte";
 
@@ -37,7 +38,7 @@
     if (!current) return;
     const on = !current.fav;
     const res = await post<{ ok: boolean; msg?: string }>("/library/favorite", { p: current.p, on }).catch(() => ({ ok: false }));
-    if (!res.ok) { toast("No se pudo cambiar el favorito.", "warn"); return; }
+    if (!res.ok) { toast(t("player.favError"), "warn"); return; }
     current.fav = on;
     app.player?.onChange?.();
   }
@@ -103,10 +104,10 @@
   async function saveTrim() {
     if (!current || trimLen == null || tIn == null || tOut == null) return;
     saving = true;
-    const res = await post("/library/trim", { p: current.p, start: tIn, end: tOut }).catch(() => ({ ok: false, msg: "No se pudo contactar con el motor." }));
+    const res = await post("/library/trim", { p: current.p, start: tIn, end: tOut }).catch(() => ({ ok: false, msg: t("common.engineDown") }));
     saving = false;
-    if (!res.ok) { toast(res.msg || "No se pudo recortar.", "warn"); return; }
-    toast(`${res.msg} Aparece en la Biblioteca como «${current.user ?? ""} … recorte».`, "ok", 6000);
+    if (!res.ok) { toast(res.msg || t("player.trimError"), "warn"); return; }
+    toast(t("player.trimDone", { msg: res.msg, user: current.user ?? "" }), "ok", 6000);
     trim = false; tIn = null; tOut = null;
     app.player?.onChange?.();
   }
@@ -312,9 +313,9 @@
   <div class="player" class:full>
     <div class="main">
       <div class="top">
-        <button class="ghost back" onclick={close} title="Volver (Esc)"><Icon name="back" size={16} />Volver</button>
+        <button class="ghost back" onclick={close} title={t("player.backTitle")}><Icon name="back" size={16} />{t("player.back")}</button>
         <span class="faint">·</span>
-        <span class="muted small">{app.player.idx + 1} de {app.player.list.length}</span>
+        <span class="muted small">{t("player.of", { i: app.player.idx + 1, n: app.player.list.length })}</span>
       </div>
 
       <div class="stage" role="presentation" ondblclick={() => setFull(!full)}>
@@ -328,15 +329,15 @@
             onended={onEnded}></video>
         {#if error}
           <div class="err">
-            <p>No se puede reproducir dentro de la app. Si el vídeo se grabó en H.265/AV1, el sistema puede necesitar sus extensiones de vídeo; si no, puede que el archivo esté dañado.</p>
-            <button class="primary" onclick={() => action("play")}><Icon name="external" />Abrir en el reproductor del sistema</button>
+            <p>{t("player.errorText")}</p>
+            <button class="primary" onclick={() => action("play")}><Icon name="external" />{t("player.openExternal")}</button>
           </div>
         {/if}
       </div>
 
       {#if !full}
         <div class="pbar">
-          <div class="tl" bind:this={bar} role="slider" tabindex="-1" aria-label="Posición" aria-valuemin={0} aria-valuemax={Math.round(total)} aria-valuenow={Math.round(now)}
+          <div class="tl" bind:this={bar} role="slider" tabindex="-1" aria-label={t("player.positionAria")} aria-valuemin={0} aria-valuemax={Math.round(total)} aria-valuenow={Math.round(now)}
             onpointerdown={barDown} onpointermove={barMove} onpointerup={barUp} onpointerleave={barLeave}>
             <div class="track">
               {#if trim && tIn != null}<span class="trange" class:open={tOut == null} style:left={pct(tIn)} style:width={total ? `${(((tOut ?? total) - tIn) / total) * 100}%` : "0"}></span>{/if}
@@ -349,30 +350,30 @@
             {/if}
           </div>
           <div class="ctl">
-            <button class="ghost play" title={paused ? "Reproducir (espacio)" : "Pausa (espacio)"} onclick={togglePause}><Icon name={paused ? "play" : "pause"} size={18} /></button>
+            <button class="ghost play" title={paused ? t("player.playTitle") : t("player.pauseTitle")} onclick={togglePause}><Icon name={paused ? "play" : "pause"} size={18} /></button>
             <button class="ghost" title="−10 s (←)" onclick={() => seekBy(-10)}><Icon name="rewind" size={17} /></button>
             <button class="ghost" title="+10 s (→)" onclick={() => seekBy(10)}><Icon name="forward" size={17} /></button>
-            <button class="ghost" title="Anterior (P)" disabled={app.player.list.length < 2} onclick={() => go(-1)}><Icon name="prev" size={16} /></button>
-            <button class="ghost" title="Siguiente (N)" disabled={app.player.list.length < 2} onclick={() => go(1)}><Icon name="next" size={16} /></button>
-            <span class="time num"><b>{clock(now)}</b> / {clock(total)}{#if hoverT != null}<span class="to"> · ir a {clock(hoverT)}</span>{/if}</span>
+            <button class="ghost" title={t("player.prevTitle")} disabled={app.player.list.length < 2} onclick={() => go(-1)}><Icon name="prev" size={16} /></button>
+            <button class="ghost" title={t("player.nextTitle")} disabled={app.player.list.length < 2} onclick={() => go(1)}><Icon name="next" size={16} /></button>
+            <span class="time num"><b>{clock(now)}</b> / {clock(total)}{#if hoverT != null}<span class="to">{t("player.goTo", { time: clock(hoverT) })}</span>{/if}</span>
             <span class="grow"></span>
-            <button class="ghost" class:on-trim={trim} title="Recortar un trozo" onclick={() => (trim ? resetTrim() : (trim = true))}><Icon name="cut" size={16} /></button>
-            <button class="ghost speed num" title="Velocidad (clic para cambiar)" onclick={nextSpeed}>{speed}×</button>
-            <button class="ghost" title={muted ? "Activar sonido (M)" : "Silenciar (M)"} onclick={toggleMute}><Icon name={muted || !volume ? "mute" : "volume"} size={17} /></button>
-            <input class="vol" type="range" min="0" max="100" value={volume} oninput={(e) => setVolume(Number((e.currentTarget as HTMLInputElement).value))} aria-label="Volumen" />
-            <button class="ghost" title="Pantalla completa (F o doble clic en el vídeo)" onclick={() => setFull(!full)}><Icon name="expand" size={17} /></button>
+            <button class="ghost" class:on-trim={trim} title={t("player.trimTitle")} onclick={() => (trim ? resetTrim() : (trim = true))}><Icon name="cut" size={16} /></button>
+            <button class="ghost speed num" title={t("player.speedTitle")} onclick={nextSpeed}>{speed}×</button>
+            <button class="ghost" title={muted ? t("player.unmuteTitle") : t("player.muteTitle")} onclick={toggleMute}><Icon name={muted || !volume ? "mute" : "volume"} size={17} /></button>
+            <input class="vol" type="range" min="0" max="100" value={volume} oninput={(e) => setVolume(Number((e.currentTarget as HTMLInputElement).value))} aria-label={t("player.volumeAria")} />
+            <button class="ghost" title={t("player.fullTitle")} onclick={() => setFull(!full)}><Icon name="expand" size={17} /></button>
           </div>
         </div>
       {/if}
 
       {#if trim && !full}
         <div class="trim">
-          <button onclick={markIn} title="Marcar el inicio en el punto actual (I)"><Icon name="mark-in" size={16} />Inicio <b class="num">{clock(tIn)}</b></button>
-          <button onclick={markOut} title="Marcar el final en el punto actual (O)"><Icon name="mark-out" size={16} />Final <b class="num">{clock(tOut)}</b></button>
-          <span class="muted small grow">{trimLen != null ? `Recorte de ${clock(trimLen)}. El original no se toca.` : "Coloca el vídeo y marca inicio (I) y final (O). El original no se toca."}</span>
-          <button class="ghost" onclick={previewTrim} disabled={tIn == null}><Icon name="play" size={14} />Ver desde el inicio</button>
-          <button class="primary" onclick={saveTrim} disabled={trimLen == null || saving}><Icon name="cut" size={16} />{saving ? "Guardando…" : "Guardar recorte"}</button>
-          <button class="ghost" title="Cancelar" onclick={resetTrim}><Icon name="close" size={16} /></button>
+          <button onclick={markIn} title={t("player.markInTitle")}><Icon name="mark-in" size={16} />{t("player.markIn")} <b class="num">{clock(tIn)}</b></button>
+          <button onclick={markOut} title={t("player.markOutTitle")}><Icon name="mark-out" size={16} />{t("player.markOut")} <b class="num">{clock(tOut)}</b></button>
+          <span class="muted small grow">{trimLen != null ? t("player.trimRange", { len: clock(trimLen) }) : t("player.trimHint")}</span>
+          <button class="ghost" onclick={previewTrim} disabled={tIn == null}><Icon name="play" size={14} />{t("player.preview")}</button>
+          <button class="primary" onclick={saveTrim} disabled={trimLen == null || saving}><Icon name="cut" size={16} />{saving ? t("player.saving") : t("player.saveTrim")}</button>
+          <button class="ghost" title={t("common.cancel")} onclick={resetTrim}><Icon name="close" size={16} /></button>
         </div>
       {/if}
 
@@ -381,18 +382,18 @@
           <div class="grow">
             <div class="title row">
               {#if current.user && current.platform}
-                <button class="link ellipsis" title="Ficha de {current.user}" onclick={() => openSheet(`${current.platform}::${current.user}`)}>{current.user}</button>
+                <button class="link ellipsis" title={t("player.profileTitle", { user: current.user })} onclick={() => openSheet(`${current.platform}::${current.user}`)}>{current.user}</button>
               {:else}<span class="ellipsis">{current.user ?? current.name}</span>{/if}
               {#if current.platform}<span class="plat-tag {current.platform.toLowerCase()}">{current.platform}</span>{/if}
             </div>
             <div class="muted small">{[current.date, current.duration, current.size].filter(Boolean).join(" · ")}</div>
           </div>
           <div class="acts">
-            <button class="sm" class:fav-on={current.fav} title={current.fav ? "Quitar de favoritos" : "Favorito (no se borra en la limpieza automática)"} onclick={toggleFav}><Icon name={current.fav ? "star-fill" : "star"} size={15} />Favorito</button>
-            <PlaylistMenu ps={() => (current ? [current.p] : [])} label="A una lista" up />
-            <button class="sm ghost" title="Mostrar en la carpeta" onclick={() => action("folder")}><Icon name="folder" size={15} />Carpeta</button>
-            <button class="sm ghost" title="Abrir en el reproductor de Windows" onclick={() => action("play")}><Icon name="external" size={15} /></button>
-            <button class="sm ghost danger-hover" title="Borrar el vídeo" onclick={remove}><Icon name="trash" size={15} /></button>
+            <button class="sm" class:fav-on={current.fav} title={current.fav ? t("player.favOff") : t("player.favOnTitle")} onclick={toggleFav}><Icon name={current.fav ? "star-fill" : "star"} size={15} />{t("player.favorite")}</button>
+            <PlaylistMenu ps={() => (current ? [current.p] : [])} label={t("player.toPlaylist")} up />
+            <button class="sm ghost" title={t("player.showFolder")} onclick={() => action("folder")}><Icon name="folder" size={15} />{t("player.folder")}</button>
+            <button class="sm ghost" title={t("player.openSystem")} onclick={() => action("play")}><Icon name="external" size={15} /></button>
+            <button class="sm ghost danger-hover" title={t("player.deleteTitle")} onclick={remove}><Icon name="trash" size={15} /></button>
           </div>
         </div>
       {/if}
@@ -401,20 +402,20 @@
     {#if !full}
       <aside class="side">
         <div class="tabs">
-          <button class:on={tab === "next"} onclick={() => (tab = "next")}>A continuación</button>
-          <button class:on={tab === "info"} onclick={() => (tab = "info")}>Detalles</button>
+          <button class:on={tab === "next"} onclick={() => (tab = "next")}>{t("player.upNext")}</button>
+          <button class:on={tab === "info"} onclick={() => (tab = "info")}>{t("player.details")}</button>
         </div>
         {#if tab === "next"}
           <div class="auto">
-            <span>Reproducción continua</span>
-            <button class="sw" class:on={autoNext} role="switch" aria-checked={autoNext} aria-label="Reproducción continua" onclick={toggleAutoNext}></button>
+            <span>{t("player.autoplay")}</span>
+            <button class="sw" class:on={autoNext} role="switch" aria-checked={autoNext} aria-label={t("player.autoplay")} onclick={toggleAutoNext}></button>
           </div>
           <div class="upn">
             {#each app.player.list as it, i (it.p)}
               <button class="un" class:cur={i === app.player.idx} onclick={() => playAt(i)}>
                 <span class="im"><img loading="lazy" src={thumb(it.p)} alt="" />{#if it.duration}<span class="dur num">{it.duration}</span>{/if}</span>
                 <span class="tx">
-                  {#if i === app.player.idx}<span class="now">Reproduciendo</span>{/if}
+                  {#if i === app.player.idx}<span class="now">{t("player.playing")}</span>{/if}
                   <b class="ellipsis">{it.user ?? it.name}</b>
                   <small>{[it.platform, it.date].filter(Boolean).join(" · ")}</small>
                   {#if it.size}<small>{it.size}</small>{/if}
@@ -424,15 +425,15 @@
           </div>
         {:else}
           <dl class="kv">
-            <dt>Archivo</dt><dd class="mono">{current.name}</dd>
-            {#if current.date}<dt>Fecha</dt><dd>{current.date}</dd>{/if}
-            {#if current.duration}<dt>Duración</dt><dd class="num">{current.duration}</dd>{/if}
-            {#if current.size}<dt>Tamaño</dt><dd class="num">{current.size}</dd>{/if}
-            <dt>Reproductor</dt><dd>integrado</dd>
+            <dt>{t("player.file")}</dt><dd class="mono">{current.name}</dd>
+            {#if current.date}<dt>{t("player.date")}</dt><dd>{current.date}</dd>{/if}
+            {#if current.duration}<dt>{t("player.durationLabel")}</dt><dd class="num">{current.duration}</dd>{/if}
+            {#if current.size}<dt>{t("player.size")}</dt><dd class="num">{current.size}</dd>{/if}
+            <dt>{t("player.playerLabel")}</dt><dd>{t("player.integrated")}</dd>
           </dl>
           <div class="keys">
-            <h4>Teclas</h4>
-            <p>Espacio pausa · ←/→ ±10 s · ↑/↓ volumen · M silenciar · F pantalla completa · N/P siguiente/anterior · I/O inicio/final del recorte · Esc volver</p>
+            <h4>{t("player.keys")}</h4>
+            <p>{t("player.keysHelp")}</p>
           </div>
         {/if}
       </aside>

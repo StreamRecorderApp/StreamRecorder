@@ -6,30 +6,31 @@
   import { get, post, url } from "../api";
   import Icon from "../Icon.svelte";
   import PlaylistMenu from "../PlaylistMenu.svelte";
+  import { t, tp } from "../i18n.svelte";
 
   type LibItem = Required<Omit<PlayItem, "live" | "seen">> & { dur_s: number | null; bytes: number; seen?: boolean | null; reasons?: string[] };
   type ContItem = LibItem & { pos: number; left: number };
 
   // ---------- opciones de orden y filtros
   const sorts = [
-    { id: "date_desc", label: "Más recientes" },
-    { id: "date_asc", label: "Más antiguos" },
-    { id: "dur_desc", label: "Más largos" },
-    { id: "dur_asc", label: "Más cortos" },
-    { id: "size_desc", label: "Más pesados" },
-    { id: "size_asc", label: "Más ligeros" },
-    { id: "name", label: "Nombre (A-Z)" },
-    { id: "model", label: "Por modelo (A-Z)" },
-    { id: "random", label: "Aleatorio" },
+    { id: "date_desc", label: t("lib.sortDateDesc") },
+    { id: "date_asc", label: t("lib.sortDateAsc") },
+    { id: "dur_desc", label: t("lib.sortDurDesc") },
+    { id: "dur_asc", label: t("lib.sortDurAsc") },
+    { id: "size_desc", label: t("lib.sortSizeDesc") },
+    { id: "size_asc", label: t("lib.sortSizeAsc") },
+    { id: "name", label: t("lib.sortName") },
+    { id: "model", label: t("lib.sortModel") },
+    { id: "random", label: t("lib.sortRandom") },
   ];
   const seens = [
-    { id: "", label: "Vistos y sin ver" },
-    { id: "0", label: "Sin ver" },
-    { id: "1", label: "Ya vistos" },
+    { id: "", label: t("lib.seenAll") },
+    { id: "0", label: t("lib.unseen") },
+    { id: "1", label: t("lib.seen") },
   ];
   let seed = $state(String(Math.floor(Math.random() * 1e9)));
   const platforms = [
-    { id: "", label: "Todas las plataformas" },
+    { id: "", label: t("lib.allPlatforms") },
     { id: "chaturbate", label: "Chaturbate" },
     { id: "stripchat", label: "Stripchat" },
     { id: "amateurtv", label: "AmateurTV" },
@@ -37,25 +38,25 @@
   ];
   // [mín, máx) en segundos
   const durations: { id: string; label: string; range: [number | null, number | null] }[] = [
-    { id: "", label: "Cualquier duración", range: [null, null] },
-    { id: "lt5", label: "Menos de 5 min", range: [null, 300] },
-    { id: "5to30", label: "5 – 30 min", range: [300, 1800] },
-    { id: "30to60", label: "30 – 60 min", range: [1800, 3600] },
-    { id: "gt60", label: "Más de 1 hora", range: [3600, null] },
+    { id: "", label: t("lib.anyDuration"), range: [null, null] },
+    { id: "lt5", label: t("lib.lt5"), range: [null, 300] },
+    { id: "5to30", label: t("lib.m5to30"), range: [300, 1800] },
+    { id: "30to60", label: t("lib.m30to60"), range: [1800, 3600] },
+    { id: "gt60", label: t("lib.gt60"), range: [3600, null] },
   ];
   const MB = 1024 * 1024;
   const sizes: { id: string; label: string; range: [number | null, number | null] }[] = [
-    { id: "", label: "Cualquier tamaño", range: [null, null] },
-    { id: "lt100", label: "Menos de 100 MB", range: [null, 100 * MB] },
-    { id: "100to1g", label: "100 MB – 1 GB", range: [100 * MB, 1024 * MB] },
-    { id: "1to5g", label: "1 – 5 GB", range: [1024 * MB, 5 * 1024 * MB] },
-    { id: "gt5g", label: "Más de 5 GB", range: [5 * 1024 * MB, null] },
+    { id: "", label: t("lib.anySize"), range: [null, null] },
+    { id: "lt100", label: t("lib.lt100"), range: [null, 100 * MB] },
+    { id: "100to1g", label: t("lib.size100to1g"), range: [100 * MB, 1024 * MB] },
+    { id: "1to5g", label: t("lib.size1to5g"), range: [1024 * MB, 5 * 1024 * MB] },
+    { id: "gt5g", label: t("lib.gt5g"), range: [5 * 1024 * MB, null] },
   ];
   const dates: { id: string; label: string; days: number | null }[] = [
-    { id: "", label: "Cualquier fecha", days: null },
-    { id: "1", label: "Últimas 24 h", days: 1 },
-    { id: "7", label: "Últimos 7 días", days: 7 },
-    { id: "30", label: "Últimos 30 días", days: 30 },
+    { id: "", label: t("lib.anyDate"), days: null },
+    { id: "1", label: t("lib.last24h"), days: 1 },
+    { id: "7", label: t("lib.last7"), days: 7 },
+    { id: "30", label: t("lib.last30"), days: 30 },
   ];
 
   const saved = (() => {
@@ -94,11 +95,11 @@
       const d = await get<{ lists: (PL & { items?: LibItem[] })[] }>(`/library/playlists?name=${encodeURIComponent(name)}`);
       lists = d.lists.map(({ name, count }) => ({ name, count }));
       items = d.lists.find((l) => l.name === name)?.items ?? [];
-    } catch { toast("No se pudo cargar la lista.", "warn"); }
+    } catch { toast(t("lib.loadListError"), "warn"); }
     loading = false;
   }
   async function listAction(body: Record<string, unknown>, reload = true) {
-    const res = await post("/library/playlist", { name: listName, ...body }).catch(() => ({ ok: false, msg: "No se pudo contactar con el motor." }));
+    const res = await post("/library/playlist", { name: listName, ...body }).catch(() => ({ ok: false, msg: t("common.engineDown") }));
     if (res.msg) toast(res.msg, res.ok ? "ok" : "warn");
     if (res.ok && reload) await openList(listName);
     return res.ok;
@@ -117,7 +118,7 @@
     if (await listAction({ action: "rename", new_name: n }, false)) { listName = n; openList(n); }
   }
   async function deleteList() {
-    if (!(await confirmDialog(`¿Borrar la lista «${listName}»?`, "Solo se borra la lista; los vídeos no se tocan.", { ok: "Borrar lista", danger: true }))) return;
+    if (!(await confirmDialog(t("lib.deleteListTitle", { name: listName }), t("lib.deleteListText"), { ok: t("lib.deleteListOk"), danger: true }))) return;
     if (await listAction({ action: "delete" }, false)) backToAll();
   }
   function backToAll() {
@@ -147,7 +148,7 @@
     selected.clear();
     items = [];
     loading = true;
-    await junkFetch(true).catch(() => toast("No se pudo empezar la revisión.", "warn"));
+    await junkFetch(true).catch(() => toast(t("lib.junkStartError"), "warn"));
     if (junk?.running && !junkPoll) junkPoll = setInterval(() => junkFetch().catch(() => {}), 1000);
   }
   $effect(() => () => { if (junkPoll) clearInterval(junkPoll); });
@@ -194,7 +195,7 @@
       matched = d.matched;
       matchedSize = d.matched_size;
     } catch {
-      toast("No se pudo cargar la biblioteca.", "warn");
+      toast(t("lib.loadError"), "warn");
     }
     loading = false;
     loadContinue();
@@ -233,7 +234,7 @@
   async function toggleFav(it: LibItem) {
     const on = !it.fav;
     const res = await post<{ ok: boolean; msg?: string }>("/library/favorite", { p: it.p, on }).catch(() => ({ ok: false, msg: "" }));
-    if (!res.ok) { toast(res.msg || "No se pudo cambiar el favorito.", "warn"); return; }
+    if (!res.ok) { toast(res.msg || t("lib.favError"), "warn"); return; }
     it.fav = on;
     for (const c of cont) if (c.p === it.p) c.fav = on;
     if (f.fav && !on) load();
@@ -338,10 +339,10 @@
   }
 
   async function action(it: LibItem, a: "play" | "folder" | "delete") {
-    if (a === "delete" && !(await confirmDialog("¿Borrar este vídeo?", it.name, { ok: "Borrar", danger: true }))) return;
+    if (a === "delete" && !(await confirmDialog(t("lib.deleteVideoTitle"), it.name, { ok: t("lib.deleteOk"), danger: true }))) return;
     const res = await post("/library/action", { p: it.p, action: a });
-    if (!res.ok) toast(res.msg || "No se pudo.", "warn");
-    else if (a === "delete") { toast("Vídeo borrado."); load(); }
+    if (!res.ok) toast(res.msg || t("lib.cannotChange"), "warn");
+    else if (a === "delete") { toast(t("lib.videoDeleted")); load(); }
   }
 
   onMount(() => { load(); loadLists(); migrateSeen(); loadModels(); });
@@ -364,7 +365,7 @@
   async function markSeen(on: boolean) {
     const ps = selItems.map((it) => it.p);
     const res = await post("/library/watched", { ps, on }).catch(() => ({ ok: false }));
-    if (!res.ok) { toast("No se pudo cambiar.", "warn"); return; }
+    if (!res.ok) { toast(t("lib.cannotChange"), "warn"); return; }
     for (const it of selItems) it.seen = on;
     toast(on ? `Marcados ${ps.length} como vistos.` : `Marcados ${ps.length} como sin ver.`);
     if (f.seen) load();
@@ -412,15 +413,15 @@
   }
 
   // ---------- agrupar por día (si se ordena por fecha)
-  const DAYS = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+  const DAYS = $derived(t("lib.weekdays").split(","));
   function dayLabel(d: string): string {
     const m = d.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
-    if (!m) return "Sin fecha";
+    if (!m) return t("lib.noDate");
     const date = new Date(+m[3], +m[2] - 1, +m[1]);
     const today = new Date(); today.setHours(0, 0, 0, 0);
     const diff = Math.round((today.getTime() - date.getTime()) / 86400000);
-    if (diff === 0) return "Hoy";
-    if (diff === 1) return "Ayer";
+    if (diff === 0) return t("lib.today");
+    if (diff === 1) return t("lib.yesterday");
     const txt = `${DAYS[date.getDay()]} ${+m[1]}/${+m[2]}${date.getFullYear() !== today.getFullYear() ? "/" + m[3] : ""}`;
     return diff < 7 ? txt[0].toUpperCase() + txt.slice(1) : `${+m[1]}/${+m[2]}/${m[3]}`;
   }
@@ -441,37 +442,37 @@
 <svelte:window onkeydown={onKey} />
 
 <div class="lib">
-  <nav class="lside" aria-label="Vistas de la biblioteca">
-    <h4>Vistas</h4>
-    <button class="li" class:on={view === "all"} onclick={() => setView("all")}><Icon name="library" size={15} /><span class="grow ellipsis">Todo</span><span class="c">{total}</span></button>
-    <button class="li" class:on={view === "cont"} onclick={() => setView("cont")}><Icon name="play" size={15} /><span class="grow ellipsis">Seguir viendo</span>{#if cont.length}<span class="c">{cont.length}</span>{/if}</button>
-    <button class="li" class:on={view === "unseen"} onclick={() => setView("unseen")}><Icon name="eye" size={15} /><span class="grow ellipsis">Sin ver</span></button>
-    <button class="li" class:on={view === "fav"} onclick={() => setView("fav")}><Icon name="star" size={15} /><span class="grow ellipsis">Favoritos</span></button>
-    <button class="li" class:on={view === "junk"} onclick={() => setView("junk")} title="Busca vídeos cortos, sin sonido, negros o dañados (los favoritos no se tocan)"><Icon name="broom" size={15} /><span class="grow ellipsis">Vídeos basura</span></button>
+  <nav class="lside" aria-label={t("lib.sideAria")}>
+    <h4>{t("lib.views")}</h4>
+    <button class="li" class:on={view === "all"} onclick={() => setView("all")}><Icon name="library" size={15} /><span class="grow ellipsis">{t("lib.all")}</span><span class="c">{total}</span></button>
+    <button class="li" class:on={view === "cont"} onclick={() => setView("cont")}><Icon name="play" size={15} /><span class="grow ellipsis">{t("lib.continueWatching")}</span>{#if cont.length}<span class="c">{cont.length}</span>{/if}</button>
+    <button class="li" class:on={view === "unseen"} onclick={() => setView("unseen")}><Icon name="eye" size={15} /><span class="grow ellipsis">{t("lib.unseen")}</span></button>
+    <button class="li" class:on={view === "fav"} onclick={() => setView("fav")}><Icon name="star" size={15} /><span class="grow ellipsis">{t("lib.favorites")}</span></button>
+    <button class="li" class:on={view === "junk"} onclick={() => setView("junk")} title={t("lib.junkHint")}><Icon name="broom" size={15} /><span class="grow ellipsis">{t("lib.junkVideos")}</span></button>
 
-    <h4>Listas</h4>
+    <h4>{t("lib.playlists")}</h4>
     {#each lists as l (l.name)}
       <button class="li" class:on={mode === "list" && listName === l.name} onclick={() => openList(l.name)}><Icon name="playlist" size={15} /><span class="grow ellipsis">{l.name}</span><span class="c">{l.count}</span></button>
     {:else}
-      <p class="hint">Selecciona vídeos y usa «Añadir a lista» para crear una.</p>
+      <p class="hint">{t("lib.playlistsHint")}</p>
     {/each}
 
     {#if modelList.length}
-      <h4>Modelos</h4>
+      <h4>{t("lib.models")}</h4>
       {#each allModels ? modelList : modelList.slice(0, 12) as m (m.key)}
         <button class="li" class:on={mode === "all" && f.q.trim().toLowerCase() === m.user.toLowerCase()} onclick={() => pickModel(m.user)} title="{m.user} · {platformName(m.platform)}">
           <span class="ellipsis grow">{m.user}</span><span class="c">{m.count}</span>
         </button>
       {/each}
       {#if modelList.length > 12}
-        <button class="li more" onclick={() => (allModels = !allModels)}>{allModels ? "Ver menos" : `Ver las ${modelList.length}`}</button>
+        <button class="li more" onclick={() => (allModels = !allModels)}>{allModels ? t("lib.more") : t("lib.showAll", { n: modelList.length })}</button>
       {/if}
     {/if}
   </nav>
 
   <div class="page">
     <div class="ph">
-      <h1>{mode === "list" ? listName : mode === "junk" ? "Vídeos basura" : mode === "cont" ? "Seguir viendo" : "Biblioteca"}</h1>
+      <h1>{mode === "list" ? listName : mode === "junk" ? t("lib.junkVideos") : mode === "cont" ? t("lib.continueWatching") : t("lib.library")}</h1>
       <span class="sub">
         {#if mode === "list"}{items.length} vídeo{items.length === 1 ? "" : "s"}
         {:else if mode === "cont"}{cont.length} a medias
@@ -479,10 +480,10 @@
       </span>
       <div class="r">
         {#if mode === "all"}
-          <label class="search"><Icon name="search" size={15} /><input type="search" placeholder="Buscar modelo" bind:value={f.q} oninput={onQuery} /></label>
+          <label class="search"><Icon name="search" size={15} /><input type="search" placeholder={t("lib.searchPlaceholder")} bind:value={f.q} oninput={onQuery} /></label>
         {/if}
-        {#if items.length && mode !== "cont"}<button onclick={selectAll} title="Seleccionar todos los visibles (Ctrl+clic en un vídeo: elegir uno)"><Icon name="check" size={15} />Seleccionar</button>{/if}
-        <button class="ghost" onclick={load} title="Actualizar"><Icon name="refresh" size={16} /></button>
+        {#if items.length && mode !== "cont"}<button onclick={selectAll} title={t("lib.selectHint")}><Icon name="check" size={15} />{t("lib.select")}</button>{/if}
+        <button class="ghost" onclick={load} title={t("lib.refresh")}><Icon name="refresh" size={16} /></button>
       </div>
     </div>
 
@@ -493,14 +494,14 @@
           <form class="row grow" onsubmit={renameList}>
             <!-- svelte-ignore a11y_autofocus -->
             <input class="grow" type="text" maxlength="60" bind:value={renaming} autofocus />
-            <button class="primary" type="submit">Guardar</button>
-            <button class="ghost" type="button" onclick={() => (renaming = null)}>Cancelar</button>
+            <button class="primary" type="submit">{t("lib.save")}</button>
+            <button class="ghost" type="button" onclick={() => (renaming = null)}>{t("lib.cancel")}</button>
           </form>
         {:else}
-          <span class="grow muted">Lista de reproducción · se reproduce en este orden</span>
-          <button class="primary" disabled={!items.length} onclick={() => openPlayer(items, 0, load)}><Icon name="play" size={14} />Reproducir la lista</button>
-          <button class="ghost" title="Cambiar el nombre" onclick={() => (renaming = listName)}><Icon name="edit" size={16} /></button>
-          <button class="ghost danger-hover" title="Borrar la lista (los vídeos no se tocan)" onclick={deleteList}><Icon name="trash" size={16} /></button>
+          <span class="grow muted">{t("lib.listOrder")}</span>
+          <button class="primary" disabled={!items.length} onclick={() => openPlayer(items, 0, load)}><Icon name="play" size={14} />{t("lib.playList")}</button>
+          <button class="ghost" title={t("lib.rename")} onclick={() => (renaming = listName)}><Icon name="edit" size={16} /></button>
+          <button class="ghost danger-hover" title={t("lib.deleteListHint")} onclick={deleteList}><Icon name="trash" size={16} /></button>
         {/if}
       </div>
     {:else if mode === "junk"}
@@ -508,11 +509,11 @@
         <Icon name="broom" />
         <div class="grow">
           {#if junk?.running}
-            <b>Revisando la biblioteca…</b> <span class="muted small">{junk.done} de {junk.total || "?"} · los ya revisados van más rápido la próxima vez</span>
+            <b>{t("lib.reviewing")}</b> <span class="muted small">{t("lib.reviewingHint", { done: junk.done, total: junk.total || "?" })}</span>
             <div class="prog"><span style:width="{junk.total ? (junk.done / junk.total) * 100 : 0}%"></span></div>
           {:else}
-            <b>{items.length ? `${items.length} vídeo${items.length === 1 ? "" : "s"} que parecen inservibles` : "No se ha encontrado ningún vídeo basura"}</b>
-            <span class="muted small">· menos de 1 minuto, sin sonido, imagen casi negra o dañados. Los favoritos no se revisan.</span>
+            <b>{items.length ? tp("lib.junkFound", items.length) : t("lib.junkNone")}</b>
+            <span class="muted small">{t("lib.junkCriteria")}</span>
           {/if}
         </div>
       </div>
@@ -520,15 +521,15 @@
 
     {#if mode === "all"}
       <div class="chips">
-        <select bind:value={f.sort} onchange={changed} aria-label="Orden">{#each sorts as o}<option value={o.id}>Orden: {o.label.toLowerCase()}</option>{/each}</select>
-        <select bind:value={f.platform} onchange={changed} class:on={f.platform} aria-label="Plataforma">{#each platforms as o}<option value={o.id}>{o.label}</option>{/each}</select>
-        <select bind:value={f.dur} onchange={changed} class:on={f.dur} aria-label="Duración">{#each durations as o}<option value={o.id}>{o.label}</option>{/each}</select>
-        <select bind:value={f.size} onchange={changed} class:on={f.size} aria-label="Tamaño">{#each sizes as o}<option value={o.id}>{o.label}</option>{/each}</select>
-        <select bind:value={f.date} onchange={changed} class:on={f.date} aria-label="Fecha">{#each dates as o}<option value={o.id}>{o.label}</option>{/each}</select>
-        <select bind:value={f.seen} onchange={changed} class:on={f.seen} aria-label="Visto">{#each seens as o}<option value={o.id}>{o.label}</option>{/each}</select>
-        <button class="chip" class:on={f.fav} onclick={() => { f.fav = !f.fav; changed(); }}><Icon name={f.fav ? "star-fill" : "star"} size={14} />Favoritos</button>
+        <select bind:value={f.sort} onchange={changed} aria-label={t("lib.orderAria")}>{#each sorts as o}<option value={o.id}>Orden: {o.label.toLowerCase()}</option>{/each}</select>
+        <select bind:value={f.platform} onchange={changed} class:on={f.platform} aria-label={t("lib.platformAria")}>{#each platforms as o}<option value={o.id}>{o.label}</option>{/each}</select>
+        <select bind:value={f.dur} onchange={changed} class:on={f.dur} aria-label={t("lib.durationAria")}>{#each durations as o}<option value={o.id}>{o.label}</option>{/each}</select>
+        <select bind:value={f.size} onchange={changed} class:on={f.size} aria-label={t("lib.sizeAria")}>{#each sizes as o}<option value={o.id}>{o.label}</option>{/each}</select>
+        <select bind:value={f.date} onchange={changed} class:on={f.date} aria-label={t("lib.dateAria")}>{#each dates as o}<option value={o.id}>{o.label}</option>{/each}</select>
+        <select bind:value={f.seen} onchange={changed} class:on={f.seen} aria-label={t("lib.seenAria")}>{#each seens as o}<option value={o.id}>{o.label}</option>{/each}</select>
+        <button class="chip" class:on={f.fav} onclick={() => { f.fav = !f.fav; changed(); }}><Icon name={f.fav ? "star-fill" : "star"} size={14} />{t("lib.favorites")}</button>
         {#if f.sort === "random"}
-          <button class="ghost sm" onclick={() => { seed = String(Math.floor(Math.random() * 1e9)); changed(); }} title="Otro orden aleatorio"><Icon name="refresh" size={14} />Barajar</button>
+          <button class="ghost sm" onclick={() => { seed = String(Math.floor(Math.random() * 1e9)); changed(); }} title={t("lib.shuffleHint")}><Icon name="refresh" size={14} />{t("lib.shuffle")}</button>
         {/if}
         {#if activeFilters}
           <button class="ghost sm clear" onclick={clearFilters}><Icon name="close" size={14} />Quitar filtros ({activeFilters})</button>
@@ -539,20 +540,20 @@
     {#if selecting}
       <div class="selbar">
         <Icon name="check" size={16} />
-        <b>{selected.size} seleccionado{selected.size === 1 ? "" : "s"}</b>
+        <b>{tp("lib.selected", selected.size)}</b>
         <span class="muted">· {fmtBytes(selBytes)}</span>
         <span class="grow"></span>
-        {#if selected.size < items.length}<button class="ghost sm" onclick={selectAll}>Los {items.length} visibles</button>{/if}
-        <button class="sm" onclick={() => openPlayer(selItems, 0, load)}><Icon name="play" size={14} />Reproducir</button>
+        {#if selected.size < items.length}<button class="ghost sm" onclick={selectAll}>{t("lib.allVisible", { n: items.length })}</button>{/if}
+        <button class="sm" onclick={() => openPlayer(selItems, 0, load)}><Icon name="play" size={14} />{t("lib.play")}</button>
         {#if mode === "list"}
-          <button class="sm" onclick={removeFromList}><Icon name="close" size={14} />Quitar de la lista</button>
+          <button class="sm" onclick={removeFromList}><Icon name="close" size={14} />{t("lib.removeFromList")}</button>
         {:else}
-          <PlaylistMenu ps={() => selItems.map((it) => it.p)} label="Añadir a lista" onDone={() => { clearSel(); loadLists(); }} />
+          <PlaylistMenu ps={() => selItems.map((it) => it.p)} label={t("lib.addToList")} onDone={() => { clearSel(); loadLists(); }} />
         {/if}
-        <button class="ghost" title="Marcar como vistos" onclick={() => markSeen(true)}><Icon name="eye" size={16} /></button>
-        <button class="ghost" title="Marcar como sin ver" onclick={() => markSeen(false)}><Icon name="refresh" size={16} /></button>
-        <button class="danger sm" onclick={deleteSelected}><Icon name="trash" size={14} />Borrar</button>
-        <button class="ghost" title="Quitar selección (Esc)" onclick={clearSel}><Icon name="close" size={16} /></button>
+        <button class="ghost" title={t("lib.markSeen")} onclick={() => markSeen(true)}><Icon name="eye" size={16} /></button>
+        <button class="ghost" title={t("lib.markUnseen")} onclick={() => markSeen(false)}><Icon name="refresh" size={16} /></button>
+        <button class="danger sm" onclick={deleteSelected}><Icon name="trash" size={14} />{t("lib.delete")}</button>
+        <button class="ghost" title={t("lib.clearSel")} onclick={clearSel}><Icon name="close" size={16} /></button>
       </div>
     {/if}
 
@@ -561,7 +562,7 @@
         <div class="grid">
           {#each cont as c, i (c.p)}
             <article class="vc">
-              <button class="im" onclick={() => openPlayer(cont, i, load)} title="Seguir desde donde lo dejaste">
+              <button class="im" onclick={() => openPlayer(cont, i, load)} title={t("lib.continueTitle")}>
                 <img loading="lazy" src={thumbUrl(c.p)} alt="" />
                 <span class="play"><span><Icon name="play" size={18} /></span></span>
                 <span class="dur num">{c.duration}</span>
@@ -571,12 +572,12 @@
                 <div class="row"><button class="link ellipsis nm" onclick={() => openSheet(`${c.platform}::${c.user}`)}>{c.user}</button><span class="plat-tag {c.platform.toLowerCase()}">{c.platform}</span></div>
                 <div class="m">quedan {mins(c.left)} · {c.date}</div>
               </div>
-              <div class="acts"><button class="ghost" title="Quitar de «Seguir viendo»" onclick={() => forgetCont(c)}><Icon name="close" size={15} /></button></div>
+              <div class="acts"><button class="ghost" title={t("lib.forgetCont")} onclick={() => forgetCont(c)}><Icon name="close" size={15} /></button></div>
             </article>
           {/each}
         </div>
       {:else}
-        <div class="empty">No hay vídeos a medias. Los que dejes sin terminar aparecerán aquí.</div>
+        <div class="empty">{t("lib.noHalf")}</div>
       {/if}
     {:else}
       {#if cont.length && !activeFilters && mode === "all"}
@@ -593,14 +594,14 @@
       {/if}
 
       {#if loading && !items.length}
-        <div class="empty">Cargando…</div>
+        <div class="empty">{t("lib.loading")}</div>
       {:else if !items.length}
         {#if mode === "list"}
-          <div class="empty">Esta lista está vacía. Selecciona vídeos en la biblioteca y usa «Añadir a lista».</div>
+          <div class="empty">{t("lib.emptyList")}</div>
         {:else if mode === "junk"}
-          {#if !junk?.running}<div class="empty">Todo en orden: no hay vídeos cortos, sin sonido, negros ni dañados.</div>{/if}
+          {#if !junk?.running}<div class="empty">{t("lib.allClean")}</div>{/if}
         {:else}
-          <div class="empty">No hay vídeos{activeFilters ? " con estos filtros" : ""}. {#if activeFilters}<button class="ghost sm" onclick={clearFilters}>Quitar filtros</button>{/if}</div>
+          <div class="empty">{t("lib.noVideos", { extra: activeFilters ? t("lib.noVideosFiltered") : "" })} {#if activeFilters}<button class="ghost sm" onclick={clearFilters}>{t("lib.clearFilters")}</button>{/if}</div>
         {/if}
       {:else}
         <div class:dim={loading}>
@@ -619,7 +620,7 @@
                     {:else if !selecting}
                       <span class="play"><span><Icon name="play" size={18} /></span></span>
                     {/if}
-                    {#if it.seen === false && mode !== "junk"}<span class="new">NUEVO</span>{/if}
+                    {#if it.seen === false && mode !== "junk"}<span class="new">{t("lib.new")}</span>{/if}
                     <span class="dur num">{it.duration}</span>
                   </button>
                   <button class="check" class:on={sel} title={sel ? "Quitar de la selección" : "Seleccionar (Mayús: rango)"} onclick={(e) => toggleSel(i, e.shiftKey)}>
@@ -627,10 +628,10 @@
                   </button>
                   <div class="info">
                     <div class="row">
-                      <button class="link ellipsis nm" title="Ficha de {it.user}" onclick={() => openSheet(`${it.platform}::${it.user}`)}>{it.user}</button>
-                      {#if it.fav}<span class="fav" title="Favorito"><Icon name="star-fill" size={13} /></span>{/if}
+                      <button class="link ellipsis nm" title={t("player.profileTitle", { user: it.user })} onclick={() => openSheet(`${it.platform}::${it.user}`)}>{it.user}</button>
+                      {#if it.fav}<span class="fav" title={t("lib.favorite")}><Icon name="star-fill" size={13} /></span>{/if}
                     </div>
-                    <div class="m ellipsis"><span class="plat-tag {it.platform.toLowerCase()}">{it.platform}</span> {it.date} · {it.size}{#if it.seen} · <span class="seen">visto</span>{/if}</div>
+                    <div class="m ellipsis"><span class="plat-tag {it.platform.toLowerCase()}">{it.platform}</span> {it.date} · {it.size}{#if it.seen} · <span class="seen">{t("lib.seenTag")}</span>{/if}</div>
                     {#if mode === "junk" && it.reasons?.length}
                       <div class="reasons">{#each it.reasons as r}<span>{r}</span>{/each}</div>
                     {/if}
@@ -638,13 +639,13 @@
                   <div class="acts">
                     <button class="ghost" class:fav-on={it.fav} title={it.fav ? "Quitar de favoritos" : "Favorito (no se borra en la limpieza automática)"} onclick={() => toggleFav(it)}><Icon name={it.fav ? "star-fill" : "star"} size={15} /></button>
                     {#if mode === "list"}
-                      <button class="ghost" title="Subir" disabled={i === 0} onclick={() => moveInList(i, -1)}><Icon name="up" size={15} /></button>
-                      <button class="ghost" title="Bajar" disabled={i === items.length - 1} onclick={() => moveInList(i, 1)}><Icon name="down" size={15} /></button>
+                      <button class="ghost" title={t("lib.up")} disabled={i === 0} onclick={() => moveInList(i, -1)}><Icon name="up" size={15} /></button>
+                      <button class="ghost" title={t("lib.down")} disabled={i === items.length - 1} onclick={() => moveInList(i, 1)}><Icon name="down" size={15} /></button>
                     {/if}
                     <span class="grow"></span>
-                    <button class="ghost" title="Mostrar en la carpeta" onclick={() => action(it, "folder")}><Icon name="folder" size={15} /></button>
-                    <button class="ghost" title="Abrir en el reproductor de Windows" onclick={() => action(it, "play")}><Icon name="external" size={15} /></button>
-                    <button class="ghost danger-hover" title="Borrar" onclick={() => action(it, "delete")}><Icon name="trash" size={15} /></button>
+                    <button class="ghost" title={t("lib.showFolder")} onclick={() => action(it, "folder")}><Icon name="folder" size={15} /></button>
+                    <button class="ghost" title={t("lib.openSystem")} onclick={() => action(it, "play")}><Icon name="external" size={15} /></button>
+                    <button class="ghost danger-hover" title={t("lib.delete")} onclick={() => action(it, "delete")}><Icon name="trash" size={15} /></button>
                   </div>
                 </article>
               {/each}

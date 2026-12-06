@@ -4,6 +4,7 @@
   import { get, type StatsResponse, type ModelStats } from "../api";
   import { hm, since } from "../format";
   import BarChart from "../BarChart.svelte";
+  import { t } from "../i18n.svelte";
   import Icon from "../Icon.svelte";
 
   let data = $state<StatsResponse | null>(null);
@@ -33,7 +34,7 @@
   const maxSec = $derived(Math.max(1, ...(data?.models.map((m) => m.seconds) ?? [1])));
   const allHours = $derived(data ? Array.from({ length: 24 }, (_, h) => data!.models.reduce((acc, m) => acc + m.hours[h], 0)) : []);
   const allDays = $derived(data ? Array.from({ length: 7 }, (_, d) => data!.models.reduce((acc, m) => acc + (m.weekdays[d] ?? 0), 0)) : []);
-  const DAYS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
+  const DAYS = $derived(t("stats.weekdays").split(","));
   const pad = (h: number) => String(h % 24).padStart(2, "0") + ":00";
 
   function by(col: typeof sort) {
@@ -45,35 +46,35 @@
 
 <div class="page">
   <div class="ph">
-    <h1>Estadísticas</h1>
-    <span class="sub">Calculadas con los vídeos de la Biblioteca</span>
-    <div class="r"><button class="ghost" onclick={load} title="Actualizar"><Icon name="refresh" size={16} /></button></div>
+    <h1>{t("stats.title")}</h1>
+    <span class="sub">{t("stats.sub")}</span>
+    <div class="r"><button class="ghost" onclick={load} title={t("stats.refresh")}><Icon name="refresh" size={16} /></button></div>
   </div>
 
   {#if loading && !data}
-    <div class="empty">Calculando… (la primera vez mide la duración de todos los vídeos)</div>
+    <div class="empty">{t("stats.loading")}</div>
   {:else if data && !data.models.length}
-    <div class="empty">Todavía no hay vídeos en la Biblioteca.</div>
+    <div class="empty">{t("stats.noVideos")}</div>
   {:else if data}
     <div class="facts">
-      <div><small>Grabado en total</small><b>{hm(data.total_seconds)}</b></div>
-      <div><small>Vídeos</small><b>{data.total_count}</b></div>
-      <div><small>En disco</small><b>{data.total_size}</b></div>
-      <div><small>Modelos con vídeos</small><b>{data.models.length}</b></div>
+      <div><small>{t("stats.totalTime")}</small><b>{hm(data.total_seconds)}</b></div>
+      <div><small>{t("stats.videos")}</small><b>{data.total_count}</b></div>
+      <div><small>{t("stats.onDisk")}</small><b>{data.total_size}</b></div>
+      <div><small>{t("stats.modelsWithVideos")}</small><b>{data.models.length}</b></div>
     </div>
 
     <div class="charts">
       <section class="chart">
-        <h3>Tiempo grabado por hora del día</h3>
-        <div class="cs">Todas las modelos · cuándo suelen estar en directo</div>
+        <h3>{t("stats.byHour")}</h3>
+        <div class="cs">{t("stats.byHourHint")}</div>
         <BarChart values={allHours} labels={allHours.map((_, i) => String(i))} tickEvery={2} format={hm} tipLabel={(_, i) => `${pad(i)} – ${pad(i + 1)}`} height={150} />
       </section>
       <section class="chart">
-        <h3>Modelos con más horas</h3>
-        <div class="cs">Las {top.length} primeras</div>
+        <h3>{t("stats.topModels")}</h3>
+        <div class="cs">{t("stats.topHint", { n: top.length })}</div>
         <div class="rank">
           {#each top as m (m.key)}
-            <button class="rk" onclick={() => openSheet(m.key)} title="Ficha de {m.user}">
+            <button class="rk" onclick={() => openSheet(m.key)} title={t("player.profileTitle", { user: m.user })}>
               <span class="ellipsis">{m.user}</span>
               <span class="bt"><span style:width="{(m.seconds / maxSec) * 100}%"></span></span>
               <span class="v num">{hm(m.seconds)}</span>
@@ -82,23 +83,23 @@
         </div>
       </section>
       <section class="chart wide">
-        <h3>Por día de la semana</h3>
-        <div class="cs">Tiempo grabado de todas las modelos</div>
-        <BarChart values={allDays} labels={["L", "M", "X", "J", "V", "S", "D"]} format={hm} tipLabel={(_, i) => DAYS[i]} height={90} />
+        <h3>{t("stats.byWeekday")}</h3>
+        <div class="cs">{t("stats.byWeekdayHint")}</div>
+        <BarChart values={allDays} labels={t("stats.weekdayShort").split(",")} format={hm} tipLabel={(_, i) => DAYS[i]} height={90} />
       </section>
     </div>
 
     <div class="ph tablehead">
-      <h2>Todas las modelos</h2>
-      <div class="r"><label class="search"><Icon name="search" size={15} /><input type="search" placeholder="Buscar modelo" bind:value={q} /></label></div>
+      <h2>{t("stats.allModels")}</h2>
+      <div class="r"><label class="search"><Icon name="search" size={15} /><input type="search" placeholder={t("stats.searchPlaceholder")} bind:value={q} /></label></div>
     </div>
     <div class="table" class:dim={loading}>
       <div class="tr th">
-        <button class="c-name" onclick={() => by("user")}>Modelo{arrow("user")}</button>
-        <button class="c-time" onclick={() => by("seconds")}>Tiempo grabado{arrow("seconds")}</button>
-        <button class="c-num" onclick={() => by("count")}>Vídeos{arrow("count")}</button>
-        <button class="c-num" onclick={() => by("bytes")}>Tamaño{arrow("bytes")}</button>
-        <button class="c-last" onclick={() => by("last_epoch")}>Última vez{arrow("last_epoch")}</button>
+        <button class="c-name" onclick={() => by("user")}>{t("stats.colModel")}{arrow("user")}</button>
+        <button class="c-time" onclick={() => by("seconds")}>{t("stats.colTime")}{arrow("seconds")}</button>
+        <button class="c-num" onclick={() => by("count")}>{t("stats.colVideos")}{arrow("count")}</button>
+        <button class="c-num" onclick={() => by("bytes")}>{t("stats.colSize")}{arrow("bytes")}</button>
+        <button class="c-last" onclick={() => by("last_epoch")}>{t("stats.colLast")}{arrow("last_epoch")}</button>
       </div>
       {#each rows as m (m.key)}
         <button class="tr" onclick={() => openSheet(m.key)} title="Ficha de {m.user}">
@@ -109,7 +110,7 @@
           <span class="c-last muted">{since(m.last_epoch)}</span>
         </button>
       {:else}
-        <div class="empty">Ninguna modelo coincide.</div>
+        <div class="empty">{t("stats.noMatch")}</div>
       {/each}
     </div>
   {/if}

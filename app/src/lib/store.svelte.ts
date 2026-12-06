@@ -1,5 +1,6 @@
 // Estado global reactivo de la app (Svelte 5).
 import type { EngineState } from "./api";
+import { t } from "./i18n.svelte";
 
 export type Toast = { id: number; kind: "ok" | "warn" | "error"; text: string };
 export type Confirm = { title: string; text: string; danger?: boolean; ok: string; resolve: (v: boolean) => void };
@@ -83,7 +84,7 @@ export function toast(text: string, kind: Toast["kind"] = "ok", ms = 4500) {
 /** Diálogo de confirmación propio (en vez del confirm() del navegador). */
 export function confirmDialog(title: string, text: string, opts: { ok?: string; danger?: boolean } = {}): Promise<boolean> {
   return new Promise((resolve) => {
-    app.confirm = { title, text, ok: opts.ok ?? "Aceptar", danger: opts.danger, resolve };
+    app.confirm = { title, text, ok: opts.ok ?? t("common.accept"), danger: opts.danger, resolve };
   });
 }
 

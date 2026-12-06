@@ -1,36 +1,37 @@
 # StreamRecorder
 
-Grabador de directos de Chaturbate, Stripchat, AmateurTV y CamSoda, con motor en Python y una
-app de escritorio (Tauri + Svelte) para Windows, macOS y Linux.
+Live stream recorder for Chaturbate, Stripchat, AmateurTV and CamSoda, with a Python engine and a
+desktop app (Tauri + Svelte) for Windows, macOS and Linux.
 
-## Qué hace
+## What it does
 
-- Vigila los modelos de `models.yaml` y graba cuando están en directo y en público.
-- Une los fragmentos y renderiza a MP4, sin recodificar o con NVENC (H.264, HEVC o AV1).
-- Biblioteca con reproductor integrado, miniaturas, recortes, favoritos y listas.
-- Visor de hasta 4 directos a la vez.
-- Descifra emisiones con clave pública (SAMPLE-AES de AmateurTV HLS y ClearKey de EasyStream).
-- Se actualiza desde la propia app cuando hay una versión nueva publicada.
+- Watches the models in `models.yaml` and records when they are live and public.
+- Merges the fragments and renders to MP4, either remuxing or re-encoding with NVENC (H.264, HEVC or AV1).
+- Library with a built-in player, thumbnails, clips, favorites and playlists.
+- Live viewer with up to 4 streams at once.
+- Decrypts streams with a public key (AmateurTV HLS SAMPLE-AES and EasyStream ClearKey).
+- Updates itself from inside the app when a new version is published.
+- Interface in Spanish or English (defaults to the system language).
 
-## Requisitos
+## Requirements
 
-- Python 3.12 o posterior y `ffmpeg`/`ffprobe` en el PATH (o configurados en `config.yaml`).
-- Para compilar la app: Node 20 o posterior y Rust estable.
+- Python 3.12 or later and `ffmpeg`/`ffprobe` in PATH (or configured in `config.yaml`).
+- To build the app: Node 20 or later and stable Rust.
 
-## Uso rápido
+## Quick start
 
 ```bash
 pip install -r requirements.txt
-cp config.example.yaml config.yaml     # ajusta las rutas a tu equipo
-cp models.example.yaml models.yaml     # lista de modelos (también se edita desde la app)
+cp config.example.yaml config.yaml     # adjust the paths to your machine
+cp models.example.yaml models.yaml     # model list (also editable from the app)
 python engine.py --data-dir . --port 8085
 ```
 
-`models.yaml` es el único sitio donde viven los modelos y sus ajustes (pausado, avisos,
-prioridad, etiquetas y notas). Si vienes de una versión con `urls.txt`, la primera vez se
-migra solo y el original queda como `urls.txt.bak`.
+`models.yaml` is the only place where models and their settings live (paused, notifications,
+priority, tags and notes). If you come from an older version with `urls.txt`, it is migrated
+automatically the first time and the original is kept as `urls.txt.bak`.
 
-Para la interfaz de escritorio:
+For the desktop interface:
 
 ```bash
 cd app
@@ -38,30 +39,31 @@ npm install
 npm run tauri dev
 ```
 
-## Compilar
+## Build
 
-Los instaladores (`.exe`, `.app`/`.dmg`, `.deb`/`.rpm`/`.AppImage`) los genera
-`.github/workflows/build.yml` en GitHub Actions para las tres plataformas, o localmente:
+The installers (`.exe`, `.app`/`.dmg`, `.deb`/`.rpm`/`.AppImage`) are produced by
+`.github/workflows/build.yml` on GitHub Actions for all three platforms, or locally:
 
 ```bash
 cd app && npm run tauri build
 ```
 
-El motor se empaqueta antes con PyInstaller (`StreamRecorderEngine.spec`) y la app lo usa como
-sidecar. En Windows, `resources/ffmpeg` lleva ffmpeg y ffprobe; en macOS y Linux se usa el
-ffmpeg del sistema.
+The engine is packaged first with PyInstaller (`StreamRecorderEngine.spec`) and the app uses it as a
+sidecar. On Windows, `resources/ffmpeg` carries ffmpeg and ffprobe; on macOS and Linux the system
+ffmpeg is used.
 
-## Actualizaciones
+## Updates
 
-La app consulta el último release publicado y muestra en «Sistema» si hay una versión nueva,
-con un botón para descargarla e instalarla. El manifiesto (`latest.json`) y las firmas las
-genera el workflow de compilación; la clave privada de firma va como secreto
-`TAURI_SIGNING_PRIVATE_KEY` en GitHub. En Linux solo se actualiza sola la AppImage; las
-versiones `.deb` y `.rpm` se reinstalan.
+The app checks the latest published release and shows in «System» whether a new version exists,
+with a button to download and install it. The manifest (`latest.json`) and the signatures are
+produced by the build workflow; the private signing key is stored as the
+`TAURI_SIGNING_PRIVATE_KEY` secret on GitHub. On Linux only the AppImage updates itself; `.deb`
+and `.rpm` packages are reinstalled.
 
-Antes de publicar una versión: sube el número en `app/src-tauri/tauri.conf.json` y en
-`app/package.json`, y crea la etiqueta `vX.Y.Z`. El release sale en borrador para revisarlo.
+Before publishing a version: bump the number in `app/src-tauri/tauri.conf.json` and
+`app/package.json`, and push the `vX.Y.Z` tag. The release is created as a draft for review.
+Release notes are written in English (see `CHANGELOG.md`).
 
-## Licencia
+## License
 
-GPL-3.0. Ver `LICENSE`.
+GPL-3.0. See `LICENSE`.
