@@ -3,7 +3,7 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
-## Unreleased
+## 0.9.0 - 2026-12-06
 
 ### Added
 - AmateurTV recording: HLS shows are captured with ffmpeg (SAMPLE-AES with a public key is
