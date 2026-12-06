@@ -12,6 +12,7 @@ from aiohttp import web
 
 from core.config_manager import ConfigManager
 from core.session_manager import SessionManager
+from core import models_store
 from core import system_utils, library, log_buffer, favorites, playlists, watched
 from core.nvenc_worker import CODECS, output_candidates
 
@@ -672,7 +673,7 @@ HTML_TEMPLATE = """<!doctype html>
             <button type="submit">Añadir</button>
           </form>
           <p class="muted" style="margin: 10px 0 0 0;">
-            Si pegas una URL completa, se detecta la plataforma automáticamente. Si ya está en <code>urls.txt</code> o <code>config.yaml</code>, te avisará.
+            Si pegas una URL completa, se detecta la plataforma automáticamente. Si ya está en <code>models.yaml</code>, te avisará.
           </p>
         </div>
 
@@ -1769,36 +1770,8 @@ async def _extract_nvenc_progress(
     return total_nvenc, items
 
 
-def _find_existing_entry(urls_path: Path, config_mgr: ConfigManager, platform: str, username: str) -> str | None:
-    parse_stream_url = _parse_url_fn()
-    target_key = f"{platform.strip().lower()}::{username.strip().lower()}"
-
-    if urls_path.exists():
-        for line in urls_path.read_text(encoding="utf-8").splitlines():
-            parsed = parse_stream_url(line)
-            if parsed and f"{parsed[0].lower()}::{parsed[1].lower()}" == target_key:
-                return "urls.txt"
-
-    for m in config_mgr.get_models(enabled_only=False):
-        m_key = f"{str(m.get('platform', '')).strip().lower()}::{str(m.get('username', '')).strip().lower()}"
-        if m_key == target_key:
-            return "config.yaml"
-
-    return None
-
-
-def _build_canonical_url(platform: str, username: str) -> str:
-    p = platform.strip().lower()
-    u = username.strip()
-    if p == "chaturbate":
-        return f"https://chaturbate.com/{u}/"
-    if p == "stripchat":
-        return f"https://stripchat.com/{u}"
-    if p == "amateurtv":
-        return f"https://www.amateurtv.com/{u}"
-    if p == "camsoda":
-        return f"https://www.camsoda.com/{u}"
-    return f"https://{p}.com/{u}"
+def _find_existing_entry(platform: str, username: str) -> str | None:
+    return "models.yaml" if models_store.get_store().has(platform, username) else None
 
 
 _ICON_BELL = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>'
@@ -1828,7 +1801,7 @@ def _model_state(session_mgr: SessionManager, key: str, active_sessions: list[st
         return "Grabando"
     if key in getattr(session_mgr, "unrecordable", {}):
         return "No grabable"
-    if session_mgr.state.is_paused(key):
+    if not models_store.get_store().is_enabled(key):
         return "Pausado"
     if not session_mgr.state.in_focus(key):
         return "Fuera del modo solo"
@@ -1837,34 +1810,9 @@ def _model_state(session_mgr: SessionManager, key: str, active_sessions: list[st
     return "Vigilando" if getattr(session_mgr, "recording_enabled", True) else "En pausa"
 
 
-def _remove_model_everywhere(urls_path: Path, config_mgr: ConfigManager, platform: str, username: str) -> list[str]:
-    """Quita el modelo de urls.txt y de config.yaml. Devuelve de dónde se quitó."""
-    parse = _parse_url_fn()
-    target = f"{platform.strip().lower()}::{username.strip().lower()}"
-    removed_from = []
-
-    if urls_path.exists():
-        lines = urls_path.read_text(encoding="utf-8").splitlines()
-        kept = []
-        for line in lines:
-            parsed = parse(line)
-            if parsed and f"{parsed[0].lower()}::{parsed[1].lower()}" == target:
-                continue
-            kept.append(line)
-        if len(kept) != len(lines):
-            urls_path.write_text("\n".join(kept) + "\n", encoding="utf-8")
-            removed_from.append("urls.txt")
-
-    models = config_mgr.data.get("models", []) or []
-    kept_models = [
-        m for m in models
-        if f"{str(m.get('platform', '')).strip().lower()}::{str(m.get('username', '')).strip().lower()}" != target
-    ]
-    if len(kept_models) != len(models):
-        config_mgr.data["models"] = kept_models
-        config_mgr.save()
-        removed_from.append("config.yaml")
-    return removed_from
+def _remove_model_everywhere(platform: str, username: str) -> list[str]:
+    """Quita el modelo de models.yaml. Devuelve de dónde se quitó."""
+    return ["models.yaml"] if models_store.get_store().remove(platform, username) else []
 
 
 def _disk_pills_html(config_mgr: ConfigManager) -> str:
@@ -2075,7 +2023,6 @@ def create_web_app(
     config_mgr: ConfigManager,
     session_mgr: SessionManager,
     render_queue: asyncio.Queue,
-    urls_path: Path = Path("urls.txt"),
 ) -> web.Application:
     parse_stream_url = _parse_url_fn()
 
@@ -2189,28 +2136,10 @@ def create_web_app(
             nvenc_items_html = '<div class="muted">Cola NVENC vacía</div>'
 
         combined = []
-        seen = set()
-
-        if urls_path.exists():
-            for line in urls_path.read_text(encoding="utf-8").splitlines():
-                parsed = parse_stream_url(line)
-                if not parsed:
-                    continue
-                plat, user = parsed
-                key = f"{plat.lower()}::{user.lower()}"
-                if key not in seen:
-                    seen.add(key)
-                    state = _model_state(session_mgr, key, active_sessions)
-                    combined.append((plat, user, "urls.txt", state))
-
-        for m in config_mgr.get_models(enabled_only=True):
-            plat = str(m.get("platform", ""))
-            user = str(m.get("username", ""))
-            key = f"{plat.lower()}::{user.lower()}"
-            if key not in seen:
-                seen.add(key)
-                state = _model_state(session_mgr, key, active_sessions)
-                combined.append((plat, user, "config.yaml", state))
+        for m in models_store.get_store().all():
+            key = m.key
+            state = _model_state(session_mgr, key, active_sessions)
+            combined.append((m.platform, m.username, "models.yaml", state))
 
         combined.sort(
             key=lambda item: (
@@ -2247,8 +2176,8 @@ def create_web_app(
                                 "</div>"
                             )
                     m_key = f"{p.lower()}::{u.lower()}"
-                    is_paused = session_mgr.state.is_paused(m_key)
-                    wants_bell = session_mgr.state.wants_notify(m_key)
+                    is_paused = not models_store.get_store().is_enabled(m_key)
+                    wants_bell = models_store.get_store().wants_notify(m_key)
                     badge_cls = {"Grabando": "badge-live", "Pausado": "badge-paused", "No grabable": "badge-blocked"}.get(st, "badge-idle")
                     badge_title = session_mgr.unrecordable.get(m_key, "") if st == "No grabable" else ""
                     hidden = (
@@ -2365,19 +2294,14 @@ def create_web_app(
             raise web.HTTPFound("/?msg_type=warn&msg=No+se+pudo+interpretar+la+plataforma+o+el+usuario")
 
         platform, username = parsed[0].strip(), parsed[1].strip()
-        existing_source = _find_existing_entry(urls_path, config_mgr, platform, username)
+        existing_source = _find_existing_entry(platform, username)
         if existing_source:
             msg = f"Aviso: {username} ({platform}) ya está registrado en {existing_source}."
             raise web.HTTPFound(f"/?msg_type=warn&msg={quote(msg)}")
 
-        if not urls_path.exists():
-            urls_path.write_text("# Añade un enlace por línea\n", encoding="utf-8")
+        models_store.get_store().add(platform, username)
 
-        line_to_add = raw_input if raw_input.startswith(("http://", "https://")) else _build_canonical_url(platform, username)
-        with urls_path.open("a", encoding="utf-8") as f:
-            f.write(f"{line_to_add}\n")
-
-        msg = f"Añadido {username} ({platform}) a urls.txt."
+        msg = f"Añadido {username} ({platform}) a models.yaml."
         raise web.HTTPFound(f"/?msg_type=ok&msg={quote(msg)}")
 
     async def recording_start(request: web.Request) -> web.Response:
@@ -2402,13 +2326,13 @@ def create_web_app(
 
     async def model_pause(request: web.Request) -> web.Response:
         plat, user, key = await _model_from_form(request)
-        paused = session_mgr.state.toggle_paused(key)
+        paused = not models_store.get_store().toggle_enabled(key)
         msg = f"{user} ({plat}) pausado: no se vigilará." if paused else f"{user} ({plat}) se vuelve a vigilar."
         raise web.HTTPFound("/?msg_type=ok&msg=" + quote(msg))
 
     async def model_notify(request: web.Request) -> web.Response:
         plat, user, key = await _model_from_form(request)
-        on = session_mgr.state.toggle_notify(key)
+        on = models_store.get_store().toggle_notify(key)
         msg = f"Te avisaré cuando {user} ({plat}) se conecte." if on else f"Aviso desactivado para {user} ({plat})."
         if on and not config_mgr.data["settings"].get("notify_on_live", True):
             msg += " (Ojo: los avisos de directo están desactivados en Ajustes.)"
@@ -2416,7 +2340,7 @@ def create_web_app(
 
     async def model_remove(request: web.Request) -> web.Response:
         plat, user, key = await _model_from_form(request)
-        removed = _remove_model_everywhere(urls_path, config_mgr, plat, user)
+        removed = _remove_model_everywhere(plat, user)
         session_mgr.state.forget(key)
         if not removed:
             raise web.HTTPFound("/?msg_type=warn&msg=" + quote(f"No se encontró {user} ({plat}) en la lista."))
@@ -2932,7 +2856,7 @@ def create_web_app(
     app.router.add_post("/recording/start", recording_start)
     app.router.add_post("/recording/stop", recording_stop)
     from api import register_api  # API JSON + eventos para la app nueva (Tauri)
-    register_api(app, config_mgr, session_mgr, render_queue, urls_path)
+    register_api(app, config_mgr, session_mgr, render_queue)
     return app
 
 
@@ -2983,11 +2907,10 @@ async def start_web_server(
     config_mgr: ConfigManager,
     session_mgr: SessionManager,
     render_queue: asyncio.Queue,
-    urls_path: Path = Path("urls.txt"),
     host: str = "127.0.0.1",
     port: int = 8080,
 ) -> web.AppRunner:
-    app = create_web_app(config_mgr, session_mgr, render_queue, urls_path=urls_path)
+    app = create_web_app(config_mgr, session_mgr, render_queue)
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, host=host, port=port)

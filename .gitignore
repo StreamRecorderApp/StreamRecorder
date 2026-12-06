@@ -16,6 +16,8 @@ app/src-tauri/binaries/
 
 # Datos personales y de ejecución (no se suben hasta confirmarlo)
 urls.txt
+urls.txt.bak
+models.yaml
 app_state.json
 config.yaml
 logs/
