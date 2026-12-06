@@ -4,9 +4,6 @@
 //! motor (por ahora en Python), que esta app arranca como proceso acompañante y cierra de forma
 //! ordenada al salir. Se comunican por HTTP en 127.0.0.1.
 
-mod mosaic;
-mod mpv;
-
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
@@ -133,12 +130,16 @@ fn start_engine(app: &AppHandle) {
         "--port".to_string(),
         engine_port().to_string(),
     ];
-    // En desarrollo se puede usar el motor Python directamente: STREAMRECORDER_ENGINE_PY=ruta\engine.py
+    // En desarrollo se puede usar el motor Python directamente: STREAMRECORDER_ENGINE_PY=ruta/engine.py
+    #[cfg(windows)]
+    let python = "python";
+    #[cfg(not(windows))]
+    let python = "python3";
     let command = match std::env::var("STREAMRECORDER_ENGINE_PY") {
         Ok(script) => {
             let mut all = vec![script];
             all.extend(args);
-            Ok(app.shell().command("python").args(all))
+            Ok(app.shell().command(python).args(all))
         }
         Err(_) => app.shell().sidecar(ENGINE_SIDECAR).map(|c| c.args(args)),
     };
@@ -231,8 +232,6 @@ fn quit_app(app: &AppHandle) {
     }
     let handle = app.clone();
     std::thread::spawn(move || {
-        handle.state::<mpv::MpvState>().shutdown(&handle);
-        handle.state::<mosaic::MosaicState>().shutdown(&handle);
         shutdown_engine(&handle);
         handle.exit(0);
     });
@@ -299,8 +298,8 @@ pub fn run() {
         )
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
-        .manage(mpv::MpvState::default())
-        .manage(mosaic::MosaicState::default())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .manage(AppState {
             close_to_tray: AtomicBool::new(true),
             ..Default::default()
@@ -359,19 +358,7 @@ pub fn run() {
             engine_info,
             restart_engine,
             set_close_to_tray,
-            quit,
-            mpv::mpv_available,
-            mpv::mpv_open,
-            mpv::mpv_rect,
-            mpv::mpv_command,
-            mpv::mpv_stop,
-            mosaic::mosaic_open,
-            mosaic::mosaic_add,
-            mosaic::mosaic_rects,
-            mosaic::mosaic_audio,
-            mosaic::mosaic_status,
-            mosaic::mosaic_close_tile,
-            mosaic::mosaic_close
+            quit
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar StreamRecorder");
