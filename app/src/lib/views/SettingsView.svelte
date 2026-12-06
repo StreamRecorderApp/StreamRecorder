@@ -115,6 +115,13 @@
               {/each}
             </div>
           </div>
+          <div class="fld">
+            <div><b>{t("set.channel")}</b><small>{t("set.channelHint")}</small></div>
+            <div class="in"><select bind:value={s.update_channel}>
+              <option value="stable">{t("set.channelStable")}</option>
+              <option value="beta">{t("set.channelBeta")}</option>
+            </select></div>
+          </div>
         </section>
 
         <section id="set-rec">
