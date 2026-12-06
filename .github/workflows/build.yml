@@ -15,6 +15,10 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
+# Crear el release al etiquetar necesita escribir en el repo
+permissions:
+  contents: write
+
 jobs:
   build:
     name: ${{ matrix.name }}
