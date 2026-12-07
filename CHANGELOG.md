@@ -3,6 +3,20 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.10.5 - 2026-12-07
+
+### Added
+- Live viewer: quality selector when the platform offers several HLS variants. Each tile
+  remembers its choice, and "Auto" keeps the best variant.
+- Automated test suite for the core (models, library metadata, HLS variants, config, URLs,
+  profiles and fMP4 parsing) plus a `Checks` workflow that runs it and `svelte-check`.
+
+### Fixed
+- Rendering no longer gets stuck forever when the separate audio track cannot be read (for
+  example, fragments saved without their init segment). It warns and renders with the video's
+  own audio.
+- A temporary session that failed to render can be retried without restarting the engine.
+
 ## 0.10.4 - 2026-12-07
 
 ### Added
