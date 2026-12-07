@@ -1,0 +1,95 @@
+---
+title: Overview
+sidebar_position: 1
+slug: /
+description: What StreamRecorder is, what it records, and how the pieces fit together.
+---
+
+# StreamRecorder
+
+StreamRecorder is a live stream recorder for **Chaturbate**, **Stripchat**, **AmateurTV** and
+**CamSoda**. It watches the models you choose, records when they are live and public, merges the
+fragments into MP4 files, and gives you a library to play, organize and clean them up.
+
+It has two parts:
+
+- a **Python engine** that does the watching, recording, rendering and serving;
+- a **desktop app** built with Tauri and Svelte for Windows, macOS and Linux.
+
+You can use the desktop app, run the engine headless, or both.
+
+:::note
+Use StreamRecorder only for content you are allowed to record. Respect the platform terms and the
+law in your country.
+:::
+
+## What it does
+
+- Watches the models in `models.yaml` and records when they are live and public.
+- Saves the stream in segments, so a stall, crash or power cut does not lose everything.
+- Merges the fragments into MP4, either remuxing without re-encoding or re-encoding with NVENC
+  (H.264, HEVC or AV1).
+- Keeps a library with thumbnails, a built-in player, resume points, favorites, playlists, stats
+  and automatic cleanup.
+- Opens up to four live streams in a grid while recordings continue in the background.
+- Decrypts streams that use a public key (AmateurTV HLS SAMPLE-AES and EasyStream ClearKey).
+- Updates itself from inside the app on the stable or beta channel.
+- Speaks Spanish and English; the interface follows the system language by default.
+
+## Supported platforms
+
+| Platform | Recording | Live viewer | Notes |
+| --- | --- | --- | --- |
+| Chaturbate | Yes | Yes, with audio | One-use stream links are requested again for the viewer. |
+| Stripchat | Yes | Yes | Room URLs with a language prefix such as `/es/user` are accepted. |
+| AmateurTV | Yes | Yes | Public HLS streams are decrypted by the engine. |
+| CamSoda | Yes | Yes | Recording uses the platform's stream API. |
+
+The exact behaviour depends on the platform. A private, password-protected, geo-blocked or
+deleted room cannot be recorded.
+
+## How it works
+
+1. **Watch.** The engine checks your enabled models every `check_interval_seconds`.
+2. **Record.** When a model is live, the platform adapter resolves the stream and ffmpeg writes
+   segments to the temporary folder.
+3. **Render.** When the stream ends (or the recorder stops), the segments are joined into an MP4
+   in the recordings folder.
+4. **Organize.** The library scans that folder, creates thumbnails and lets you play, favorite,
+   add to playlists, check stats and clean up.
+
+## Two ways to run it
+
+### Desktop app
+
+The app starts the engine as a sidecar, shows the interface, and manages the tray icon,
+notifications and updates. This is the normal choice for most people.
+
+[Install the desktop app →](/docs/install)
+
+### Engine only
+
+The engine exposes a local HTTP API and can run without the desktop app. This is useful on a
+server, in a container, or while developing.
+
+[Run the engine →](/docs/cli)
+
+## Requirements
+
+For the prebuilt installers, you only need a supported operating system:
+
+- Windows 10 or later
+- macOS 11 or later
+- A modern Linux distribution with WebKitGTK
+
+For running from source you need Python 3.12 or later, Node 20 or later, stable Rust and
+ffmpeg/ffprobe. The Windows build bundles ffmpeg; macOS and Linux use the system ffmpeg.
+
+[Build from source →](/docs/build)
+
+## Where to go next
+
+- [Install StreamRecorder](/docs/install) and run it for the first time.
+- [Add your first model](/docs/quickstart) and start watching.
+- [Understand the settings](/docs/settings) before leaving it running for days.
+- [Fix a problem](/docs/troubleshooting) if a recording or render does not behave as expected.

@@ -1,0 +1,145 @@
+const { themes } = require('prism-react-renderer');
+
+const repo = 'https://github.com/StreamRecorderApp/StreamRecorder';
+
+/** @type {import('@docusaurus/types').Config} */
+const config = {
+  title: 'StreamRecorder',
+  tagline: 'Every live stream, kept.',
+  favicon: 'img/icon.png',
+
+  url: 'https://streamrecorderapp.github.io',
+  baseUrl: '/StreamRecorder/',
+  organizationName: 'StreamRecorderApp',
+  projectName: 'StreamRecorder',
+  trailingSlash: false,
+
+  onBrokenLinks: 'throw',
+
+  markdown: {
+    hooks: {
+      onBrokenMarkdownLinks: 'warn',
+    },
+  },
+
+  i18n: {
+    defaultLocale: 'en',
+    locales: ['en'],
+  },
+
+  presets: [
+    [
+      'classic',
+      /** @type {import('@docusaurus/preset-classic').Options} */
+      ({
+        docs: {
+          sidebarPath: require.resolve('./sidebars.js'),
+          editUrl: `${repo}/edit/main/website/`,
+          breadcrumbs: true,
+          showLastUpdateAuthor: false,
+          showLastUpdateTime: false,
+        },
+        blog: false,
+        theme: {
+          customCss: require.resolve('./src/css/custom.css'),
+        },
+      }),
+    ],
+  ],
+
+  plugins: [
+    [
+      require.resolve('@easyops-cn/docusaurus-search-local'),
+      {
+        hashed: true,
+        language: ['en'],
+        highlightSearchTermsOnTargetPage: true,
+        explicitSearchResultPath: true,
+        docsRouteBasePath: '/docs',
+        searchResultLimits: 8,
+        searchResultContextMaxLength: 56,
+      },
+    ],
+  ],
+
+  themeConfig:
+    /** @type {import('@docusaurus/preset-classic').ThemeConfig} */
+    ({
+      image: 'img/showreel-poster.jpg',
+      metadata: [
+        {
+          name: 'description',
+          content:
+            'Documentation for StreamRecorder: a live stream recorder for Chaturbate, Stripchat, AmateurTV and CamSoda, with a Python engine and a Tauri + Svelte desktop app.',
+        },
+        {
+          name: 'keywords',
+          content:
+            'StreamRecorder, live stream recorder, Chaturbate recorder, Stripchat recorder, AmateurTV, CamSoda, NVENC, Tauri',
+        },
+      ],
+      colorMode: {
+        defaultMode: 'dark',
+        disableSwitch: true,
+        respectPrefersColorScheme: false,
+      },
+      navbar: {
+        title: 'StreamRecorder',
+        logo: {
+          alt: 'StreamRecorder',
+          src: 'img/icon.png',
+        },
+        items: [
+          { to: '/docs/', label: 'Docs', position: 'left' },
+          { to: '/docs/install', label: 'Install', position: 'left' },
+          { to: '/docs/troubleshooting', label: 'Troubleshooting', position: 'left' },
+          { href: repo, label: 'GitHub', position: 'right' },
+          { href: `${repo}/releases`, label: 'Releases', position: 'right' },
+        ],
+      },
+      footer: {
+        style: 'dark',
+        links: [
+          {
+            title: 'Documentation',
+            items: [
+              { label: 'Getting started', to: '/docs/' },
+              { label: 'Install', to: '/docs/install' },
+              { label: 'Configuration', to: '/docs/configuration' },
+              { label: 'Troubleshooting', to: '/docs/troubleshooting' },
+            ],
+          },
+          {
+            title: 'Project',
+            items: [
+              { label: 'GitHub', href: repo },
+              { label: 'Releases', href: `${repo}/releases` },
+              { label: 'Changelog', href: `${repo}/blob/main/CHANGELOG.md` },
+              { label: 'License (GPL-3.0)', href: `${repo}/blob/main/LICENSE` },
+            ],
+          },
+          {
+            title: 'Development',
+            items: [
+              { label: 'Build from source', to: '/docs/build' },
+              { label: 'Architecture', to: '/docs/architecture' },
+              { label: 'Contributing', to: '/docs/contributing' },
+              { label: 'Issues', href: `${repo}/issues` },
+            ],
+          },
+        ],
+        copyright: `Copyright © ${new Date().getFullYear()} StreamRecorder. Built with Docusaurus.`,
+      },
+      prism: {
+        theme: themes.oneDark,
+        darkTheme: themes.oneDark,
+        additionalLanguages: ['bash', 'json', 'yaml', 'powershell', 'python', 'rust'],
+      },
+      tableOfContents: {
+        minHeadingLevel: 2,
+        maxHeadingLevel: 4,
+      },
+    }),
+};
+
+module.exports = config;
