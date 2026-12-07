@@ -3,6 +3,27 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.10.4 - 2026-12-07
+
+### Added
+- Library tags: label videos, filter by tag, and click a tag on a card to filter by it.
+- Library search now matches the file name, date and size too, not only the model.
+- Playlists can be exported as M3U.
+- Models can be imported and exported from the Live view. An import never changes the models
+  that already exist.
+- Multiple models can be selected in the Live view to pause, re-prioritize, focus or remove
+  them in one go.
+- Profile photos are downloaded in the background for every model, so the Live list shows
+  avatars instead of initials.
+- The tray tooltip shows whether it is watching and how many recordings are active.
+- In-app notices are clickable: they open the model, rendering or settings they refer to.
+
+### Changed
+- The Live list is grouped by platform by default.
+
+### Fixed
+- The model menu could be hidden behind other cards when the model was out of focus.
+
 ## 0.10.3 - 2026-12-07
 
 ### Fixed
