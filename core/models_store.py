@@ -16,7 +16,13 @@ from pathlib import Path
 import yaml
 
 PRIORITIES = {0: "baja", 1: "normal", 2: "alta"}
-PRIORITY_VALUES = {name: value for value, name in PRIORITIES.items()}
+PRIORITY_VALUES = {
+    **{name: value for value, name in PRIORITIES.items()},
+    # Alias en inglés para que models.example.yaml y los archivos escritos a mano
+    # acepten las mismas palabras que muestra la interfaz.
+    "low": 0,
+    "high": 2,
+}
 DEFAULT_PATH = Path("models.yaml")
 
 HEADER = (
