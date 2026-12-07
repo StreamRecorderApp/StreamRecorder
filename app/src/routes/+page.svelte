@@ -38,6 +38,19 @@
 
   let booting = $state(true);
 
+  // Estado en la bandeja del sistema: vigilando o grabando N
+  $effect(() => {
+    const st = app.engine;
+    if (!st) return;
+    const rec = st.recording.active_count ?? 0;
+    const text = !st.recording.enabled
+      ? "StreamRecorder · vigilancia parada"
+      : rec
+        ? `StreamRecorder · ${rec} grabando`
+        : "StreamRecorder · vigilando";
+    invoke("set_tray_status", { text }).catch(() => {});
+  });
+
   async function notify(title: string, body: string) {
     try {
       let granted = await isPermissionGranted();
