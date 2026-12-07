@@ -141,6 +141,8 @@ export const en: Record<string, string> = {
   "viewer.soundOn": "Unmute (M)",
   "viewer.soundOff": "Mute (M)",
   "viewer.volume": "Volume",
+  "viewer.quality": "Quality",
+  "viewer.qualityAuto": "Auto (best)",
   "viewer.listen": "Listen to this one ({n})",
   "viewer.removeTab": "Remove from viewer",
   "viewer.emptySlot": "Press «Watch» on another model to fill this slot",

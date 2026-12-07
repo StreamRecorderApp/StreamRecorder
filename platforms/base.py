@@ -53,6 +53,9 @@ class BasePlatform(ABC):
         self._mouflon_secret: str | None = None
         # nombre de sesión -> (playlist de vídeo, playlist de audio) ya resueltas y en uso
         self.media_urls: dict[str, tuple[str, str | None]] = {}
+        # nombre de sesión -> variantes de calidad de la lista maestra (mejor primero)
+        self.media_variants: dict[str, list[dict]] = {}
+        self.last_master_variants: list[dict] = []
         # usuario (minúsculas) -> motivo por el que no se puede grabar aunque esté en directo
         self.unrecordable: dict[str, str] = {}
 
@@ -116,6 +119,46 @@ class BasePlatform(ABC):
         except Exception:
             return url
 
+    def _parse_stream_variants(self, master_url: str, text: str) -> tuple[list[dict], dict[str, list[tuple[bool, str]]]]:
+        """Variantes de vídeo de una lista maestra HLS (mejor primero) y grupos de audio.
+
+        Cada variante: url, bandwidth, width, height y audio_group. No hace peticiones.
+        """
+        audio_groups: dict[str, list[tuple[bool, str]]] = {}
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        for line in lines:
+            if line.startswith("#EXT-X-MEDIA:") and self._extract_attr(line, "TYPE") == "AUDIO":
+                group_id = self._extract_attr(line, "GROUP-ID")
+                uri = self._extract_attr(line, "URI")
+                if group_id and uri:
+                    is_default = self._extract_attr(line, "DEFAULT") == "YES"
+                    audio_groups.setdefault(group_id, []).append((is_default, urljoin(master_url, uri)))
+
+        variants: list[dict] = []
+        for i, line in enumerate(lines):
+            if not line.startswith("#EXT-X-STREAM-INF") or i + 1 >= len(lines):
+                continue
+            try:
+                bandwidth = int((self._extract_attr(line, "BANDWIDTH") or "0").split(":", 1)[0])
+            except ValueError:
+                bandwidth = 0
+            width = height = None
+            resolution = self._extract_attr(line, "RESOLUTION")
+            if resolution and "x" in resolution.lower():
+                try:
+                    width, height = (int(x) for x in resolution.lower().split("x", 1))
+                except ValueError:
+                    width = height = None
+            variants.append({
+                "url": urljoin(master_url, lines[i + 1]),
+                "bandwidth": bandwidth,
+                "width": width,
+                "height": height,
+                "audio_group": self._extract_attr(line, "AUDIO"),
+            })
+        variants.sort(key=lambda v: (v["bandwidth"], v["height"] or 0), reverse=True)
+        return variants, audio_groups
+
     async def _resolve_playlists(self, master_url: str, text: str | None = None) -> tuple[str, str | None]:
         """Resuelve la variante de vídeo de mayor bitrate y, si existe, su playlist de audio.
 
@@ -123,6 +166,7 @@ class BasePlatform(ABC):
         Si ya se descargó la lista (`text`), no se vuelve a pedir: hay plataformas (Chaturbate)
         que dan enlaces de un solo uso y la segunda petición devolvería 403.
         """
+        self.last_master_variants = []
         if not text:
             parsed_master = urlparse(master_url)
             headers = {
@@ -173,50 +217,25 @@ class BasePlatform(ABC):
                 final_url = urlunparse(p._replace(query=urlencode(qs, doseq=True)))
             return (final_url, None)
 
-        audio_groups: dict[str, list[tuple[bool, str]]] = {}
-        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        variants, audio_groups = self._parse_stream_variants(master_url, text)
 
-        for line in lines:
-            if line.startswith("#EXT-X-MEDIA:") and self._extract_attr(line, "TYPE") == "AUDIO":
-                group_id = self._extract_attr(line, "GROUP-ID")
-                uri = self._extract_attr(line, "URI")
-                if group_id and uri:
-                    is_default = self._extract_attr(line, "DEFAULT") == "YES"
-                    audio_groups.setdefault(group_id, []).append(
-                        (is_default, urljoin(master_url, uri))
-                    )
-
-        best_bandwidth = -1
-        best_video_url = master_url
-        best_audio_group: str | None = None
-
-        for i, line in enumerate(lines):
-            if line.startswith("#EXT-X-STREAM-INF") and i + 1 < len(lines):
-                bw = 0
-                bw_raw = self._extract_attr(line, "BANDWIDTH")
-                if bw_raw:
-                    try:
-                        bw = int(bw_raw.split(":", 1)[0])
-                    except ValueError:
-                        bw = 0
-
-                candidate_url = urljoin(master_url, lines[i + 1])
-                if bw >= best_bandwidth:
-                    best_bandwidth = bw
-                    best_video_url = candidate_url
-                    best_audio_group = self._extract_attr(line, "AUDIO")
-
-        # Inyectar parámetros anti-adblock en la URL de vídeo seleccionada
+        # Inyectar parámetros anti-adblock en todas las variantes (el visor puede pedir otra)
         if matched_scheme and matched_key:
-            p = urlparse(best_video_url)
-            qs = parse_qs(p.query)
-            qs["psch"] = [matched_scheme]
-            qs["pkey"] = [matched_key]
-            if "playlistType" not in qs:
-                qs["playlistType"] = ["standard"]
-            if "preferredVideoCodec" not in qs:
-                qs["preferredVideoCodec"] = ["h264"]
-            best_video_url = urlunparse(p._replace(query=urlencode(qs, doseq=True)))
+            for v in variants:
+                p = urlparse(v["url"])
+                qs = parse_qs(p.query)
+                qs["psch"] = [matched_scheme]
+                qs["pkey"] = [matched_key]
+                if "playlistType" not in qs:
+                    qs["playlistType"] = ["standard"]
+                if "preferredVideoCodec" not in qs:
+                    qs["preferredVideoCodec"] = ["h264"]
+                v["url"] = urlunparse(p._replace(query=urlencode(qs, doseq=True)))
+
+        self.last_master_variants = variants
+        best = variants[0] if variants else {"url": master_url, "audio_group": None}
+        best_video_url = best["url"]
+        best_audio_group = best.get("audio_group")
 
         audio_url: str | None = None
         if best_audio_group and best_audio_group in audio_groups:
@@ -441,7 +460,10 @@ class BasePlatform(ABC):
         video_dir.mkdir(parents=True, exist_ok=True)
 
         video_playlist_url, audio_playlist_url = await self._resolve_playlists(stream_url)
-        self.media_urls[Path(session_dir).name] = (video_playlist_url, audio_playlist_url)
+        session_name = Path(session_dir).name
+        self.media_urls[session_name] = (video_playlist_url, audio_playlist_url)
+        if self.last_master_variants:
+            self.media_variants[session_name] = list(self.last_master_variants)
         grace_period = float(self.settings.get("grace_period_seconds", 40))
         poll_interval = float(self.settings.get("segment_poll_seconds", 2.0))
 

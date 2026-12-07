@@ -141,6 +141,8 @@ export const es: Record<string, string> = {
   "viewer.soundOn": "Activar el sonido (M)",
   "viewer.soundOff": "Silenciar (M)",
   "viewer.volume": "Volumen",
+  "viewer.quality": "Calidad",
+  "viewer.qualityAuto": "Automática (mejor)",
   "viewer.listen": "Escuchar esta ({n})",
   "viewer.removeTab": "Quitar del visor",
   "viewer.emptySlot": "Pulsa «Ver» en otra modelo para llenar este hueco",

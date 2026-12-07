@@ -13,8 +13,9 @@
 
   let { watching = $bindable([]) }: { watching?: string[] } = $props();
 
-  type Live = { ok: boolean; msg?: string; url?: string };
-  type Cell = { name: string; user: string; platform: string; status: "loading" | "playing" | "ended" | "error" | "closed"; msg?: string };
+  type Variant = { height: number | null; bandwidth: number | null };
+  type Live = { ok: boolean; msg?: string; url?: string; variants?: Variant[] };
+  type Cell = { name: string; user: string; platform: string; status: "loading" | "playing" | "ended" | "error" | "closed"; msg?: string; variants?: Variant[]; quality?: string };
 
   const MAX = 4;
   let cells = $state<Cell[]>([]);
@@ -74,7 +75,7 @@
     if (open) { cur = name; applyAudio(); return; }
     if (visible.length >= MAX) { toast(t("viewer.tooMany", { max: MAX }), "warn"); return; }
     const info = parseSession(name);
-    const cell: Cell = { name, user: info.user, platform: info.platform, status: "loading" };
+    const cell: Cell = { name, user: info.user, platform: info.platform, status: "loading", variants: [], quality: "" };
     cells.push(cell);
     cur = name;
     const c = cells[cells.length - 1];
@@ -86,16 +87,32 @@
   async function openCell(c: Cell, name: string) {
     if (isClosed(c)) return;
     // Enlace nuevo cada vez: Chaturbate los da de un solo uso
-    const res: Live = await get<Live>(`/api/live?name=${encodeURIComponent(name)}`).catch(() => ({ ok: false, msg: t("viewer.engineDown") }));
+    const q = c.quality ? `&quality=${encodeURIComponent(c.quality)}` : "";
+    const res: Live = await get<Live>(`/api/live?name=${encodeURIComponent(name)}${q}`).catch(() => ({ ok: false, msg: t("viewer.engineDown") }));
     if (isClosed(c)) return;
     if (!res.ok || !res.url) { fail(c, res.msg || t("viewer.offline")); return; }
     urls[name] = res.url;
+    c.variants = res.variants ?? [];
     c.status = "playing";
     await tick();
     applyAudio(); // silencio antes de reproducir: los navegadores no dejan autoplay con sonido
     const v = videos[name];
     if (v) attach(c, v, res.url);
     if (!poll) poll = setInterval(checkAlive, 2000);
+  }
+
+  /** Cambia la calidad de la casilla actual: reabre el directo en esa variante. */
+  async function setQuality(quality: string) {
+    const c = curCell;
+    if (!c || (c.quality ?? "") === quality) return;
+    c.quality = quality;
+    players[c.name]?.destroy();
+    delete players[c.name];
+    const v = videos[c.name];
+    if (v) { v.pause(); v.removeAttribute("src"); v.load(); }
+    delete urls[c.name];
+    c.status = "loading";
+    opening = opening.then(() => openCell(c, c.name));
   }
 
   function checkAlive() {
@@ -202,6 +219,14 @@
             {:else}{statusText(curCell) || t("viewer.notRecording")}{/if}
           </small>
         </div>
+        {#if (curCell.variants?.length ?? 0) > 1}
+          <select class="qual" value={curCell.quality ?? ""} onchange={(ev) => setQuality(ev.currentTarget.value)} title={t("viewer.quality")} aria-label={t("viewer.quality")}>
+            <option value="">{t("viewer.qualityAuto")}</option>
+            {#each curCell.variants as v}
+              <option value={v.height ? String(v.height) : String(v.bandwidth)}>{v.height ? `${v.height}p` : `${Math.round((v.bandwidth ?? 0) / 1000)} kbps`}</option>
+            {/each}
+          </select>
+        {/if}
         <div class="vol">
           <button class="ghost" title={muted ? t("viewer.soundOn") : t("viewer.soundOff")} onclick={() => { muted = !muted; applyAudio(); }}><Icon name={muted ? "mute" : "volume"} size={17} /></button>
           <input type="range" min="0" max="100" bind:value={volume} oninput={onVolume} aria-label={t("viewer.volume")} />
@@ -245,6 +270,7 @@
   .who small { display: block; font-size: 12.5px; }
   .age.ok { color: var(--green); } .age.warn { color: var(--amber); } .age.bad { color: #ffb3bb; font-weight: 600; }
   .vol { display: flex; align-items: center; gap: 4px; margin-right: 4px; }
+  .qual { padding: 4px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font-size: 12.5px; }
   .vol input { width: 96px; accent-color: var(--text); }
   .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; align-items: center; }
   .tab { display: inline-flex; align-items: center; border-radius: 8px; background: var(--panel); border: 1px solid var(--border); overflow: hidden; }

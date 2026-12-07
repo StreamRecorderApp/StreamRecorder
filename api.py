@@ -694,26 +694,54 @@ def register_api(
         r["last_seen"] = time.time()
         return web.FileResponse(path, headers={"Cache-Control": "no-store"})
 
+    def _variant_payload(variants: list[dict]) -> list[dict]:
+        """Lista de calidades para la app, sin URLs internas y sin repetir resolución."""
+        out: list[dict] = []
+        seen: set = set()
+        for v in variants:  # ya vienen de mejor a peor
+            height, bandwidth = v.get("height"), v.get("bandwidth")
+            key = height if height else bandwidth
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append({"height": height, "bandwidth": bandwidth})
+        return out
+
+    def _pick_variant(variants: list[dict], quality: str) -> dict | None:
+        if not quality:
+            return None
+        for v in variants:
+            if quality in (str(v.get("height") or ""), str(v.get("bandwidth") or "")):
+                return v
+        return None
+
     async def live(request: web.Request) -> web.Response:
         """Dirección en directo de una grabación en curso (por nombre de sesión), para el reproductor."""
         name = request.query.get("name", "")
+        quality = request.query.get("quality", "").strip()
         for key, sdir in list(session_mgr.session_dirs.items()):
             if Path(sdir).name == name and key in session_mgr.live_urls:
                 url, headers, connector = session_mgr.live_urls[key]
                 h = {k.lower(): v for k, v in headers.items()}
                 plat, _, user = key.partition("::")
+                variants = getattr(connector, "media_variants", {}).get(name) or []
                 # Si el grabador ya tiene una lista resuelta para esta sesión, se usa esa:
                 # sigue viva y evita pedir otra a la API (rate limits, enlaces de un solo uso).
                 cached = getattr(connector, "media_urls", {}).get(name)
                 if cached and cached[0]:
+                    video_url = cached[0]
+                    chosen = _pick_variant(variants, quality)
+                    if chosen:
+                        video_url = chosen["url"]
                     tok = secrets.token_urlsafe(12)
-                    live_proxies[tok] = {"connector": connector, "url": cached[0], "key": key,
+                    live_proxies[tok] = {"connector": connector, "url": video_url, "key": key,
                                          "urls": {}, "audio": cached[1], "resolved": True}
                     while len(live_proxies) > 24:
                         live_proxies.pop(next(iter(live_proxies)))
                     return web.json_response({
                         "ok": True, "url": f"{request.url.origin()}/api/live/hls/{tok}.m3u8",
                         "user": user, "platform": plat, "user_agent": "", "referrer": "", "headers": [],
+                        "variants": _variant_payload(variants), "quality": quality,
                     })
                 # Chaturbate da enlaces de un solo uso (el grabador ya gastó el suyo): se pide uno nuevo
                 try:
@@ -736,6 +764,7 @@ def register_api(
                     return web.json_response({
                         "ok": True, "url": f"{request.url.origin()}/api/live/remux/{tok}/index.m3u8",
                         "user": user, "platform": plat, "user_agent": "", "referrer": "", "headers": [],
+                        "variants": [],
                     })
                 # El motor sirve la lista y los segmentos: el navegador no puede mandar
                 # cabeceras como Referer, y algunas plataformas las exigen.
@@ -749,6 +778,7 @@ def register_api(
                     "ok": True, "url": url, "user": user, "platform": plat,
                     "user_agent": h.get("user-agent", ""), "referrer": h.get("referer", ""),
                     "headers": [f"{k}: {v}" for k, v in headers.items() if k.lower() not in ("user-agent", "referer")],
+                    "variants": _variant_payload(variants), "quality": quality,
                 })
         return web.json_response({"ok": False, "msg": "Esa grabación ya no está en directo."})
 
