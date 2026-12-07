@@ -119,6 +119,18 @@ class NvencWorker:
         cand = ff.with_name(ff.name.replace("ffmpeg", "ffprobe"))
         return str(cand) if cand.exists() else "ffprobe"
 
+    def _has_audio_stream(self, media: Path) -> bool:
+        """True si ffprobe encuentra al menos una pista de audio en el archivo."""
+        try:
+            res = subprocess.run(
+                [self._ffprobe_path(), "-v", "error", "-select_streams", "a",
+                 "-show_entries", "stream=index", "-of", "csv=p=0", str(media)],
+                capture_output=True, text=True, timeout=60,
+            )
+            return bool((res.stdout or "").strip())
+        except Exception:
+            return False
+
     def _real_duration(self, media: Path) -> float | None:
         """Duración real del vídeo unido. En fMP4 de directo los tiempos no empiezan en 0,
         así que es duración - inicio (comprobado: coincide con lo que procesa ffmpeg)."""
@@ -342,6 +354,13 @@ class NvencWorker:
                 if has_separate_audio:
                     report(stage="Uniendo fragmentos", done=None, total=None, speed=None)
                     await asyncio.to_thread(self._binary_merge, audio_chunks, merged_audio)
+                    # Un audio incompleto (sin segmento de inicio, cifrado o cortado) hace que ffmpeg
+                    # no abra nada y el render falle siempre. Mejor seguir con el audio del vídeo.
+                    if not await asyncio.to_thread(self._has_audio_stream, merged_audio):
+                        print(f"[!] {formatted_name}: el audio separado no se pudo leer, se usa el del vídeo")
+                        merged_audio.unlink(missing_ok=True)
+                        audio_arg = None
+                        has_separate_audio = False
 
                 if copy_mode:
                     # Vía rápida: se analizan los trozos sin decodificar y se mandan a ffmpeg por
