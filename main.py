@@ -13,6 +13,7 @@ from core.nvenc_worker import NvencWorker
 from core.session_manager import SessionManager
 from core.app_state import model_key
 from core import models_store
+from core import profiles
 from core.postprocess import PostProcessor, clean_model_key, parse_session_name
 from core.system_utils import drive_label, free_gb
 from core import library, log_buffer
@@ -361,6 +362,39 @@ async def orphan_recovery_loop(
             continue
 
 
+async def avatar_loop(connectors: dict, stop_event: asyncio.Event, interval_sec: float = 300.0) -> None:
+    """Descarga la foto de perfil de los modelos que aún no la tienen, de una en una.
+
+    Va despacio a propósito: las plataformas (sobre todo Chaturbate) limitan las peticiones.
+    """
+    try:
+        await asyncio.wait_for(stop_event.wait(), timeout=10.0)
+        return
+    except asyncio.TimeoutError:
+        pass
+
+    while not stop_event.is_set():
+        store = models_store.get_store()
+        store.reload_if_changed()
+        pending = [m for m in store.all() if not profiles.avatar_file(m.platform, m.username)]
+        for m in pending:
+            if stop_event.is_set():
+                return
+            try:
+                await profiles.ensure_avatar(connectors, m.platform, m.username)
+            except Exception as exc:
+                print(f"[!] No se pudo descargar la foto de {m.username}: {exc}")
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=4.0)
+            except asyncio.TimeoutError:
+                pass
+
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=interval_sec)
+        except asyncio.TimeoutError:
+            continue
+
+
 def _status_lines(temp_root: Path, current: set[str], active_keys: list[str]) -> list[str]:
     lines = []
     if not active_keys or not temp_root.exists():
@@ -687,6 +721,8 @@ async def main(start_recording: bool = False, port: int = 8085):
         }
         RUNTIME["connectors"] = connectors  # la API los usa para leer perfiles públicos
 
+        avatar_task = asyncio.create_task(avatar_loop(connectors, stop_event))
+
         print("=== StreamRecorder iniciado (Ctrl+C para detener) ===")
         print(f"[i] Panel web: http://127.0.0.1:{port}")
         print(f"[i] Lista de modelos: {store.path.resolve()}")
@@ -701,7 +737,8 @@ async def main(start_recording: bool = False, port: int = 8085):
             reporter_task.cancel()
             recovery_task.cancel()
             watchdog_task.cancel()
-            await asyncio.gather(reporter_task, recovery_task, watchdog_task, return_exceptions=True)
+            avatar_task.cancel()
+            await asyncio.gather(reporter_task, recovery_task, watchdog_task, avatar_task, return_exceptions=True)
             await session_mgr.wait_all_sessions()
             if RUNTIME.get("fast_exit"):
                 # Cierre de la app: no esperar a la cola de render; lo pendiente se rehace al abrir
