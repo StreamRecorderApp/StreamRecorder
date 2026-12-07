@@ -35,7 +35,8 @@ Above the grid you can filter by:
 Sort by newest, oldest, longest, shortest, largest, smallest, name, model or random. The random
 order has a **Shuffle** button to draw another one.
 
-Search matches the model name. Filters combine, and **Clear filters** resets them.
+Search matches the model name, the file name, the date or the size. Filters combine, and
+**Clear filters** resets them.
 
 ## Playing a video
 
@@ -115,9 +116,22 @@ Playlists are ordered lists of videos, stored in `playlists.json` in the data fo
 - Reorder items with **Move up** and **Move down**.
 - Rename or delete the playlist. Deleting a playlist does not delete the videos.
 - **Play the playlist** starts at the first item and continues in order.
+- **Export as M3U** writes an `.m3u8` file next to your recordings with the same name as the
+  playlist. Open it in VLC or another player.
 
 If a video is deleted outside the app, the playlist keeps the entry but cannot play it. Remove it
 from the playlist to clean up.
+
+## Tags
+
+Tags are free labels for your videos, for example a performer, a topic or a quality.
+
+- Open a video and type a tag under its title. Press Enter to add it.
+- Press the × on a tag to remove it.
+- In the Library, the tag selector filters by tag, and clicking a tag on a card filters by it too.
+
+Tags are stored in `tags.json` in the data folder, as paths relative to the recordings folder. They
+survive moving the recordings folder as long as the relative structure is kept.
 
 ## Junk videos
 
@@ -171,6 +185,7 @@ The library stores metadata in the data folder, not next to the videos:
 | `favorites.json` | Relative paths of favorite videos. |
 | `playlists.json` | Playlist names and ordered relative paths. |
 | `watched.json` | Relative paths marked as seen. |
+| `tags.json` | Tags for each video, by relative path. |
 
 Back up these files if you want to keep your organization when moving to another machine. The
 video paths are relative to the recordings folder, so keep the same folder structure.

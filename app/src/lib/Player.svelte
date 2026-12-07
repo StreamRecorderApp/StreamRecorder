@@ -43,6 +43,26 @@
     app.player?.onChange?.();
   }
 
+  // ---------- etiquetas
+  let tagInput = $state("");
+  async function saveTags(next: string[]) {
+    if (!current) return;
+    const res = await post<{ ok: boolean; tags?: string[]; msg?: string }>("/library/tags", { p: current.p, tags: next }).catch(() => ({ ok: false, tags: undefined as string[] | undefined }));
+    if (!res.ok) { toast(t("player.tagError"), "warn"); return; }
+    current.tags = res.tags ?? next;
+    app.player?.onChange?.();
+  }
+  function addTag(e: SubmitEvent) {
+    e.preventDefault();
+    const v = tagInput.trim();
+    if (!v || !current) return;
+    tagInput = "";
+    saveTags([...(current.tags ?? []), v]);
+  }
+  function removeTag(tg: string) {
+    if (current) saveTags((current.tags ?? []).filter((x) => x !== tg));
+  }
+
   // ---------- tiempo y recorte
   let trim = $state(false);
   let tIn = $state<number | null>(null);
@@ -387,6 +407,14 @@
               {#if current.platform}<span class="plat-tag {current.platform.toLowerCase()}">{current.platform}</span>{/if}
             </div>
             <div class="muted small">{[current.date, current.duration, current.size].filter(Boolean).join(" · ")}</div>
+            <div class="tags">
+              {#each current.tags ?? [] as tg (tg)}
+                <span class="tg">{tg}<button title={t("player.tagRemove")} onclick={() => removeTag(tg)}><Icon name="close" size={10} /></button></span>
+              {/each}
+              <form onsubmit={addTag}>
+                <input class="tginput" bind:value={tagInput} maxlength={40} placeholder={t("player.addTag")} aria-label={t("player.addTag")} />
+              </form>
+            </div>
           </div>
           <div class="acts">
             <button class="sm" class:fav-on={current.fav} title={current.fav ? t("player.favOff") : t("player.favOnTitle")} onclick={toggleFav}><Icon name={current.fav ? "star-fill" : "star"} size={15} />{t("player.favorite")}</button>
@@ -482,6 +510,12 @@
 
   .meta { display: flex; align-items: flex-start; gap: 14px; margin-top: 12px; }
   .title { font-size: 19px; font-weight: 650; gap: 10px; }
+  .tags { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+  .tg { display: inline-flex; align-items: center; gap: 2px; padding: 1px 3px 1px 8px; border-radius: 99px; background: var(--hover); border: 1px solid var(--border); font-size: 12px; color: var(--muted); }
+  .tg button { padding: 1px; background: transparent; border: 0; color: var(--faint); }
+  .tg button:hover { color: var(--text); }
+  .tginput { width: 100px; padding: 2px 8px; border-radius: 99px; border: 1px dashed var(--border); background: transparent; color: var(--text); font-size: 12px; }
+  .tginput:focus { border-style: solid; border-color: var(--accent); outline: none; }
   .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
   .fav-on { color: #fbbf24 !important; border-color: rgba(251, 191, 36, .45) !important; }
 
