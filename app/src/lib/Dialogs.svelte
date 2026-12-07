@@ -1,7 +1,13 @@
 <script lang="ts">
-  import { app } from "./store.svelte";
+  import { app, go, openSheet } from "./store.svelte";
   import { t } from "./i18n.svelte";
   import Icon from "./Icon.svelte";
+
+  function openToast(target?: string | null) {
+    if (!target) return;
+    if (target.startsWith("model:")) openSheet(target.slice(6));
+    else if (target.startsWith("view:")) go(target.slice(5) as Parameters<typeof go>[0]);
+  }
 
   function answer(v: boolean) {
     const c = app.confirm;
@@ -33,10 +39,10 @@
 
 <div class="toasts">
   {#each app.toasts as t (t.id)}
-    <div class="toast {t.kind}">
+    <button type="button" class="toast {t.kind}" class:clickable={!!t.target} onclick={() => openToast(t.target)}>
       <Icon name={t.kind === "ok" ? "check" : "alert"} size={16} />
       <span>{t.text}</span>
-    </div>
+    </button>
   {/each}
 </div>
 
@@ -46,7 +52,9 @@
   .dialog p { line-height: 1.5; margin: 0 0 18px; }
   .actions { display: flex; justify-content: flex-end; gap: 8px; }
   .toasts { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 300; max-width: 440px; }
-  .toast { display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--border); box-shadow: 0 10px 30px rgba(0,0,0,.45); line-height: 1.4; animation: slide .18s ease-out; }
+  .toast { display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--border); box-shadow: 0 10px 30px rgba(0,0,0,.45); line-height: 1.4; animation: slide .18s ease-out; text-align: left; color: var(--text); font: inherit; }
+  .toast.clickable { cursor: pointer; }
+  .toast.clickable:hover { border-color: var(--accent); }
   .toast.ok { border-color: rgba(34,197,94,.45); }
   .toast.ok :global(svg) { color: var(--green); flex-shrink: 0; margin-top: 2px; }
   .toast.warn, .toast.error { border-color: rgba(245,158,11,.5); }

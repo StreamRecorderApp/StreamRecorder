@@ -75,9 +75,9 @@ def register_api(
 
     loop_ref: list[asyncio.AbstractEventLoop] = []
 
-    def on_notify(title: str, message: str) -> None:
+    def on_notify(title: str, message: str, target: str | None = None) -> None:
         # puede llamarse desde otros hilos: se pasa al bucle de asyncio
-        payload = {"title": title, "message": message, "time": time.time()}
+        payload = {"title": title, "message": message, "target": target, "time": time.time()}
         if loop_ref:
             loop_ref[0].call_soon_threadsafe(broadcast, "notify", payload)
 

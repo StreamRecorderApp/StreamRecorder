@@ -81,7 +81,7 @@ export async function ping(): Promise<boolean> {
 /** Suscripción a los eventos del motor, con reconexión automática. Devuelve la función para cerrarla. */
 export function subscribe(handlers: {
   onState: (s: EngineState) => void;
-  onNotify: (n: { title: string; message: string }) => void;
+  onNotify: (n: { title: string; message: string; target?: string | null }) => void;
   onConnection: (connected: boolean) => void;
 }): () => void {
   let es: EventSource | null = null;
