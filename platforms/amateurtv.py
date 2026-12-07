@@ -156,34 +156,63 @@ class AmateurTVPlatform(BasePlatform):
 
     async def _record_easy(self, sub: str, username: str, session_dir: Path,
                            stop_event: asyncio.Event | None) -> None:
-        """Graba la emisión WebSocket: inicio, clave y fragmentos cifrados en video/."""
-        edge_url, token = await self._viewer_ref(username)
+        """Graba la emisión WebSocket: inicio, clave y fragmentos cifrados en video/.
+
+        Si la conexión se corta (la emisión deja de mandar datos unos segundos), se
+        reconecta y sigue en la misma sesión: así no salen trozos de pocos minutos.
+        """
+        video = session_dir / "video"
+        video.mkdir(parents=True, exist_ok=True)
+        grace = float(self.settings.get("grace_period_seconds", 40))
         headers = {
             **self.headers,
             "Referer": f"https://www.amateur.tv/{username}",
             "Origin": ORIGIN,
         }
-        grace = float(self.settings.get("grace_period_seconds", 40))
-        client = EasyStreamClient(self.session, edge_url, token, sub, headers, media_timeout=grace)
-        video = session_dir / "video"
-        video.mkdir(parents=True, exist_ok=True)
-        try:
-            access = await client.connect()
-            if not access.recordable:
-                self.unrecordable[username.lower()] = (
-                    f"En directo, pero solo se puede ver {access.media or access.reason}: no se puede grabar"
-                )
+        n = 0
+        first_init: bytes | None = None
+        first_key: str | None = None
+        idle_rounds = 0
+        while stop_event is None or not stop_event.is_set():
+            client: EasyStreamClient | None = None
+            got = 0
+            try:
+                edge_url, token = await self._viewer_ref(username)
+                client = EasyStreamClient(self.session, edge_url, token, sub, headers, media_timeout=grace)
+                access = await client.connect()
+                if not access.recordable:
+                    self.unrecordable[username.lower()] = (
+                        f"En directo, pero solo se puede ver {access.media or access.reason}: no se puede grabar"
+                    )
+                    return
+                init, key = await client.prepare()
+                if first_init is None:
+                    first_init = init
+                    first_key = key
+                    if key:
+                        await asyncio.to_thread((video / "000000_key.bin").write_text, key)
+                    await asyncio.to_thread((video / "000000_init.mp4").write_bytes, init)
+                elif init != first_init or (key and first_key and key != first_key):
+                    # Otra capa, resolución o clave: el inicio ya no encaja con lo grabado; se
+                    # cierra esta sesión y el motor abrirá una nueva.
+                    print(f"[i] {username}: la emisión cambió de formato; se cierra esta grabación")
+                    return
+                async for data in client.frames(stop_event):
+                    n += 1
+                    got += 1
+                    await asyncio.to_thread((video / f"{n:06d}.m4s").write_bytes, data)
+            except EasyStreamError as exc:
+                print(f"[!] {username}: conexión de AmateurTV interrumpida ({exc}); se reintenta")
+            finally:
+                if client is not None:
+                    await client.close()
+            if stop_event is not None and stop_event.is_set():
                 return
-            init, key = await client.prepare()
-            if key:
-                await asyncio.to_thread((video / "000000_key.bin").write_text, key)
-            await asyncio.to_thread((video / "000000_init.mp4").write_bytes, init)
-            n = 0
-            async for data in client.frames(stop_event):
-                n += 1
-                await asyncio.to_thread((video / f"{n:06d}.m4s").write_bytes, data)
-        finally:
-            await client.close()
+            idle_rounds = 0 if got else idle_rounds + 1
+            if idle_rounds >= 3:
+                print(f"[i] {username}: sin datos tras varios intentos; se cierra la grabación")
+                return
+            await asyncio.sleep(2)
 
     async def _fetch_text(self, url: str) -> str | None:
         try:
