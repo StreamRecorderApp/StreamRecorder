@@ -37,7 +37,7 @@ Stopping watching does **not** stop:
 - the live viewer's existing sessions until they end;
 - the library or settings.
 
-Use **Settings → Recording → When the app opens, watching** to choose whether watching starts
+Use **Settings → General → When the app opens, watching** to choose whether watching starts
 stopped, active, or as it was when the app closed.
 
 ## Capture
@@ -120,7 +120,8 @@ operating system allows them.
 ## Recovery after a crash
 
 If the app or the machine stops while a recording is in progress, the segments remain in the
-temporary folder. On the next start, the engine can find them and queue them for rendering.
+temporary folder. The engine runs a recovery check at startup and then every 45 seconds; sessions
+left unrendered are queued for rendering.
 
 You can trigger the check manually in **Rendering → Look for temporary files**. The button looks
 for sessions that were left unrendered and adds them to the queue.

@@ -44,14 +44,41 @@ The built-in player supports:
 - play/pause, seek, volume and mute;
 - playback speed (0.5× to 2×);
 - fullscreen;
-- keyboard shortcuts;
-- resume where you left off.
+- resume where you left off;
+- saving a clip without re-encoding.
+
+| Key | Action |
+| --- | --- |
+| `Space` | Play or pause. |
+| `←` / `→` | Seek back or forward 10 seconds. |
+| `↑` / `↓` | Volume up or down. |
+| `M` | Mute or unmute. |
+| `F` | Enter or leave full screen. |
+| `N` / `P` | Next or previous video in the current list. |
+| `I` / `O` | Set the clip start or end while trimming. |
+| `Esc` | Leave full screen, or close the player. |
 
 A video is marked **seen** after you watch a reasonable part of it. You can also mark videos as
 seen or unseen manually from the selection bar.
 
 **Continue watching** uses the saved position. If you finish a video, it leaves the list. Use
 **Remove from Continue watching** to forget the position without marking it seen.
+
+## Clips
+
+To keep only part of a video:
+
+1. Open the video and press the scissors button (**Trim a clip**).
+2. Set the start and end with **I** and **O**, or with the trim controls.
+3. Press **Preview** to check the range.
+4. Press **Save clip**.
+
+The clip is written as a new MP4 next to the original, without re-encoding, so it is fast and
+lossless. The original is untouched. The new file appears in the Library; its name ends in
+`-recorte` and keeps the real time of the clip's start so sorting stays correct.
+
+Trimming needs a video whose name follows StreamRecorder's session pattern. If you renamed a file by
+hand, the trim action can reject it.
 
 ## Selecting videos
 

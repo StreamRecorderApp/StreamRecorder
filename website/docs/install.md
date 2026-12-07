@@ -122,8 +122,8 @@ On macOS and Linux, install ffmpeg with your package manager or Homebrew. If you
 custom location, set the full path in **Settings → Paths → ffmpeg path**. Leave the field empty
 to use the bundled ffmpeg (Windows) or the `ffmpeg` found in `PATH`.
 
-Verify the engine can see it in **System → System and log**. The log prints the resolved ffmpeg
-path at startup.
+Verify the engine can see it in **System → System and log**. If ffmpeg is missing, recordings do not
+start and the log shows the ffmpeg error.
 
 ## Uninstall
 

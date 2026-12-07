@@ -11,9 +11,12 @@ that records, so you can watch a model while the recording continues in the back
 
 ## Opening the viewer
 
-- In **Live**, open a model and choose **Watch live (recording continues)**.
-- Or use the **Watch** button on a model card.
-- A stream that is already open shows **Already in the viewer**.
+- In **Live**, press **Watch** on an active recording. The recording continues.
+- On a model's page, press **Watch live** when the model is live.
+- From the command palette, choose **Watch live** for the model.
+
+A stream that is already open shows **Watching** on its card and the button tooltip changes to
+**Already in the viewer**.
 
 The viewer opens in the lower part of the Live view. The layout adapts to the number of streams:
 
@@ -21,36 +24,33 @@ The viewer opens in the lower part of the Live view. The layout adapts to the nu
 | --- | --- |
 | 1 | Single tile. |
 | 2 | Two tiles side by side. |
-| 3–4 | 2×2 grid. |
+| 3 | 2×2 grid with one empty slot. |
+| 4 | 2×2 grid. |
 
-The maximum is **4 streams at once**. Adding a fifth shows a warning.
+The maximum is **4 streams at once**. Trying to add a fifth shows a warning asking you to close
+one first.
 
 ## Audio
 
 - Only the selected tile plays audio. The others are muted automatically.
-- Use the volume slider or press **M** to mute/unmute.
-- Audio support depends on the platform. Chaturbate audio is supported; AmateurTV audio is
-  supported when the stream exposes it.
-- Browsers block autoplay with sound, so the viewer starts muted and unmutes when you interact
-  with the tile.
+- Use the volume slider or press **M** to mute/unmute. The volume is remembered between sessions.
+- Selecting another tile moves the audio to it; the previous tile is muted.
+- Chaturbate sends audio as a separate playlist. The engine merges video and audio into one master
+  playlist, so the tile plays both. Other platforms play the stream's own audio track when it has
+  one.
+- Webviews can block autoplay with sound until you interact with the page. If a tile opens without
+  audio, click the tile or move the volume slider.
 
 ## Keyboard shortcuts
 
 | Key | Action |
 | --- | --- |
-| `1`–`4` | Select the corresponding tile. |
+| `1`–`4` | Select the corresponding tile and route audio to it. |
 | `M` | Mute or unmute. |
-| `Esc` | Close the viewer or leave focus mode. |
+| `F` | Enter or leave full screen. |
+| `Esc` | Leave full screen. |
 
-## Focus mode
-
-Focus mode is different from selecting a tile:
-
-- **Selecting a tile** changes which stream plays audio.
-- **Focus mode** tells the recorder to watch only the selected models. The rest are skipped until
-  you press **Back to all**.
-
-Focus mode is useful when you want one clean recording without pausing the entire list.
+The shortcuts are disabled while a dialog, the command palette or a text field has focus.
 
 ## How it works
 
@@ -93,10 +93,12 @@ request a new one. This is expected and does not interrupt the recording.
 ### There is video but no audio
 
 - Check the volume slider and the mute button.
-- Chaturbate audio is supported. If the stream has no audio track, there is nothing to play.
+- Click the tile: only the selected tile plays audio.
+- Chaturbate sends audio as a separate playlist, which the engine merges. If the stream has no
+  audio track, there is nothing to play.
 - On Linux, make sure the WebKitGTK media backend is installed.
 
-### The viewer stops when I stop watching
+### Closing the viewer does not stop the recording
 
-Stopping watching closes new recordings and may close live sessions. Start watching again to
-reopen them. Renders that are already queued continue.
+The viewer and the recorder are separate. Closing a tile, or closing the whole viewer, only stops
+playback. The recording keeps running until the stream ends or you stop watching.
