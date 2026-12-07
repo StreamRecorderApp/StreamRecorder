@@ -194,6 +194,35 @@ class ModelsStore:
             self.save()
             return True
 
+    def export_yaml(self) -> str:
+        """La lista completa como YAML, con todos los ajustes de cada modelo."""
+        with self._lock:
+            return yaml.safe_dump(
+                {"models": [m.to_yaml() for m in self._models]},
+                sort_keys=False, allow_unicode=True, default_flow_style=False,
+            )
+
+    def import_models(self, data) -> tuple[int, int]:
+        """Añade modelos desde YAML ya cargado (dict con 'models' o una lista).
+
+        No toca los que ya existen: nunca pisa pausas, avisos ni prioridades.
+        Devuelve (añadidos, omitidos porque ya estaban).
+        """
+        incoming = self._parse(data)
+        added = skipped = 0
+        with self._lock:
+            have = {m.key for m in self._models}
+            for m in incoming:
+                if m.key in have:
+                    skipped += 1
+                    continue
+                self._models.append(m)
+                have.add(m.key)
+                added += 1
+            if added:
+                self.save()
+        return added, skipped
+
     def _change(self, key: str, change) -> Model | None:
         with self._lock:
             model = self.get(key)
