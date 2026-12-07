@@ -135,4 +135,8 @@ The model page can show public profile information from the platform: display na
 age, location, languages, interests and last stream. This data is cached and refreshed on
 demand. If the platform does not answer, the cached copy is shown with a warning.
 
+The profile photo is also downloaded in the background for every model in the list, one at a
+time, so the Live view shows real avatars instead of initials. It can take a while with a long
+list because the engine spaces the requests to avoid platform rate limits.
+
 Profile data is optional. Recording works without it.

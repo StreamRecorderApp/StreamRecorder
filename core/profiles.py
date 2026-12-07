@@ -288,3 +288,23 @@ async def get_profile(connectors: dict, platform: str, user: str, refresh: bool 
         tmp.write_text(json.dumps(prof, ensure_ascii=False), encoding="utf-8")
         tmp.replace(jp)
         return {**prof, "cached": False}
+
+
+async def ensure_avatar(connectors: dict, platform: str, user: str) -> bool:
+    """Descarga la foto de perfil si falta (aunque el perfil ya esté en caché). True si hay foto."""
+    platform = platform.lower()
+    if not VALID_USER.match(user or ""):
+        return False
+    if avatar_file(platform, user):
+        return True
+    prof = await get_profile(connectors, platform, user)
+    if avatar_file(platform, user):
+        return True
+    url = prof.get("avatar_url") if isinstance(prof, dict) else None
+    conn = connectors.get(platform)
+    if conn is None or not url:
+        return False
+    CACHE_DIR.mkdir(exist_ok=True)
+    _, ip = _paths(platform, user)
+    await _download_avatar(conn, url, ip)
+    return avatar_file(platform, user) is not None
