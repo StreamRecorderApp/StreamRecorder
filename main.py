@@ -183,6 +183,18 @@ def _post_lock() -> asyncio.Lock:
     return _POST_LOCK
 
 
+_POST_TASK: asyncio.Task | None = None
+
+
+def schedule_postprocess(post: PostProcessor, session_mgr: SessionManager, render_queue: asyncio.Queue,
+                         config_mgr: ConfigManager) -> None:
+    """Lanza el posprocesado en segundo plano: no bloquea el puesto de render."""
+    global _POST_TASK
+    if _POST_TASK is not None and not _POST_TASK.done():
+        return
+    _POST_TASK = asyncio.create_task(run_postprocess(post, session_mgr, render_queue, config_mgr))
+
+
 def render_slots(config_mgr: ConfigManager | None) -> int:
     """Renders simultáneos según Ajustes (1..MAX_RENDER_SLOTS)."""
     try:
@@ -273,13 +285,39 @@ async def nvenc_consumer(
             for extra_path, extra_name in getattr(worker, "extra_outputs", {}).pop(formatted_name, []):
                 if ok and post and await asyncio.to_thread(extra_path.exists):
                     await asyncio.to_thread(post.register, extra_path, extra_name)
+        except Exception as exc:
+            # Un archivo bloqueado o desaparecido no debe matar el puesto de render:
+            # la sesión queda en temporal y la recuperación de huérfanos la reintenta.
+            print(f"[!] Error en el render de {formatted_name}: {exc}")
         finally:
             if session_mgr:
                 session_mgr.unmark_rendering(formatted_name)
             queue.task_done()
 
         if post and session_mgr and config_mgr:
-            await run_postprocess(post, session_mgr, queue, config_mgr)
+            schedule_postprocess(post, session_mgr, queue, config_mgr)
+
+
+async def nvenc_consumer_supervised(
+    worker: NvencWorker,
+    queue: asyncio.Queue,
+    stop_event: asyncio.Event,
+    session_mgr: SessionManager | None = None,
+    post: PostProcessor | None = None,
+    config_mgr: ConfigManager | None = None,
+    slot: int = 0,
+):
+    """Mantiene vivo el puesto: si una excepción inesperada lo tumba, se vuelve a lanzar."""
+    while True:
+        try:
+            await nvenc_consumer(worker, queue, stop_event, session_mgr=session_mgr, post=post,
+                                 config_mgr=config_mgr, slot=slot)
+            return
+        except Exception as exc:
+            print(f"[!] Puesto de render {slot} reiniciado tras un error: {exc}")
+            if stop_event.is_set() and queue.empty():
+                return
+            await asyncio.sleep(2.0)
 
 
 async def orphan_recovery_loop(
@@ -616,8 +654,8 @@ async def main(start_recording: bool = False, port: int = 8085):
 
     # Varios puestos de render; cuántos trabajan lo decide el ajuste "renders a la vez" (en vivo)
     consumer_task = asyncio.gather(*(
-        nvenc_consumer(nvenc_worker, render_queue, stop_event, session_mgr=session_mgr, post=post,
-                       config_mgr=config_mgr, slot=i)
+        nvenc_consumer_supervised(nvenc_worker, render_queue, stop_event, session_mgr=session_mgr, post=post,
+                                  config_mgr=config_mgr, slot=i)
         for i in range(MAX_RENDER_SLOTS)
     ))
     reporter_task = asyncio.create_task(
