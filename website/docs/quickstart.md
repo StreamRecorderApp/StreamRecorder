@@ -32,9 +32,8 @@ The supported URL shapes are:
 Language prefixes such as `https://stripchat.com/es/example_model` and
 `https://www.amateur.tv/es/example_model` are accepted too.
 
-The model appears in the list with its platform, priority and notification state. The default order
-is priority; choose **Order: platform** to group the list by platform with alphabetical order
-inside each group.
+The model appears in the list with its platform, priority and notification state. The list is
+grouped by platform by default; the order selector also offers priority and name.
 
 ## 3. Choose what matters
 
