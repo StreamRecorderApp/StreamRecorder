@@ -71,9 +71,11 @@
     date: saved.date ?? "",
     fav: saved.fav ?? false,
     seen: saved.seen ?? "",
+    tag: saved.tag ?? "",
   });
   app.libraryQuery = null;
-  const activeFilters = $derived([f.platform, f.dur, f.size, f.date, f.fav, f.seen].filter(Boolean).length + (f.q.trim() ? 1 : 0));
+  let tagOptions = $state<string[]>([]);
+  const activeFilters = $derived([f.platform, f.dur, f.size, f.date, f.fav, f.seen, f.tag].filter(Boolean).length + (f.q.trim() ? 1 : 0));
 
   // ---------- modo: toda la biblioteca, una lista de reproducción o la revisión de vídeos basura
   let mode = $state<"all" | "list" | "junk" | "cont">("all");
@@ -168,6 +170,7 @@
     if (f.platform) p.set("platform", f.platform);
     if (f.fav) p.set("fav", "1");
     if (f.seen) p.set("seen", f.seen);
+    if (f.tag) p.set("tag", f.tag);
     if (f.sort === "random") p.set("seed", seed);
     const d = durations.find((x) => x.id === f.dur)?.range ?? [null, null];
     if (d[0] != null) p.set("dur_min", String(d[0]));
@@ -185,10 +188,11 @@
     if (mode === "junk") return junkFetch().catch(() => {});
     loading = true;
     try {
-      const d = await get<{ items: LibItem[]; total: number; total_size: string; matched: number; matched_size: string }>(
+      const d = await get<{ items: LibItem[]; total: number; total_size: string; matched: number; matched_size: string; tags?: string[] }>(
         `/library/list?${query()}`,
       );
       items = d.items;
+      tagOptions = d.tags ?? [];
       for (const p of [...selected]) if (!d.items.some((it) => it.p === p)) selected.delete(p);
       total = d.total;
       totalSize = d.total_size;
@@ -253,7 +257,7 @@
   }
 
   function clearFilters() {
-    f.q = ""; f.platform = ""; f.dur = ""; f.size = ""; f.date = ""; f.fav = false; f.seen = "";
+    f.q = ""; f.platform = ""; f.dur = ""; f.size = ""; f.date = ""; f.fav = false; f.seen = ""; f.tag = "";
     changed();
   }
 
@@ -500,6 +504,7 @@
         {:else}
           <span class="grow muted">{t("lib.listOrder")}</span>
           <button class="primary" disabled={!items.length} onclick={() => openPlayer(items, 0, load)}><Icon name="play" size={14} />{t("lib.playList")}</button>
+          <button class="ghost" title={t("lib.exportList")} onclick={() => listAction({ action: "export" }, false)}><Icon name="download" size={16} /></button>
           <button class="ghost" title={t("lib.rename")} onclick={() => (renaming = listName)}><Icon name="edit" size={16} /></button>
           <button class="ghost danger-hover" title={t("lib.deleteListHint")} onclick={deleteList}><Icon name="trash" size={16} /></button>
         {/if}
@@ -527,6 +532,12 @@
         <select bind:value={f.size} onchange={changed} class:on={f.size} aria-label={t("lib.sizeAria")}>{#each sizes as o}<option value={o.id}>{o.label}</option>{/each}</select>
         <select bind:value={f.date} onchange={changed} class:on={f.date} aria-label={t("lib.dateAria")}>{#each dates as o}<option value={o.id}>{o.label}</option>{/each}</select>
         <select bind:value={f.seen} onchange={changed} class:on={f.seen} aria-label={t("lib.seenAria")}>{#each seens as o}<option value={o.id}>{o.label}</option>{/each}</select>
+        {#if tagOptions.length}
+          <select bind:value={f.tag} onchange={changed} class:on={f.tag} aria-label={t("lib.tagAria")}>
+            <option value="">{t("lib.tagAll")}</option>
+            {#each tagOptions as tg}<option value={tg}>{tg}</option>{/each}
+          </select>
+        {/if}
         <button class="chip" class:on={f.fav} onclick={() => { f.fav = !f.fav; changed(); }}><Icon name={f.fav ? "star-fill" : "star"} size={14} />{t("lib.favorites")}</button>
         {#if f.sort === "random"}
           <button class="ghost sm" onclick={() => { seed = String(Math.floor(Math.random() * 1e9)); changed(); }} title={t("lib.shuffleHint")}><Icon name="refresh" size={14} />{t("lib.shuffle")}</button>
@@ -632,6 +643,9 @@
                       {#if it.fav}<span class="fav" title={t("lib.favorite")}><Icon name="star-fill" size={13} /></span>{/if}
                     </div>
                     <div class="m ellipsis"><span class="plat-tag {it.platform.toLowerCase()}">{it.platform}</span> {it.date} · {it.size}{#if it.seen} · <span class="seen">{t("lib.seenTag")}</span>{/if}</div>
+                    {#if it.tags?.length}
+                      <div class="tgs">{#each it.tags as tg}<button class="tg" title={t("lib.tagFilter")} onclick={() => { f.tag = tg; changed(); }}>{tg}</button>{/each}</div>
+                    {/if}
                     {#if mode === "junk" && it.reasons?.length}
                       <div class="reasons">{#each it.reasons as r}<span>{r}</span>{/each}</div>
                     {/if}
@@ -715,6 +729,9 @@
   .fav { color: #fbbf24; display: inline-flex; }
   .m { color: var(--faint); font-size: 12.5px; display: flex; align-items: center; gap: 5px; }
   .seen { color: #7fd8ac; }
+  .tgs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+  .tg { padding: 0 7px; border-radius: 99px; border: 1px solid var(--border); background: var(--hover); color: var(--muted); font-size: 11.5px; line-height: 18px; }
+  .tg:hover { border-color: var(--accent); color: var(--text); }
   .acts { display: flex; align-items: center; padding-top: 2px; opacity: 0; transition: opacity .12s; }
   .vc:hover .acts, .vc:focus-within .acts, .vc.sel .acts { opacity: 1; }
   .acts .ghost { padding: 5px; }

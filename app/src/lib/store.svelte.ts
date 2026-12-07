@@ -6,7 +6,7 @@ export type Toast = { id: number; kind: "ok" | "warn" | "error"; text: string };
 export type Confirm = { title: string; text: string; danger?: boolean; ok: string; resolve: (v: boolean) => void };
 export type PlayItem = {
   p: string; name: string; user?: string; platform?: string; date?: string; duration?: string; size?: string;
-  fav?: boolean;
+  fav?: boolean; tags?: string[];
 };
 
 export type Section = "live" | "library" | "render" | "stats" | "system" | "settings" | "model";
