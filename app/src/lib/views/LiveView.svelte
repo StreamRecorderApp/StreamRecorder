@@ -380,9 +380,9 @@
   .oc:hover { background: var(--panel); border-color: var(--border); }
   img.av { object-fit: cover; background: #07090d; }
   .oc .av { filter: saturate(.4); opacity: .85; }
-  .oc.out { opacity: .55; }
+  .oc.out > :not(.menu) { opacity: .55; }
   .oc .t { flex: 1; min-width: 0; }
   .oc .t small { display: flex; align-items: center; gap: 6px; color: var(--faint); font-size: 12px; white-space: nowrap; overflow: hidden; }
   .mk { display: flex; gap: 3px; color: var(--faint); }
-  .off-grid.paused .oc { opacity: .7; }
+  .off-grid.paused .oc > :not(.menu) { opacity: .7; }
 </style>
