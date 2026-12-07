@@ -1086,6 +1086,12 @@ _NVENC_WORKING_SINCE: dict[str, float] = {}
 _ENQUEUED_ORPHAN_DIRS: set[str] = set()
 
 
+def forget_orphan_dir(session_dir) -> None:
+    """Permite reintentar una sesión temporal cuando su render termine (bien o mal)."""
+    if session_dir:
+        _ENQUEUED_ORPHAN_DIRS.discard(str(Path(session_dir).resolve()).lower())
+
+
 def _fallback_parse_stream_url(raw_url: str) -> tuple[str, str] | None:
     url = (raw_url or "").strip()
     if not url or url.startswith("#"):

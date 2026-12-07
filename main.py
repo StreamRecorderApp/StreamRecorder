@@ -26,6 +26,7 @@ from platforms import (
 )
 from web_panel import (
     cleanup_partial_renders,
+    forget_orphan_dir,
     recover_orphan_temp_sessions,
     start_web_server,
 )
@@ -293,6 +294,7 @@ async def nvenc_consumer(
         finally:
             if session_mgr:
                 session_mgr.unmark_rendering(formatted_name)
+            forget_orphan_dir(session_dir)
             queue.task_done()
 
         if post and session_mgr and config_mgr:
