@@ -152,10 +152,20 @@ The build workflow creates a draft release with the installers and the update ma
 
 ## Checks
 
-There is no formal test suite for the whole app yet. Useful checks:
+Install the test dependencies and run the suite:
 
 ```bash
-python -m compileall .
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+The `Checks` workflow runs the tests on Python 3.12 and `svelte-check` for the app on every push
+to `main` or `dev` and on pull requests.
+
+Other useful checks:
+
+```bash
+python -m compileall -q main.py engine.py web_panel.py api.py core platforms tests
 cd app && npm run check
 cd website && npm run build
 ```
