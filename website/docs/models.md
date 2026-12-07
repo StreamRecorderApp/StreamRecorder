@@ -91,9 +91,10 @@ system notification, but the recording still happens when the engine is running.
 
 ## The Live list
 
-The Live view has a search box, status filters and an order selector. With **Order: platform** the
-list is grouped by platform with a heading for each platform, and models are sorted alphabetically
-inside each group. The default order is **priority**, so higher-priority models appear first.
+The Live view has a search box, status filters and an order selector. The default order is
+**platform**: the list is grouped by platform with a heading for each platform, and models are
+sorted alphabetically inside each group. **Order: priority** puts higher-priority models first;
+**Order: name** sorts the whole list by name.
 
 You can:
 

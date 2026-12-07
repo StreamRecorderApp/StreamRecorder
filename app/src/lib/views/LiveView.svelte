@@ -17,7 +17,7 @@
   let filter = $state<F>((sessionStorage.getItem("sr_live_f") as F) ?? "all");
   let q = $state(sessionStorage.getItem("sr_filter") ?? "");
   let plat = $state(sessionStorage.getItem("sr_live_p") ?? "");
-  let order = $state<"prio" | "name" | "platform">((sessionStorage.getItem("sr_live_o") as "prio" | "name" | "platform") ?? "prio");
+  let order = $state<"prio" | "name" | "platform">((sessionStorage.getItem("sr_live_o") as "prio" | "name" | "platform") ?? "platform");
   $effect(() => {
     sessionStorage.setItem("sr_live_f", filter);
     sessionStorage.setItem("sr_filter", q);
