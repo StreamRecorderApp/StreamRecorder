@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { app, openSheet, parseSession, report, toast } from "../store.svelte";
+  import { SvelteSet } from "svelte/reactivity";
+  import { app, confirmDialog, openSheet, parseSession, report, toast } from "../store.svelte";
   import { get, post, url, type Model, type StatsResponse } from "../api";
   import { age, ageLevel, platformName, since } from "../format";
   import { t } from "../i18n.svelte";
@@ -142,6 +143,37 @@
     if (res.ok) { transferText = ""; showTransfer = false; }
   }
 
+  // ---------- selección múltiple
+  let selecting = $state(false);
+  const picked = new SvelteSet<string>();
+  const modelByKey = $derived(new Map([...onlineList, ...offlineList, ...pausedList].map((m) => [m.key, m])));
+  function toggleSelecting() {
+    selecting = !selecting;
+    if (!selecting) picked.clear();
+  }
+  function togglePick(key: string) {
+    if (picked.has(key)) picked.delete(key);
+    else picked.add(key);
+  }
+  function pickAll() {
+    const all = [...onlineList, ...offlineList, ...pausedList].map((m) => m.key);
+    if (all.length && all.every((k) => picked.has(k))) all.forEach((k) => picked.delete(k));
+    else all.forEach((k) => picked.add(k));
+  }
+  async function bulk(action: string, extra: Record<string, unknown> = {}, only?: (m: Model) => boolean) {
+    for (const k of [...picked]) {
+      const m = modelByKey.get(k);
+      if (m && (!only || only(m))) await post("/api/model", { action, platform: m.platform, username: m.user, ...extra });
+    }
+    picked.clear();
+  }
+  async function bulkRemove() {
+    const n = picked.size;
+    if (!n) return;
+    if (!(await confirmDialog(`¿Quitar ${n} modelo(s)?`, "Se quitan de la lista; sus vídeos no se borran.", { ok: "Quitar", danger: true }))) return;
+    await bulk("remove");
+  }
+
   // ---------- modo solo
   const focus = $derived(e.recording.focus ?? []);
   const focusNames = $derived(focus.map((k) => e.models.find((m) => m.key === k)?.user ?? k.split("::")[1]).join(", "));
@@ -186,6 +218,7 @@
       <div class="r">
         <label class="search"><Icon name="search" size={15} /><input type="search" placeholder={t("live.searchPlaceholder")} bind:value={q} /></label>
         <button class="ghost" title={t("live.importExport")} onclick={() => (showTransfer = !showTransfer)}><Icon name="download" size={16} /></button>
+        <button class="ghost" class:on={selecting} title={t("live.select")} onclick={toggleSelecting}><Icon name="check" size={16} /></button>
         <button class="primary" onclick={openAdd}><Icon name="plus" size={16} />{t("live.addModel")}</button>
       </div>
     </div>
@@ -242,6 +275,22 @@
         <option value="platform">{t("live.orderPlatform")}</option>
       </select>
     </div>
+
+    {#if selecting}
+      <div class="bulkbar">
+        <b>{t("live.selected", { n: picked.size })}</b>
+        <button class="sm ghost" onclick={pickAll}>{t("live.selectAll")}</button>
+        <span class="vs"></span>
+        <button class="sm" disabled={!picked.size} onclick={() => bulk("priority", { value: 2 })}>{t("common.high")}</button>
+        <button class="sm" disabled={!picked.size} onclick={() => bulk("priority", { value: 1 })}>{t("common.normal")}</button>
+        <button class="sm" disabled={!picked.size} onclick={() => bulk("priority", { value: 0 })}>{t("common.low")}</button>
+        <button class="sm" disabled={!picked.size} title={t("shell.focusMode")} onclick={() => bulk("focus", {}, (m) => !m.focus)}><Icon name="target" size={14} />{t("shell.focusMode")}</button>
+        <button class="sm" disabled={!picked.size} onclick={() => bulk("pause", {}, (m) => !m.paused)}>{t("model.pause")}</button>
+        <button class="sm" disabled={!picked.size} onclick={() => bulk("pause", {}, (m) => m.paused)}>{t("live.resume")}</button>
+        <button class="sm danger" disabled={!picked.size} onclick={bulkRemove}><Icon name="trash" size={14} />{t("common.remove")}</button>
+        <button class="ghost" title={t("common.cancel")} onclick={toggleSelecting}><Icon name="close" size={16} /></button>
+      </div>
+    {/if}
   </div>
 
   <div class="body">
@@ -287,6 +336,7 @@
           <div class="rows">
           {#each g.items as m (m.key)}
             <div class="orow">
+              {#if selecting}<button class="pick" class:on={picked.has(m.key)} onclick={() => togglePick(m.key)} aria-label={t("live.select")}>{#if picked.has(m.key)}<Icon name="check" size={12} />{/if}</button>{/if}
               {#if avatars.has(m.key.toLowerCase())}<img class="av" src={avatarUrl(m)} alt="" loading="lazy" />{:else}<span class="av" style:--h={hue(m.user)}>{initials(m.user)}</span>{/if}
               <div class="grow">
                 <div class="row"><button class="link nm ellipsis" onclick={() => openSheet(m.key)}>{m.user}</button><span class="plat-tag {m.platform.toLowerCase()}">{platformName(m.platform)}</span></div>
@@ -310,6 +360,7 @@
             <div class="off-grid">
             {#each g.items as m (m.key)}
               <div class="oc" class:out={m.state === "Fuera del modo solo"}>
+                {#if selecting}<button class="pick" class:on={picked.has(m.key)} onclick={() => togglePick(m.key)} aria-label={t("live.select")}>{#if picked.has(m.key)}<Icon name="check" size={12} />{/if}</button>{/if}
                 {#if avatars.has(m.key.toLowerCase())}<img class="av" src={avatarUrl(m)} alt="" loading="lazy" />{:else}<span class="av" style:--h={hue(m.user)}>{initials(m.user)}</span>{/if}
                 <div class="t">
                   <button class="link nm ellipsis" onclick={() => openSheet(m.key)}>{m.user}</button>
@@ -337,6 +388,7 @@
           <div class="off-grid paused">
           {#each g.items as m (m.key)}
             <div class="oc">
+              {#if selecting}<button class="pick" class:on={picked.has(m.key)} onclick={() => togglePick(m.key)} aria-label={t("live.select")}>{#if picked.has(m.key)}<Icon name="check" size={12} />{/if}</button>{/if}
               {#if avatars.has(m.key.toLowerCase())}<img class="av" src={avatarUrl(m)} alt="" loading="lazy" />{:else}<span class="av" style:--h={hue(m.user)}>{initials(m.user)}</span>{/if}
               <div class="t">
                 <button class="link nm ellipsis" onclick={() => openSheet(m.key)}>{m.user}</button>
@@ -421,4 +473,8 @@
   .oc .t small { display: flex; align-items: center; gap: 6px; color: var(--faint); font-size: 12px; white-space: nowrap; overflow: hidden; }
   .mk { display: flex; gap: 3px; color: var(--faint); }
   .off-grid.paused .oc > :not(.menu) { opacity: .7; }
+.bulkbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 10px; padding: 8px 10px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--accent); }
+.bulkbar b { font-size: 13px; }
+.pick { width: 18px; height: 18px; flex-shrink: 0; padding: 0; border-radius: 5px; border: 1px solid var(--border); background: transparent; color: #fff; display: grid; place-items: center; }
+.pick.on { background: var(--accent-2); border-color: var(--accent-2); }
 </style>
