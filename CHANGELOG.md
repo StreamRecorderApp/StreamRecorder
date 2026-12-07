@@ -3,6 +3,13 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.10.2 - 2026-12-07
+
+### Fixed
+- Updating from inside the app no longer fails with "Error abriendo archivo para escritura:
+  StreamRecorderEngine.exe": the app stops the engine before installing, and the Windows
+  installer closes it if it is still running.
+
 ## 0.10.1 - 2026-12-07
 
 ### Fixed

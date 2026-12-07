@@ -2,6 +2,7 @@
 // Usa el plugin updater de Tauri: consulta el último release publicado y, si hay
 // una versión nueva firmada, la descarga, la instala y reinicia la app.
 import { getVersion } from "@tauri-apps/api/app";
+import { invoke } from "@tauri-apps/api/core";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 
@@ -54,8 +55,9 @@ export async function installUpdate(): Promise<void> {
   updates.error = "";
   let total = 0;
   let done = 0;
+  let stopped = false;
   try {
-    await pending.downloadAndInstall((event) => {
+    await pending.download((event) => {
       if (event.event === "Started") {
         total = event.data.contentLength ?? 0;
         updates.progress = total ? 0 : -1;
@@ -66,9 +68,18 @@ export async function installUpdate(): Promise<void> {
         updates.progress = 100;
       }
     });
+    // El instalador reemplaza StreamRecorderEngine.exe: hay que cerrar el motor antes
+    // o Windows no puede sobrescribirlo mientras sigue en ejecución.
+    await invoke("stop_engine");
+    stopped = true;
+    await pending.install();
     await relaunch();
   } catch (e) {
     updates.error = e instanceof Error ? e.message : String(e);
     updates.installing = false;
+    if (stopped) {
+      // La instalación no llegó a completarse: se vuelve a levantar el motor.
+      invoke("restart_engine").catch(() => {});
+    }
   }
 }
