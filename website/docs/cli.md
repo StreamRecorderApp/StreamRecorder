@@ -54,9 +54,9 @@ Use `STREAMRECORDER_PORT` to change the port.
 
 ## API overview
 
-All routes are under `/api` and return JSON unless noted. Requests from a browser with a foreign
-`Origin` are rejected; requests with no `Origin` (curl, scripts) are allowed. The desktop app uses
-its own allowed origins.
+The API routes described here are under `/api` and return JSON unless noted. Requests from a
+browser with a foreign `Origin` are rejected; requests with no `Origin` (curl, scripts) are
+allowed. The desktop app uses its own allowed origins.
 
 | Method | Path | Purpose |
 | --- | --- | --- |

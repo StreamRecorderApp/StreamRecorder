@@ -37,6 +37,10 @@ This is the best choice for most people. The output is the stream as it arrived.
 Use it when you want to save space or standardize the codec. If NVENC is unavailable, use copy
 mode; the engine does not fall back to CPU encoding.
 
+Copy mode has one safety net: if a remux fails because the fragments are incompatible, the engine
+retries that session with NVENC. On a machine without a usable NVENC encoder, that retry also
+fails; the log then shows the original remux error. Keep the temporary folder in that case.
+
 ## Codecs
 
 | Setting | Encoder | Notes |
