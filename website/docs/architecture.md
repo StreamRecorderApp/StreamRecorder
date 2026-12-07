@@ -93,7 +93,7 @@ in the engine.
 
 | Location | Contents |
 | --- | --- |
-| Data folder | `config.yaml`, `models.yaml`, `app_state.json`, `favorites.json`, `playlists.json`, `watched.json`. |
+| Data folder | `config.yaml`, `models.yaml`, `app_state.json`, `favorites.json`, `playlists.json`, `watched.json`, `tags.json`. |
 | Temporary folder | One directory per active or pending session, plus render intermediates. |
 | Recordings folder | Final MP4 files, optionally one subfolder per model. |
 | App resources (Windows) | Bundled `ffmpeg.exe` and `ffprobe.exe`. |

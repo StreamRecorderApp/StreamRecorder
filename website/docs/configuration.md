@@ -143,6 +143,7 @@ Back up the whole data folder to keep:
 - favorites;
 - playlists;
 - watched state;
+- video tags;
 - the old `urls.txt.bak` migration copy.
 
 The recordings folder is separate and can be backed up independently. Favorites and playlists
