@@ -279,6 +279,14 @@ fn set_close_to_tray(state: tauri::State<AppState>, enabled: bool) {
     state.close_to_tray.store(enabled, Ordering::SeqCst);
 }
 
+/// Texto del icono de la bandeja: estado de la vigilancia y grabaciones activas.
+#[tauri::command]
+fn set_tray_status(app: tauri::AppHandle, text: String) {
+    if let Some(tray) = app.tray_by_id("main") {
+        let _ = tray.set_tooltip(Some(&text));
+    }
+}
+
 /// Cierra el motor antes de instalar una actualización: si sigue en marcha, el instalador
 /// de Windows no puede sobrescribir StreamRecorderEngine.exe.
 #[tauri::command]
@@ -368,6 +376,7 @@ pub fn run() {
             restart_engine,
             stop_engine,
             set_close_to_tray,
+            set_tray_status,
             quit
         ])
         .run(tauri::generate_context!())
