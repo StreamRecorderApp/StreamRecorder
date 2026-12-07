@@ -41,6 +41,17 @@ one first.
 - Webviews can block autoplay with sound until you interact with the page. If a tile opens without
   audio, click the tile or move the volume slider.
 
+## Quality
+
+When the platform offers several video qualities, a quality selector appears in the control bar
+under the tiles:
+
+- **Auto** uses the best variant available.
+- Choosing a resolution reopens the stream at that quality.
+
+The list comes from the HLS master playlist of the current recording. It is empty for platforms
+that serve a single stream, and for AmateurTV, whose stream is remuxed by the engine.
+
 ## Keyboard shortcuts
 
 | Key | Action |
