@@ -72,14 +72,15 @@ A screenshot or a short screen recording helps for UI problems.
 ## Checks
 
 ```bash
-python -m compileall .
+pip install -r requirements-dev.txt
+python -m pytest
 cd app && npm run check
 cd website && npm run build
 ```
 
-There is no full automated test suite yet. For changes to recording or rendering, run a real
-recording and a render before opening the pull request. Mention what you tested and on which
-platform.
+The `Checks` workflow runs the tests and the app check on every push and pull request. For changes
+to recording or rendering, also run a real recording and a render before opening the pull request.
+Mention what you tested and on which platform.
 
 ## Commits
 
