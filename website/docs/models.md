@@ -1,0 +1,134 @@
+---
+title: Models and platforms
+sidebar_position: 4
+description: Add, pause, prioritize and organize the models StreamRecorder watches.
+---
+
+# Models and platforms
+
+A model is one room on one platform. StreamRecorder stores the list in `models.yaml` and reloads
+it automatically when the file changes, so you can edit it by hand while the engine is running.
+
+## Add a model
+
+In the desktop app:
+
+1. Open **Live**.
+2. Press **Add model**.
+3. Paste a room URL or type a username.
+4. If you typed only a username, choose the platform in the selector.
+
+You can also edit `models.yaml` directly:
+
+```yaml
+models:
+  - platform: chaturbate
+    username: example_model
+    enabled: true
+    notify: false
+    priority: normal
+    tags: [favorites]
+    notes: ""
+```
+
+The app writes the file with the same structure. Save it and the engine will pick up the change
+on its next check.
+
+## Fields
+
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `platform` | string | — | `chaturbate`, `stripchat`, `amateurtv` or `camsoda`. |
+| `username` | string | — | The room name, without the URL. |
+| `enabled` | boolean | `true` | `false` pauses the model. Paused models are not checked or recorded. |
+| `notify` | boolean | `false` | Send a system notification when this model goes live. |
+| `priority` | string or number | `normal` | `alta`/`high`, `normal`, `baja`/`low`, or `2`, `1`, `0`. |
+| `tags` | list | `[]` | Free-form labels. They do not change recording behaviour. |
+| `notes` | string | `""` | Free-form notes shown with the model. |
+
+`username` is case-insensitive for matching, but the original spelling is kept in the file and in
+the output name.
+
+## URLs the app understands
+
+| Platform | Accepted examples |
+| --- | --- |
+| Chaturbate | `https://chaturbate.com/user/`, `https://www.chaturbate.com/user/` |
+| Stripchat | `https://stripchat.com/user`, `https://stripchat.com/es/user` |
+| AmateurTV | `https://www.amateur.tv/user`, `https://www.amateur.tv/es/user` |
+| CamSoda | `https://www.camsoda.com/user` |
+
+A bare username is also accepted if you choose the platform. The app strips `@`, trailing
+slashes and language prefixes before saving.
+
+## Priorities
+
+Priorities matter when **Maximum simultaneous recordings** is set to a number greater than zero.
+
+- **High** models are checked first and can take a slot.
+- If the limit is full, a high-priority model can preempt the newest recording of a lower
+  priority. What was already recorded is kept and rendered.
+- **Normal** is the default.
+- **Low** models are the first to wait when there is no room.
+
+If the limit is `0`, there is no limit and priority only affects checking order.
+
+## Focus mode
+
+Focus mode watches only the selected models. Everything else is skipped until you leave focus
+mode. It is useful when you want to record one stream without pausing the rest of the list.
+
+In the app, open a model and choose **Watch live** or use the focus controls in the Live view.
+The banner shows how many models are in focus and offers **Back to all**.
+
+## Notifications
+
+Notifications are per model. Turn on **Notify me** in the model menu and make sure
+**Settings → Notifications → Notify when a model with a bell goes live** is enabled.
+
+The engine sends the notification through the desktop app. If the app is closed, there is no
+system notification, but the recording still happens when the engine is running.
+
+## The Live list
+
+The Live view is grouped by platform with a heading for each platform, and models are sorted
+alphabetically inside each group. You can:
+
+- search by model name;
+- filter **All**, **Live** or **Recording**;
+- order by priority, name or platform;
+- choose **All platforms** or a single platform;
+- pause, prioritize or open a model's profile.
+
+A model can be:
+
+| State | Meaning |
+| --- | --- |
+| **Offline** | Not live right now. |
+| **Online, not recording** | Live, but waiting for a slot or not recordable. |
+| **Recording** | The engine is capturing the stream. |
+| **Paused** | Disabled in `models.yaml`. |
+| **Waiting** | Live, but the recording limit is full and there is no lower-priority recording to preempt. |
+| **Cannot record** | Live but private, password-protected, geo-blocked or otherwise unavailable. |
+
+## Remove or pause
+
+- **Pause** keeps the model in the list but stops checking it.
+- **Remove** deletes it from `models.yaml`. Existing videos are not deleted.
+- Deleting a video from the library does not remove the model.
+
+## Migration from `urls.txt`
+
+Older versions kept the list in `urls.txt`. The first time the new engine starts, it creates
+`models.yaml` from `urls.txt`, `config.yaml` and `app_state.json`, and keeps the original as
+`urls.txt.bak`.
+
+The migration is one-way. After it, `models.yaml` is the only source of truth.
+
+## Public profile data
+
+The model page can show public profile information from the platform: display name, followers,
+age, location, languages, interests and last stream. This data is cached and refreshed on
+demand. If the platform does not answer, the cached copy is shown with a warning.
+
+Profile data is optional. Recording works without it.

@@ -1,0 +1,161 @@
+---
+title: Settings
+sidebar_position: 9
+description: Every setting in the desktop app, with its config key and default.
+---
+
+# Settings
+
+Settings are stored in `config.yaml` in the data folder. The app writes them when you press
+**Save**; the engine reloads the file before each render and on its next check.
+
+Some changes apply immediately, some to the next recording, and some only after a restart. The
+table below says which.
+
+## General
+
+| Setting | Config key | Default | Applies |
+| --- | --- | --- | --- |
+| Language | `sr_lang` in local storage | System language | Immediately |
+| Update channel | `update_channel` | `stable` | Next update check |
+| When the app opens, watching | `recording_on_launch` | `off` | Next app start |
+| Check channels every | `check_interval_seconds` | `30` s | Next check |
+| Maximum simultaneous recordings | `max_concurrent_recordings` | `0` (no limit) | Immediately |
+| Restart a recording with no new segments after | `stall_seconds` | `90` s | Immediately |
+| Pause recording when less than this is free | `min_free_gb` | `20` GB | Before the next recording |
+
+### Language
+
+The app follows the system language: Spanish if the system is in Spanish, English otherwise. The
+choice is stored in the webview's local storage, not in `config.yaml`, so it is per installation.
+
+### Update channel
+
+- **Stable** — only final releases.
+- **Beta** — pre-releases tagged with a hyphen, such as `0.10.0-beta.1`.
+
+See [Updates](/docs/updates).
+
+### When the app opens
+
+- **Starts stopped** — watching is off until you press the button.
+- **Starts active** — watching starts with the app.
+- **As it was when closed** — remembers the last state.
+
+### Check interval
+
+Shorter intervals detect live streams sooner but increase platform requests. Chaturbate can
+answer with HTTP 429 if you check too often, especially with many models. 30 seconds is a good
+default; 60 seconds is safer for large lists.
+
+### Maximum simultaneous recordings
+
+`0` means no limit. When the limit is reached, a higher-priority model can preempt the newest
+lower-priority recording. The preempted recording is kept and rendered. See
+[Recording](/docs/recording#recording-limits).
+
+### Stall watchdog
+
+If no new segments arrive for this many seconds, the recording is closed and reopened
+immediately. `0` disables it. See [Recording](/docs/recording#stall-watchdog).
+
+### Free space guard
+
+New recordings are not started when the temporary disk has less than this much free space. `0`
+disables the check.
+
+## Final video
+
+| Setting | Config key | Default | Applies |
+| --- | --- | --- | --- |
+| How the final video is made | `render_mode` | `copy` | Next render |
+| Simultaneous renders | `max_concurrent_renders` | `2` | Immediately |
+| Codec (NVENC) | `video_codec` | `h264` | Next render |
+| One folder per model | `folder_per_model` | `true` | Next render |
+| Merge clips less than | `merge_gap_minutes` | `10` min | Next render |
+| Discard final videos shorter than | `min_recording_seconds` | `60` s | Next render |
+
+### Render mode
+
+- **Merge without re-encoding** (`copy`) — fast, lossless, no GPU required.
+- **Re-encode with the GPU (NVENC)** (`nvenc`) — smaller files, needs an NVIDIA GPU.
+
+See [Rendering](/docs/rendering).
+
+### Codec
+
+`h264`, `hevc` or `av1`. Only used in NVENC mode. Chunks with a different codec are not merged.
+
+### Merge gap
+
+Clips of the same model less than this many minutes apart are merged into one video. `0` disables
+merging.
+
+### Discard short videos
+
+Final videos shorter than this are deleted after merging. `0` disables the check.
+
+## Notifications and window
+
+| Setting | Config key | Default | Applies |
+| --- | --- | --- | --- |
+| Notify when a model with a bell goes live | `notify_on_live` | `true` | Immediately |
+| Notify when a final video is ready | `notify_on_render` | `false` | Immediately |
+| The X minimizes to the tray | `close_to_tray` | `true` | Immediately |
+| Open at login | OS startup setting | Off | Immediately |
+
+**Test notification** sends a sample notification so you can check that the operating system
+allows it.
+
+On Windows, notifications require the app to have permission in Windows Settings. On macOS, check
+System Settings → Notifications → StreamRecorder. On Linux, the desktop environment must provide
+a notification daemon.
+
+## Automatic cleanup
+
+| Setting | Config key | Default | Applies |
+| --- | --- | --- | --- |
+| Delete videos older than | `cleanup_max_age_days` | `0` (never) | Every 10 min |
+| Max per model | `cleanup_max_gb_per_model` | `0` (no limit) | Every 10 min |
+
+Cleanup only deletes final videos in the recordings folder that match the app's session naming
+pattern. Favorites are never deleted. The settings page shows a preview of what would be deleted.
+
+See [Library and stats](/docs/library#automatic-cleanup).
+
+## Paths
+
+| Setting | Config key | Default |
+| --- | --- | --- |
+| Recordings folder | `paths.output_dir` | Per-system Videos folder |
+| Temporary folder | `paths.temp_dir` | Per-system cache folder |
+| ffmpeg path | `paths.ffmpeg_path` | Bundled (Windows) or `ffmpeg` in `PATH` |
+
+New paths apply to the next recordings and renders. Existing files are not moved.
+
+The **Data folder** line shows where `config.yaml` and `models.yaml` live. It is not editable from
+the app; use `STREAMRECORDER_DATA` or portable mode to change it. See [Install](/docs/install#data-folders).
+
+## Saving and discarding
+
+The app tracks unsaved changes. **Save** writes `config.yaml`; **Discard** reloads the last saved
+values. If you close the window with unsaved changes, the app asks before losing them.
+
+Settings changed by hand in `config.yaml` while the app is open are picked up when the file is
+reloaded. If the app shows stale values, reopen the Settings view or restart the app.
+
+## Advanced keys
+
+These keys are available in `config.yaml` but are not exposed in the app:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `grace_period_seconds` | `40` | Seconds without new segments before a stream is considered finished. |
+| `segment_poll_seconds` | `2.0` | How often the recorder checks for new segments. |
+| `nvenc_preset` | `p4` | NVENC preset. |
+| `nvenc_cq` | `23` | NVENC constant quality. Lower is better quality and larger files. |
+| `audio_bitrate` | `128k` | Audio bitrate for NVENC renders. |
+| `timezone_offset_hours` | `1` | Timezone used in session names. |
+| `timezone_label` | `+01_00` | Label appended to session names. |
+
+See [Configuration](/docs/configuration) for the full file.
