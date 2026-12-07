@@ -123,6 +123,25 @@
     if (res.ok) { raw = ""; showAdd = false; }
   }
 
+  // ---------- importar / exportar la lista
+  let showTransfer = $state(false);
+  let transferText = $state("");
+  let importing = $state(false);
+  async function exportModels() {
+    const d = await get<{ yaml?: string }>("/api/models/export").catch(() => null);
+    if (!d?.yaml) { toast(t("live.transferError"), "warn"); return; }
+    transferText = d.yaml;
+  }
+  async function importModels() {
+    if (!transferText.trim()) return;
+    importing = true;
+    const res = await post<{ ok: boolean; msg?: string }>("/api/models/import", { yaml: transferText })
+      .catch(() => ({ ok: false, msg: t("common.engineDown") }));
+    importing = false;
+    report({ ok: res.ok, msg: res.msg ?? "" });
+    if (res.ok) { transferText = ""; showTransfer = false; }
+  }
+
   // ---------- modo solo
   const focus = $derived(e.recording.focus ?? []);
   const focusNames = $derived(focus.map((k) => e.models.find((m) => m.key === k)?.user ?? k.split("::")[1]).join(", "));
@@ -166,6 +185,7 @@
       </span>
       <div class="r">
         <label class="search"><Icon name="search" size={15} /><input type="search" placeholder={t("live.searchPlaceholder")} bind:value={q} /></label>
+        <button class="ghost" title={t("live.importExport")} onclick={() => (showTransfer = !showTransfer)}><Icon name="download" size={16} /></button>
         <button class="primary" onclick={openAdd}><Icon name="plus" size={16} />{t("live.addModel")}</button>
       </div>
     </div>
@@ -180,6 +200,18 @@
         <button class="primary" type="submit" disabled={adding || !raw.trim()}>{t("live.add")}</button>
         <button class="ghost" type="button" title={t("common.cancel")} onclick={() => (showAdd = false)}><Icon name="close" size={16} /></button>
       </form>
+    {/if}
+
+    {#if showTransfer}
+      <div class="transfer">
+        <div class="trow">
+          <span class="grow muted small">{t("live.transferHint")}</span>
+          <button class="ghost sm" onclick={exportModels}><Icon name="download" size={14} />{t("live.exportModels")}</button>
+          <button class="primary sm" onclick={importModels} disabled={importing || !transferText.trim()}>{importing ? t("live.importing") : t("live.importModels")}</button>
+          <button class="ghost" title={t("common.cancel")} onclick={() => (showTransfer = false)}><Icon name="close" size={16} /></button>
+        </div>
+        <textarea bind:value={transferText} placeholder={t("live.transferPlaceholder")} spellcheck="false" aria-label={t("live.importExport")}></textarea>
+      </div>
     {/if}
 
     {#if focus.length}
@@ -337,6 +369,10 @@
 
   .add { display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin-bottom: 14px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--accent); color: var(--muted); }
   .add input[type="text"] { background: transparent; border: 0; padding: 6px 2px; }
+  .transfer { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; margin-bottom: 14px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--border); }
+  .transfer .trow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .transfer textarea { width: 100%; min-height: 150px; resize: vertical; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; line-height: 1.45; }
+  .transfer textarea:focus { outline: none; border-color: var(--accent); }
   .banner { display: flex; gap: 10px; align-items: center; padding: 9px 14px; border-radius: var(--radius); margin-bottom: 14px; font-size: 13.5px; }
   .banner.focus { background: #172142; border: 1px solid rgba(123, 155, 255, .45); color: #d5defc; }
   .banner.focus :global(svg) { color: var(--accent); flex-shrink: 0; }
