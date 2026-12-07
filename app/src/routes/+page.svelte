@@ -127,7 +127,7 @@
         onState: (s) => (app.engine = s),
         onConnection: (c) => (app.connected = c),
         onNotify: (n) => {
-          toast(`${n.title}: ${n.message}`, "ok", 7000);
+          toast(`${n.title}: ${n.message}`, "ok", 7000, n.target ?? null);
           notify(n.title, n.message);
         },
       });

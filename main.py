@@ -221,7 +221,7 @@ async def _run_postprocess(post: PostProcessor, session_mgr: SessionManager, ren
         finished = await asyncio.to_thread(post.finalize, busy)
         if finished and config_mgr.data["settings"].get("notify_on_render", False):
             for msg in finished:
-                session_mgr.notify("Vídeo listo", msg)
+                session_mgr.notify("Vídeo listo", msg, "view:render")
     except Exception as exc:
         print(f"[!] Error en postproceso (unir/descartar): {exc}")
 
@@ -537,7 +537,7 @@ async def poll_loop(
                 session_mgr.disk_warning = (
                     f"Grabación pausada por poco espacio (mínimo {min_free:.0f} GB): " + "; ".join(low)
                 )
-                session_mgr.notify("Poco espacio en disco", session_mgr.disk_warning)
+                session_mgr.notify("Poco espacio en disco", session_mgr.disk_warning, "view:settings")
 
         if not session_mgr.recording_enabled:
             session_mgr.waiting_limit = set()
@@ -617,7 +617,7 @@ async def poll_loop(
                 config_mgr.data["settings"].get("notify_on_live", True)
                 and store.wants_notify(model_key(platform_name, username))
             ):
-                session_mgr.notify("En directo", f"{username} ({platform_name}) está emitiendo. Grabando.")
+                session_mgr.notify("En directo", f"{username} ({platform_name}) está emitiendo. Grabando.", f"model:{platform_name}::{username}")
 
             await session_mgr.register_session(
                 username=username,

@@ -30,12 +30,19 @@ class SessionManager:
         from collections import deque
         self.render_history = deque(maxlen=25)        # renders terminados (para el panel)
 
-    def notify(self, title: str, message: str) -> None:
+    def notify(self, title: str, message: str, target: str | None = None) -> None:
+        """Aviso al sistema y a la app. `target` dice qué abrir al pulsarlo:
+        'model:Plataforma::usuario' o 'view:live|library|render|settings'."""
         print(f"[aviso] {title}: {message}")
-        for fn in [self.notifier, *self.notify_listeners]:
+        if callable(self.notifier):
+            try:
+                self.notifier(title, message)
+            except Exception as exc:
+                print(f"[!] No se pudo mostrar el aviso: {exc}")
+        for fn in self.notify_listeners:
             if callable(fn):
                 try:
-                    fn(title, message)
+                    fn(title, message, target)
                 except Exception as exc:
                     print(f"[!] No se pudo mostrar el aviso: {exc}")
 
