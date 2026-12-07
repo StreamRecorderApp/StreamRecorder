@@ -115,6 +115,8 @@ You can:
 - filter **All**, **Recording** or **Online, not recording** (and the other states);
 - order by priority, name or platform;
 - choose **All platforms** or a single platform;
+- select several models with the check button to pause, resume, reprioritize, focus or remove
+  them in one go;
 - pause, prioritize or open a model's profile.
 
 A model can be:
