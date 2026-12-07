@@ -3,6 +3,13 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.10.6 - 2026-12-07
+
+### Fixed
+- AmateurTV: when the WebSocket stops sending data, the recorder now reconnects and keeps
+  writing into the same session instead of closing it every few minutes. It only starts a new
+  session if the stream changes its init segment or its decryption key.
+
 ## 0.10.5 - 2026-12-07
 
 ### Added
