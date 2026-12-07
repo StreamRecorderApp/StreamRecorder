@@ -1,0 +1,31 @@
+/** @type {import('@docusaurus/plugin-content-docs').SidebarsConfig} */
+const sidebars = {
+  docs: [
+    {
+      type: 'category',
+      label: 'Getting started',
+      collapsed: false,
+      items: ['intro', 'install', 'quickstart'],
+    },
+    {
+      type: 'category',
+      label: 'Using StreamRecorder',
+      collapsed: false,
+      items: ['models', 'recording', 'rendering', 'live-viewer', 'library', 'settings', 'updates'],
+    },
+    {
+      type: 'category',
+      label: 'Reference',
+      collapsed: false,
+      items: ['configuration', 'cli', 'troubleshooting'],
+    },
+    {
+      type: 'category',
+      label: 'Development',
+      collapsed: true,
+      items: ['build', 'architecture', 'contributing'],
+    },
+  ],
+};
+
+module.exports = sidebars;

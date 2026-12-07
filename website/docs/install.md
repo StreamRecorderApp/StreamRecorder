@@ -1,0 +1,134 @@
+---
+title: Install
+sidebar_position: 2
+description: Install StreamRecorder on Windows, macOS or Linux, and find the folders it uses.
+---
+
+# Install
+
+## Prebuilt installers
+
+Download the latest release from
+[GitHub Releases](https://github.com/StreamRecorderApp/StreamRecorder/releases/latest).
+
+| System | File | Notes |
+| --- | --- | --- |
+| Windows | `.exe` installer | Includes ffmpeg and ffprobe. |
+| macOS | `.dmg` | Apple Silicon build; uses the system ffmpeg. |
+| Linux | `.deb`, `.rpm` or `.AppImage` | Uses the system ffmpeg. The AppImage can update itself. |
+
+The builds are not signed with a paid developer certificate, so the operating system warns the
+first time.
+
+### Windows
+
+SmartScreen may show **“Windows protected your PC”**. Choose **More info → Run anyway**.
+
+### macOS
+
+If macOS says the app is damaged or cannot be verified, remove the quarantine flag:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/StreamRecorder.app
+```
+
+Then open the app normally.
+
+### Linux
+
+Install ffmpeg first if it is not already present:
+
+```bash
+# Debian / Ubuntu
+sudo apt install ffmpeg
+
+# Fedora
+sudo dnf install ffmpeg
+
+# Arch
+sudo pacman -S ffmpeg
+```
+
+For the AppImage, make it executable:
+
+```bash
+chmod +x StreamRecorder_*.AppImage
+./StreamRecorder_*.AppImage
+```
+
+If the app does not start, install the WebKitGTK runtime for your distribution. On Debian and
+Ubuntu the package is usually `libwebkit2gtk-4.1-0`.
+
+## First launch
+
+When the app opens for the first time it creates its data folder and a default `config.yaml`.
+The engine starts in the background and the **Live** view is shown.
+
+1. Open **Settings → Paths** and confirm the recordings and temporary folders.
+2. Add a model in **Live → Add model**.
+3. Start watching with the **Watching stopped** button in the bottom-left corner.
+
+See [Quick start](/docs/quickstart) for the full first-run flow.
+
+## Data folders
+
+The app keeps configuration and models separate from the program files, so updating or
+uninstalling the app does not delete your setup.
+
+| System | Data folder |
+| --- | --- |
+| Windows | `%APPDATA%\StreamRecorder` |
+| macOS | `~/Library/Application Support/StreamRecorder` |
+| Linux | `~/.local/share/StreamRecorder` |
+
+The data folder contains:
+
+- `config.yaml` — paths and settings.
+- `models.yaml` — the models you follow.
+- `app_state.json` — watching state, focus mode and similar runtime state.
+- `urls.txt.bak` — a backup created when an old `urls.txt` is migrated.
+
+### Default media folders
+
+| System | Temporary | Recordings |
+| --- | --- | --- |
+| Windows | `%LOCALAPPDATA%\StreamRecorder\temp` | `%USERPROFILE%\Videos\StreamRecorder` |
+| macOS | `~/Library/Caches/StreamRecorder/temp` | `~/Movies/StreamRecorder` |
+| Linux | `~/.cache/StreamRecorder/temp` | `~/Videos/StreamRecorder` |
+
+You can change both in **Settings → Paths**. New paths apply to the next recordings and renders.
+
+## Portable mode
+
+If a `config.yaml` exists next to the executable, the app uses that folder as its data folder.
+This is useful for a portable install on a USB drive.
+
+You can also force a data folder with an environment variable:
+
+```powershell
+$env:STREAMRECORDER_DATA = "D:\StreamRecorderData"
+```
+
+```bash
+export STREAMRECORDER_DATA="$HOME/streamrecorder-data"
+```
+
+## ffmpeg
+
+The Windows installer carries `ffmpeg.exe` and `ffprobe.exe` in its resources folder. The app
+passes that folder to the engine, so a separate ffmpeg install is not required.
+
+On macOS and Linux, install ffmpeg with your package manager or Homebrew. If you keep it in a
+custom location, set the full path in **Settings → Paths → ffmpeg path**. Leave the field empty
+to use the bundled ffmpeg (Windows) or the `ffmpeg` found in `PATH`.
+
+Verify the engine can see it in **System → System and log**. The log prints the resolved ffmpeg
+path at startup.
+
+## Uninstall
+
+- **Windows:** uninstall from Settings → Apps. The data folder in `%APPDATA%` remains.
+- **macOS:** move the app to the Trash. The data folder in Application Support remains.
+- **Linux:** remove the package or the AppImage. The data folder in `~/.local/share` remains.
+
+To remove everything, delete the data folder and your recordings folder as well.
