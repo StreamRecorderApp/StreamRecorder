@@ -279,6 +279,15 @@ fn set_close_to_tray(state: tauri::State<AppState>, enabled: bool) {
     state.close_to_tray.store(enabled, Ordering::SeqCst);
 }
 
+/// Cierra el motor antes de instalar una actualización: si sigue en marcha, el instalador
+/// de Windows no puede sobrescribir StreamRecorderEngine.exe.
+#[tauri::command]
+async fn stop_engine(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || shutdown_engine(&app))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn quit(app: AppHandle) {
     quit_app(&app);
@@ -357,6 +366,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             engine_info,
             restart_engine,
+            stop_engine,
             set_close_to_tray,
             quit
         ])
