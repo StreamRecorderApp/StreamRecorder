@@ -32,8 +32,9 @@ The supported URL shapes are:
 Language prefixes such as `https://stripchat.com/es/example_model` and
 `https://www.amateur.tv/es/example_model` are accepted too.
 
-The model appears in the list with its platform, priority and notification state. The list is
-grouped by platform and sorted alphabetically inside each group.
+The model appears in the list with its platform, priority and notification state. The default order
+is priority; choose **Order: platform** to group the list by platform with alphabetical order
+inside each group.
 
 ## 3. Choose what matters
 
@@ -42,18 +43,18 @@ Open the model menu to:
 - **Pause** a model without deleting it.
 - Set **high** or **low** priority. With a recording limit, high-priority models go first.
 - Turn on **Notify me** to get a system notification when the model goes live.
-- Open **Watch live** to preview the stream without stopping the recorder.
+- Choose **Add to focus mode** to record only this model for a while. The rest are skipped until
+  you press **Back to all**.
 
-You can also use **Focus mode** to watch only one model for a while. The rest are skipped until
-you go back to all.
+Open the model page and press **Watch live** to preview the stream without stopping the recorder.
 
 ## 4. Start watching
 
 Press **Watching stopped** in the bottom-left corner. It changes to **Watching** and the engine
 begins checking the enabled models.
 
-When a model goes live and is public, the row changes to **Recording** and a toast confirms that
-the recording started. The **Rendering** view shows the active session and its progress.
+When a model goes live and is public, the row changes to **Recording**. The **Rendering** view
+shows the active session and its progress.
 
 Watching can be stopped at any time. Renders that are already queued keep working.
 
@@ -96,7 +97,7 @@ Then open the desktop app pointed at the same data folder, or use the local API.
 - [ ] `ffmpeg` is found, or the bundled Windows build is in use.
 - [ ] The check interval is reasonable for the number of models (30 seconds is a good start).
 - [ ] A maximum number of simultaneous recordings is set if bandwidth or disk is limited.
-- [ ] Notifications work (Settings → Notifications → **Test notification**).
+- [ ] Notifications work (Settings → Notifications & window → **Test notification**).
 - [ ] The update channel is **Stable** unless you want test builds.
 
 ## Next steps

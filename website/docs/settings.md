@@ -102,7 +102,7 @@ Final videos shorter than this are deleted after merging. `0` disables the check
 | Notify when a model with a bell goes live | `notify_on_live` | `true` | Immediately |
 | Notify when a final video is ready | `notify_on_render` | `false` | Immediately |
 | The X minimizes to the tray | `close_to_tray` | `true` | Immediately |
-| Open at login | OS startup setting | Off | Immediately |
+| Open at login | OS autostart | Off | Immediately |
 
 **Test notification** sends a sample notification so you can check that the operating system
 allows it.
@@ -139,7 +139,8 @@ the app; use `STREAMRECORDER_DATA` or portable mode to change it. See [Install](
 ## Saving and discarding
 
 The app tracks unsaved changes. **Save** writes `config.yaml`; **Discard** reloads the last saved
-values. If you close the window with unsaved changes, the app asks before losing them.
+values. Unsaved changes are lost if you leave the Settings view or close the app, so press
+**Save** first.
 
 Settings changed by hand in `config.yaml` while the app is open are picked up when the file is
 reloaded. If the app shows stale values, reopen the Settings view or restart the app.

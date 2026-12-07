@@ -75,8 +75,7 @@ consume it.
 
 - **Copy mode** merges the fragments and fixes fMP4 timestamp jumps. It does not decode.
 - **NVENC mode** decodes and encodes with `h264_nvenc`, `hevc_nvenc` or `av1_nvenc`.
-- Output writes are serialized per destination disk to avoid making a mechanical drive seek
-  constantly.
+- Output writes are serialized so several renders do not copy to disk at the same time.
 - The post-processor merges sessions of the same model that are less than `merge_gap_minutes`
   apart, then discards videos shorter than `min_recording_seconds`.
 - Interrupted intermediate files are removed at startup.

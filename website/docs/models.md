@@ -78,8 +78,8 @@ If the limit is `0`, there is no limit and priority only affects checking order.
 Focus mode watches only the selected models. Everything else is skipped until you leave focus
 mode. It is useful when you want to record one stream without pausing the rest of the list.
 
-In the app, open a model and choose **Watch live** or use the focus controls in the Live view.
-The banner shows how many models are in focus and offers **Back to all**.
+Open a model's menu and choose **Add to focus mode**. The banner shows **Focus mode: n of total**
+and offers **Back to all**. Focus mode is stored in `app_state.json`, so it survives a restart.
 
 ## Notifications
 
@@ -91,11 +91,14 @@ system notification, but the recording still happens when the engine is running.
 
 ## The Live list
 
-The Live view is grouped by platform with a heading for each platform, and models are sorted
-alphabetically inside each group. You can:
+The Live view has a search box, status filters and an order selector. With **Order: platform** the
+list is grouped by platform with a heading for each platform, and models are sorted alphabetically
+inside each group. The default order is **priority**, so higher-priority models appear first.
+
+You can:
 
 - search by model name;
-- filter **All**, **Live** or **Recording**;
+- filter **All**, **Recording** or **Online, not recording** (and the other states);
 - order by priority, name or platform;
 - choose **All platforms** or a single platform;
 - pause, prioritize or open a model's profile.
