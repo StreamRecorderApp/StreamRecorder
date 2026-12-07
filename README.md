@@ -11,6 +11,10 @@
 Live stream recorder for Chaturbate, Stripchat, AmateurTV and CamSoda, with a Python engine and a
 desktop app (Tauri + Svelte) for Windows, macOS and Linux.
 
+https://github.com/user-attachments/assets/0486aa81-b9b9-45ba-934d-5c8421a095df
+
+<sub>A 53-second tour: watching, recording, rendering, the live viewer, the library and updates.</sub>
+
 ## What it does
 
 - Watches the models in `models.yaml` and records when they are live and public.
