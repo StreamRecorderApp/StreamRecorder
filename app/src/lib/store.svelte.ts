@@ -2,7 +2,7 @@
 import type { EngineState } from "./api";
 import { t } from "./i18n.svelte";
 
-export type Toast = { id: number; kind: "ok" | "warn" | "error"; text: string };
+export type Toast = { id: number; kind: "ok" | "warn" | "error"; text: string; target?: string | null };
 export type Confirm = { title: string; text: string; danger?: boolean; ok: string; resolve: (v: boolean) => void };
 export type PlayItem = {
   p: string; name: string; user?: string; platform?: string; date?: string; duration?: string; size?: string;
@@ -73,9 +73,9 @@ export function watchLive(name: string) {
 }
 
 let toastId = 0;
-export function toast(text: string, kind: Toast["kind"] = "ok", ms = 4500) {
+export function toast(text: string, kind: Toast["kind"] = "ok", ms = 4500, target: string | null = null) {
   const id = ++toastId;
-  app.toasts.push({ id, kind, text });
+  app.toasts.push({ id, kind, text, target });
   setTimeout(() => {
     app.toasts = app.toasts.filter((t) => t.id !== id);
   }, ms);

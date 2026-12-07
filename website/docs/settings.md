@@ -107,6 +107,9 @@ Final videos shorter than this are deleted after merging. `0` disables the check
 **Test notification** sends a sample notification so you can check that the operating system
 allows it.
 
+In-app toasts are clickable: when the notice refers to something, clicking it opens the model's
+page, the Rendering view or the settings.
+
 On Windows, notifications require the app to have permission in Windows Settings. On macOS, check
 System Settings → Notifications → StreamRecorder. On Linux, the desktop environment must provide
 a notification daemon.
