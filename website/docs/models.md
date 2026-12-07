@@ -34,6 +34,19 @@ models:
 The app writes the file with the same structure. Save it and the engine will pick up the change
 on its next check.
 
+## Import and export the list
+
+In **Live**, press the download button next to **Add model**:
+
+- **Fill with current list** puts the whole `models.yaml` (with pauses, notifications,
+  priorities, tags and notes) in the text box. Copy it as a backup or to another machine.
+- Paste YAML in the text box and press **Import** to add models. Existing models are never
+  changed; entries that already exist are skipped, so an import cannot undo your pauses or
+  priorities.
+
+The import accepts the same shape as `models.yaml`, or a plain list of entries. It also accepts
+JSON, since YAML is a superset of JSON.
+
 ## Fields
 
 | Field | Type | Default | Meaning |

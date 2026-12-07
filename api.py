@@ -18,6 +18,7 @@ from typing import Any
 
 import aiohttp
 from aiohttp import web
+import yaml
 
 import web_panel as wp
 from core import library, log_buffer, models_store, profiles, system_utils
@@ -313,6 +314,28 @@ def register_api(
         models_store.get_store().add(plat, user)
         session_mgr.wake_event.set()  # comprobarlo ya, sin esperar al intervalo
         return ok(f"Añadido {user} ({plat}).")
+
+    async def models_export(request: web.Request) -> web.Response:
+        return web.json_response({"ok": True, "yaml": models_store.get_store().export_yaml()})
+
+    async def models_import(request: web.Request) -> web.Response:
+        d = await body(request)
+        text = str(d.get("yaml", "")).strip()
+        if not text:
+            return fail("Pega una lista de modelos.")
+        try:
+            data = yaml.safe_load(text)
+        except yaml.YAMLError as exc:
+            return fail(f"No se pudo leer el YAML: {exc}")
+        if not isinstance(data, (dict, list)):
+            return fail("El texto no parece una lista de modelos.")
+        added, skipped = models_store.get_store().import_models(data)
+        if added:
+            session_mgr.wake_event.set()
+        return ok(
+            f"Añadidos {added} modelo(s)." + (f" {skipped} ya estaban y no se tocaron." if skipped else ""),
+            added=added, skipped=skipped,
+        )
 
     async def recover_temp(request: web.Request) -> web.Response:
         added = await wp.recover_orphan_temp_sessions(config_mgr, session_mgr, render_queue, idle_seconds=5.0)
@@ -816,6 +839,8 @@ def register_api(
     app.router.add_post("/api/recording", recording)
     app.router.add_post("/api/model", model_action)
     app.router.add_post("/api/models/add", model_add)
+    app.router.add_get("/api/models/export", models_export)
+    app.router.add_post("/api/models/import", models_import)
     app.router.add_post("/api/recover-temp", recover_temp)
     app.router.add_post("/api/notify/test", notify_test)
     app.router.add_post("/api/shutdown", shutdown)
