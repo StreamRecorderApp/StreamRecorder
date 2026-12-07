@@ -3,6 +3,16 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.10.3 - 2026-12-07
+
+### Fixed
+- Render queue: a locked or missing file could kill a render worker for good, so with
+  "renders at once" set to 4 only one kept working. Workers now survive per-session errors
+  and are restarted if they crash.
+- "Join without re-encoding" renders run in parallel: the concat is written to the session
+  disk and only the final move to the destination is done one at a time.
+- Post-processing no longer blocks render workers.
+
 ## 0.10.2 - 2026-12-07
 
 ### Fixed
