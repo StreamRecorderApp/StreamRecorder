@@ -1,0 +1,115 @@
+name: Bug report
+description: Something does not work: a recording, a render, the app or the live viewer.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. A clear report gets fixed much faster.
+
+        Before you continue: check the [troubleshooting page](https://streamrecorderapp.github.io/StreamRecorder/docs/troubleshooting)
+        and search existing issues.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: A short description of the problem.
+      placeholder: The recording stops after a few minutes and a new file appears.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      placeholder: One single file for the whole show.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: If it happens every time, say so. If it is random, say how often.
+      placeholder: |
+        1. Add a model on AmateurTV
+        2. Wait until she is live
+        3. After about 10 minutes the file closes
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options:
+        - Recording
+        - Rendering / merge
+        - Live viewer
+        - Library / player
+        - Models and settings
+        - Updates
+        - Installation
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform-site
+    attributes:
+      label: Platform involved
+      options:
+        - Chaturbate
+        - Stripchat
+        - AmateurTV
+        - CamSoda
+        - Not platform specific
+    validations:
+      required: false
+
+  - type: input
+    id: version
+    attributes:
+      label: StreamRecorder version
+      description: Shown in Settings → System, and in the installer file name.
+      placeholder: 0.10.7
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows 10
+        - Windows 11
+        - macOS (Apple Silicon)
+        - Linux (AppImage)
+        - Linux (.deb / .rpm)
+        - Running from source
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or error messages
+      description: |
+        Paste what the app shows, or the engine output if you run it from a terminal.
+        **Remove any token, cookie or private URL before posting.**
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+        - label: I removed private information (tokens, cookies, personal URLs) from the logs.
+          required: true

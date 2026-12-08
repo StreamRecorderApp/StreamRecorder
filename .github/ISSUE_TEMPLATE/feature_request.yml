@@ -1,0 +1,60 @@
+name: Feature request
+description: Suggest a new option, platform or improvement.
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ideas are welcome. Describe the problem you have, not only the solution you imagine:
+        that leaves room for a better implementation.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve
+      placeholder: I record many models and I cannot tell which ones failed last night.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+      placeholder: A list of failed recordings with the reason.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options:
+        - Recording
+        - Rendering / merge
+        - Live viewer
+        - Library / player
+        - Models and settings
+        - New platform
+        - Interface / design
+        - Documentation
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you have tried
+      description: Other tools, workarounds, or how you do it today.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
