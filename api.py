@@ -53,6 +53,25 @@ def _same_origin(request: web.Request, origin: str) -> bool:
     return origin.rstrip("/").lower() == f"{request.scheme}://{request.host}".lower()
 
 
+def _cors_headers(request: web.Request) -> dict[str, str]:
+    """Cabeceras CORS para un origen permitido (vacías si el origen no lo es).
+
+    Hay que añadirlas antes de `prepare()` en las respuestas en streaming (segmentos del visor
+    y eventos SSE): una vez enviadas las cabeceras, ya no se pueden modificar desde el
+    middleware y el navegador rechazaría la respuesta (XHR con estado 0).
+    """
+    origin = request.headers.get("Origin")
+    if not origin or not (origin in ALLOWED_ORIGINS or _same_origin(request, origin)):
+        return {}
+    return {
+        "Access-Control-Allow-Origin": origin,
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Range, X-SR-Token",
+        "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
+        "Vary": "Origin",
+    }
+
+
 def _ip_is_global(addr: str) -> bool:
     try:
         ip = ipaddress.ip_address(addr.split("%", 1)[0])
@@ -165,11 +184,11 @@ async def origin_guard(request: web.Request, handler):
         resp = web.Response(status=204)
     else:
         resp = await handler(request)
-    if protected and origin and (origin in ALLOWED_ORIGINS or _same_origin(request, origin)):
-        resp.headers["Access-Control-Allow-Origin"] = origin
-        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
-        resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Range, X-SR-Token"
-        resp.headers["Access-Control-Expose-Headers"] = "Content-Range, Content-Length, Accept-Ranges"
+    if protected:
+        # En respuestas ya preparadas (streaming) esto no llega al cliente: esos handlers
+        # añaden las cabeceras con _cors_headers() antes de prepare().
+        for k, v in _cors_headers(request).items():
+            resp.headers.setdefault(k, v)
     return resp
 
 
@@ -356,10 +375,8 @@ def register_api(
         """Eventos en directo: 'state' cuando cambia algo y 'notify' para los avisos."""
         resp = web.StreamResponse(headers={
             "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "X-Accel-Buffering": "no",
+            **_cors_headers(request),
         })
-        origin = request.headers.get("Origin")
-        if origin and (origin in ALLOWED_ORIGINS or _same_origin(request, origin)):
-            resp.headers["Access-Control-Allow-Origin"] = origin
         await resp.prepare(request)
         q: asyncio.Queue = asyncio.Queue(maxsize=100)
         listeners.add(q)
@@ -702,6 +719,8 @@ def register_api(
             response = web.StreamResponse(headers={
                 "Content-Type": resp.headers.get("Content-Type") or "application/octet-stream",
                 "Cache-Control": "no-store",
+                # El visor pide los segmentos con XHR desde otro origen (WebView de Tauri).
+                **_cors_headers(request),
             })
             await response.prepare(request)
             try:
@@ -897,21 +916,24 @@ def register_api(
                 # Si el grabador ya tiene una lista resuelta para esta sesión, se usa esa:
                 # sigue viva y evita pedir otra a la API (rate limits, enlaces de un solo uso).
                 cached = getattr(connector, "media_urls", {}).get(name)
-                if cached and cached[0]:
+                if cached and cached[0] and cached[0].startswith(("http://", "https://")):
                     video_url = cached[0]
                     chosen = _pick_variant(variants, quality)
                     if chosen:
                         video_url = chosen["url"]
-                    tok = secrets.token_urlsafe(12)
-                    live_proxies[tok] = {"connector": connector, "url": video_url, "key": key,
-                                         "urls": {}, "audio": cached[1], "resolved": True}
-                    while len(live_proxies) > 24:
-                        live_proxies.pop(next(iter(live_proxies)))
-                    return web.json_response({
-                        "ok": True, "url": f"{request.url.origin()}/api/live/hls/{tok}.m3u8",
-                        "user": user, "platform": plat, "user_agent": "", "referrer": "", "headers": [],
-                        "variants": _variant_payload(variants), "quality": quality,
-                    })
+                    # La lista que guardó el grabador puede haber caducado (reconexión, cambio
+                    # de servidor...). Se comprueba; si ya no sirve, se pide un enlace nuevo.
+                    if await _fetch_playlist(connector, video_url):
+                        tok = secrets.token_urlsafe(12)
+                        live_proxies[tok] = {"connector": connector, "url": video_url, "key": key,
+                                             "urls": {}, "audio": cached[1], "resolved": True}
+                        while len(live_proxies) > 24:
+                            live_proxies.pop(next(iter(live_proxies)))
+                        return web.json_response({
+                            "ok": True, "url": f"{request.url.origin()}/api/live/hls/{tok}.m3u8",
+                            "user": user, "platform": plat, "user_agent": "", "referrer": "", "headers": [],
+                            "variants": _variant_payload(variants), "quality": quality,
+                        })
                 # Chaturbate da enlaces de un solo uso (el grabador ya gastó el suyo): se pide uno nuevo
                 try:
                     fresh = await asyncio.wait_for(connector.get_stream_url(user), timeout=12)

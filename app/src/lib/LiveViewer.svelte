@@ -18,6 +18,7 @@
   type Cell = { name: string; user: string; platform: string; status: "loading" | "playing" | "ended" | "error" | "closed"; msg?: string; variants?: Variant[]; quality?: string };
 
   const MAX = 4;
+  const MAX_TRIES = 4;
   let cells = $state<Cell[]>([]);
   let cur = $state<string | null>(null);
   let muted = $state(false);
@@ -27,6 +28,10 @@
   const videos: Record<string, HTMLVideoElement | undefined> = $state({});
   const urls: Record<string, string> = $state({});
   const players: Record<string, Hls | undefined> = {};
+  const tries: Record<string, number> = {};
+  const retryTimers: Record<string, ReturnType<typeof setTimeout>> = {};
+  const mediaRecovered: Record<string, boolean> = {};
+  const playedAt: Record<string, number> = {};
 
   const visible = $derived(cells.filter((c) => c.status !== "closed"));
   $effect(() => { watching = visible.map((c) => c.name); });
@@ -54,12 +59,56 @@
     c.msg = msg;
   }
 
+  /** Reabre la casilla con un enlace nuevo: el del fallo puede estar gastado o caducado. */
+  function retry(c: Cell) {
+    if (isClosed(c) || retryTimers[c.name]) return;
+    const n = tries[c.name] ?? 0;
+    if (n >= MAX_TRIES) { fail(c, t("viewer.playerError")); return; }
+    tries[c.name] = n + 1;
+    dropVideo(c.name);
+    c.status = "loading";
+    c.msg = undefined;
+    const delay = [400, 1500, 4000, 8000][n] ?? 8000;
+    retryTimers[c.name] = setTimeout(() => {
+      delete retryTimers[c.name];
+      if (!isClosed(c)) opening = opening.then(() => openCell(c, c.name));
+    }, delay);
+  }
+
+  /** Reintento a mano desde la casilla en error (botón "Reintentar"). */
+  function manualRetry(c: Cell) {
+    tries[c.name] = 0;
+    retry(c);
+  }
+
   /** Abre la emisión en el <video> de su casilla: HLS nativo o hls.js si el navegador no puede. */
   function attach(c: Cell, video: HTMLVideoElement, url: string) {
     const isHls = url.includes(".m3u8");
+    players[c.name]?.destroy();
+    delete players[c.name];
+    mediaRecovered[c.name] = false;
     if (isHls && !video.canPlayType("application/vnd.apple.mpegurl") && Hls.isSupported()) {
-      const hls = new Hls({ enableWorker: true });
-      hls.on(Hls.Events.ERROR, (_event, data) => { if (data.fatal) fail(c, t("viewer.playError")); });
+      const hls = new Hls({
+        enableWorker: true,
+        // La red y la plataforma fallan de vez en cuando: dejar que hls.js reintente antes de
+        // dar la casilla por perdida (y, si aun así falla, se reabre con un enlace nuevo).
+        manifestLoadingMaxRetry: 6,
+        manifestLoadingRetryDelay: 800,
+        levelLoadingMaxRetry: 6,
+        levelLoadingRetryDelay: 800,
+        fragLoadingMaxRetry: 8,
+        fragLoadingRetryDelay: 800,
+      });
+      hls.on(Hls.Events.ERROR, (_event, data) => {
+        if (!data.fatal) return;
+        // Un error de medios (códec, búfer) se puede recuperar sin reabrir la lista.
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !mediaRecovered[c.name]) {
+          mediaRecovered[c.name] = true;
+          hls.recoverMediaError();
+          return;
+        }
+        retry(c);
+      });
       hls.loadSource(url);
       hls.attachMedia(video);
       players[c.name] = hls;
@@ -67,6 +116,15 @@
       video.src = url;
     }
     video.play().catch(() => {});
+  }
+
+  /** Nombre de la sesión que está grabándose ahora para el mismo modelo y plataforma. */
+  function liveNameFor(c: Cell): string | null {
+    const rec = app.engine?.active.find((a) => {
+      const s = parseSession(a.name);
+      return s.user.toLowerCase() === c.user.toLowerCase() && s.platform.toLowerCase() === c.platform.toLowerCase();
+    });
+    return rec?.name ?? null;
   }
 
   /** Abre (o enfoca) un directo en el visor. */
@@ -84,13 +142,27 @@
   }
   let opening: Promise<void> = Promise.resolve();
 
-  async function openCell(c: Cell, name: string) {
+  async function openCell(c: Cell, name: string, depth = 0) {
     if (isClosed(c)) return;
     // Enlace nuevo cada vez: Chaturbate los da de un solo uso
     const q = c.quality ? `&quality=${encodeURIComponent(c.quality)}` : "";
     const res: Live = await get<Live>(`/api/live?name=${encodeURIComponent(name)}${q}`).catch(() => ({ ok: false, msg: t("viewer.engineDown") }));
     if (isClosed(c)) return;
-    if (!res.ok || !res.url) { fail(c, res.msg || t("viewer.offline")); return; }
+    if (!res.ok || !res.url) {
+      // La grabación pudo reiniciarse con otro nombre de sesión: si el modelo sigue en
+      // directo, la casilla salta a la sesión nueva en vez de quedarse en error.
+      const live = depth < 2 ? liveNameFor(c) : null;
+      if (live && live !== name) {
+        dropVideo(name);
+        delete tries[name];
+        if (cur === name) cur = live;
+        c.name = live;
+        tries[live] = 0;
+        return openCell(c, live, depth + 1);
+      }
+      fail(c, res.msg || t("viewer.offline"));
+      return;
+    }
     urls[name] = res.url;
     c.variants = res.variants ?? [];
     c.status = "playing";
@@ -119,14 +191,16 @@
     for (const c of cells) {
       if (c.status !== "playing") continue;
       const v = videos[c.name];
-      if (v && v.error) fail(c, t("viewer.playerError"));
+      if (v && v.error) retry(c);
       else if (v && v.ended) c.status = "ended";
     }
   }
 
   function dropVideo(name: string) {
+    if (retryTimers[name]) { clearTimeout(retryTimers[name]); delete retryTimers[name]; }
     players[name]?.destroy();
     delete players[name];
+    delete mediaRecovered[name];
     const v = videos[name];
     if (v) {
       v.pause();
@@ -199,10 +273,23 @@
                 playsinline
                 muted={muted || c.name !== curCell?.name}
                 onended={() => (c.status = "ended")}
-                onerror={() => fail(c, t("viewer.playerError"))}
+                onplaying={() => {
+                  // Solo se perdona el contador tras un rato reproduciendo: así una casilla que
+                  // arranca y falla en bucle acaba mostrando el error con su botón.
+                  const now = Date.now();
+                  if (!playedAt[c.name] || now - playedAt[c.name] > 15_000) tries[c.name] = 0;
+                  playedAt[c.name] = now;
+                  mediaRecovered[c.name] = false;
+                }}
+                onerror={() => retry(c)}
               ></video>
             {:else}
-              <span class="state">{statusText(c)}</span>
+              <span class="state">
+                <span>{statusText(c)}</span>
+                {#if c.status === "error"}
+                  <button class="again" onclick={(ev) => { ev.stopPropagation(); manualRetry(c); }}>{t("viewer.retry")}</button>
+                {/if}
+              </span>
             {/if}
           </div>
         </div>
@@ -262,7 +349,9 @@
   .cell.cur { box-shadow: inset 0 0 0 2px var(--accent); }
   .mpv { flex: 1; min-height: 0; position: relative; margin: 2px; display: flex; }
   .mpv video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
-  .state { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 10px; color: var(--muted); }
+  .state { position: absolute; inset: 0; display: grid; place-items: center; align-content: center; gap: 10px; text-align: center; padding: 10px; color: var(--muted); }
+  .again { padding: 5px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font-size: 12.5px; }
+  .again:hover { border-color: var(--accent); }
   .empty-slot { display: grid; place-items: center; color: var(--faint); font-size: 13px; text-align: center; padding: 10px; background: #07080a; }
   .ctrl { display: flex; align-items: center; gap: 6px; padding: 9px 12px; background: var(--panel); border: 1px solid var(--border); border-top: 0; border-radius: 0 0 var(--radius) var(--radius); }
   .full .ctrl { border-radius: 0; border: 0; border-top: 1px solid var(--border); }

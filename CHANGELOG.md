@@ -3,6 +3,22 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.10.9 - 2026-12-08
+
+### Fixed
+- Live viewer: the engine now sends CORS headers with the live segments. The desktop app loads
+  the interface from `tauri.localhost`, a different origin, so Chromium rejected every segment
+  (XHR status 0) and Chaturbate/Stripchat tiles ended with "The player could not open the live
+  stream".
+- Live viewer: a failed tile retries with a fresh link, follows the recording when it restarts
+  with a new session name, and shows a Retry button instead of a dead frame.
+- Live viewer: hls.js retries network errors and recovers media errors before the tile is
+  given up on.
+- Live viewer: quality variants are saved per session, so resolving another model on the same
+  platform can no longer overwrite the list of an open tile.
+- Live viewer: when the playlist cached by the recorder has expired, `/api/live` asks the
+  platform for a new link instead of handing out a dead one.
+
 ## 0.10.8 - 2026-12-08
 
 ### Security
