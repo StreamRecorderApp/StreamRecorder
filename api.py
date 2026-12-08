@@ -40,9 +40,10 @@ ALLOWED_ORIGINS = {
 }
 _PROTECTED_PREFIXES = ("/api/", "/library/", "/thumb/", "/cleanup/")
 
-# Rutas que no piden token: el panel (pone la cookie), el latido de la app y los proxies del
-# visor, cuya URL ya lleva un token de capacidad imposible de adivinar.
-_PUBLIC_PATHS = {"/", "/api/ping"}
+# Rutas que no piden token: el panel (pone la cookie), el latido de la app, el manifiesto de
+# actualización (el plugin de Tauri lo pide sin cabeceras y solo expone datos públicos del
+# release) y los proxies del visor, cuya URL ya lleva un token de capacidad imposible de adivinar.
+_PUBLIC_PATHS = {"/", "/api/ping", "/api/updates/latest.json"}
 _PUBLIC_PREFIXES = ("/api/live/hls/", "/api/live/remux/", "/api/live/seg/")
 
 _IP_CACHE: dict[str, tuple[bool, float]] = {}
