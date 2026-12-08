@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://streamrecorderapp.github.io/StreamRecorder/
+    about: Install, settings, recording, rendering and troubleshooting.
+  - name: Questions and ideas
+    url: https://github.com/StreamRecorderApp/StreamRecorder/discussions
+    about: Ask how something works or discuss a change before opening an issue.
+  - name: Latest release
+    url: https://github.com/StreamRecorderApp/StreamRecorder/releases/latest
+    about: Download the installer for Windows, macOS or Linux.

@@ -15,6 +15,17 @@ const sidebars = {
     },
     {
       type: 'category',
+      label: 'Platform guides',
+      collapsed: false,
+      items: [
+        'platforms/chaturbate',
+        'platforms/stripchat',
+        'platforms/amateurtv',
+        'platforms/camsoda',
+      ],
+    },
+    {
+      type: 'category',
       label: 'Reference',
       collapsed: false,
       items: ['configuration', 'cli', 'troubleshooting'],
