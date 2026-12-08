@@ -32,13 +32,34 @@
   const retryTimers: Record<string, ReturnType<typeof setTimeout>> = {};
   const mediaRecovered: Record<string, boolean> = {};
   const playedAt: Record<string, number> = {};
+  // Orden de las casillas elegido por el usuario (arrastrar y soltar). Se aplica con `order`
+  // de CSS: mover el nodo del DOM recargaría el <video> y cortaría la reproducción.
+  let order = $state<string[]>([]);
+  let dragName = $state<string | null>(null);
+  let overName = $state<string | null>(null);
 
+  const rank = (name: string) => {
+    const i = order.indexOf(name);
+    return i < 0 ? order.length : i;
+  };
   const visible = $derived(cells.filter((c) => c.status !== "closed"));
-  $effect(() => { watching = visible.map((c) => c.name); });
-  const curCell = $derived(visible.find((c) => c.name === cur) ?? visible[0] ?? null);
+  const ordered = $derived([...visible].sort((a, b) => rank(a.name) - rank(b.name)));
+  $effect(() => { watching = ordered.map((c) => c.name); });
+  const curCell = $derived(ordered.find((c) => c.name === cur) ?? ordered[0] ?? null);
   const rec = $derived(curCell ? app.engine?.active.find((a) => a.name === curCell.name) ?? null : null);
 
   const isClosed = (c: Cell) => c.status === "closed";
+
+  /** Intercambia dos casillas de sitio (soltar una encima de otra). */
+  function swap(a: string, b: string) {
+    if (a === b) return;
+    const next = [...order];
+    const ia = next.indexOf(a);
+    const ib = next.indexOf(b);
+    if (ia < 0 || ib < 0) return;
+    [next[ia], next[ib]] = [next[ib], next[ia]];
+    order = next;
+  }
 
   function applyAudio() {
     for (const c of cells) {
@@ -135,6 +156,7 @@
     const info = parseSession(name);
     const cell: Cell = { name, user: info.user, platform: info.platform, status: "loading", variants: [], quality: "" };
     cells.push(cell);
+    order = [...order, name];
     cur = name;
     const c = cells[cells.length - 1];
     opening = opening.then(() => openCell(c, name));
@@ -156,6 +178,7 @@
         dropVideo(name);
         delete tries[name];
         if (cur === name) cur = live;
+        order = order.map((n) => (n === name ? live : n));
         c.name = live;
         tries[live] = 0;
         return openCell(c, live, depth + 1);
@@ -216,8 +239,9 @@
     if (!c) return;
     dropVideo(name);
     c.status = "closed";
-    if (cur === name) cur = visible[0]?.name ?? null;
-    if (!visible.length) closeAll();
+    order = order.filter((n) => n !== name);
+    if (cur === name) cur = ordered[0]?.name ?? null;
+    if (!ordered.length) closeAll();
     else applyAudio();
   }
 
@@ -226,6 +250,7 @@
     poll = null;
     for (const c of cells) dropVideo(c.name);
     cells = [];
+    order = [];
     cur = null;
     if (full) setFull(false);
   }
@@ -252,7 +277,7 @@
     if (e.key === "Escape" && full) { e.preventDefault(); setFull(false); }
     else if (e.key.toLowerCase() === "f") { e.preventDefault(); setFull(!full); }
     else if (e.key.toLowerCase() === "m") { e.preventDefault(); muted = !muted; applyAudio(); }
-    else if (/^[1-4]$/.test(e.key) && visible[Number(e.key) - 1]) { e.preventDefault(); pick(visible[Number(e.key) - 1].name); }
+    else if (/^[1-4]$/.test(e.key) && ordered[Number(e.key) - 1]) { e.preventDefault(); pick(ordered[Number(e.key) - 1].name); }
   }
 
   const statusText = (c: Cell) =>
@@ -261,11 +286,52 @@
 
 <svelte:window onkeydown={onKey} />
 
-{#if visible.length}
+{#if ordered.length}
   <section class="viewer" class:full>
-    <div class="stage n{visible.length}">
+    <div class="stage n{ordered.length}">
+      <!-- Se itera en orden de inserción (el DOM no se mueve: mover un <video> puede cortar
+           la reproducción) y el orden elegido se aplica con `order` de CSS. -->
       {#each visible as c (c.name)}
-        <div class="cell" class:cur={visible.length > 1 && c.name === curCell?.name} role="presentation" onclick={() => pick(c.name)}>
+        <div
+          class="cell"
+          class:cur={ordered.length > 1 && c.name === curCell?.name}
+          class:over={overName === c.name && dragName !== null && dragName !== c.name}
+          style="order: {rank(c.name)}"
+          role="presentation"
+          onclick={() => pick(c.name)}
+          ondragover={(ev) => {
+            if (!dragName || dragName === c.name) return;
+            ev.preventDefault();
+            overName = c.name;
+            if (ev.dataTransfer) ev.dataTransfer.dropEffect = "move";
+          }}
+          ondragleave={() => { if (overName === c.name) overName = null; }}
+          ondrop={(ev) => {
+            ev.preventDefault();
+            if (dragName) swap(dragName, c.name);
+            dragName = null;
+            overName = null;
+          }}
+        >
+          {#if ordered.length > 1}
+            <span
+              class="grip"
+              draggable="true"
+              role="button"
+              tabindex="-1"
+              title={t("viewer.moveTile")}
+              aria-label={t("viewer.moveTile")}
+              ondragstart={(ev) => {
+                dragName = c.name;
+                overName = null;
+                if (ev.dataTransfer) {
+                  ev.dataTransfer.effectAllowed = "move";
+                  ev.dataTransfer.setData("text/plain", c.name);
+                }
+              }}
+              ondragend={() => { dragName = null; overName = null; }}
+            ><Icon name="grip" size={14} /></span>
+          {/if}
           <div class="mpv">
             {#if c.status === "playing"}
               <video
@@ -294,7 +360,7 @@
           </div>
         </div>
       {/each}
-      {#if visible.length === 3}<div class="cell empty-slot">{t("viewer.emptySlot")}</div>{/if}
+      {#if ordered.length === 3}<div class="cell empty-slot" style="order: 3">{t("viewer.emptySlot")}</div>{/if}
     </div>
 
     {#if curCell}
@@ -326,13 +392,13 @@
 
     {#if !full}
       <div class="tabs">
-        {#each visible as c, i (c.name)}
-          <span class="tab" class:on={c.name === curCell?.name}>
-            <button class="tl" onclick={() => pick(c.name)} title={t("viewer.listen", { n: i + 1 })}><b>{i + 1}</b>{c.user}</button>
+        {#each visible as c (c.name)}
+          <span class="tab" class:on={c.name === curCell?.name} style="order: {rank(c.name)}">
+            <button class="tl" onclick={() => pick(c.name)} title={t("viewer.listen", { n: rank(c.name) + 1 })}><b>{rank(c.name) + 1}</b>{c.user}</button>
             <button class="x" title={t("viewer.removeTab")} onclick={() => close(c.name)}><Icon name="close" size={13} /></button>
           </span>
         {/each}
-        <span class="hint">{visible.length < MAX ? t("viewer.hintMore") : ""}{t("viewer.hintKeys")}</span>
+        <span class="hint">{ordered.length < MAX ? t("viewer.hintMore") : ""}{t("viewer.hintKeys")}</span>
       </div>
     {/if}
   </section>
@@ -347,6 +413,10 @@
   .stage.n3, .stage.n4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
   .cell { position: relative; min-height: 0; min-width: 0; display: flex; }
   .cell.cur { box-shadow: inset 0 0 0 2px var(--accent); }
+  .cell.over { outline: 2px dashed var(--accent); outline-offset: -4px; }
+  .grip { position: absolute; top: 6px; left: 6px; z-index: 3; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; background: rgba(0, 0, 0, 0.55); color: #fff; cursor: grab; opacity: 0; transition: opacity 0.15s; }
+  .cell:hover .grip { opacity: 0.95; }
+  .grip:active { cursor: grabbing; }
   .mpv { flex: 1; min-height: 0; position: relative; margin: 2px; display: flex; }
   .mpv video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
   .state { position: absolute; inset: 0; display: grid; place-items: center; align-content: center; gap: 10px; text-align: center; padding: 10px; color: var(--muted); }
