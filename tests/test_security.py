@@ -127,3 +127,24 @@ def test_remote_url_blocks_local_destinations():
     assert not asyncio.run(api._safe_remote_url("http://192.168.1.10/x.m3u8"))
     assert not asyncio.run(api._safe_remote_url("file:///etc/passwd"))
     assert asyncio.run(api._safe_remote_url("https://8.8.8.8/x.m3u8"))
+
+
+def test_update_manifest_is_public(monkeypatch):
+    """El plugin de actualización de Tauri no puede mandar el token: el manifiesto es público."""
+    import api
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+
+    monkeypatch.setattr(auth, "_TOKEN", "x" * 32)
+
+    async def run():
+        app = web.Application(middlewares=[api.auth_guard])
+        app.router.add_get("/api/updates/latest.json", lambda r: web.json_response({"version": "1"}))
+        app.router.add_get("/api/state", lambda r: web.json_response({"ok": True}))
+        async with TestClient(TestServer(app)) as client:
+            async with client.get("/api/updates/latest.json") as resp:
+                assert resp.status == 200
+            async with client.get("/api/state") as resp:
+                assert resp.status == 401
+
+    asyncio.run(run())

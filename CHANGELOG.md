@@ -3,6 +3,13 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.10.11 - 2026-12-09
+
+### Fixed
+- In-app updates: the update manifest endpoint no longer asks for the engine token. Tauri's
+  updater cannot send it, so "Check for updates" failed with "Could not fetch a valid release
+  JSON from the remote". The manifest only exposes public release information.
+
 ## 0.10.10 - 2026-12-08
 
 ### Added
