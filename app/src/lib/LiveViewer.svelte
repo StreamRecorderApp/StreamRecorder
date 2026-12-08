@@ -210,12 +210,39 @@
     opening = opening.then(() => openCell(c, c.name));
   }
 
+  // Detección de emisiones que se cortan (privado, desconexión o red): la imagen se queda
+  // congelada sin que el <video> dé error, así que se vigila si el tiempo avanza y si la
+  // sesión sigue grabándose en el motor.
+  const STALL_MS = 12_000;
+  const GONE_MS = 8_000;
+  const progress: Record<string, { t: number; at: number }> = {};
+  const missingSince: Record<string, number> = {};
+  let stalled = $state<Record<string, "frozen" | "gone" | undefined>>({});
+
   function checkAlive() {
+    const now = Date.now();
+    const active = new Set((app.engine?.active ?? []).map((a) => a.name));
     for (const c of cells) {
-      if (c.status !== "playing") continue;
+      if (c.status !== "playing") {
+        delete progress[c.name];
+        delete missingSince[c.name];
+        if (stalled[c.name]) stalled[c.name] = undefined;
+        continue;
+      }
       const v = videos[c.name];
-      if (v && v.error) retry(c);
-      else if (v && v.ended) c.status = "ended";
+      if (v && v.error) { retry(c); continue; }
+      if (v && v.ended) { c.status = "ended"; continue; }
+      if (!v) continue;
+      const prev = progress[c.name];
+      if (!prev || Math.abs(v.currentTime - prev.t) > 0.3) progress[c.name] = { t: v.currentTime, at: now };
+      const frozen = !!prev && !v.paused && now - prev.at > STALL_MS;
+      // Si la sesión se reinició con otro nombre, la casilla no está desconectada.
+      const nextSession = liveNameFor(c);
+      if (active.has(c.name) || (nextSession && nextSession !== c.name)) delete missingSince[c.name];
+      else if (!missingSince[c.name]) missingSince[c.name] = now;
+      const gone = !!missingSince[c.name] && now - missingSince[c.name] > GONE_MS;
+      const next = gone ? "gone" : frozen ? "frozen" : undefined;
+      if (stalled[c.name] !== next) stalled[c.name] = next;
     }
   }
 
@@ -224,6 +251,9 @@
     players[name]?.destroy();
     delete players[name];
     delete mediaRecovered[name];
+    delete progress[name];
+    delete missingSince[name];
+    stalled[name] = undefined;
     const v = videos[name];
     if (v) {
       v.pause();
@@ -281,7 +311,9 @@
   }
 
   const statusText = (c: Cell) =>
-    c.status === "loading" ? t("viewer.connecting") : c.status === "ended" ? t("viewer.ended") : c.status === "error" ? (c.msg ?? t("viewer.openError")) : "";
+    stalled[c.name]
+      ? (stalled[c.name] === "gone" ? t("viewer.offline") : t("viewer.frozen"))
+      : c.status === "loading" ? t("viewer.connecting") : c.status === "ended" ? t("viewer.ended") : c.status === "error" ? (c.msg ?? t("viewer.openError")) : "";
 </script>
 
 <svelte:window onkeydown={onKey} />
@@ -357,6 +389,12 @@
                 {/if}
               </span>
             {/if}
+            {#if c.status === "playing" && stalled[c.name]}
+              <span class="state frozen">
+                <span>{statusText(c)}</span>
+                <button class="again" onclick={(ev) => { ev.stopPropagation(); manualRetry(c); }}>{t("viewer.retry")}</button>
+              </span>
+            {/if}
           </div>
         </div>
       {/each}
@@ -420,6 +458,7 @@
   .mpv { flex: 1; min-height: 0; position: relative; margin: 2px; display: flex; }
   .mpv video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
   .state { position: absolute; inset: 0; display: grid; place-items: center; align-content: center; gap: 10px; text-align: center; padding: 10px; color: var(--muted); }
+  .state.frozen { background: rgba(0, 0, 0, 0.55); color: #fff; z-index: 2; }
   .again { padding: 5px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font-size: 12.5px; }
   .again:hover { border-color: var(--accent); }
   .empty-slot { display: grid; place-items: center; color: var(--faint); font-size: 13px; text-align: center; padding: 10px; background: #07080a; }

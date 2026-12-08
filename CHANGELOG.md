@@ -9,6 +9,8 @@ offering an update).
 - Live viewer: drag the handle on a tile to swap two cameras and arrange the ones you are watching
   in the order you like. The tabs follow the same order and keep their 1-4 shortcut numbers, and
   the videos keep playing while they move.
+- Live viewer: when a stream stops sending data (the model went private or disconnected) the tile
+  now says so over the frozen image, with a Retry button, instead of showing a still frame forever.
 
 ## 0.10.9 - 2026-12-08
 

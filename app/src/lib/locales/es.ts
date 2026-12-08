@@ -133,6 +133,7 @@ export const es: Record<string, string> = {
   "viewer.playerError": "El reproductor no pudo abrir el directo.",
   "viewer.retry": "Reintentar",
   "viewer.moveTile": "Arrastra para cambiar el orden",
+  "viewer.frozen": "La emisión se ha cortado. Puede que se haya ido a privado o se haya desconectado.",
   "viewer.engineDown": "Sin conexión con el motor.",
   "viewer.offline": "Ya no está en directo.",
   "viewer.tooMany": "Como máximo {max} directos a la vez: cierra uno antes.",
