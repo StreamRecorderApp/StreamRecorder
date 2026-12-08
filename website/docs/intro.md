@@ -40,10 +40,10 @@ law in your country.
 
 | Platform | Recording | Live viewer | Notes |
 | --- | --- | --- | --- |
-| Chaturbate | Yes | Yes, with audio | One-use stream links are requested again for the viewer. |
-| Stripchat | Yes | Yes | Room URLs with a language prefix such as `/es/user` are accepted. |
-| AmateurTV | Yes | Yes | Public HLS streams are decrypted by the engine. |
-| CamSoda | Yes | Yes | Recording uses the platform's stream API. |
+| [Chaturbate](/docs/record-chaturbate) | Yes | Yes, with audio | One-use stream links are requested again for the viewer. |
+| [Stripchat](/docs/record-stripchat) | Yes | Yes | Room URLs with a language prefix such as `/es/user` are accepted. |
+| [AmateurTV](/docs/record-amateurtv) | Yes | Yes | Public HLS streams are decrypted by the engine. |
+| [CamSoda](/docs/record-camsoda) | Yes | Yes | Recording uses the platform's stream API. |
 
 The exact behaviour depends on the platform. A private, password-protected, geo-blocked or
 deleted room cannot be recorded.
