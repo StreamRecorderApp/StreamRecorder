@@ -3,6 +3,13 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## Unreleased
+
+### Added
+- Live viewer: drag the handle on a tile to swap two cameras and arrange the ones you are watching
+  in the order you like. The tabs follow the same order and keep their 1-4 shortcut numbers, and
+  the videos keep playing while they move.
+
 ## 0.10.9 - 2026-12-08
 
 ### Fixed

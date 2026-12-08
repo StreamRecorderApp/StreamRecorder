@@ -132,6 +132,7 @@ export const en: Record<string, string> = {
   "viewer.playError": "Could not open the live stream.",
   "viewer.playerError": "The player could not open the live stream.",
   "viewer.retry": "Retry",
+  "viewer.moveTile": "Drag to reorder",
   "viewer.engineDown": "Not connected to the engine.",
   "viewer.offline": "No longer live.",
   "viewer.tooMany": "At most {max} live streams at once: close one first.",
