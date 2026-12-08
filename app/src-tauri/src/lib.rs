@@ -41,21 +41,26 @@ struct AppState {
 struct EngineInfo {
     base_url: String,
     data_dir: String,
+    token: String,
     error: Option<String>,
 }
 
 // ------------------------------------------------------------------ HTTP mínimo al motor
 
 /// Petición HTTP muy simple a 127.0.0.1 (solo para ping/apagado; la interfaz usa fetch).
-fn engine_http(method: &str, path: &str, timeout: Duration) -> Option<String> {
+fn engine_http(method: &str, path: &str, token: Option<&str>, timeout: Duration) -> Option<String> {
     let addr = SocketAddr::from(([127, 0, 0, 1], engine_port()));
     let mut stream = TcpStream::connect_timeout(&addr, timeout).ok()?;
     stream.set_read_timeout(Some(timeout)).ok()?;
     stream.set_write_timeout(Some(timeout)).ok()?;
     let body = if method == "POST" { "{}" } else { "" };
     let port = engine_port();
+    let auth = match token {
+        Some(t) if !t.is_empty() => format!("X-SR-Token: {t}\r\n"),
+        _ => String::new(),
+    };
     let req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\n{auth}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     stream.write_all(req.as_bytes()).ok()?;
@@ -64,8 +69,15 @@ fn engine_http(method: &str, path: &str, timeout: Duration) -> Option<String> {
     Some(resp)
 }
 
+fn read_engine_token(data_dir: &str) -> String {
+    std::fs::read_to_string(std::path::Path::new(data_dir).join(".engine_token"))
+        .unwrap_or_default()
+        .trim()
+        .to_string()
+}
+
 fn engine_alive() -> bool {
-    engine_http("GET", "/api/ping", Duration::from_millis(800))
+    engine_http("GET", "/api/ping", None, Duration::from_millis(800))
         .map(|r| r.contains("\"StreamRecorder\""))
         .unwrap_or(false)
 }
@@ -196,7 +208,8 @@ fn shutdown_engine(app: &AppHandle) {
     if !owned {
         return; // motor ajeno (reutilizado): no lo cerramos
     }
-    let _ = engine_http("POST", "/api/shutdown", Duration::from_secs(3));
+    let data_dir = state.data_dir.lock().unwrap().to_string_lossy().to_string();
+    let _ = engine_http("POST", "/api/shutdown", Some(&read_engine_token(&data_dir)), Duration::from_secs(3));
     let deadline = Instant::now() + Duration::from_secs(25);
     while Instant::now() < deadline && state.engine_running.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(200));
@@ -254,9 +267,11 @@ fn show_main(app: &AppHandle) {
 
 #[tauri::command]
 fn engine_info(state: tauri::State<AppState>) -> EngineInfo {
+    let data_dir = state.data_dir.lock().unwrap().to_string_lossy().to_string();
     EngineInfo {
         base_url: format!("http://127.0.0.1:{}", engine_port()),
-        data_dir: state.data_dir.lock().unwrap().to_string_lossy().to_string(),
+        token: read_engine_token(&data_dir),
+        data_dir,
         error: state.engine_error.lock().unwrap().clone(),
     }
 }

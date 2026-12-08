@@ -1291,32 +1291,40 @@ async def recover_orphan_temp_sessions(
         if not v_dir.exists():
             continue
 
-        try:
-            # Revisar miles de trozos tarda: en otro hilo para no frenar el motor
-            segs = await asyncio.to_thread(lambda d=v_dir: [f for f in _segment_files(d) if f.stat().st_size > 0])
-            if not segs:
-                # Sesión sin ningún segmento (falló al empezar): se elimina pasada 1 h
-                has_audio = bool(_segment_files(sdir / "audio"))
-                if not has_audio and now - sdir.stat().st_mtime > 3600 and not any(
-                    f.is_file() and f.stat().st_size > 0 and f.suffix.lower() in _SEGMENT_SUFFIXES
-                    for f in sdir.rglob("*")
-                ):
-                    shutil.rmtree(sdir, ignore_errors=True)
-                    print(f"[i] Eliminada sesión temporal vacía: {sdir.name}")
-                continue
-            latest_mtime = await asyncio.to_thread(lambda: max(f.stat().st_mtime for f in segs))
-        except OSError:
-            continue
-        if now - latest_mtime < idle_seconds:
-            continue
-
-        if _session_has_final_output(sdir, output_dir):
-            continue
-
-        cleanup_partial_renders(sdir)
+        # Reservar antes del primer await: si dos vueltas (o el botón de la interfaz y la
+        # comprobación periódica) coinciden, la segunda ve la marca y no encola otra vez.
         _ENQUEUED_ORPHAN_DIRS.add(resolved_key)
-        await render_queue.put((sdir, sdir.name))
-        recovered.append(sdir.name)
+        queued = False
+        try:
+            try:
+                # Revisar miles de trozos tarda: en otro hilo para no frenar el motor
+                segs = await asyncio.to_thread(lambda d=v_dir: [f for f in _segment_files(d) if f.stat().st_size > 0])
+                if not segs:
+                    # Sesión sin ningún segmento (falló al empezar): se elimina pasada 1 h
+                    has_audio = bool(_segment_files(sdir / "audio"))
+                    if not has_audio and now - sdir.stat().st_mtime > 3600 and not any(
+                        f.is_file() and f.stat().st_size > 0 and f.suffix.lower() in _SEGMENT_SUFFIXES
+                        for f in sdir.rglob("*")
+                    ):
+                        shutil.rmtree(sdir, ignore_errors=True)
+                        print(f"[i] Eliminada sesión temporal vacía: {sdir.name}")
+                    continue
+                latest_mtime = await asyncio.to_thread(lambda: max(f.stat().st_mtime for f in segs))
+            except OSError:
+                continue
+            if now - latest_mtime < idle_seconds:
+                continue
+
+            if _session_has_final_output(sdir, output_dir):
+                continue
+
+            cleanup_partial_renders(sdir)
+            await render_queue.put((sdir, sdir.name))
+            queued = True
+            recovered.append(sdir.name)
+        finally:
+            if not queued:
+                _ENQUEUED_ORPHAN_DIRS.discard(resolved_key)
 
     return recovered
 
@@ -2307,7 +2315,10 @@ def create_web_app(
             msg = f"Aviso: {username} ({platform}) ya está registrado en {existing_source}."
             raise web.HTTPFound(f"/?msg_type=warn&msg={quote(msg)}")
 
-        models_store.get_store().add(platform, username)
+        try:
+            models_store.get_store().add(platform, username)
+        except ValueError:
+            raise web.HTTPFound("/?msg_type=warn&msg=Nombre+de+usuario+o+plataforma+no+v%C3%A1lido")
 
         msg = f"Añadido {username} ({platform}) a models.yaml."
         raise web.HTTPFound(f"/?msg_type=ok&msg={quote(msg)}")

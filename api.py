@@ -1,27 +1,31 @@
 """API JSON + eventos en directo (SSE) del motor, para la app de escritorio nueva (Tauri).
 
-Reutiliza la lógica del panel web (web_panel.py) para no duplicarla. Solo escucha en 127.0.0.1
-y solo acepta peticiones con Origin de la propia app (o sin Origin), para que ninguna web abierta
-en el navegador pueda manejar el programa.
+Reutiliza la lógica del panel web (web_panel.py) para no duplicarla. Solo escucha en 127.0.0.1,
+exige un token de proceso (core/auth.py) en todas las rutas salvo las públicas y, además, rechaza
+peticiones con Origin de otro sitio. Así ninguna web abierta en el navegador puede manejar el
+programa, aunque el puerto sea local.
 """
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import ipaddress
 import json
 import re
 import secrets
 import shutil
+import socket
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urljoin, urlparse, urlsplit
 
 import aiohttp
 from aiohttp import web
 import yaml
 
 import web_panel as wp
-from core import library, log_buffer, models_store, profiles, system_utils
+from core import auth, library, log_buffer, models_store, profiles, system_utils
 from core.config_manager import ConfigManager, bundled_ffmpeg
 from core.nvenc_worker import CODECS
 from core.session_manager import SessionManager
@@ -36,22 +40,135 @@ ALLOWED_ORIGINS = {
 }
 _PROTECTED_PREFIXES = ("/api/", "/library/", "/thumb/", "/cleanup/")
 
+# Rutas que no piden token: el panel (pone la cookie), el latido de la app y los proxies del
+# visor, cuya URL ya lleva un token de capacidad imposible de adivinar.
+_PUBLIC_PATHS = {"/", "/api/ping"}
+_PUBLIC_PREFIXES = ("/api/live/hls/", "/api/live/remux/", "/api/live/seg/")
+
+_IP_CACHE: dict[str, tuple[bool, float]] = {}
+_IP_CACHE_TTL = 300.0
+
+
+def _same_origin(request: web.Request, origin: str) -> bool:
+    return origin.rstrip("/").lower() == f"{request.scheme}://{request.host}".lower()
+
+
+def _ip_is_global(addr: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(addr.split("%", 1)[0])
+    except ValueError:
+        return False
+    try:
+        return ip.is_global
+    except ValueError:
+        return False
+
+
+async def _safe_remote_url(url: str) -> bool:
+    """True solo si la URL es http(s) y apunta a un destino público.
+
+    Las listas y segmentos del visor salen de la plataforma, pero una lista manipulada podría
+    intentar que el motor pidiera a 127.0.0.1 o a la red local (SSRF). Se rechazan esquemas que
+    no sean HTTP(S), IPs no públicas y nombres locales. La resolución DNS se cachea 5 minutos.
+    """
+    try:
+        pu = urlsplit(url)
+    except ValueError:
+        return False
+    if pu.scheme not in ("http", "https") or not pu.hostname:
+        return False
+    host = pu.hostname.lower().rstrip(".")
+    if host in {"localhost", "localhost.localdomain"} or host.endswith(
+        (".local", ".internal", ".home.arpa", ".localhost")
+    ):
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return _ip_is_global(host)
+    except ValueError:
+        pass
+    if "." not in host:
+        return False
+    now = time.monotonic()
+    cached = _IP_CACHE.get(host)
+    if cached and now - cached[1] < _IP_CACHE_TTL:
+        return cached[0]
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(
+            host, pu.port or (443 if pu.scheme == "https" else 80), type=socket.SOCK_STREAM
+        )
+        ok = bool(infos) and all(_ip_is_global(info[4][0]) for info in infos)
+    except (OSError, UnicodeError):
+        ok = False
+    if len(_IP_CACHE) > 512:
+        _IP_CACHE.clear()
+    _IP_CACHE[host] = (ok, now)
+    return ok
+
+
+@contextlib.asynccontextmanager
+async def _open_remote(conn, url: str, headers: dict, timeout):
+    """GET remoto validando cada salto de una redirección.
+
+    aiohttp seguiría una redirección a `http://127.0.0.1` aunque la URL original fuera pública.
+    Aquí se comprueba el destino de cada salto y se corta a los seis.
+    """
+    for _ in range(6):
+        if not await _safe_remote_url(url):
+            raise web.HTTPForbidden(text="Destino no permitido")
+        async with conn.session.get(
+            url, headers=headers, timeout=timeout, allow_redirects=False
+        ) as resp:
+            if resp.status not in (301, 302, 303, 307, 308):
+                yield resp
+                return
+            loc = resp.headers.get("Location")
+            if not loc:
+                raise web.HTTPBadGateway()
+            url = urljoin(url, loc)
+            pu = urlparse(url)
+            headers = {**conn.headers,
+                       "Referer": f"{pu.scheme}://{pu.netloc}/",
+                       "Origin": f"{pu.scheme}://{pu.netloc}"}
+    raise web.HTTPBadGateway()
+
+
+@web.middleware
+async def auth_guard(request: web.Request, handler):
+    """Token de proceso: ninguna ruta salvo las públicas responde sin él."""
+    if request.method == "OPTIONS":
+        return await handler(request)
+    path = request.path
+    if path == "/" and request.method == "GET":
+        # El panel es HTML: se abre una vez y deja la cookie para el resto de peticiones
+        # (imágenes, miniaturas y formularios del mismo origen).
+        resp = await handler(request)
+        resp.set_cookie(auth.cookie_name(), auth.current(), httponly=True,
+                        samesite="Strict", path="/")
+        return resp
+    if path in _PUBLIC_PATHS or path.startswith(_PUBLIC_PREFIXES):
+        return await handler(request)
+    if auth.matches(auth.from_request(request)):
+        return await handler(request)
+    raise web.HTTPUnauthorized(text="Token del motor requerido")
+
 
 @web.middleware
 async def origin_guard(request: web.Request, handler):
     origin = request.headers.get("Origin")
     protected = request.path.startswith(_PROTECTED_PREFIXES)
-    if protected and origin and origin not in ALLOWED_ORIGINS:
+    foreign = bool(origin) and origin not in ALLOWED_ORIGINS and not _same_origin(request, origin)
+    if protected and foreign:
         if request.method != "GET" or request.path.startswith("/api/"):
             raise web.HTTPForbidden(text="Origen no permitido")
     if request.method == "OPTIONS" and protected:
         resp = web.Response(status=204)
     else:
         resp = await handler(request)
-    if protected and origin in ALLOWED_ORIGINS:
+    if protected and origin and (origin in ALLOWED_ORIGINS or _same_origin(request, origin)):
         resp.headers["Access-Control-Allow-Origin"] = origin
         resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
-        resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Range"
+        resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Range, X-SR-Token"
         resp.headers["Access-Control-Expose-Headers"] = "Content-Range, Content-Length, Accept-Ranges"
     return resp
 
@@ -62,9 +179,14 @@ def register_api(
     session_mgr: SessionManager,
     render_queue: asyncio.Queue,
 ) -> None:
+    auth.load_or_create(config_mgr)
+    app.middlewares.append(auth_guard)
     app.middlewares.append(origin_guard)
     listeners: set[asyncio.Queue] = set()
     closing = asyncio.Event()  # al cerrar el motor, se cortan las conexiones de eventos
+    state_task: list[asyncio.Task | None] = [None]
+    latest_state: list[str] = [""]
+    cfg_reload_at: list[float] = [0.0]
 
     def broadcast(event: str, data: Any) -> None:
         for q in list(listeners):
@@ -85,14 +207,29 @@ def register_api(
 
     async def _on_startup(_app):
         loop_ref.append(asyncio.get_running_loop())
+        state_task[0] = asyncio.create_task(_state_producer())
+
+    async def _on_cleanup(_app):
+        closing.set()
+        task = state_task[0]
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
 
     app.on_startup.append(_on_startup)
+    app.on_cleanup.append(_on_cleanup)
 
     # ------------------------------------------------------------------ estado
     _hist_paths: dict[str, str | None] = {}
 
     async def build_state() -> dict:
-        config_mgr.reload()
+        # Una sola recarga cada 10 s: el estado se pide cada 1,5 s y leer el YAML cada vez
+        # no aporta nada (los cambios propios ya están en memoria).
+        now_mono = time.monotonic()
+        if now_mono - cfg_reload_at[0] >= 10:
+            cfg_reload_at[0] = now_mono
+            config_mgr.reload()
         paths = config_mgr.data["paths"]
         st = config_mgr.data["settings"]
         temp_root = Path(paths["temp_dir"])
@@ -190,6 +327,28 @@ def register_api(
             "log_errors": log_buffer.error_count(),
         }
 
+    async def _state_producer() -> None:
+        """Calcula el estado una sola vez por ciclo y lo reparte a todas las conexiones."""
+        last_json = ""
+        while not closing.is_set():
+            try:
+                state_json = json.dumps(await build_state(), ensure_ascii=False, default=str)
+            except asyncio.CancelledError:
+                return
+            except Exception as exc:
+                print(f"[!] No se pudo preparar el estado: {exc}")
+            else:
+                if state_json != last_json:
+                    last_json = state_json
+                    latest_state[0] = state_json
+                    for q in list(listeners):
+                        with contextlib.suppress(asyncio.QueueFull):
+                            q.put_nowait(("state", state_json))
+            try:
+                await asyncio.sleep(1.5)
+            except asyncio.CancelledError:
+                return
+
     async def get_state(request: web.Request) -> web.Response:
         return web.json_response(await build_state())
 
@@ -199,30 +358,30 @@ def register_api(
             "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "X-Accel-Buffering": "no",
         })
         origin = request.headers.get("Origin")
-        if origin in ALLOWED_ORIGINS:
+        if origin and (origin in ALLOWED_ORIGINS or _same_origin(request, origin)):
             resp.headers["Access-Control-Allow-Origin"] = origin
         await resp.prepare(request)
         q: asyncio.Queue = asyncio.Queue(maxsize=100)
         listeners.add(q)
-        last_json = None
         last_send = 0.0
         try:
+            if latest_state[0]:
+                await resp.write(f"event: state\ndata: {latest_state[0]}\n\n".encode("utf-8"))
+                last_send = time.time()
             while not closing.is_set():
-                state_json = json.dumps(await build_state(), ensure_ascii=False, default=str)
-                now = time.time()
-                if state_json != last_json:
-                    await resp.write(f"event: state\ndata: {state_json}\n\n".encode("utf-8"))
-                    last_json, last_send = state_json, now
-                elif now - last_send > 15:
-                    await resp.write(b": ping\n\n")  # mantiene viva la conexión
-                    last_send = now
-                # esperar a un aviso o al siguiente ciclo (1,5 s)
                 try:
                     event, data = await asyncio.wait_for(q.get(), timeout=1.5)
-                    payload = json.dumps(data, ensure_ascii=False, default=str)
-                    await resp.write(f"event: {event}\ndata: {payload}\n\n".encode("utf-8"))
                 except asyncio.TimeoutError:
-                    pass
+                    if time.time() - last_send > 15:
+                        await resp.write(b": ping\n\n")  # mantiene viva la conexión
+                        last_send = time.time()
+                    continue
+                if event == "bye":
+                    break
+                payload = data if event == "state" and isinstance(data, str) else json.dumps(
+                    data, ensure_ascii=False, default=str)
+                await resp.write(f"event: {event}\ndata: {payload}\n\n".encode("utf-8"))
+                last_send = time.time()
         except (ConnectionResetError, asyncio.CancelledError, RuntimeError):
             pass
         finally:
@@ -311,7 +470,10 @@ def register_api(
         existing = wp._find_existing_entry(plat, user)
         if existing:
             return fail(f"{user} ({plat}) ya está en {existing}.")
-        models_store.get_store().add(plat, user)
+        try:
+            models_store.get_store().add(plat, user)
+        except ValueError as exc:
+            return fail(str(exc))
         session_mgr.wake_event.set()  # comprobarlo ya, sin esperar al intervalo
         return ok(f"Añadido {user} ({plat}).")
 
@@ -377,18 +539,20 @@ def register_api(
         for r in list(remuxes.values()):
             with contextlib.suppress(Exception):
                 r["proc"].kill()
-        for q in list(listeners):
-            q.put_nowait(("bye", {}))  # despierta las conexiones de eventos para que terminen
+        # Programar el cierre ANTES de avisar a los clientes: si una cola está llena, el aviso
+        # falla y el motor debe apagarse igualmente.
         fn = _main.RUNTIME.get("request_shutdown")
         if callable(fn):
             asyncio.get_running_loop().call_later(0.2, fn)
+        for q in list(listeners):
+            with contextlib.suppress(asyncio.QueueFull):
+                q.put_nowait(("bye", {}))  # despierta las conexiones de eventos para que terminen
         return ok("Cerrando el motor.")
 
     live_proxies: dict[str, dict] = {}  # token -> {connector, url, key, urls, audio, easy, resolved}
     remuxes: dict[str, dict] = {}       # clave de sesión -> ffmpeg que descifra para el visor
 
     def _live_headers(conn, url: str) -> dict:
-        from urllib.parse import urlparse
         pu = urlparse(url)
         return {**conn.headers,
                 "Referer": f"{pu.scheme}://{pu.netloc}/",
@@ -396,8 +560,15 @@ def register_api(
 
     async def _fetch_playlist(conn, url: str) -> str:
         try:
-            async with conn.session.get(url, headers=_live_headers(conn, url), timeout=10) as resp:
-                return await resp.text() if resp.status == 200 else ""
+            async with _open_remote(conn, url, _live_headers(conn, url), 10) as resp:
+                if resp.status != 200:
+                    return ""
+                # Una lista de reproducción nunca es grande: se corta para que una respuesta
+                # manipulada no llene la memoria.
+                raw = await resp.content.read(1 << 20)
+                return raw.decode(resp.charset or "utf-8", errors="replace")
+        except web.HTTPException:
+            return ""
         except Exception:
             return ""
 
@@ -513,7 +684,6 @@ def register_api(
         que llega y se corta cuando el reproductor se desconecta.
         """
         import base64
-        from urllib.parse import urlparse
         e = live_proxies.get(request.match_info["tok"])
         if not e or e["key"] not in session_mgr.live_urls:
             raise web.HTTPNotFound()
@@ -525,9 +695,8 @@ def register_api(
         if u not in e.get("urls", {}):
             raise web.HTTPForbidden()
         conn = e["connector"]
-        pu = urlparse(u)
-        headers = {**conn.headers, "Referer": f"{pu.scheme}://{pu.netloc}/", "Origin": f"{pu.scheme}://{pu.netloc}"}
-        async with conn.session.get(u, headers=headers, timeout=aiohttp.ClientTimeout(total=None, sock_connect=15, sock_read=60)) as resp:
+        timeout = aiohttp.ClientTimeout(total=None, sock_connect=15, sock_read=60)
+        async with _open_remote(conn, u, _live_headers(conn, u), timeout) as resp:
             if resp.status != 200:
                 raise web.HTTPBadGateway()
             response = web.StreamResponse(headers={
