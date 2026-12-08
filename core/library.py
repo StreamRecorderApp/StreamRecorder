@@ -89,16 +89,47 @@ def cleanup_plan(
     return [(by_path[p], reason) for p, reason in plan.items()]
 
 
-def apply_cleanup(plan: list[tuple[Video, str]]) -> tuple[int, int]:
+def apply_cleanup(
+    plan: list[tuple[Video, str]], output_dir: Path, temp_dir: Path
+) -> tuple[int, int]:
+    """Borra los vídeos del plan, volviendo a comprobar cada uno justo antes.
+
+    El plan se puede calcular en un hilo y ejecutarse después; entre medias el usuario puede
+    marcar un vídeo como favorito, moverlo, sustituirlo o crear un enlace. Nunca se borra nada
+    que no siga estando dentro de la carpeta de grabaciones, con el mismo tamaño y las mismas
+    reglas que cuando se preparó el plan.
+    """
+    if not plan:
+        return 0, 0
+    from core import favorites
+
+    out = output_dir.resolve()
+    protected = protected_paths(temp_dir) | favorites.absolute_set(output_dir)
+    fresh = {str(v.path.resolve()).lower(): v for v in list_videos(output_dir)}
     deleted, freed = 0, 0
     for v, reason in plan:
+        p = v.path
         try:
-            v.path.unlink()
+            rp = p.resolve()
+            actual = fresh.get(str(rp).lower())
+            if actual is None or actual.size != v.size or actual.model != v.model or actual.start != v.start:
+                continue  # el archivo cambió o ya no está donde estaba
+            if str(rp).lower() in protected:
+                continue  # ahora es favorito o está pendiente de renderizar
+            if not rp.is_relative_to(out):
+                continue
+            if rp.parent != out and rp.parent.parent != out:
+                continue  # fuera de la raíz y de las carpetas de primer nivel
+            if p.is_symlink() or not p.is_file() or p.suffix.lower() != ".mp4":
+                continue
+            if p.stat().st_size != v.size:
+                continue
+            p.unlink()
             deleted += 1
             freed += v.size
-            print(f"[-] Limpieza automática ({reason}): {v.path.name}")
+            print(f"[-] Limpieza automática ({reason}): {p.name}")
         except OSError as exc:
-            print(f"[!] No se pudo borrar {v.path.name}: {exc}")
+            print(f"[!] No se pudo borrar {p.name}: {exc}")
     return deleted, freed
 
 

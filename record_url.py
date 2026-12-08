@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 import aiohttp
 
 from core.config_manager import ConfigManager
+from core.names import valid_username
 from core.nvenc_worker import NvencWorker
 from platforms import (
     AmateurTVPlatform,
@@ -31,19 +32,21 @@ def parse_stream_url(raw_url: str) -> tuple[str, str] | None:
         return None
 
     if "chaturbate.com" in host:
-        return ("Chaturbate", parts[0])
+        return ("Chaturbate", parts[0]) if valid_username(parts[0]) else None
     if "stripchat.com" in host:
         # En Stripchat a veces hay rutas tipo /es/usuario o /usuario
         username = parts[1] if parts[0] in {"es", "en", "fr", "de"} and len(parts) > 1 else parts[0]
-        return ("Stripchat", username)
-    if "amateurtv.com" in host:
-        return ("AmateurTV", parts[0])
+        return ("Stripchat", username) if valid_username(username) else None
+    if "amateur.tv" in host:
+        # Igual que el motor: /es/usuario, /en/usuario o /usuario
+        username = parts[1] if parts[0] in {"es", "en", "fr", "de"} and len(parts) > 1 else parts[0]
+        return ("AmateurTV", username) if valid_username(username) else None
     if "camsoda.com" in host:
-        return ("CamSoda", parts[0])
+        return ("CamSoda", parts[0]) if valid_username(parts[0]) else None
 
     # Fallback genérico si pasa algo parecido a dominio/usuario
     clean_domain = re.sub(r"\.[^.]+$", "", host)
-    return (clean_domain.capitalize(), parts[0])
+    return (clean_domain.capitalize(), parts[0]) if valid_username(parts[0]) else None
 
 
 async def run_for_url(raw_url: str, config_mgr: ConfigManager, nvenc_worker: NvencWorker, wait_if_offline: bool = False):

@@ -1,0 +1,77 @@
+"""Token de proceso del motor.
+
+La API escucha en 127.0.0.1, pero eso no la protege de las páginas web abiertas en el navegador
+ni de otros programas locales. Cada motor genera un token aleatorio, lo guarda en
+`.engine_token` dentro de la carpeta de datos (la app lo lee de ahí) y lo exige en todas las
+peticiones salvo las públicas (el panel, `/api/ping` y los proxies del visor, que ya llevan su
+propio token de capacidad).
+
+Se acepta en la cabecera `X-SR-Token`, en `?token=` (para `<img>`, `<video>` y EventSource, que no
+pueden mandar cabeceras) o en la cookie `sr_token` (el panel web, que es del mismo origen).
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import secrets
+
+TOKEN_FILENAME = ".engine_token"
+_COOKIE = "sr_token"
+_MIN_LEN = 32
+
+_TOKEN: str = ""
+
+
+def token_file(config_mgr) -> Path:
+    try:
+        base = Path(config_mgr.config_path).resolve().parent
+    except Exception:
+        base = Path.cwd()
+    return base / TOKEN_FILENAME
+
+
+def load_or_create(config_mgr) -> str:
+    """Devuelve el token del motor, creándolo la primera vez."""
+    global _TOKEN
+    if _TOKEN:
+        return _TOKEN
+    path = token_file(config_mgr)
+    try:
+        tok = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        tok = ""
+    if len(tok) < _MIN_LEN:
+        tok = secrets.token_urlsafe(32)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(tok, encoding="utf-8")
+            if os.name != "nt":
+                os.chmod(path, 0o600)
+        except OSError as exc:
+            print(f"[!] No se pudo guardar el token del motor en {path}: {exc}")
+    _TOKEN = tok
+    return tok
+
+
+def current() -> str:
+    return _TOKEN
+
+
+def matches(value: str | None) -> bool:
+    tok = _TOKEN
+    if not tok or not value:
+        return False
+    return secrets.compare_digest(tok, value)
+
+
+def from_request(request) -> str:
+    return (
+        request.headers.get("X-SR-Token")
+        or request.query.get("token")
+        or request.cookies.get(_COOKIE)
+        or ""
+    )
+
+
+def cookie_name() -> str:
+    return _COOKIE
