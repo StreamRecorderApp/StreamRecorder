@@ -480,7 +480,7 @@
   .stage { flex: 1; min-height: 0; position: relative; background: #000; border-radius: 10px 10px 0 0; display: grid; place-items: center; overflow: hidden; }
   .full .stage { border-radius: 0; }
   .cover { padding: 20px; text-align: center; }
-  video { width: 100%; height: 100%; display: block; background: #000; }
+  video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
   .err { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; padding: 30px; background: #0b0e13; color: #ffd38a; }
 
   .pbar { background: var(--panel); border: 1px solid var(--border); border-top: 0; border-radius: 0 0 10px 10px; padding: 4px 10px 6px; }
