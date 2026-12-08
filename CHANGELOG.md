@@ -3,6 +3,12 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.10.7 - 2026-12-08
+
+### Fixed
+- Library player: vertical videos are shown whole and letterboxed instead of being zoomed and
+  cropped to the centre of the stage.
+
 ## 0.10.6 - 2026-12-07
 
 ### Fixed
