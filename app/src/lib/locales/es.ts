@@ -131,6 +131,7 @@ export const es: Record<string, string> = {
   "viewer.openError": "No se pudo abrir",
   "viewer.playError": "No se pudo abrir el directo.",
   "viewer.playerError": "El reproductor no pudo abrir el directo.",
+  "viewer.retry": "Reintentar",
   "viewer.engineDown": "Sin conexión con el motor.",
   "viewer.offline": "Ya no está en directo.",
   "viewer.tooMany": "Como máximo {max} directos a la vez: cierra uno antes.",
