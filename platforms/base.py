@@ -159,12 +159,18 @@ class BasePlatform(ABC):
         variants.sort(key=lambda v: (v["bandwidth"], v["height"] or 0), reverse=True)
         return variants, audio_groups
 
-    async def _resolve_playlists(self, master_url: str, text: str | None = None) -> tuple[str, str | None]:
+    async def _resolve_playlists(
+        self, master_url: str, text: str | None = None, out_variants: list | None = None
+    ) -> tuple[str, str | None]:
         """Resuelve la variante de vídeo de mayor bitrate y, si existe, su playlist de audio.
 
         Valida que sea una lista HLS válida (#EXTM3U) y gestiona esquemas anti-adblock como Mouflon.
         Si ya se descargó la lista (`text`), no se vuelve a pedir: hay plataformas (Chaturbate)
         que dan enlaces de un solo uso y la segunda petición devolvería 403.
+
+        Las variantes se devuelven en `out_variants` cuando se pasa una lista: el conector es
+        compartido por todas las grabaciones de la plataforma, así que `last_master_variants`
+        puede haberlo cambiado otra sesión mientras esta esperaba a la red.
         """
         self.last_master_variants = []
         if not text:
@@ -233,6 +239,8 @@ class BasePlatform(ABC):
                 v["url"] = urlunparse(p._replace(query=urlencode(qs, doseq=True)))
 
         self.last_master_variants = variants
+        if out_variants is not None:
+            out_variants.extend(variants)
         best = variants[0] if variants else {"url": master_url, "audio_group": None}
         best_video_url = best["url"]
         best_audio_group = best.get("audio_group")
@@ -459,11 +467,14 @@ class BasePlatform(ABC):
         audio_dir = session_dir / "audio"
         video_dir.mkdir(parents=True, exist_ok=True)
 
-        video_playlist_url, audio_playlist_url = await self._resolve_playlists(stream_url)
+        variants: list[dict] = []
+        video_playlist_url, audio_playlist_url = await self._resolve_playlists(
+            stream_url, out_variants=variants
+        )
         session_name = Path(session_dir).name
         self.media_urls[session_name] = (video_playlist_url, audio_playlist_url)
-        if self.last_master_variants:
-            self.media_variants[session_name] = list(self.last_master_variants)
+        if variants:
+            self.media_variants[session_name] = variants
         grace_period = float(self.settings.get("grace_period_seconds", 40))
         poll_interval = float(self.settings.get("segment_poll_seconds", 2.0))
 
