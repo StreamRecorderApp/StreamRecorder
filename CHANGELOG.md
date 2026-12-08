@@ -3,6 +3,29 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.10.8 - 2026-12-08
+
+### Security
+- The engine now requires a per-process token on every API and library request. The desktop app
+  reads it from the data folder and the web panel receives it as an HttpOnly cookie, so other
+  local programs and any website open in the browser can no longer control the recorder through
+  `127.0.0.1`.
+- Model names coming from a pasted URL, `models.yaml` or an import are validated and sanitised
+  before they become file or folder names, so they cannot escape the recordings folder.
+- Automatic cleanup re-checks every video just before deleting it: it must still be the same
+  file, inside the library, unmodified and not a new favourite.
+- The live HLS proxy only requests HTTP(S) destinations that resolve to public addresses and
+  revalidates every redirect, blocking requests to the local network (SSRF).
+- Shutdown is scheduled before notifying clients, and orphan temporary sessions are reserved
+  before any awaited work, so a full queue or two concurrent passes can neither keep the engine
+  running nor enqueue the same session twice.
+
+### Changed
+- Live state is built once per cycle for all connected clients instead of once per client, and
+  the settings file is reloaded at most every 10 seconds.
+- `config.yaml` is written atomically (temporary file, `fsync`, replace), so a crash while saving
+  cannot leave a truncated configuration.
+
 ## 0.10.7 - 2026-12-08
 
 ### Fixed

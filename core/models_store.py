@@ -15,6 +15,8 @@ from pathlib import Path
 
 import yaml
 
+from core.names import valid_platform, valid_username
+
 PRIORITIES = {0: "baja", 1: "normal", 2: "alta"}
 PRIORITY_VALUES = {
     **{name: value for value, name in PRIORITIES.items()},
@@ -118,6 +120,9 @@ class ModelsStore:
             username = str(item.get("username") or "").strip()
             if not platform or not username:
                 continue
+            # Un nombre con separadores o `..` acabaría creando carpetas fuera de la biblioteca.
+            if not valid_platform(platform) or not valid_username(username):
+                continue
             key = model_key(platform, username)
             if key in seen:
                 continue
@@ -175,6 +180,9 @@ class ModelsStore:
 
     # ---------------------------------------------------------------- cambios
     def add(self, platform: str, username: str) -> Model:
+        platform, username = platform.strip(), username.strip()
+        if not valid_platform(platform) or not valid_username(username):
+            raise ValueError("Nombre de usuario o plataforma no válido.")
         with self._lock:
             existing = self.find(platform, username)
             if existing is not None:

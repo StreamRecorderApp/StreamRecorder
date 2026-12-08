@@ -41,20 +41,32 @@ export type Profile = {
 };
 export type ApiResult = { ok: boolean; msg: string; [k: string]: unknown };
 
-// En desarrollo (navegador) se puede indicar el puerto del motor: ?engine=8095
+// En desarrollo (navegador) se puede indicar el puerto del motor: ?engine=8095 y el token ?token=...
 const devPort = new URLSearchParams(location.search).get("engine");
+const devToken = new URLSearchParams(location.search).get("token");
 let base = `http://127.0.0.1:${devPort ?? "8085"}`;
+let token = devToken ?? "";
 
-export async function loadEngineInfo(): Promise<{ base_url: string; data_dir: string; error: string | null }> {
-  const info = await invoke<{ base_url: string; data_dir: string; error: string | null }>("engine_info");
+export async function loadEngineInfo(): Promise<{ base_url: string; data_dir: string; token?: string; error: string | null }> {
+  const info = await invoke<{ base_url: string; data_dir: string; token?: string; error: string | null }>("engine_info");
   if (!devPort) base = info.base_url;
+  if (!devToken && info.token) token = info.token;
   return info;
 }
 
-export const url = (path: string) => (path.startsWith("http") ? path : base + path);
+export const url = (path: string) => {
+  if (path.startsWith("http")) return path;
+  const full = base + path;
+  if (!token) return full;
+  return full + (full.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(token);
+};
+
+function headers(extra: Record<string, string> = {}): Record<string, string> {
+  return token ? { ...extra, "X-SR-Token": token } : extra;
+}
 
 export async function get<T>(path: string): Promise<T> {
-  const r = await fetch(url(path), { cache: "no-store" });
+  const r = await fetch(url(path), { cache: "no-store", headers: headers() });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return r.json() as Promise<T>;
 }
@@ -62,7 +74,7 @@ export async function get<T>(path: string): Promise<T> {
 export async function post<T = ApiResult>(path: string, body: unknown = {}): Promise<T> {
   const r = await fetch(url(path), {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: headers({ "Content-Type": "application/json" }),
     body: JSON.stringify(body),
   });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);

@@ -13,6 +13,7 @@ from core.nvenc_worker import NvencWorker
 from core.session_manager import SessionManager
 from core.app_state import model_key
 from core import models_store
+from core.names import valid_username
 from core import profiles
 from core.postprocess import PostProcessor, clean_model_key, parse_session_name
 from core.system_utils import drive_label, free_gb
@@ -63,26 +64,26 @@ def parse_stream_url(raw_url: str) -> tuple[str, str] | None:
         return None
 
     if "chaturbate.com" in host:
-        return ("Chaturbate", parts[0])
+        return ("Chaturbate", parts[0]) if valid_username(parts[0]) else None
     if "stripchat.com" in host:
         username = (
             parts[1]
             if parts[0] in {"es", "en", "fr", "de"} and len(parts) > 1
             else parts[0]
         )
-        return ("Stripchat", username)
+        return ("Stripchat", username) if valid_username(username) else None
     if "amateur.tv" in host or "es.amateur" in host:
         username = (
             parts[1]
             if parts[0] in {"es", "en", "fr", "de"} and len(parts) > 1
             else parts[0]
         )
-        return ("AmateurTV", username)
+        return ("AmateurTV", username) if valid_username(username) else None
     if "camsoda.com" in host:
-        return ("CamSoda", parts[0])
+        return ("CamSoda", parts[0]) if valid_username(parts[0]) else None
 
     clean_domain = re.sub(r"\.[^.]+$", "", host)
-    return (clean_domain.capitalize(), parts[0])
+    return (clean_domain.capitalize(), parts[0]) if valid_username(parts[0]) else None
 
 
 def load_targets() -> list[dict]:
@@ -468,7 +469,12 @@ async def run_cleanup(config_mgr: ConfigManager) -> None:
             days, gb,
         )
         if plan:
-            deleted, freed = await asyncio.to_thread(library.apply_cleanup, plan)
+            deleted, freed = await asyncio.to_thread(
+                library.apply_cleanup,
+                plan,
+                Path(config_mgr.data["paths"]["output_dir"]),
+                Path(config_mgr.data["paths"]["temp_dir"]),
+            )
             print(f"[-] Limpieza automática: {deleted} vídeo(s) borrados, {freed / 1024 ** 3:.1f} GB liberados")
     except Exception as exc:
         print(f"[!] Error en la limpieza automática: {exc}")

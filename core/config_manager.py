@@ -1,9 +1,13 @@
 from datetime import datetime, timedelta, timezone
+import contextlib
 import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 import yaml
+
+from core.names import safe_component
 
 
 def bundled_ffmpeg() -> str | None:
@@ -130,8 +134,21 @@ class ConfigManager:
         if bundled and str(data.get("paths", {}).get("ffmpeg_path")) == bundled:
             # se guarda vacío = "integrado", así sigue valiendo aunque se reinstale en otra carpeta
             data = {**data, "paths": {**data["paths"], "ffmpeg_path": ""}}
-        with open(self.config_path, "w", encoding="utf-8") as f:
-            yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
+        # Escritura atómica: si el programa se cierra a mitad (o el disco falla), el archivo
+        # bueno de antes sigue intacto en vez de quedar truncado.
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=self.config_path.name + ".", suffix=".tmp", dir=str(self.config_path.parent)
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_name, self.config_path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_name)
+            raise
 
     def _merge_defaults(self, defaults: dict, overrides: dict) -> dict:
         result = {}
@@ -153,7 +170,9 @@ class ConfigManager:
         tz_label = self.data["settings"].get("timezone_label", "+01_00")
         tz = timezone(timedelta(hours=tz_hours))
         dt = start_dt.astimezone(tz) if start_dt else datetime.now(tz)
-        clean_user = username.strip().lstrip("_")
-        clean_platform = platform.strip()
+        # Nunca se usa el nombre tal cual como archivo: se limpia para que no pueda contener
+        # separadores de ruta ni empezar por punto.
+        clean_user = safe_component(username, "modelo")
+        clean_platform = safe_component(platform, "plataforma")
         return f"{clean_user}-{clean_platform}-{dt.strftime('%Y-%m-%dT%H_%M_%S')}{tz_label}"
 
