@@ -137,6 +137,7 @@ async def record_worker(
         session_mgr.session_dirs.pop(key, None)
         session_mgr.session_started.pop(key, None)
         session_mgr.live_urls.pop(key, None)
+        session_mgr.recently_ended[key] = time.time()
         getattr(platform_connector, "media_urls", {}).pop(formatted_name, None)
         getattr(platform_connector, "media_variants", {}).pop(formatted_name, None)
         # Volver a comprobar ya los canales: si sigue en directo se reabre sin esperar al intervalo
@@ -576,9 +577,18 @@ async def poll_loop(
             print(summary)
             last_summary = summary
 
-        # Las de prioridad alta se comprueban (y ocupan hueco) antes
+        # Las de prioridad alta se comprueban (y ocupan hueco) antes; y las que acaban de
+        # terminar una grabación, las primeras: si siguen en directo se reabren sin esperar
+        # a recorrer los demás canales.
         store = models_store.get_store()
-        models.sort(key=lambda m: -store.get_priority(model_key(m["platform"], m["username"])))
+        now = time.time()
+        session_mgr.recently_ended = {
+            k: t for k, t in session_mgr.recently_ended.items() if now - t < 300
+        }
+        models.sort(key=lambda m: (
+            0 if model_key(m["platform"], m["username"]) in session_mgr.recently_ended else 1,
+            -store.get_priority(model_key(m["platform"], m["username"])),
+        ))
         limit = int(float(config_mgr.data["settings"].get("max_concurrent_recordings", 0) or 0))
         waiting: set[str] = set()
 

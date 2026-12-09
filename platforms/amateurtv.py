@@ -16,7 +16,7 @@ import re
 from urllib.parse import urljoin
 
 from platforms.base import BasePlatform
-from platforms.easystream import EasyStreamClient, EasyStreamError
+from platforms.easystream import EasyStreamClient, EasyStreamError, format_signature
 
 API_URL = "https://www.amateur.tv/v3/readmodel/show/{user}/es"
 VIEWER_TOKEN_URL = "https://www.amateur.tv/v3/readmodel/easystream/viewer-token"
@@ -170,7 +170,7 @@ class AmateurTVPlatform(BasePlatform):
             "Origin": ORIGIN,
         }
         n = 0
-        first_init: bytes | None = None
+        first_sig: tuple | None = None
         first_key: str | None = None
         idle_rounds = 0
         while stop_event is None or not stop_event.is_set():
@@ -186,13 +186,14 @@ class AmateurTVPlatform(BasePlatform):
                     )
                     return
                 init, key = await client.prepare()
-                if first_init is None:
-                    first_init = init
+                sig = format_signature(init)
+                if first_sig is None:
+                    first_sig = sig
                     first_key = key
                     if key:
                         await asyncio.to_thread((video / "000000_key.bin").write_text, key)
                     await asyncio.to_thread((video / "000000_init.mp4").write_bytes, init)
-                elif init != first_init or (key and first_key and key != first_key):
+                elif sig != first_sig or (key and first_key and key != first_key):
                     # Otra capa, resolución o clave: el inicio ya no encaja con lo grabado; se
                     # cierra esta sesión y el motor abrirá una nueva.
                     print(f"[i] {username}: la emisión cambió de formato; se cierra esta grabación")

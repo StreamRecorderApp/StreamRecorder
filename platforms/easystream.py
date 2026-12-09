@@ -69,6 +69,60 @@ def b64url_decode(value: str) -> bytes:
     return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
 
 
+def _boxes(data: bytes, start: int, end: int):
+    """Cajas de nivel superior entre `start` y `end` (como en core/fmp4_fix.py)."""
+    i = start
+    while i + 8 <= end:
+        size = int.from_bytes(data[i:i + 4], "big")
+        typ = data[i + 4:i + 8]
+        hdr = 8
+        if size == 1:
+            if i + 16 > end:
+                return
+            size = int.from_bytes(data[i + 8:i + 16], "big")
+            hdr = 16
+        elif size == 0:
+            size = end - i
+        if size < hdr or i + size > end:
+            return
+        yield typ, i + hdr, i + size
+        i += size
+
+
+_CONTAINERS = {b"moov", b"trak", b"mdia", b"minf", b"stbl"}
+
+
+def _signature_parts(data: bytes, start: int, end: int):
+    for typ, b, e in _boxes(data, start, end):
+        if typ == b"tkhd":
+            ver = data[b]
+            tid = int.from_bytes(data[b + (20 if ver == 1 else 12):][:4], "big")
+            yield ("tkhd", tid, bytes(data[e - 8:e]))  # ancho y alto van al final
+        elif typ == b"mdhd":
+            ver = data[b]
+            yield ("mdhd", int.from_bytes(data[b + (20 if ver == 1 else 12):][:4], "big"))
+        elif typ == b"stsd":
+            yield ("stsd", bytes(data[b:e]))  # códecs y configuración de cada pista
+        elif typ in _CONTAINERS:
+            yield from _signature_parts(data, b, e)
+
+
+def format_signature(init: bytes) -> tuple:
+    """Lo que define una emisión para poder seguir grabándola: KID, pistas, códecs y tiempos.
+
+    El servidor reenvía el segmento de inicio cada pocos minutos (para quien entra tarde);
+    sus bytes cambian aunque la emisión siga igual. Comparando esto en vez del contenido
+    entero se distingue un reenvío de un cambio real de capa, resolución o clave.
+    """
+    return (kid_from_init(init), tuple(_signature_parts(init, 0, len(init))))
+
+
+def same_format(a: bytes, b: bytes) -> bool:
+    """True si dos segmentos de inicio describen la misma emisión grabable."""
+    return format_signature(a) == format_signature(b)
+
+
+
 def license_key(payload: str, kid: bytes) -> str:
     """Clave hex para `kid` dentro del payload de un mensaje `license`."""
     try:
@@ -100,6 +154,7 @@ class EasyStreamClient:
         self.layers: list[int] = []
         self.selected_layer = 0
         self.layer_confirmed = False
+        self.init: bytes | None = None
 
     async def close(self) -> None:
         if self.ws is not None and not self.ws.closed:
@@ -184,6 +239,7 @@ class EasyStreamClient:
             data = bytes(msg.data)
             if not is_init(data):
                 continue
+            self.init = data
             kid = kid_from_init(data)
             key = await self._request_key(kid) if kid else None
             return data, key
@@ -244,6 +300,10 @@ class EasyStreamClient:
                 return
             data = bytes(msg.data)
             if is_init(data):
-                # Nueva capa o cambio de resolución: hace falta otro inicio y otra sesión
+                # El servidor reenvía el inicio cada pocos minutos para quien entra tarde.
+                # Si describe la misma emisión, se ignora; si cambia de verdad (capa,
+                # resolución o clave), hace falta otro inicio y otra sesión.
+                if self.init is not None and same_format(self.init, data):
+                    continue
                 return
             yield data
