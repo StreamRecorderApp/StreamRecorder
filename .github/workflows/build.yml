@@ -3,13 +3,25 @@ name: Compilar
 # Compila el motor (Python) y la app (Tauri) para Windows, macOS y Linux.
 # - Con una etiqueta v*: crea un release en borrador con todo y el latest.json
 #   que usa la actualización automática de la app.
-# - Manualmente: deja los instaladores como artefactos del workflow.
+# - Manualmente: deja los instaladores como artefactos del workflow. Si se indica release_tag,
+#   rellena ese borrador (útil para recompilar con otro runner de macOS).
 # Los pushes normales no compilan: hay pocos runners de macOS y cada build los ocupa
 # durante mucho rato (las comprobaciones normales las hace el workflow Checks).
 on:
   push:
     tags: ["v*", "[0-9]*"]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Etiqueta del borrador que se quiere rellenar (vacío para un build normal)
+        required: false
+      build_ref:
+        description: Rama o etiqueta que se compila (vacío para el ref del workflow)
+        required: false
+      macos_runner:
+        description: Etiqueta del runner de macOS
+        required: false
+        default: macos-latest
 
 concurrency:
   group: build-${{ github.ref }}
@@ -30,11 +42,13 @@ jobs:
           - name: Windows (x64)
             os: windows-latest
           - name: macOS (Apple Silicon)
-            os: macos-latest
+            os: ${{ inputs.macos_runner || 'macos-latest' }}
           - name: Linux (x64)
             os: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.build_ref || github.ref }}
 
       - uses: actions/setup-python@v5
         with:
@@ -128,11 +142,11 @@ jobs:
           projectPath: app
           tauriScript: npm run tauri
           args: --config src-tauri/tauri.ci.conf.json
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-          releaseName: ${{ github.ref_type == 'tag' && format('StreamRecorder {0}', github.ref_name) || '' }}
+          tagName: ${{ (github.ref_type == 'tag' && github.ref_name) || inputs.release_tag }}
+          releaseName: ${{ ((github.ref_type == 'tag' && github.ref_name) || inputs.release_tag) && format('StreamRecorder {0}', (github.ref_type == 'tag' && github.ref_name) || inputs.release_tag) || '' }}
           releaseDraft: true
           # Una etiqueta con guion (0.10.0-beta.1) es un pre-lanzamiento de prueba
-          prerelease: ${{ github.ref_type == 'tag' && contains(github.ref_name, '-') || false }}
+          prerelease: ${{ contains((github.ref_type == 'tag' && github.ref_name) || inputs.release_tag || '', '-') }}
 
       - name: Guardar instaladores
         uses: actions/upload-artifact@v4
