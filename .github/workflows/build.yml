@@ -91,6 +91,28 @@ jobs:
         working-directory: app
         run: npm ci
 
+      - name: Firma de macOS (solo cuando hay certificado)
+        if: runner.os == 'macOS' && secrets.APPLE_CERTIFICATE != ''
+        shell: bash
+        env:
+          IN_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          IN_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          IN_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          IN_APPLE_ID: ${{ secrets.APPLE_ID }}
+          IN_APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          IN_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          # Tauri firma y notariza con estas variables; se exportan solo si el secreto existe,
+          # para que una compilación sin cuenta de Apple Developer siga generando el .dmg.
+          {
+            printf 'APPLE_CERTIFICATE=%s\n' "$IN_CERTIFICATE"
+            printf 'APPLE_CERTIFICATE_PASSWORD=%s\n' "$IN_CERTIFICATE_PASSWORD"
+            printf 'APPLE_SIGNING_IDENTITY=%s\n' "$IN_SIGNING_IDENTITY"
+            printf 'APPLE_ID=%s\n' "$IN_APPLE_ID"
+            printf 'APPLE_PASSWORD=%s\n' "$IN_APPLE_PASSWORD"
+            printf 'APPLE_TEAM_ID=%s\n' "$IN_APPLE_TEAM_ID"
+          } >> "$GITHUB_ENV"
+
       - name: Compilar y publicar
         uses: tauri-apps/tauri-action@v0
         env:
