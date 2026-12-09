@@ -28,7 +28,7 @@ docker compose up -d
 
 The panel listens on port `8085`:
 
-- From the server: <http://127.0.0.1:8085>
+- From the server: `http://127.0.0.1:8085`
 - From another machine: `http://<server-ip>:8085`
 
 The first visit from another machine asks for the **engine token**. If you did not set
