@@ -3,6 +3,15 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.10.12 - 2026-12-09
+
+### Fixed
+- Live viewer: dragging a tile to reorder the cameras now works in the desktop app. HTML5
+  drag-and-drop is intercepted by the Windows webview, so the viewer uses pointer events and
+  you can drag a tile from any point, not only the small handle.
+- Live viewer: the tab row keeps the numbers and the cameras in the chosen order, with the
+  keyboard hint at the end of the row instead of between the tabs.
+
 ## 0.10.11 - 2026-12-09
 
 ### Fixed
