@@ -71,7 +71,7 @@ Download the latest release from
 | --- | --- | --- |
 | Windows | `.exe` installer | Includes ffmpeg and ffprobe. |
 | macOS | `.dmg` | Apple Silicon build; uses the system ffmpeg. |
-| Linux | `.deb`, `.rpm`, `.AppImage` or `streamrecorder-bin` on the AUR | Uses the system ffmpeg. The AppImage can update itself. |
+| Linux | `.deb`, `.rpm`, `.AppImage` or the Arch `.pkg.tar.zst` | Uses the system ffmpeg. The AppImage can update itself. |
 
 The builds are not signed with a paid developer certificate, so the system warns the first time:
 

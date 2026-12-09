@@ -1,0 +1,62 @@
+name: Paquete Arch
+
+# Compila el paquete de Arch (streamrecorder-bin) a partir del .deb publicado y lo adjunta al
+# release. Así se puede instalar con `pacman -U` sin depender de una cuenta de AUR, cuyo registro
+# está cerrado temporalmente. El PKGBUILD es el mismo que se publicará en AUR cuando se pueda.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Etiqueta del release que se quiere empaquetar (por ejemplo 0.10.12)
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: Empaquetar
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      # El PKGBUILD vive en la rama principal, no en la etiqueta: se compila desde main y se
+      # empaqueta el .deb del release indicado.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Herramientas
+        run: |
+          pacman -Syu --noconfirm base-devel libarchive zstd curl github-cli
+
+      - name: Descargar el .deb publicado
+        run: |
+          cd packaging/aur/streamrecorder-bin
+          curl -fL --retry 3 -o "StreamRecorder_${TAG}_amd64.deb" \
+            "https://github.com/StreamRecorderApp/StreamRecorder/releases/download/${TAG}/StreamRecorder_${TAG}_amd64.deb"
+
+      - name: Ajustar la versión y la suma
+        run: |
+          cd packaging/aur/streamrecorder-bin
+          SUM=$(sha256sum "StreamRecorder_${TAG}_amd64.deb" | cut -d' ' -f1)
+          sed -i "s/^pkgver=.*/pkgver=${TAG}/" PKGBUILD
+          sed -i "s/^sha256sums_x86_64=.*/sha256sums_x86_64=('${SUM}')/" PKGBUILD
+          useradd -m builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+
+      - name: Compilar con makepkg
+        run: |
+          cd packaging/aur/streamrecorder-bin
+          runuser -u builder -- makepkg --nodeps --nocheck --noconfirm
+          ls -l ./*.pkg.tar.zst
+
+      - name: Adjuntar al release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd packaging/aur/streamrecorder-bin
+          gh release upload "$TAG" ./*.pkg.tar.zst --repo "$GITHUB_REPOSITORY" --clobber
