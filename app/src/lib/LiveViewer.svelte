@@ -32,18 +32,19 @@
   const retryTimers: Record<string, ReturnType<typeof setTimeout>> = {};
   const mediaRecovered: Record<string, boolean> = {};
   const playedAt: Record<string, number> = {};
-  // Orden de las casillas elegido por el usuario (arrastrar y soltar). Se aplica con `order`
-  // de CSS: mover el nodo del DOM recargaría el <video> y cortaría la reproducción.
+  // Orden de las casillas elegido por el usuario. En el escenario se aplica con `order` de CSS:
+  // mover el nodo del DOM recargaría el <video> y cortaría la reproducción.
   let order = $state<string[]>([]);
-  let dragName = $state<string | null>(null);
-  let overName = $state<string | null>(null);
-
-  const rank = (name: string) => {
-    const i = order.indexOf(name);
-    return i < 0 ? order.length : i;
-  };
   const visible = $derived(cells.filter((c) => c.status !== "closed"));
-  const ordered = $derived([...visible].sort((a, b) => rank(a.name) - rank(b.name)));
+  // Secuencia saneada: primero lo que el usuario ordenó y sigue abierto, después las casillas
+  // nuevas. Así el orden nunca se queda vacío o desfasado (y arrastrar siempre funciona).
+  const seq = $derived.by(() => {
+    const names = visible.map((c) => c.name);
+    const base = order.filter((n) => names.includes(n));
+    return [...base, ...names.filter((n) => !base.includes(n))];
+  });
+  const ordered = $derived(seq.map((n) => visible.find((c) => c.name === n)!));
+  const pos = $derived(new Map(seq.map((n, i) => [n, i])));
   $effect(() => { watching = ordered.map((c) => c.name); });
   const curCell = $derived(ordered.find((c) => c.name === cur) ?? ordered[0] ?? null);
   const rec = $derived(curCell ? app.engine?.active.find((a) => a.name === curCell.name) ?? null : null);
@@ -53,12 +54,58 @@
   /** Intercambia dos casillas de sitio (soltar una encima de otra). */
   function swap(a: string, b: string) {
     if (a === b) return;
-    const next = [...order];
+    const next = [...seq];
     const ia = next.indexOf(a);
     const ib = next.indexOf(b);
     if (ia < 0 || ib < 0) return;
     [next[ia], next[ib]] = [next[ib], next[ia]];
     order = next;
+  }
+
+  // Arrastrar con punteros (ratón o dedo). El arrastrar y soltar de HTML5 no funciona en el
+  // WebView2 de Windows: Tauri intercepta los eventos nativos para soltar archivos.
+  let drag = $state<{ name: string; x: number; y: number; active: boolean } | null>(null);
+  let overName = $state<string | null>(null);
+  let suppressClick = false;
+
+  function cellAt(x: number, y: number): string | null {
+    const el = document.elementFromPoint(x, y) as HTMLElement | null;
+    return (el?.closest(".cell") as HTMLElement | null)?.dataset.name ?? null;
+  }
+  function startDrag(ev: PointerEvent, name: string) {
+    if (ordered.length < 2 || ev.button !== 0) return;
+    const el = ev.target as HTMLElement;
+    if (el.closest("button, select, input, a, textarea")) return;
+    drag = { name, x: ev.clientX, y: ev.clientY, active: false };
+    overName = null;
+    (ev.currentTarget as HTMLElement).setPointerCapture?.(ev.pointerId);
+  }
+  function moveDrag(ev: PointerEvent) {
+    const d = drag;
+    if (!d) return;
+    if (!d.active) {
+      if (Math.hypot(ev.clientX - d.x, ev.clientY - d.y) < 8) return;
+      d.active = true;
+    }
+    ev.preventDefault();
+    const name = cellAt(ev.clientX, ev.clientY);
+    overName = name && name !== d.name ? name : null;
+  }
+  function endDrag(ev: PointerEvent) {
+    const d = drag;
+    if (!d) return;
+    drag = null;
+    const target = cellAt(ev.clientX, ev.clientY);
+    overName = null;
+    if (!d.active) return;
+    suppressClick = true;
+    if (target && target !== d.name) swap(d.name, target);
+    setTimeout(() => (suppressClick = false), 0);
+  }
+  /** Un clic tras arrastrar no debe cambiar de casilla. */
+  function pickTile(name: string) {
+    if (suppressClick) { suppressClick = false; return; }
+    pick(name);
   }
 
   function applyAudio() {
@@ -320,55 +367,34 @@
 
 {#if ordered.length}
   <section class="viewer" class:full>
-    <div class="stage n{ordered.length}">
+    <div class="stage n{ordered.length}" class:multi={ordered.length > 1}>
       <!-- Se itera en orden de inserción (el DOM no se mueve: mover un <video> puede cortar
            la reproducción) y el orden elegido se aplica con `order` de CSS. -->
       {#each visible as c (c.name)}
         <div
           class="cell"
           class:cur={ordered.length > 1 && c.name === curCell?.name}
-          class:over={overName === c.name && dragName !== null && dragName !== c.name}
-          style="order: {rank(c.name)}"
+          class:over={overName === c.name}
+          class:dragging={drag?.active && drag.name === c.name}
+          style="order: {pos.get(c.name) ?? 0}"
+          data-name={c.name}
           role="presentation"
-          onclick={() => pick(c.name)}
-          ondragover={(ev) => {
-            if (!dragName || dragName === c.name) return;
-            ev.preventDefault();
-            overName = c.name;
-            if (ev.dataTransfer) ev.dataTransfer.dropEffect = "move";
-          }}
-          ondragleave={() => { if (overName === c.name) overName = null; }}
-          ondrop={(ev) => {
-            ev.preventDefault();
-            if (dragName) swap(dragName, c.name);
-            dragName = null;
-            overName = null;
-          }}
+          onpointerdown={(ev) => startDrag(ev, c.name)}
+          onpointermove={moveDrag}
+          onpointerup={endDrag}
+          onpointercancel={endDrag}
+          onclick={() => pickTile(c.name)}
+          ondragstart={(ev) => ev.preventDefault()}
         >
           {#if ordered.length > 1}
-            <span
-              class="grip"
-              draggable="true"
-              role="button"
-              tabindex="-1"
-              title={t("viewer.moveTile")}
-              aria-label={t("viewer.moveTile")}
-              ondragstart={(ev) => {
-                dragName = c.name;
-                overName = null;
-                if (ev.dataTransfer) {
-                  ev.dataTransfer.effectAllowed = "move";
-                  ev.dataTransfer.setData("text/plain", c.name);
-                }
-              }}
-              ondragend={() => { dragName = null; overName = null; }}
-            ><Icon name="grip" size={14} /></span>
+            <span class="grip" title={t("viewer.moveTile")} aria-hidden="true"><Icon name="grip" size={14} /></span>
           {/if}
           <div class="mpv">
             {#if c.status === "playing"}
               <video
                 bind:this={videos[c.name]}
                 playsinline
+                draggable="false"
                 muted={muted || c.name !== curCell?.name}
                 onended={() => (c.status = "ended")}
                 onplaying={() => {
@@ -430,9 +456,9 @@
 
     {#if !full}
       <div class="tabs">
-        {#each visible as c (c.name)}
-          <span class="tab" class:on={c.name === curCell?.name} style="order: {rank(c.name)}">
-            <button class="tl" onclick={() => pick(c.name)} title={t("viewer.listen", { n: rank(c.name) + 1 })}><b>{rank(c.name) + 1}</b>{c.user}</button>
+        {#each ordered as c, i (c.name)}
+          <span class="tab" class:on={c.name === curCell?.name}>
+            <button class="tl" onclick={() => pick(c.name)} title={t("viewer.listen", { n: i + 1 })}><b>{i + 1}</b>{c.user}</button>
             <button class="x" title={t("viewer.removeTab")} onclick={() => close(c.name)}><Icon name="close" size={13} /></button>
           </span>
         {/each}
@@ -449,12 +475,13 @@
   .full .stage { border-radius: 0; }
   .stage.n2 { grid-template-columns: 1fr 1fr; }
   .stage.n3, .stage.n4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
-  .cell { position: relative; min-height: 0; min-width: 0; display: flex; }
+  .cell { position: relative; min-height: 0; min-width: 0; display: flex; touch-action: none; user-select: none; }
+  .stage.multi .cell { cursor: grab; }
+  .cell.dragging { cursor: grabbing; opacity: 0.7; }
   .cell.cur { box-shadow: inset 0 0 0 2px var(--accent); }
   .cell.over { outline: 2px dashed var(--accent); outline-offset: -4px; }
-  .grip { position: absolute; top: 6px; left: 6px; z-index: 3; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; background: rgba(0, 0, 0, 0.55); color: #fff; cursor: grab; opacity: 0; transition: opacity 0.15s; }
-  .cell:hover .grip { opacity: 0.95; }
-  .grip:active { cursor: grabbing; }
+  .grip { position: absolute; top: 6px; left: 6px; z-index: 3; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; background: rgba(0, 0, 0, 0.55); color: #fff; opacity: 0.45; pointer-events: none; transition: opacity 0.15s; }
+  .cell:hover .grip, .cell.dragging .grip { opacity: 0.95; }
   .mpv { flex: 1; min-height: 0; position: relative; margin: 2px; display: flex; }
   .mpv video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
   .state { position: absolute; inset: 0; display: grid; place-items: center; align-content: center; gap: 10px; text-align: center; padding: 10px; color: var(--muted); }
@@ -479,5 +506,5 @@
   .tab.on .tl b { background: var(--accent-2); color: #fff; }
   .tab .x { padding: 5px 7px; color: var(--faint); }
   .tab .x:hover { color: var(--text); }
-  .hint { color: var(--faint); font-size: 12.5px; margin-left: 4px; }
+  .hint { color: var(--faint); font-size: 12.5px; margin-left: auto; padding-left: 8px; }
 </style>
