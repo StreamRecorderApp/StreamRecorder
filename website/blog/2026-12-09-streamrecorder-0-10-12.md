@@ -36,6 +36,7 @@ configuration file is written atomically.
 ## Get it
 
 Download `0.10.12` from [GitHub Releases](https://github.com/StreamRecorderApp/StreamRecorder/releases/latest)
-for Windows, macOS (Apple Silicon) or Linux, or read the [install guide](/docs/install). The
+for Windows, macOS (Apple Silicon) or Linux, or read the [install guide](/docs/install). On Arch
+Linux the release also carries a `streamrecorder-bin` package ready for `sudo pacman -U`. The
 [live viewer documentation](/docs/live-viewer) covers the new arrangement and the retry
 behaviour.
