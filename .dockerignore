@@ -1,0 +1,16 @@
+.git
+.github
+app
+website
+marketing
+packaging
+assets
+build
+dist
+tests
+docs
+__pycache__
+*.pyc
+.pytest_cache
+data
+recordings

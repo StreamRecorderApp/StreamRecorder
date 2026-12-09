@@ -31,9 +31,17 @@ def token_file(config_mgr) -> Path:
 
 
 def load_or_create(config_mgr) -> str:
-    """Devuelve el token del motor, creándolo la primera vez."""
+    """Devuelve el token del motor, creándolo la primera vez.
+
+    `SR_ENGINE_TOKEN` manda si está definido: en Docker es más cómodo fijar la clave desde
+    el entorno (docker-compose) que leerla de un archivo dentro del volumen.
+    """
     global _TOKEN
     if _TOKEN:
+        return _TOKEN
+    env = os.environ.get("SR_ENGINE_TOKEN", "").strip()
+    if env:
+        _TOKEN = env
         return _TOKEN
     path = token_file(config_mgr)
     try:

@@ -677,7 +677,7 @@ def _make_room(session_mgr: SessionManager, key: str, limit: int, username: str)
     return True
 
 
-async def main(start_recording: bool = False, port: int = 8085):
+async def main(start_recording: bool = False, port: int = 8085, host: str = "127.0.0.1"):
     log_buffer.install()
     config_mgr = ConfigManager("config.yaml")
     nvenc_worker = NvencWorker(config_mgr.data)
@@ -723,7 +723,7 @@ async def main(start_recording: bool = False, port: int = 8085):
         config_mgr=config_mgr,
         session_mgr=session_mgr,
         render_queue=render_queue,
-        host="127.0.0.1",
+        host=host,
         port=port,
     )
 
@@ -743,7 +743,8 @@ async def main(start_recording: bool = False, port: int = 8085):
         avatar_task = asyncio.create_task(avatar_loop(connectors, stop_event))
 
         print("=== StreamRecorder iniciado (Ctrl+C para detener) ===")
-        print(f"[i] Panel web: http://127.0.0.1:{port}")
+        shown = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+        print(f"[i] Panel web: http://{shown}:{port}" + (" (escucha en toda la red)" if shown != host else ""))
         print(f"[i] Lista de modelos: {store.path.resolve()}")
 
         try:
