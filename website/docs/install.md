@@ -15,7 +15,7 @@ Download the latest release from
 | --- | --- | --- |
 | Windows | `.exe` installer | Includes ffmpeg and ffprobe. |
 | macOS | `.dmg` | Apple Silicon build; uses the system ffmpeg. |
-| Linux | `.deb`, `.rpm` or `.AppImage` | Uses the system ffmpeg. The AppImage can update itself. |
+| Linux | `.deb`, `.rpm`, `.AppImage` or AUR | Uses the system ffmpeg. The AppImage can update itself. |
 
 The builds are not signed with a paid developer certificate, so the operating system warns the
 first time.
@@ -58,6 +58,17 @@ chmod +x StreamRecorder_*.AppImage
 
 If the app does not start, install the WebKitGTK runtime for your distribution. On Debian and
 Ubuntu the package is usually `libwebkit2gtk-4.1-0`.
+
+On Arch Linux there is an AUR package that installs the same binaries as the `.deb`:
+
+```bash
+yay -S streamrecorder-bin
+# or
+paru -S streamrecorder-bin
+```
+
+The package is called `streamrecorder-bin` because the plain `streamrecorder` name on the AUR
+belongs to an unrelated project.
 
 ## First launch
 
