@@ -23,6 +23,9 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    env:
+      # «secrets» no vale en un if de paso; el booleano sí, y no expone el certificado.
+      HAS_APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE != '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -92,7 +95,7 @@ jobs:
         run: npm ci
 
       - name: Firma de macOS (solo cuando hay certificado)
-        if: runner.os == 'macOS' && secrets.APPLE_CERTIFICATE != ''
+        if: runner.os == 'macOS' && env.HAS_APPLE_CERT == 'true'
         shell: bash
         env:
           IN_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
