@@ -24,6 +24,7 @@ class SessionManager:
         self.session_dirs: dict[str, Path] = {}       # clave -> carpeta temporal de la grabación en curso
         self.session_started: dict[str, float] = {}   # clave -> inicio de la grabación
         self.stalled_keys: set[str] = set()           # grabaciones cortadas por el vigilante
+        self.recently_ended: dict[str, float] = {}    # clave -> fin de su última grabación (para reabrirla cuanto antes)
         self.unrecordable: dict[str, str] = {}        # clave -> motivo (en directo pero no grabable)
         self.waiting_limit: set[str] = set()          # en directo pero sin hueco (límite de grabaciones)
         self.preempted_keys: set[str] = set()         # cortadas para dejar sitio a una de más prioridad
