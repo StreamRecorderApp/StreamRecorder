@@ -1,6 +1,7 @@
 import React from 'react';
 import clsx from 'clsx';
 import Link from '@docusaurus/Link';
+import Head from '@docusaurus/Head';
 import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import useBaseUrl from '@docusaurus/useBaseUrl';
 import Layout from '@theme/Layout';
@@ -9,6 +10,29 @@ import styles from './index.module.css';
 const REPO = 'https://github.com/StreamRecorderApp/StreamRecorder';
 const SHOWREEL =
   'https://github.com/user-attachments/assets/0486aa81-b9b9-45ba-934d-5c8421a095df';
+
+const STRUCTURED_DATA = {
+  '@context': 'https://schema.org',
+  '@type': 'SoftwareApplication',
+  name: 'StreamRecorder',
+  url: 'https://streamrecorderapp.github.io/StreamRecorder/',
+  downloadUrl: `${REPO}/releases/latest`,
+  applicationCategory: 'MultimediaApplication',
+  operatingSystem: 'Windows, macOS, Linux',
+  description:
+    'Open-source desktop app that records live streams from Chaturbate, Stripchat, AmateurTV and CamSoda, with a multi-camera live viewer, a local library and NVENC rendering.',
+  license: 'https://www.gnu.org/licenses/gpl-3.0.html',
+  offers: {
+    '@type': 'Offer',
+    price: '0',
+    priceCurrency: 'USD',
+  },
+  author: {
+    '@type': 'Organization',
+    name: 'StreamRecorderApp',
+    url: 'https://github.com/StreamRecorderApp',
+  },
+};
 
 const platforms = ['Chaturbate', 'Stripchat', 'AmateurTV', 'CamSoda'];
 
@@ -285,6 +309,9 @@ export default function Home() {
       title="Every live stream, kept."
       description={siteConfig.tagline}
     >
+      <Head>
+        <script type="application/ld+json">{JSON.stringify(STRUCTURED_DATA)}</script>
+      </Head>
       <Hero />
       <main>
         <section className={styles.section}>
