@@ -30,6 +30,24 @@ The viewer opens in the lower part of the Live view. The layout adapts to the nu
 The maximum is **4 streams at once**. Trying to add a fifth shows a warning asking you to close
 one first.
 
+## Arranging the tiles
+
+When you watch more than one stream you can choose the order:
+
+- Drag a tile and drop it on another to swap their positions. You can drag from anywhere on the
+  tile; the handle in the corner is a reminder.
+- The tabs under the tiles follow the same order and keep their 1-4 numbers, so the keyboard
+  shortcuts always match what you see.
+- Reordering does not reload the videos: playback continues while the tiles move.
+
+## When a stream stops
+
+- If the platform stops sending data (the model goes private, disconnects or the network drops),
+  the tile says so over the frozen image and offers **Retry** instead of leaving a still frame.
+- A failed tile retries on its own with a fresh link. If the recording restarted with a new
+  session name, the tile follows the new session.
+- **Retry** asks the engine for a new link. The recording is not affected.
+
 ## Audio
 
 - Only the selected tile plays audio. The others are muted automatically.
@@ -100,6 +118,9 @@ request a new one. This is expected and does not interrupt the recording.
 2. Open the system log and look for an HTTP error or a timeout.
 3. Close the tile and open it again; the token may have expired.
 4. Make sure the engine is running (the Live view would be empty otherwise).
+
+If the image freezes and the tile reports that the stream stopped, press **Retry**. The engine
+requests a fresh link from the platform without touching the recording.
 
 ### There is video but no audio
 
