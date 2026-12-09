@@ -23,9 +23,6 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    env:
-      # «secrets» no vale en un if de paso; el booleano sí, y no expone el certificado.
-      HAS_APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE != '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -95,7 +92,7 @@ jobs:
         run: npm ci
 
       - name: Firma de macOS (solo cuando hay certificado)
-        if: runner.os == 'macOS' && env.HAS_APPLE_CERT == 'true'
+        if: runner.os == 'macOS'
         shell: bash
         env:
           IN_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -105,8 +102,13 @@ jobs:
           IN_APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           IN_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          # Tauri firma y notariza con estas variables; se exportan solo si el secreto existe,
+          # Tauri firma y notariza con estas variables; se exportan solo si hay certificado,
           # para que una compilación sin cuenta de Apple Developer siga generando el .dmg.
+          # No se usa un if con «secrets» porque GitHub no permite ese contexto ahí.
+          if [ -z "$IN_CERTIFICATE" ]; then
+            echo "No APPLE_CERTIFICATE secret: macos build stays unsigned"
+            exit 0
+          fi
           {
             printf 'APPLE_CERTIFICATE=%s\n' "$IN_CERTIFICATE"
             printf 'APPLE_CERTIFICATE_PASSWORD=%s\n' "$IN_CERTIFICATE_PASSWORD"
