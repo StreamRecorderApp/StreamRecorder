@@ -1,0 +1,116 @@
+import asyncio
+import struct
+from types import SimpleNamespace
+
+import aiohttp
+
+from platforms.easystream import EasyStreamClient, format_signature, same_format
+
+KID = bytes(range(16))
+
+
+def _box(typ: bytes, payload: bytes = b"") -> bytes:
+    return struct.pack(">I4s", 8 + len(payload), typ) + payload
+
+
+def _tkhd(track_id: int, width: int, height: int) -> bytes:
+    body = b"\x00\x00\x00\x00"          # versión + flags
+    body += b"\x00" * 8                 # creación y modificación
+    body += struct.pack(">I", track_id)
+    body += b"\x00" * 4                 # reserved
+    body += b"\x00" * 4                 # duración
+    body += b"\x00" * 8                 # reserved
+    body += b"\x00" * 2 * 4             # capa, grupo, volumen, reserved
+    body += b"\x00" * 36                # matriz
+    body += struct.pack(">II", width << 16, height << 16)
+    return _box(b"tkhd", body)
+
+
+def _mdhd(timescale: int) -> bytes:
+    body = b"\x00\x00\x00\x00"          # versión + flags
+    body += b"\x00" * 8                 # creación y modificación
+    body += struct.pack(">I", timescale)
+    body += b"\x00" * 4                 # duración
+    body += b"\x00" * 4                 # idioma y reserved
+    return _box(b"mdhd", body)
+
+
+def _init(kid: bytes = KID, codec: bytes = b"avcC-1", res: tuple = (720, 1280),
+          timescale: int = 90000, extra: bytes = b"") -> bytes:
+    tenc = _box(b"tenc", b"\x00" + b"\x00" * 6 + kid)
+    entry = _box(b"avc1", codec + _box(b"sinf", _box(b"schi", tenc)))
+    stsd = _box(b"stsd", b"\x00\x00\x00\x00" + struct.pack(">I", 1) + entry)
+    trak = _box(b"trak", _tkhd(1, *res) + _box(b"mdia", _mdhd(timescale) + _box(b"minf", _box(b"stbl", stsd))))
+    return _box(b"ftyp", b"iso6") + _box(b"moov", trak + extra)
+
+
+def test_resenviar_el_inicio_con_la_misma_emision_es_igual():
+    # El servidor reenvía el inicio cada pocos minutos: cambian bytes fuera de lo importante
+    a = _init(extra=_box(b"mvex", _box(b"mehd", b"\x00" * 8)))
+    b = _init(extra=_box(b"mvex", _box(b"mehd", b"\x00" * 4 + b"\x01\x02\x03\x04")))
+    assert a != b
+    assert same_format(a, b)
+
+
+def test_cambiar_de_codigo_no_es_la_misma_emision():
+    assert not same_format(_init(codec=b"avcC-1"), _init(codec=b"avcC-2"))
+
+
+def test_cambiar_de_clave_no_es_la_misma_emision():
+    assert not same_format(_init(kid=KID), _init(kid=bytes(16)))
+
+
+def test_cambiar_de_resolucion_no_es_la_misma_emision():
+    assert not same_format(_init(res=(720, 1280)), _init(res=(1080, 1920)))
+
+
+def test_cambiar_la_escala_de_tiempo_no_es_la_misma_emision():
+    assert not same_format(_init(timescale=90000), _init(timescale=1000))
+
+
+def test_la_firma_incluye_la_clave():
+    kid, parts = format_signature(_init(kid=KID))
+    assert kid == KID
+    assert any(p[0] == "stsd" for p in parts)
+
+
+class _FakeWS:
+    """WebSocket de mentira: entrega los mensajes dados y luego se cierra."""
+
+    def __init__(self, messages):
+        self.messages = list(messages)
+        self.closed = False
+
+    async def receive(self, timeout=None):
+        if not self.messages:
+            return SimpleNamespace(type=aiohttp.WSMsgType.CLOSED, data=None)
+        return self.messages.pop(0)
+
+
+def _binary(data: bytes):
+    return SimpleNamespace(type=aiohttp.WSMsgType.BINARY, data=data)
+
+
+def _frames(init: bytes, incoming: list) -> list[bytes]:
+    client = EasyStreamClient(None, "", "", "", {})
+    client.init = init
+    client.ws = _FakeWS(incoming)
+
+    async def run():
+        return [data async for data in client.frames()]
+
+    return asyncio.run(run())
+
+
+def test_los_fragmentos_se_entregan_en_orden():
+    assert _frames(_init(), [_binary(b"uno"), _binary(b"dos")]) == [b"uno", b"dos"]
+
+
+def test_el_reenvio_del_inicio_no_corta_la_grabacion():
+    repeated = _init(extra=_box(b"mvex", _box(b"mehd", b"\x00" * 8)))
+    assert _frames(_init(), [_binary(repeated), _binary(b"tres")]) == [b"tres"]
+
+
+def test_un_cambio_real_de_inicio_corta_los_fragmentos():
+    changed = _init(kid=bytes(16))
+    assert _frames(_init(), [_binary(changed), _binary(b"cuatro")]) == []
