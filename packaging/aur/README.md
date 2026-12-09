@@ -6,6 +6,11 @@
 The plain AUR name `streamrecorder` belongs to an unrelated project, so this package is
 `streamrecorder-bin` and does not provide or conflict with that name.
 
+> AUR account registration is temporarily closed (HTTP 503), so the package is not published
+> yet. Until it is, the `Paquete Arch` workflow builds the same PKGBUILD and attaches the
+> resulting `.pkg.tar.zst` to every published release, and users install it with
+> `sudo pacman -U streamrecorder-bin-<version>-1-x86_64.pkg.tar.zst`.
+
 ## Publish it
 
 You need an [AUR account](https://aur.archlinux.org/account/) with an SSH key uploaded to your
