@@ -72,6 +72,7 @@ Download the latest release from
 | Windows | `.exe` installer | Includes ffmpeg and ffprobe. |
 | macOS | `.dmg` | Apple Silicon build; uses the system ffmpeg. |
 | Linux | `.deb`, `.rpm`, `.AppImage` or the Arch `.pkg.tar.zst` | Uses the system ffmpeg. The AppImage can update itself. |
+| Server | Docker (`Dockerfile`, `docker-compose.yml`) | Headless engine; the full panel opens in the browser. |
 
 The builds are not signed with a paid developer certificate, so the system warns the first time:
 
@@ -101,6 +102,18 @@ cd app
 npm install
 npm run tauri dev
 ```
+
+## Run on a server (Docker)
+
+The engine serves the whole interface as a web page, so it can run headless on a server:
+
+```bash
+docker compose up -d --build
+```
+
+Open `http://<server-ip>:8085` and log in with the engine token
+(`docker compose exec streamrecorder cat /data/.engine_token`). See
+[Run on a server (Docker)](website/docs/server.md) for volumes, security and hardware acceleration.
 
 ## Build
 

@@ -1,0 +1,19 @@
+services:
+  streamrecorder:
+    build: .
+    image: ghcr.io/streamrecorderapp/streamrecorder:latest
+    container_name: streamrecorder
+    ports:
+      - "8085:8085"
+    environment:
+      # Token para entrar al panel desde el navegador. Si no se define, se genera uno
+      # la primera vez en /data/.engine_token:
+      #   docker compose exec streamrecorder cat /data/.engine_token
+      # SR_ENGINE_TOKEN: cambia-esto-por-una-clave-larga
+      TZ: Europe/Madrid
+    volumes:
+      - ./data:/data
+      - ./recordings:/recordings
+    restart: unless-stopped
+    # Deja que el motor cierre las grabaciones y la cola de render al parar.
+    stop_grace_period: 5m

@@ -5,6 +5,12 @@ offering an update).
 
 ## 0.10.12 - 2026-12-09
 
+### Added
+- Server mode: `engine.py --host 0.0.0.0`, plus a `Dockerfile`, `docker-compose.yml` and a
+  published image, runs the engine headless on a server and serves the whole panel in a browser.
+  From another machine the panel asks for the engine token (`SR_ENGINE_TOKEN` or
+  `/data/.engine_token`) before letting you in.
+
 ### Fixed
 - AmateurTV: a show is no longer split into short files every few minutes. The server re-sends
   the stream init segment for late viewers and the recorder took it for a format change; now

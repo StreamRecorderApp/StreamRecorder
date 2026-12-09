@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import signal
 
 # El envío rápido de archivos de Windows (TransmitFile) no admite más de 2 GB por llamada: los vídeos
 # grandes llegaban vacíos al reproductor. aiohttp lo lee al importarse, así que va antes de todo.
@@ -21,6 +22,8 @@ def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Motor de StreamRecorder")
     p.add_argument("--data-dir", required=True, help="Carpeta con config.yaml, urls.txt, app_state.json")
     p.add_argument("--port", type=int, default=8085)
+    p.add_argument("--host", default="127.0.0.1",
+                   help="Dirección donde escucha el panel web (0.0.0.0 para toda la red)")
     p.add_argument("--start-recording", action="store_true")
     return p.parse_args()
 
@@ -79,8 +82,18 @@ def run() -> int:
 
     async def runner() -> None:
         start_lag_watchdog()
-        task = asyncio.create_task(core_main.main(start_recording=args.start_recording, port=args.port))
+        task = asyncio.create_task(
+            core_main.main(start_recording=args.start_recording, port=args.port, host=args.host)
+        )
         core_main.RUNTIME["request_shutdown"] = task.cancel
+        # Docker y systemd paran con SIGTERM: se cierra igual que con Ctrl+C (grabaciones
+        # finalizadas y cola de render terminada) en vez de morir de golpe.
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            try:
+                loop.add_signal_handler(sig, task.cancel)
+            except NotImplementedError:
+                break  # Windows no soporta add_signal_handler; ahí manda el apagado de la app
         try:
             await task
         except asyncio.CancelledError:
