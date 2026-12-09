@@ -24,7 +24,8 @@ python engine.py --data-dir . --port 8085
 | Argument | Default | Meaning |
 | --- | --- | --- |
 | `--data-dir` | Required | Folder containing `config.yaml`, `models.yaml` and state files. |
-| `--port` | `8085` | Local HTTP port. |
+| `--port` | `8085` | HTTP port. |
+| `--host` | `127.0.0.1` | Address to listen on. Use `0.0.0.0` to reach the panel from other machines. |
 | `--start-recording` | Off | Start watching immediately instead of waiting for the saved state. |
 
 Example with a dedicated data folder:
@@ -33,7 +34,9 @@ Example with a dedicated data folder:
 python engine.py --data-dir "$HOME/.local/share/StreamRecorder" --port 8085 --start-recording
 ```
 
-The engine binds to `127.0.0.1` only. It is not designed to be exposed to a network.
+The engine listens on `127.0.0.1` by default. To open the panel from another machine (a server),
+use `--host 0.0.0.0` and read [Run on a server (Docker)](/docs/server) first: the panel controls
+the whole program and is protected by the engine token.
 
 ## Desktop app sidecar
 
@@ -128,12 +131,14 @@ The event stream sends:
 
 ## Security
 
-- The server listens on `127.0.0.1` only.
+- The engine listens on `127.0.0.1` by default. With `--host 0.0.0.0` (server mode) the panel asks
+  for the engine token from other machines.
+- The token is generated in `.engine_token` inside the data folder, or taken from
+  `SR_ENGINE_TOKEN`. Send it in `X-SR-Token` (or `?token=`), or log in once at `/login` so the
+  browser keeps the `sr_token` cookie.
 - Requests with an `Origin` header must come from the app's own origins.
-- There is no user account or token because the server is local.
-- Do not put it behind a reverse proxy or expose the port to the internet.
-- The engine can start and stop recordings and delete files through the app's API. Treat local
-  access as full access.
+- The engine can start and stop recordings and delete files through the API. Treat access as
+  full access, and do not expose the port to the internet without HTTPS and a reverse proxy.
 
 ## Logs
 

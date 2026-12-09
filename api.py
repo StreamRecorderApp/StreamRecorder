@@ -40,11 +40,46 @@ ALLOWED_ORIGINS = {
 }
 _PROTECTED_PREFIXES = ("/api/", "/library/", "/thumb/", "/cleanup/")
 
-# Rutas que no piden token: el panel (pone la cookie), el latido de la app, el manifiesto de
-# actualización (el plugin de Tauri lo pide sin cabeceras y solo expone datos públicos del
-# release) y los proxies del visor, cuya URL ya lleva un token de capacidad imposible de adivinar.
-_PUBLIC_PATHS = {"/", "/api/ping", "/api/updates/latest.json"}
+# Rutas que no piden token: el panel (pone la cookie), el formulario de acceso, el latido de la
+# app, el manifiesto de actualización (el plugin de Tauri lo pide sin cabeceras y solo expone
+# datos públicos del release) y los proxies del visor, cuya URL ya lleva un token de capacidad
+# imposible de adivinar.
+_PUBLIC_PATHS = {"/", "/login", "/api/ping", "/api/updates/latest.json"}
 _PUBLIC_PREFIXES = ("/api/live/hls/", "/api/live/remux/", "/api/live/seg/")
+
+_LOGIN_PAGE = """<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StreamRecorder</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #14161a;
+         color: #e7e9ee; font: 15px/1.5 system-ui, sans-serif; }
+  form { background: #1d2026; padding: 28px; border-radius: 14px; width: min(380px, 88vw);
+         border: 1px solid #2c3038; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  p { margin: 0 0 18px; color: #9aa1ad; font-size: 13px; }
+  code { color: #c9ced8; }
+  input { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 8px;
+          border: 1px solid #333944; background: #14161a; color: inherit; font: inherit; }
+  button { margin-top: 14px; width: 100%; padding: 10px; border: 0; border-radius: 8px;
+           background: #e0555a; color: white; font: inherit; font-weight: 600; cursor: pointer; }
+  .error { color: #ff8a8f; font-size: 13px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<form method="post" action="/login">
+  <h1>StreamRecorder</h1>
+  <p>Escribe el token del motor para abrir el panel. Está en <code>.engine_token</code> dentro de
+     la carpeta de datos (o es el <code>SR_ENGINE_TOKEN</code> que hayas configurado).</p>
+  <input type="password" name="token" autofocus autocomplete="current-password" placeholder="Token del motor">
+  <button type="submit">Abrir</button>
+  {{error}}
+</form>
+</body>
+</html>"""
 
 _IP_CACHE: dict[str, tuple[bool, float]] = {}
 _IP_CACHE_TTL = 300.0
@@ -153,6 +188,13 @@ async def _open_remote(conn, url: str, headers: dict, timeout):
     raise web.HTTPBadGateway()
 
 
+def _client_is_local(request: web.Request) -> bool:
+    try:
+        return ipaddress.ip_address(request.remote or "").is_loopback
+    except ValueError:
+        return False
+
+
 @web.middleware
 async def auth_guard(request: web.Request, handler):
     """Token de proceso: ninguna ruta salvo las públicas responde sin él."""
@@ -161,11 +203,14 @@ async def auth_guard(request: web.Request, handler):
     path = request.path
     if path == "/" and request.method == "GET":
         # El panel es HTML: se abre una vez y deja la cookie para el resto de peticiones
-        # (imágenes, miniaturas y formularios del mismo origen).
-        resp = await handler(request)
-        resp.set_cookie(auth.cookie_name(), auth.current(), httponly=True,
-                        samesite="Strict", path="/")
-        return resp
+        # (imágenes, miniaturas y formularios del mismo origen). Sin token solo se permite
+        # desde el propio equipo: si escucha en red, cualquiera podría manejarlo.
+        if _client_is_local(request) or auth.matches(auth.from_request(request)):
+            resp = await handler(request)
+            resp.set_cookie(auth.cookie_name(), auth.current(), httponly=True,
+                            samesite="Strict", path="/")
+            return resp
+        raise web.HTTPFound("/login")
     if path in _PUBLIC_PATHS or path.startswith(_PUBLIC_PREFIXES):
         return await handler(request)
     if auth.matches(auth.from_request(request)):
@@ -407,6 +452,20 @@ def register_api(
         return resp
 
     # ------------------------------------------------------------------ acciones
+    async def login(request: web.Request) -> web.Response:
+        """Formulario de acceso para cuando el panel se abre desde otra máquina."""
+        error = ""
+        if request.method == "POST":
+            form = await request.post()
+            if auth.matches(str(form.get("token") or "")):
+                resp = web.HTTPFound("/")
+                resp.set_cookie(auth.cookie_name(), auth.current(), httponly=True,
+                                samesite="Strict", path="/")
+                raise resp
+            await asyncio.sleep(0.5)  # frena los intentos a ciegas
+            error = '<div class="error">Token incorrecto.</div>'
+        return web.Response(text=_LOGIN_PAGE.replace("{{error}}", error), content_type="text/html")
+
     async def body(request: web.Request) -> dict:
         try:
             data = await request.json()
@@ -1059,6 +1118,8 @@ def register_api(
     app.router.add_get("/api/settings", get_settings)
     app.router.add_post("/api/settings", post_settings)
     app.router.add_post("/api/recording", recording)
+    app.router.add_get("/login", login)
+    app.router.add_post("/login", login)
     app.router.add_post("/api/model", model_action)
     app.router.add_post("/api/models/add", model_add)
     app.router.add_get("/api/models/export", models_export)
