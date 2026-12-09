@@ -13,6 +13,6 @@ pkgbase = streamrecorder-bin
 	options = !strip
 	options = !debug
 	source_x86_64 = StreamRecorder_0.10.12_amd64.deb::https://github.com/StreamRecorderApp/StreamRecorder/releases/download/0.10.12/StreamRecorder_0.10.12_amd64.deb
-	sha256sums_x86_64 = 66d321789d099e790f433a21e17964901891f5020bf1c5a035e03158f0221e9e
+	sha256sums_x86_64 = 5c17dbe91c6b1c67a4e219400d98f97a5f35772eae1a7662d084d85f265d08f7
 
 pkgname = streamrecorder-bin
