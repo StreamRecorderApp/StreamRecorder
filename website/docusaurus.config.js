@@ -39,7 +39,14 @@ const config = {
           showLastUpdateAuthor: false,
           showLastUpdateTime: false,
         },
-        blog: false,
+        blog: {
+          blogTitle: 'News',
+          blogDescription: 'Release notes and progress on StreamRecorder.',
+          postsPerPage: 10,
+          showReadingTime: true,
+          blogSidebarTitle: 'All posts',
+          blogSidebarCount: 'ALL',
+        },
         theme: {
           customCss: require.resolve('./src/css/custom.css'),
         },
@@ -93,6 +100,7 @@ const config = {
           { to: '/docs/', label: 'Docs', position: 'left' },
           { to: '/docs/install', label: 'Install', position: 'left' },
           { to: '/docs/troubleshooting', label: 'Troubleshooting', position: 'left' },
+          { to: '/blog', label: 'News', position: 'left' },
           { href: repo, label: 'GitHub', position: 'right' },
           { href: `${repo}/releases`, label: 'Releases', position: 'right' },
         ],
@@ -107,6 +115,7 @@ const config = {
               { label: 'Install', to: '/docs/install' },
               { label: 'Configuration', to: '/docs/configuration' },
               { label: 'Troubleshooting', to: '/docs/troubleshooting' },
+              { label: 'News', to: '/blog' },
             ],
           },
           {
