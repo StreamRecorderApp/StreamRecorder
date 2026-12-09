@@ -24,12 +24,22 @@ git push
 
 ## Update it for a new release
 
-1. Change `pkgver` in `PKGBUILD`.
-2. Put the SHA-256 of `StreamRecorder_<version>_amd64.deb` in `sha256sums_x86_64`
-   (`sha256sum StreamRecorder_<version>_amd64.deb`, or read the `digest` field from the GitHub
-   release asset).
-3. Regenerate `.SRCINFO` with `makepkg --printsrcinfo > .SRCINFO`.
-4. Commit and push.
+After the build finishes and the release has its final assets, run from the repository root:
 
-The release scripts keep the checksums in `.SRCINFO` and `PKGBUILD` in step with GitHub; update
-both files together.
+```powershell
+powershell -NoProfile -File packaging/aur/bump.ps1 -Version 0.10.13
+```
+
+The script reads the `.deb` SHA-256 from the GitHub release, rewrites `pkgver` and both
+checksums in `PKGBUILD` and `.SRCINFO`, and prints the change. Use `-DryRun` to preview. Commit
+both files with the release.
+
+Then push to the AUR repository:
+
+1. Regenerate `.SRCINFO` if you edited the PKGBUILD by hand:
+   `makepkg --printsrcinfo > .SRCINFO`.
+2. Commit and push to `ssh://aur@aur.archlinux.org/streamrecorder-bin.git`.
+
+The digest changes when a build is re-run, because every run produces fresh binaries. Always
+take the checksum from the release you are going to publish, never from an older run.
+
