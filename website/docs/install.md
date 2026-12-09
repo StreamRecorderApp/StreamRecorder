@@ -59,15 +59,17 @@ chmod +x StreamRecorder_*.AppImage
 If the app does not start, install the WebKitGTK runtime for your distribution. On Debian and
 Ubuntu the package is usually `libwebkit2gtk-4.1-0`.
 
-On Arch Linux there is an AUR package that installs the same binaries as the `.deb`:
+On Arch Linux every release includes a ready-made package:
 
 ```bash
-yay -S streamrecorder-bin
-# or
-paru -S streamrecorder-bin
+sudo pacman -U streamrecorder-bin-<version>-1-x86_64.pkg.tar.zst
 ```
 
-The package is called `streamrecorder-bin` because the plain `streamrecorder` name on the AUR
+Pacman pulls the dependencies (`ffmpeg`, `gtk3`, `webkit2gtk-4.1`, `libayatana-appindicator`).
+
+The AUR package (`streamrecorder-bin`) is prepared in `packaging/aur/` but not published yet:
+AUR account registration is temporarily closed. Once it reopens, `yay -S streamrecorder-bin`
+will work. The name carries the `-bin` suffix because the plain `streamrecorder` name on the AUR
 belongs to an unrelated project.
 
 ## First launch
