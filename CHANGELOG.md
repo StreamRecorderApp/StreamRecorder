@@ -6,6 +6,10 @@ offering an update).
 ## 0.10.12 - 2026-12-09
 
 ### Fixed
+- AmateurTV: a show is no longer split into short files every few minutes. The server re-sends
+  the stream init segment for late viewers and the recorder took it for a format change; now
+  only a real change (layer, resolution or key) closes the session, and a model that just ended
+  a session is checked first in the next sweep.
 - Live viewer: dragging a tile to reorder the cameras now works in the desktop app. HTML5
   drag-and-drop is intercepted by the Windows webview, so the viewer uses pointer events and
   you can drag a tile from any point, not only the small handle.
