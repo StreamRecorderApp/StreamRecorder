@@ -20,6 +20,7 @@ settings:
   check_interval_seconds: 30
   max_concurrent_renders: 2
   max_concurrent_recordings: 0
+  recording_quality: "best"
   render_mode: "copy"
   grace_period_seconds: 40
   segment_poll_seconds: 2.0
@@ -89,6 +90,7 @@ executable.
 | `check_interval_seconds` | number | `30` | Seconds between model checks. |
 | `max_concurrent_renders` | number | `2` | Renders running at the same time. |
 | `max_concurrent_recordings` | number | `0` | Recordings at the same time. `0` = no limit. |
+| `recording_quality` | string | `best` | `best` (highest resolution), `bitrate` (highest advertised), or a height cap such as `720p`. |
 | `render_mode` | string | `copy` | `copy` (remux) or `nvenc` (re-encode). |
 | `grace_period_seconds` | number | `40` | Seconds without new segments before the stream is considered finished. |
 | `segment_poll_seconds` | number | `2.0` | How often the recorder checks for new segments. |

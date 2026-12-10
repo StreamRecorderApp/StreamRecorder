@@ -145,6 +145,16 @@
             <div class="in"><input type="number" min="0" max="500" step="1" bind:value={s.max_concurrent_recordings} /><span class="u"></span></div>
           </div>
           <div class="fld">
+            <div><b>{t("set.quality")}</b><small>{t("set.qualityHint")}</small></div>
+            <div class="in"><select bind:value={s.recording_quality}>
+              <option value="best">{t("set.qualityBest")}</option>
+              <option value="bitrate">{t("set.qualityBitrate")}</option>
+              <option value="1080p">{t("set.quality1080")}</option>
+              <option value="720p">{t("set.quality720")}</option>
+              <option value="480p">{t("set.quality480")}</option>
+            </select></div>
+          </div>
+          <div class="fld">
             <div><b>{t("set.stall")}</b><small>{t("set.stallHint")}</small></div>
             <div class="in"><input type="number" min="0" max="3600" step="5" bind:value={s.stall_seconds} /><span class="u">s</span></div>
           </div>
