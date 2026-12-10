@@ -542,7 +542,8 @@ class BasePlatform(ABC):
         # Variantes a probar, en orden: la elegida y luego las demás. Si la primera no da ni un
         # segmento (403, CDN caído...), se prueba la siguiente en la misma sesión y se avisa.
         attempts: list[dict] = []
-        for v in [{"url": video_playlist_url, "width": None, "height": None},
+        chosen = next((v for v in variants if v["url"] == video_playlist_url), None)
+        for v in [chosen or {"url": video_playlist_url},
                   *self._quality_order(variants, quality_setting)]:
             if v["url"] not in {a["url"] for a in attempts}:
                 attempts.append(v)
