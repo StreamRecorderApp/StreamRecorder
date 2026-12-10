@@ -1866,6 +1866,11 @@ def _settings_form_html(config_mgr: ConfigManager) -> str:
     def codec_opt(value: str, label: str) -> str:
         return f'<option value="{value}"{" selected" if codec_now == value else ""}>{label}</option>'
 
+    quality_now = str(st.get("recording_quality", "best")).lower()
+
+    def quality_opt(value: str, label: str) -> str:
+        return f'<option value="{value}"{" selected" if quality_now == value else ""}>{label}</option>'
+
     autostart_ok = system_utils.autostart_supported()
     autostart_on = system_utils.is_autostart_enabled()
     autostart_note = (
@@ -1932,6 +1937,17 @@ def _settings_form_html(config_mgr: ConfigManager) -> str:
             <span>Comprobar los canales cada</span>
             <span class="inline"><input type="number" name="check_interval_seconds" min="10" max="600" step="5" value="{float(st.get('check_interval_seconds', 30)):g}" /> segundos</span>
             <small>Las rutas nuevas se aplican a las siguientes grabaciones y renders; lo que ya está en marcha sigue donde estaba.</small>
+          </label>
+          <label class="field">
+            <span>Calidad de grabación</span>
+            <select name="recording_quality">
+              {quality_opt("best", "La mejor resolución disponible")}
+              {quality_opt("bitrate", "El mayor bitrate anunciado")}
+              {quality_opt("1080p", "Como máximo 1080p")}
+              {quality_opt("720p", "Como máximo 720p")}
+              {quality_opt("480p", "Como máximo 480p")}
+            </select>
+            <small>Si la variante elegida no da segmentos, se prueba la siguiente y se avisa en el log.</small>
           </label>
         </div>
 
@@ -2011,6 +2027,10 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
     st["render_mode"] = mode if mode in ("copy", "nvenc") else "copy"
     st["stall_seconds"] = num("stall_seconds", 0, 3600, 90)
     st["check_interval_seconds"] = num("check_interval_seconds", 10, 600, 30)
+    quality = str(form.get("recording_quality", st.get("recording_quality", "best")) or "best").strip().lower()
+    if quality not in ("best", "bitrate") and not (quality.rstrip("p").isdigit() and 100 <= int(quality.rstrip("p")) <= 4320):
+        quality = "best"
+    st["recording_quality"] = quality
     path_warnings = []
     paths_cfg = config_mgr.data["paths"]
     for key, label in (("output_dir", "grabaciones"), ("temp_dir", "temporales")):

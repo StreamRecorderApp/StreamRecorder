@@ -67,3 +67,19 @@ c/index.m3u8
     variants, _ = _platform()._parse_stream_variants("https://cdn.example/master.m3u8", master)
     # la que trae resolución va primero; las que no, por bitrate
     assert [v["url"].rsplit("/", 2)[1] for v in variants] == ["c", "b", "a"]
+
+
+def test_orden_segun_la_calidad_pedida():
+    variants = [
+        {"url": "960", "bandwidth": 600000, "width": 1280, "height": 960},
+        {"url": "720", "bandwidth": 900000, "width": 1280, "height": 720},
+        {"url": "480", "bandwidth": 1200000, "width": 640, "height": 480},
+    ]
+    order = BasePlatform._quality_order
+    assert [v["url"] for v in order(variants, "best")] == ["960", "720", "480"]
+    assert [v["url"] for v in order(variants, "bitrate")] == ["480", "720", "960"]
+    assert [v["url"] for v in order(variants, "720p")] == ["720", "480"]
+    assert [v["url"] for v in order(variants, "1080p")] == ["960", "720", "480"]
+    # todas superan el tope: se queda la más pequeña primero
+    assert [v["url"] for v in order(variants, "240p")] == ["480", "720", "960"]
+    assert order([], "best") == []

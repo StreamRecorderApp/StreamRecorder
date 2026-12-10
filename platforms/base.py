@@ -7,6 +7,8 @@ import re
 from urllib.parse import parse_qs, urlencode, urljoin, urlparse, urlunparse
 import aiohttp
 
+from core.fmp4_fix import init_resolution
+
 # Claves conocidas de Mouflon (extraídas de bundle de producción de Stripchat)
 KNOWN_MOUFLON_KEYS: dict[str, str] = {
     "NTK9aqcLmNFMWrpQ": "tOcYOap4Ty1l9Jzb",
@@ -162,6 +164,28 @@ class BasePlatform(ABC):
         variants.sort(key=lambda v: (v["height"] or 0, v["width"] or 0, v["bandwidth"]), reverse=True)
         return variants, audio_groups
 
+    @staticmethod
+    def _quality_order(variants: list[dict], quality: str) -> list[dict]:
+        """Variantes en el orden que pide el ajuste `recording_quality`.
+
+        - `best` (por defecto): mayor resolución.
+        - `bitrate`: mayor bitrate anunciado.
+        - `720p`, `1080p`...: tope de altura; si todas lo superan, la más pequeña.
+        """
+        q = (quality or "best").strip().lower()
+        if not variants or q == "best":
+            return list(variants)
+        if q == "bitrate":
+            return sorted(variants, key=lambda v: (v["bandwidth"], v["height"] or 0), reverse=True)
+        m = re.fullmatch(r"(\d{3,4})p?", q)
+        if m:
+            cap = int(m.group(1))
+            fits = [v for v in variants if (v["height"] or 0) <= cap]
+            if fits:
+                return fits  # ya vienen de mejor a peor
+            return sorted(variants, key=lambda v: (v["height"] or 0, v["bandwidth"]))
+        return list(variants)
+
     async def _resolve_playlists(
         self, master_url: str, text: str | None = None, out_variants: list | None = None
     ) -> tuple[str, str | None]:
@@ -245,7 +269,8 @@ class BasePlatform(ABC):
         self.last_master_variants = variants
         if out_variants is not None:
             out_variants.extend(variants)
-        best = variants[0] if variants else {"url": master_url, "audio_group": None}
+        ordered = self._quality_order(variants, str(self.settings.get("recording_quality", "best")))
+        best = ordered[0] if ordered else {"url": master_url, "audio_group": None}
         best_video_url = best["url"]
         best_audio_group = best.get("audio_group")
 
@@ -354,12 +379,19 @@ class BasePlatform(ABC):
         grace_period: float,
         poll_interval: float,
         stop_event: asyncio.Event | None = None,
-    ) -> None:
+        expected_resolution: tuple[int, int] | None = None,
+    ) -> int:
+        """Descarga los segmentos de una lista. Devuelve cuántos segmentos reales bajó.
+
+        Si la lista no responde varias veces seguidas (403, 404, caída del CDN), termina
+        enseguida en vez de esperar el periodo de gracia entero: el llamador puede probar
+        otra variante. Con `expected_resolution` avisa si la emisión real va a otra resolución."""
         target_dir.mkdir(parents=True, exist_ok=True)
         seen_segments: set[str] = set()
         init_downloaded = False
         segment_counter = 0
         real_segments_count = 0
+        http_errors = 0
         last_new_segment_time = asyncio.get_running_loop().time()
 
         parsed_pl = urlparse(playlist_url)
@@ -380,10 +412,18 @@ class BasePlatform(ABC):
             try:
                 async with self.session.get(playlist_url, headers=headers, timeout=15) as resp:
                     if resp.status != 200:
+                        http_errors += 1
+                        if http_errors >= 5 and real_segments_count == 0:
+                            print(f"[!] La lista responde HTTP {resp.status}: se deja de intentar ({playlist_url[:90]})")
+                            break
                         await asyncio.sleep(poll_interval)
                         continue
                     playlist_text = await resp.text()
+                    http_errors = 0
             except Exception:
+                http_errors += 1
+                if http_errors >= 5 and real_segments_count == 0:
+                    break
                 await asyncio.sleep(poll_interval)
                 continue
 
@@ -420,6 +460,16 @@ class BasePlatform(ABC):
                         if await self._download_bytes(init_url, init_dest):
                             init_downloaded = True
                             # Nota: no reiniciamos el grace period aquí para no enmascarar sesiones sin segmentos reales
+                            if expected_resolution:
+                                try:
+                                    real = init_resolution(init_dest.read_bytes())
+                                except OSError:
+                                    real = None
+                                if real and tuple(real) != tuple(expected_resolution):
+                                    print(
+                                        f"[!] La lista anuncia {expected_resolution[0]}x{expected_resolution[1]}"
+                                        f" pero la emisión real es {real[0]}x{real[1]}: se graba la calidad real"
+                                    )
                             break
 
             # 2. Segmentos multimedia reales
@@ -461,6 +511,8 @@ class BasePlatform(ABC):
 
             await asyncio.sleep(poll_interval)
 
+        return real_segments_count
+
     async def record_stream(
         self,
         stream_url: str,
@@ -477,24 +529,24 @@ class BasePlatform(ABC):
         )
         session_name = Path(session_dir).name
         self.media_urls[session_name] = (video_playlist_url, audio_playlist_url)
+        quality_setting = str(self.settings.get("recording_quality", "best"))
         if variants:
             self.media_variants[session_name] = variants
-            best = variants[0]
+            best = next((v for v in variants if v["url"] == video_playlist_url), variants[0])
             quality = (f'{best["width"]}x{best["height"]}' if best.get("height")
                        else f'{best["bandwidth"] // 1000} kbps')
             print(f"[i] {session_name}: calidad elegida {quality} (de {len(variants)} variantes)")
         grace_period = float(self.settings.get("grace_period_seconds", 40))
         poll_interval = float(self.settings.get("segment_poll_seconds", 2.0))
 
-        video_task = asyncio.create_task(
-            self._poll_playlist(
-                playlist_url=video_playlist_url,
-                target_dir=video_dir,
-                grace_period=grace_period,
-                poll_interval=poll_interval,
-                stop_event=stop_event,
-            )
-        )
+        # Variantes a probar, en orden: la elegida y luego las demás. Si la primera no da ni un
+        # segmento (403, CDN caído...), se prueba la siguiente en la misma sesión y se avisa.
+        attempts: list[dict] = []
+        for v in [{"url": video_playlist_url, "width": None, "height": None},
+                  *self._quality_order(variants, quality_setting)]:
+            if v["url"] not in {a["url"] for a in attempts}:
+                attempts.append(v)
+        attempts = attempts[:3]
 
         audio_task: asyncio.Task | None = None
         if audio_playlist_url:
@@ -508,11 +560,34 @@ class BasePlatform(ABC):
                 )
             )
 
+        video_task: asyncio.Task | None = None
         try:
+            for i, variant in enumerate(attempts):
+                expected = ((variant["width"], variant["height"])
+                            if variant.get("width") and variant.get("height") else None)
+                video_task = asyncio.create_task(
+                    self._poll_playlist(
+                        playlist_url=variant["url"],
+                        target_dir=video_dir,
+                        grace_period=grace_period,
+                        poll_interval=poll_interval,
+                        stop_event=stop_event,
+                        expected_resolution=expected,
+                    )
+                )
+                segs = await video_task
+                if segs or (stop_event is not None and stop_event.is_set()):
+                    break
+                # Nada grabado: se quita el inicio de este intento antes de probar otra variante
+                for f in video_dir.glob("000000_init*"):
+                    f.unlink(missing_ok=True)
+                if i + 1 < len(attempts):
+                    nxt = attempts[i + 1]
+                    nxt_q = (f'{nxt["width"]}x{nxt["height"]}' if nxt.get("height")
+                             else f'{nxt.get("bandwidth", 0) // 1000} kbps')
+                    print(f"[!] {session_name}: esa variante no dio segmentos; se prueba {nxt_q}")
             if audio_task:
-                await asyncio.gather(video_task, audio_task, return_exceptions=True)
-            else:
-                await video_task
+                await asyncio.gather(audio_task, return_exceptions=True)
         finally:
             for t in (video_task, audio_task):
                 if t and not t.done():
