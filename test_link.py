@@ -39,7 +39,7 @@ async def main():
     settings = {**cfg.data["settings"],
                 "ffmpeg_path": cfg.data["paths"].get("ffmpeg_path", "ffmpeg")}
 
-    async with aiohttp.ClientSession() as session:
+    async with aiohttp.ClientSession(proxy=proxy_url(config_mgr.data["settings"]) or None) as session:
         connectors = {
             "chaturbate": ChaturbatePlatform(session, settings),
             "stripchat": StripchatPlatform(session, settings),

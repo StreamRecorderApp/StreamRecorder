@@ -1729,7 +1729,7 @@ async def _extract_nvenc_progress(
                         elapsed_str += f" · quedan ~{_format_duration((total - done) / speed)}"
                 else:
                     duration_str = f"{_format_duration(done)} renderizado"
-                label = f"Renderizando • {pct:.0f}%" if pct is not None else "Renderizando"
+                label = f"{stage or 'Renderizando'} • {pct:.0f}%" if pct is not None else (stage or "Renderizando")
                 if speed:
                     label += f" • x{speed:.1f}"
             elif is_working and stage:
@@ -1964,6 +1964,25 @@ def _settings_form_html(config_mgr: ConfigManager) -> str:
           <div id="cleanPreview" class="clean-preview">Limpieza desactivada.</div>
         </div>
 
+        <div class="card">
+          <h2>Red y avisos</h2>
+          <label class="field">
+            <span>Proxy para las conexiones salientes</span>
+            <input type="text" name="proxy_url" placeholder="http://usuario:clave@proxy:8080" value="{escape(str(st.get('proxy_url', '')))}" />
+            <small>Vacío = conexión directa. Proxy HTTP o HTTPS para las plataformas y las descargas. Se aplica al reiniciar el motor.</small>
+          </label>
+          <label class="field">
+            <span>Webhook de los avisos</span>
+            <input type="text" name="webhook_url" placeholder="https://discord.com/api/webhooks/..." value="{escape(str(st.get('webhook_url', '')))}" />
+            <small>Vacío = desactivado. Recibe los mismos avisos que la app (en directo, vídeo listo, poco espacio...). Sirve cualquier URL que acepte JSON: Discord, ntfy, Telegram...</small>
+          </label>
+          <label class="field">
+            <span>Cuerpo JSON del webhook</span>
+            <textarea name="webhook_template" rows="3">{escape(str(st.get('webhook_template', '')))}</textarea>
+            <small>Marcadores: {{title}}, {{message}}, {{target}}, {{model}}, {{platform}}, {{time}}. Por defecto, el formato de Discord.</small>
+          </label>
+        </div>
+
         <div class="settings-actions"><button type="submit">Guardar ajustes</button></div>
       </form>
     """
@@ -2013,6 +2032,16 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
             path_warnings.append(f"no existe ffmpeg en «{ff}»")
     st["cleanup_max_age_days"] = num("cleanup_max_age_days", 0, 3650, 0)
     st["cleanup_max_gb_per_model"] = num("cleanup_max_gb_per_model", 0, 100000, 0)
+    for key, label in (("proxy_url", "proxy"), ("webhook_url", "webhook")):
+        val = str(form.get(key, st.get(key, "")) or "").strip()
+        if val and not val.lower().startswith(("http://", "https://")):
+            path_warnings.append(f"la dirección del {label} debe empezar por http:// o https://")
+        elif val:
+            st[key] = val
+        else:
+            st[key] = ""
+    from core.webhooks import DEFAULT_TEMPLATE
+    st["webhook_template"] = str(form.get("webhook_template", st.get("webhook_template", "")) or "").strip() or DEFAULT_TEMPLATE
     codec = str(form.get("video_codec", st.get("video_codec", "h264")) or "h264").lower()
     st["video_codec"] = codec if codec in CODECS else "h264"
     st["folder_per_model"] = form.get("folder_per_model") is not None

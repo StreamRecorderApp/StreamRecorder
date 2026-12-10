@@ -26,7 +26,7 @@ import yaml
 
 import web_panel as wp
 from core import auth, library, log_buffer, models_store, profiles, system_utils
-from core.config_manager import ConfigManager, bundled_ffmpeg
+from core.config_manager import ConfigManager, bundled_ffmpeg, ffmpeg_proxy_args, proxy_url
 from core.nvenc_worker import CODECS
 from core.session_manager import SessionManager
 
@@ -899,7 +899,7 @@ def register_api(
             cmd = [ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y", "-nostdin",
                    "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
                    "-user_agent", conn.headers.get("User-Agent", ""),
-                   "-headers", headers, "-i", url, *tail]
+                   "-headers", headers, *ffmpeg_proxy_args(config_mgr.data["settings"]), "-i", url, *tail]
             proc = await asyncio.create_subprocess_exec(
                 *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=log)
         r = {"proc": proc, "dir": out, "last_seen": time.time(), "feed": feed, "log": log}
@@ -1080,7 +1080,7 @@ def register_api(
     async def update_manifest(request: web.Request) -> web.Response:
         config_mgr.reload()
         channel = str(config_mgr.data["settings"].get("update_channel", "stable")).lower()
-        async with aiohttp.ClientSession() as session:
+        async with aiohttp.ClientSession(proxy=proxy_url(config_mgr.data["settings"]) or None) as session:
             manifest = None
             if channel == "beta":
                 # Las betas son pre-lanzamientos: se coge la más nueva con su latest.json

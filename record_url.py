@@ -61,7 +61,7 @@ async def run_for_url(raw_url: str, config_mgr: ConfigManager, nvenc_worker: Nve
     temp_root = Path(config_mgr.data["paths"]["temp_dir"])
     temp_root.mkdir(parents=True, exist_ok=True)
 
-    async with aiohttp.ClientSession() as http_session:
+    async with aiohttp.ClientSession(proxy=proxy_url(config_mgr.data["settings"]) or None) as http_session:
         connectors = {
             "chaturbate": ChaturbatePlatform(http_session, settings),
             "stripchat": StripchatPlatform(http_session, settings),

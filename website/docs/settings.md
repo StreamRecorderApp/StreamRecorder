@@ -114,6 +114,40 @@ On Windows, notifications require the app to have permission in Windows Settings
 System Settings → Notifications → StreamRecorder. On Linux, the desktop environment must provide
 a notification daemon.
 
+## Network and alerts
+
+| Setting | Config key | Default | Applies |
+| --- | --- | --- | --- |
+| Proxy | `proxy_url` | Empty (direct) | After the engine restarts |
+| Webhook | `webhook_url` | Empty (off) | Immediately |
+| Webhook JSON body | `webhook_template` | Discord format | Immediately |
+
+### Proxy
+
+`proxy_url` sends every outgoing connection through an HTTP or HTTPS proxy
+(`http://user:pass@host:port`): platform requests, the live viewer, the downloads and ffmpeg
+recording. Useful when your IP is blocked or you want to route traffic through another country.
+
+### Webhook
+
+With `webhook_url` set, every notice the app shows is also POSTed to that URL: model live, final
+video ready, low disk space and the test notice. The body is `webhook_template` with these
+placeholders:
+
+| Placeholder | Value |
+| --- | --- |
+| `{title}` | Notice title, for example `En directo`. |
+| `{message}` | Notice text. |
+| `{target}` | What it refers to: `model:Chaturbate::user`, `view:render`… |
+| `{model}` / `{platform}` | Model and platform, when the notice is about one. |
+| `{time}` | Local date and time. |
+
+The default is Discord's format (`{"content": "{title}: {message}"}`). For ntfy use
+`{"title": "{title}", "message": "{message}"}`; for Telegram,
+`{"chat_id": 123, "text": "{title}: {message}"}` with
+`webhook_url: "https://api.telegram.org/bot<TOKEN>/sendMessage"`. See
+[Configuration](/docs/configuration#webhooks) for examples.
+
 ## Automatic cleanup
 
 | Setting | Config key | Default | Applies |
