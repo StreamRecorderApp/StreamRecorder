@@ -17,6 +17,7 @@ from urllib.parse import urljoin
 
 from platforms.base import BasePlatform
 from platforms.easystream import EasyStreamClient, EasyStreamError, format_signature
+from core.config_manager import ffmpeg_proxy_args
 
 API_URL = "https://www.amateur.tv/v3/readmodel/show/{user}/es"
 VIEWER_TOKEN_URL = "https://www.amateur.tv/v3/readmodel/easystream/viewer-token"
@@ -111,7 +112,7 @@ class AmateurTVPlatform(BasePlatform):
         cmd = [
             ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error",
             "-rw_timeout", "30000000", "-user_agent", self.headers.get("User-Agent", ""),
-            "-headers", headers, "-i", stream_url,
+            "-headers", headers, *ffmpeg_proxy_args(self.settings), "-i", stream_url,
             "-map", "0:v?", "-map", "0:a?", "-dn", "-c", "copy",
             "-f", "segment", "-segment_time", "2", "-segment_format", "mpegts",
             "-reset_timestamps", "1", "-segment_start_number", "1",

@@ -200,16 +200,34 @@ class NvencWorker:
         ts = time.strftime("%Y-%m-%dT%H_%M_%S", time.localtime(parsed[1] + offset))
         return f"{m.group('user')}-{m.group('plat')}-{ts}{formatted_name[m.end():]}"
 
-    async def _run_ffmpeg(self, cmd: list[str], feed=None) -> tuple[int, str]:
-        """Ejecuta ffmpeg. `feed(stdin)` (opcional) le manda los datos de entrada por la tubería."""
+    async def _run_ffmpeg(self, cmd: list[str], feed=None, on_time=None) -> tuple[int, str]:
+        """Ejecuta ffmpeg. `feed(stdin)` (opcional) le manda los datos de entrada por la tubería.
+        `on_time(segundos)` (opcional) recibe el vídeo ya procesado; hace falta que el comando
+        lleve `-progress pipe:1`."""
         process = await asyncio.create_subprocess_exec(
             *cmd,
             stdin=asyncio.subprocess.PIPE if feed else asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE if on_time else asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
         )
         self._procs.add(process)
         try:
             err_task = asyncio.create_task(process.stderr.read())
+
+            async def read_time() -> None:
+                # Bloques "clave=valor" de -progress; out_time_* van en microsegundos
+                while True:
+                    line = await process.stdout.readline()
+                    if not line:
+                        break
+                    key, _, val = line.decode(errors="ignore").strip().partition("=")
+                    if key in ("out_time_us", "out_time_ms") and val.isdigit():
+                        try:
+                            on_time(int(val) / 1_000_000)
+                        except Exception:
+                            pass
+
+            time_task = asyncio.create_task(read_time()) if on_time else None
             fed_ok = True
             if feed is not None:
                 try:
@@ -225,6 +243,8 @@ class NvencWorker:
                         pass
             err = await err_task
             await process.wait()
+            if time_task is not None:
+                await time_task
         finally:
             self._procs.discard(process)
         code = process.returncode if fed_ok else (process.returncode or 1)
@@ -243,11 +263,11 @@ class NvencWorker:
 
     async def _copy_render(self, video_input: str, merged_audio: Path | None, formatted_name: str,
                            out_file: Path, job_id: str, runs, feed=None, key: str | None = None,
-                           work_dir: Path | None = None) -> bool:
+                           work_dir: Path | None = None, on_time=None) -> bool:
         """Une sin recodificar. Si la resolución cambia a mitad, crea un vídeo por cada tramo.
         `video_input` es un archivo o "pipe:0" (entonces `feed` le manda los trozos).
         `work_dir` es donde se escriben los temporales (disco de la sesión); al destino solo
-        se mueven al final, de uno en uno."""
+        se mueven al final, de uno en uno. `on_time(segundos)` recibe el progreso real."""
         inputs = [*(["-decryption_key", key] if key else []), "-i", video_input] + (
             ["-i", str(merged_audio)] if merged_audio else [])
         maps = ["-map", "0:v:0", "-map", "1:a?" if merged_audio else "0:a?"]
@@ -262,8 +282,9 @@ class NvencWorker:
             if not runs or len(runs) == 1:
                 tmp = tmp_dir / f".cp_{job_id}_000.rendering.tmp.mp4"
                 parts.append((tmp, out_file, formatted_name))
-                cmd = [self.ffmpeg_path, "-y", "-v", "error", *inputs, *maps, "-c", "copy",
-                       "-avoid_negative_ts", "make_zero", "-f", "mp4", str(tmp)]
+                cmd = [self.ffmpeg_path, "-y", "-v", "error", "-nostats", "-progress", "pipe:1",
+                       *inputs, *maps, "-c", "copy", "-avoid_negative_ts", "make_zero",
+                       "-f", "mp4", str(tmp)]
             else:
                 sizes = ", ".join(f"{w}x{h}" for _, _, w, h in runs)
                 print(f"[i] {formatted_name}: cambia de resolución ({sizes}); se guarda en {len(runs)} vídeos")
@@ -273,11 +294,12 @@ class NvencWorker:
                 # El muxer de segmentos corta en el primer fotograma clave a partir de cada tiempo
                 # (el cambio de resolución siempre empieza en uno): se adelanta 0,5 s por margen
                 cuts = ",".join(f"{max(0.0, st - 0.5):.3f}" for st, _e, _w, _h in runs[1:])
-                cmd = [self.ffmpeg_path, "-y", "-v", "error", *inputs, *maps, "-c", "copy",
+                cmd = [self.ffmpeg_path, "-y", "-v", "error", "-nostats", "-progress", "pipe:1",
+                       *inputs, *maps, "-c", "copy",
                        "-f", "segment", "-segment_times", cuts, "-reset_timestamps", "1",
                        "-segment_format", "mp4",
                        str(tmp_dir / f".cp_{job_id}_%03d.rendering.tmp.mp4")]
-            code, err = await self._run_ffmpeg(cmd, feed)
+            code, err = await self._run_ffmpeg(cmd, feed, on_time=on_time)
             made = await asyncio.to_thread(lambda: [t for t, _f, _n in parts if t.exists() and t.stat().st_size > 0])
             if code != 0 or len(made) != len(parts):
                 print(f"[!] ffmpeg (copia) falló o no cortó donde debía: {err.strip()[-300:]}")
@@ -338,6 +360,13 @@ class NvencWorker:
                 print(f"[i] {formatted_name}: emisión cifrada (SAMPLE-AES), se descifra al unir")
 
             copy_mode = self.render_mode == "copy"
+
+            def copy_time(seconds: float) -> None:
+                known = total if isinstance(total, (int, float)) and total > 0 else None
+                report(stage="Uniendo sin recodificar",
+                       done=min(seconds, known) if known else seconds,
+                       total=known, speed=None)
+
             if copy_mode:
                 print(f"[>] Uniendo sin recodificar: {formatted_name}")
             else:
@@ -374,7 +403,7 @@ class NvencWorker:
                         report(stage="Uniendo sin recodificar", done=None, total=total, speed=None)
                         if await self._copy_render("pipe:0", audio_arg, formatted_name, out_file, job_id,
                                                    scan["runs"], feed=self._make_feed(video_chunks), key=key,
-                                                   work_dir=session_dir):
+                                                   work_dir=session_dir, on_time=copy_time):
                             report(stage="Uniendo sin recodificar", done=total, total=total, speed=None)
                             await asyncio.to_thread(self._cleanup_session, session_dir, formatted_name)
                             return True
@@ -387,7 +416,7 @@ class NvencWorker:
                 if copy_mode:
                     report(stage="Uniendo sin recodificar", done=None, total=total, speed=None)
                     runs = await asyncio.to_thread(self._resolution_runs, merged_video, key)
-                    if await self._copy_render(str(merged_video), audio_arg, formatted_name, out_file, job_id, runs, key=key, work_dir=session_dir):
+                    if await self._copy_render(str(merged_video), audio_arg, formatted_name, out_file, job_id, runs, key=key, work_dir=session_dir, on_time=copy_time):
                         report(stage="Uniendo sin recodificar", done=total, total=total, speed=None)
                         await asyncio.to_thread(self._cleanup_session, session_dir, formatted_name)
                         return True

@@ -8,7 +8,7 @@ import shutil
 from urllib.parse import urlparse
 import aiohttp
 
-from core.config_manager import ConfigManager
+from core.config_manager import ConfigManager, proxy_url
 from core.nvenc_worker import NvencWorker
 from core.session_manager import SessionManager
 from core.app_state import model_key
@@ -17,7 +17,7 @@ from core.names import valid_username
 from core import profiles
 from core.postprocess import PostProcessor, clean_model_key, parse_session_name
 from core.system_utils import drive_label, free_gb
-from core import library, log_buffer
+from core import library, log_buffer, webhooks
 import time
 from platforms import (
     AmateurTVPlatform,
@@ -727,7 +727,7 @@ async def main(start_recording: bool = False, port: int = 8085, host: str = "127
         port=port,
     )
 
-    async with aiohttp.ClientSession() as http_session:
+    async with aiohttp.ClientSession(proxy=proxy_url(config_mgr.data["settings"]) or None) as http_session:
         settings = {**config_mgr.data["settings"],
                     "ffmpeg_path": config_mgr.data["paths"].get("ffmpeg_path", "ffmpeg")}
         amateur_tv = AmateurTVPlatform(http_session, settings)
@@ -739,6 +739,20 @@ async def main(start_recording: bool = False, port: int = 8085, host: str = "127
             "camsoda": CamSodaPlatform(http_session, settings),
         }
         RUNTIME["connectors"] = connectors  # la API los usa para leer perfiles públicos
+
+        def webhook_listener(title: str, message: str, target: str | None = None) -> None:
+            """Manda cada aviso al webhook configurado, sin bloquear la grabación."""
+            st = config_mgr.data["settings"]
+            url = str(st.get("webhook_url") or "").strip()
+            if not url:
+                return
+            task = asyncio.create_task(webhooks.send(
+                http_session, url, str(st.get("webhook_template") or ""), title, message, target
+            ))
+            RUNTIME.setdefault("webhook_tasks", set()).add(task)
+            task.add_done_callback(RUNTIME["webhook_tasks"].discard)
+
+        session_mgr.notify_listeners.append(webhook_listener)
 
         avatar_task = asyncio.create_task(avatar_loop(connectors, stop_event))
 

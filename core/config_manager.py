@@ -22,6 +22,17 @@ def bundled_ffmpeg() -> str | None:
     return None
 
 
+def proxy_url(settings: dict | None) -> str:
+    """Proxy para las conexiones salientes (vacío = conexión directa)."""
+    return str((settings or {}).get("proxy_url") or "").strip()
+
+
+def ffmpeg_proxy_args(settings: dict | None) -> list[str]:
+    """Opción de ffmpeg para descargar la emisión a través del proxy, si hay uno."""
+    proxy = proxy_url(settings)
+    return ["-http_proxy", proxy] if proxy else []
+
+
 def platform_paths() -> dict:
     """Carpetas por defecto de este sistema (cada SO tiene las suyas)."""
     home = Path.home()
@@ -78,6 +89,9 @@ DEFAULT_CONFIG = {
         "cleanup_max_age_days": 0,        # borrar vídeos de más de X días (0 = nunca)
         "cleanup_max_gb_per_model": 0,    # máximo de GB por modelo, borra los más antiguos (0 = sin límite)
         "update_channel": "stable",      # stable | beta (las betas incluyen pre-lanzamientos)
+        "proxy_url": "",                 # proxy para las conexiones salientes (vacío = directo)
+        "webhook_url": "",               # URL de webhook para los avisos (vacío = desactivado)
+        "webhook_template": '{"content": "{title}: {message}"}',  # cuerpo JSON con marcadores
     },
     "models": [],
 }

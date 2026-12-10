@@ -10,8 +10,13 @@ offering an update).
   published image, runs the engine headless on a server and serves the whole panel in a browser.
   From another machine the panel asks for the engine token (`SR_ENGINE_TOKEN` or
   `/data/.engine_token`) before letting you in.
+- Webhooks: the notices (model live, video ready, low disk, test) are also sent to a URL
+  (Discord, ntfy, Telegram...) with a JSON template you can edit.
+- Proxy: an HTTP/HTTPS proxy for every outgoing connection, including ffmpeg recordings.
 
 ### Fixed
+- Render view: the bar now fills while merging without re-encoding, not only with NVENC, because
+  the copy step reports ffmpeg's progress too.
 - AmateurTV: a show is no longer split into short files every few minutes. The server re-sends
   the stream init segment for late viewers and the recorder took it for a format change; now
   only a real change (layer, resolution or key) closes the session, and a model that just ended
