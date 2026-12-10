@@ -83,3 +83,46 @@ def test_orden_segun_la_calidad_pedida():
     # todas superan el tope: se queda la más pequeña primero
     assert [v["url"] for v in order(variants, "240p")] == ["480", "720", "960"]
     assert order([], "best") == []
+
+
+class _Resp:
+    def __init__(self, status: int, text: str = "") -> None:
+        self.status = status
+        self._text = text
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def text(self) -> str:
+        return self._text
+
+
+class _Session:
+    def __init__(self, status: int) -> None:
+        self.status = status
+        self.calls = 0
+
+    def get(self, *args, **kwargs):
+        self.calls += 1
+        return _Resp(self.status)
+
+
+def test_lista_que_no_responde_se_abandona_pronto(tmp_path):
+    import asyncio
+
+    class _Fake(BasePlatform):
+        def __init__(self) -> None:
+            self.session = _Session(403)
+            self.headers = {}
+
+        async def get_stream_url(self, username: str) -> str | None:
+            return None
+
+    plat = _Fake()
+    got = asyncio.run(plat._poll_playlist("https://cdn.example/x.m3u8", tmp_path,
+                                         grace_period=40, poll_interval=0.01))
+    assert got == 0
+    assert plat.session.calls == 5  # no espera los 40 s de gracia
