@@ -1,11 +1,10 @@
 name: Docs
 
 on:
+  # Cada actualización de main vuelve a construir y publicar la web (no solo los cambios
+  # de website/: así el despliegue nunca se queda con una versión vieja del contenido).
   push:
     branches: [main]
-    paths:
-      - 'website/**'
-      - '.github/workflows/docs.yml'
   workflow_dispatch:
 
 permissions:
