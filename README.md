@@ -70,7 +70,7 @@ Download the latest release from
 | System | File | Notes |
 | --- | --- | --- |
 | Windows | `.exe` installer | Includes ffmpeg and ffprobe. |
-| macOS | `.dmg` | Apple Silicon build; uses the system ffmpeg. |
+| macOS | `.zip` (`.dmg` when available) | Apple Silicon build; uses the system ffmpeg. |
 | Linux | `.deb`, `.rpm`, `.AppImage` or the Arch `.pkg.tar.zst` | Uses the system ffmpeg. The AppImage can update itself. |
 | Server | Docker (`Dockerfile`, `docker-compose.yml`) | Headless engine; the full panel opens in the browser. |
 
