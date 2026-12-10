@@ -156,13 +156,17 @@ class BasePlatform(ABC):
                 "height": height,
                 "audio_group": self._extract_attr(line, "AUDIO"),
             })
-        variants.sort(key=lambda v: (v["bandwidth"], v["height"] or 0), reverse=True)
+        # La resolución manda: la variante con más bitrate no siempre es la de mejor calidad
+        # (Stripchat puede anunciar menos bitrate en la más alta). El bitrate desempata y ordena
+        # cuando la lista no trae RESOLUTION.
+        variants.sort(key=lambda v: (v["height"] or 0, v["width"] or 0, v["bandwidth"]), reverse=True)
         return variants, audio_groups
 
     async def _resolve_playlists(
         self, master_url: str, text: str | None = None, out_variants: list | None = None
     ) -> tuple[str, str | None]:
-        """Resuelve la variante de vídeo de mayor bitrate y, si existe, su playlist de audio.
+        """Resuelve la variante de vídeo de mayor resolución (el bitrate desempata) y, si existe,
+        su playlist de audio.
 
         Valida que sea una lista HLS válida (#EXTM3U) y gestiona esquemas anti-adblock como Mouflon.
         Si ya se descargó la lista (`text`), no se vuelve a pedir: hay plataformas (Chaturbate)
@@ -475,6 +479,10 @@ class BasePlatform(ABC):
         self.media_urls[session_name] = (video_playlist_url, audio_playlist_url)
         if variants:
             self.media_variants[session_name] = variants
+            best = variants[0]
+            quality = (f'{best["width"]}x{best["height"]}' if best.get("height")
+                       else f'{best["bandwidth"] // 1000} kbps')
+            print(f"[i] {session_name}: calidad elegida {quality} (de {len(variants)} variantes)")
         grace_period = float(self.settings.get("grace_period_seconds", 40))
         poll_interval = float(self.settings.get("segment_poll_seconds", 2.0))
 
