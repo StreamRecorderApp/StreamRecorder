@@ -41,6 +41,9 @@ settings:
   cleanup_max_age_days: 0
   cleanup_max_gb_per_model: 0
   update_channel: "stable"
+  proxy_url: ""
+  webhook_url: ""
+  webhook_template: '{"content": "{title}: {message}"}'
 
 models: []
 ```
@@ -107,6 +110,34 @@ executable.
 | `cleanup_max_age_days` | number | `0` | Delete videos older than this. `0` = never. |
 | `cleanup_max_gb_per_model` | number | `0` | Max GB per model. `0` = no limit. |
 | `update_channel` | string | `stable` | `stable` or `beta`. |
+| `proxy_url` | string | `""` | HTTP/HTTPS proxy for outgoing connections. Empty = direct. Applies after the engine restarts. |
+| `webhook_url` | string | `""` | URL that receives the app notices as JSON. Empty = disabled. |
+| `webhook_template` | string | Discord format | JSON body with `{title}`, `{message}`, `{target}`, `{model}`, `{platform}`, `{time}` placeholders. |
+
+### Proxy
+
+`proxy_url` is used by every outgoing connection: the platform requests, the live viewer and
+the downloads. ffmpeg gets it as `-http_proxy`, so recording also goes through it. Only HTTP and
+HTTPS proxies are supported (`http://user:pass@host:port`).
+
+### Webhooks
+
+Every notice the app shows (model live, video ready, low disk, the test notice) is also sent to
+`webhook_url` with a POST of `webhook_template` rendered as JSON:
+
+```yaml
+webhook_url: "https://discord.com/api/webhooks/123/abc"
+webhook_template: '{"content": "{title}: {message}"}'   # Discord (default)
+
+webhook_url: "https://ntfy.sh/mi-tema"
+webhook_template: '{"title": "{title}", "message": "{message}"}'   # ntfy
+
+webhook_url: "https://api.telegram.org/bot<TOKEN>/sendMessage"
+webhook_template: '{"chat_id": 123456, "text": "{title}: {message}"}'   # Telegram
+```
+
+Values are escaped as JSON before replacing the placeholders, so quotes and line breaks in the
+message do not break the body.
 
 ## Environment variables
 
@@ -116,6 +147,7 @@ executable.
 | `STREAMRECORDER_PORT` | Desktop app | Engine port. Default `8085`. |
 | `STREAMRECORDER_ENGINE_PY` | Desktop app | Run `engine.py` directly instead of the packaged sidecar (development). |
 | `SR_FFMPEG_DIR` | Engine | Folder containing the bundled `ffmpeg`/`ffprobe`. Set by the app. |
+| `SR_ENGINE_TOKEN` | Engine | Fixed engine token instead of the generated `.engine_token` (Docker/server). |
 
 ## How reloading works
 

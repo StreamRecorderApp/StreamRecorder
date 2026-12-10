@@ -19,6 +19,7 @@
     { id: "rec", label: t("set.rec") },
     { id: "video", label: t("set.video") },
     { id: "notify", label: t("set.notify") },
+    { id: "net", label: t("set.network") },
     { id: "clean", label: t("set.clean") },
     { id: "paths", label: t("set.paths") },
   ]);
@@ -209,6 +210,23 @@
           <div class="fld">
             <div><b>{t("set.testNotify")}</b><small>{t("set.testNotifyHint")}</small></div>
             <div class="in"><button type="button" class="sm" onclick={testNotify}><Icon name="bell" size={14} />{t("set.testNotifyBtn")}</button></div>
+          </div>
+        </section>
+
+        <section id="set-net">
+          <h2>{t("set.network")}</h2>
+          <p class="lead">{t("set.networkLead")}</p>
+          <div class="fld col">
+            <div><b>{t("set.proxy")}</b><small>{t("set.proxyHint")}</small></div>
+            <input type="text" bind:value={s.proxy_url} placeholder="http://usuario:clave@proxy:8080" />
+          </div>
+          <div class="fld col">
+            <div><b>{t("set.webhook")}</b><small>{t("set.webhookHint")}</small></div>
+            <input type="text" bind:value={s.webhook_url} placeholder="https://discord.com/api/webhooks/..." />
+          </div>
+          <div class="fld col">
+            <div><b>{t("set.webhookTemplate")}</b><small>{t("set.webhookTemplateHint")}</small></div>
+            <textarea rows="3" bind:value={s.webhook_template}></textarea>
           </div>
         </section>
 

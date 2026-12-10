@@ -1,7 +1,7 @@
 import os
 import re
 
-from core.config_manager import ConfigManager, foreign_path
+from core.config_manager import ConfigManager, ffmpeg_proxy_args, foreign_path, proxy_url
 
 
 def test_foreign_path_on_this_system():
@@ -39,3 +39,10 @@ def test_format_session_name(tmp_path):
     name = cm.format_session_name("_User", "Chaturbate")
     assert name.startswith("User-Chaturbate-")
     assert re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}_\d{2}_\d{2}", name.split("Chaturbate-", 1)[1])
+
+
+def test_proxy_helpers():
+    assert proxy_url({}) == ""
+    assert proxy_url({"proxy_url": " http://p:8080 "}) == "http://p:8080"
+    assert ffmpeg_proxy_args({}) == []
+    assert ffmpeg_proxy_args({"proxy_url": "http://p:8080"}) == ["-http_proxy", "http://p:8080"]
