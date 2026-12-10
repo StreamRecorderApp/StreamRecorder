@@ -3,9 +3,13 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
-## Unreleased
+## 0.10.12 - 2026-12-09
 
 ### Added
+- Server mode: `engine.py --host 0.0.0.0`, plus a `Dockerfile`, `docker-compose.yml` and a
+  published image, runs the engine headless on a server and serves the whole panel in a browser.
+  From another machine the panel asks for the engine token (`SR_ENGINE_TOKEN` or
+  `/data/.engine_token`) before letting you in.
 - Webhooks: the notices (model live, video ready, low disk, test) are also sent to a URL
   (Discord, ntfy, Telegram...) with a JSON template you can edit.
 - Proxy: an HTTP/HTTPS proxy for every outgoing connection, including ffmpeg recordings.
@@ -19,16 +23,6 @@ offering an update).
   bandwidth, so a lower-resolution variant with a bigger bitrate can no longer win (issue #3).
   If the chosen variant sends no segments, the next one is tried in the same session, and the
   real resolution of fMP4 init segments is compared with the advertised one.
-
-## 0.10.12 - 2026-12-09
-
-### Added
-- Server mode: `engine.py --host 0.0.0.0`, plus a `Dockerfile`, `docker-compose.yml` and a
-  published image, runs the engine headless on a server and serves the whole panel in a browser.
-  From another machine the panel asks for the engine token (`SR_ENGINE_TOKEN` or
-  `/data/.engine_token`) before letting you in.
-
-### Fixed
 - AmateurTV: a show is no longer split into short files every few minutes. The server re-sends
   the stream init segment for late viewers and the recorder took it for a format change; now
   only a real change (layer, resolution or key) closes the session, and a model that just ended
