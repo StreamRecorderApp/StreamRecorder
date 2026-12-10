@@ -38,3 +38,32 @@ def test_media_playlist_has_no_variants():
     )
     assert variants == []
     assert audio == {}
+
+
+def test_la_resolucion_manda_sobre_el_bitrate():
+    # Caso del issue #3: una variante de menos resolución anuncia más bitrate que la de 960p
+    master = """#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x480
+480/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=600000,RESOLUTION=1280x960
+960/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=640x360
+360/index.m3u8
+"""
+    variants, _ = _platform()._parse_stream_variants("https://cdn.example/master.m3u8", master)
+    assert [v["height"] for v in variants] == [960, 480, 360]
+    assert variants[0]["url"] == "https://cdn.example/960/index.m3u8"
+
+
+def test_sin_resolucion_ordena_por_bitrate():
+    master = """#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=500000
+a/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=1500000
+b/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=640x360
+c/index.m3u8
+"""
+    variants, _ = _platform()._parse_stream_variants("https://cdn.example/master.m3u8", master)
+    # la que trae resolución va primero; las que no, por bitrate
+    assert [v["url"].rsplit("/", 2)[1] for v in variants] == ["c", "b", "a"]
