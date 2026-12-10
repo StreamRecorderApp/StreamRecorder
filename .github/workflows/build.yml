@@ -1,12 +1,13 @@
 name: Compilar
 
-# Compila el motor (Python) y la app (Tauri) para Windows, macOS y Linux.
-# - Con una etiqueta v*: crea un release en borrador con todo y el latest.json
+# Compila el motor (Python) y la app (Tauri) para Windows y Linux.
+# - Con una etiqueta v*: crea un release en borrador con los instaladores y el latest.json
 #   que usa la actualización automática de la app.
 # - Manualmente: deja los instaladores como artefactos del workflow. Si se indica release_tag,
-#   rellena ese borrador (útil para recompilar con otro runner de macOS).
-# Los pushes normales no compilan: hay pocos runners de macOS y cada build los ocupa
-# durante mucho rato (las comprobaciones normales las hace el workflow Checks).
+#   rellena ese borrador.
+# macOS NO se compila aquí (los runners de macOS escasean): se construye en un Mac con
+# packaging/macos/build.sh y su zip se adjunta al borrador a mano.
+# Los pushes normales no compilan (las comprobaciones normales las hace el workflow Checks).
 on:
   push:
     tags: ["v*", "[0-9]*"]
@@ -18,10 +19,6 @@ on:
       build_ref:
         description: Rama o etiqueta que se compila (vacío para el ref del workflow)
         required: false
-      macos_runner:
-        description: Etiqueta del runner de macOS
-        required: false
-        default: macos-latest
 
 concurrency:
   group: build-${{ github.ref }}
@@ -41,8 +38,6 @@ jobs:
         include:
           - name: Windows (x64)
             os: windows-latest
-          - name: macOS (Apple Silicon)
-            os: ${{ inputs.macos_runner || 'macos-latest' }}
           - name: Linux (x64)
             os: ubuntu-22.04
     steps:
@@ -94,7 +89,16 @@ jobs:
         shell: pwsh
         run: |
           $zip = Join-Path $env:RUNNER_TEMP "ffmpeg.zip"
-          Invoke-WebRequest "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile $zip
+          # La descarga externa falla de vez en cuando: se reintenta antes de rendirse
+          for ($i = 1; $i -le 3; $i++) {
+            try {
+              Invoke-WebRequest "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile $zip
+              break
+            } catch {
+              if ($i -eq 3) { throw }
+              Start-Sleep -Seconds (10 * $i)
+            }
+          }
           Expand-Archive $zip (Join-Path $env:RUNNER_TEMP "ffmpeg")
           $exe = Get-ChildItem (Join-Path $env:RUNNER_TEMP "ffmpeg") -Recurse -Filter ffmpeg.exe | Select-Object -First 1
           New-Item -ItemType Directory -Force app/src-tauri/resources/ffmpeg | Out-Null
@@ -104,33 +108,6 @@ jobs:
       - name: Dependencias de la app
         working-directory: app
         run: npm ci
-
-      - name: Firma de macOS (solo cuando hay certificado)
-        if: runner.os == 'macOS'
-        shell: bash
-        env:
-          IN_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          IN_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          IN_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          IN_APPLE_ID: ${{ secrets.APPLE_ID }}
-          IN_APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          IN_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          # Tauri firma y notariza con estas variables; se exportan solo si hay certificado,
-          # para que una compilación sin cuenta de Apple Developer siga generando el .dmg.
-          # No se usa un if con «secrets» porque GitHub no permite ese contexto ahí.
-          if [ -z "$IN_CERTIFICATE" ]; then
-            echo "No APPLE_CERTIFICATE secret: macos build stays unsigned"
-            exit 0
-          fi
-          {
-            printf 'APPLE_CERTIFICATE=%s\n' "$IN_CERTIFICATE"
-            printf 'APPLE_CERTIFICATE_PASSWORD=%s\n' "$IN_CERTIFICATE_PASSWORD"
-            printf 'APPLE_SIGNING_IDENTITY=%s\n' "$IN_SIGNING_IDENTITY"
-            printf 'APPLE_ID=%s\n' "$IN_APPLE_ID"
-            printf 'APPLE_PASSWORD=%s\n' "$IN_APPLE_PASSWORD"
-            printf 'APPLE_TEAM_ID=%s\n' "$IN_APPLE_TEAM_ID"
-          } >> "$GITHUB_ENV"
 
       - name: Compilar y publicar
         uses: tauri-apps/tauri-action@v0

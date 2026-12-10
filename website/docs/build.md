@@ -55,8 +55,8 @@ npm run tauri dev
 
 ## macOS installer from a Mac
 
-The CI builds the `.dmg`, but you can also build it yourself on an Apple Silicon Mac
-(useful when the macOS runner queue is long). From the repository root:
+GitHub Actions builds Windows and Linux only: the macOS installer is built on an Apple Silicon
+Mac. From the repository root:
 
 ```bash
 git checkout 0.10.12          # the version you are publishing
@@ -65,7 +65,7 @@ bash packaging/macos/build.sh
 
 The script checks the tools (Xcode Command Line Tools, Node, Rust, Python), builds the engine
 with PyInstaller, places it next to the app and runs `npm run tauri build`. Everything is copied
-to `dist-macos/`: the `.app`, the `.dmg` and, if `TAURI_SIGNING_PRIVATE_KEY` is exported, the
+to `dist-macos/`: the `.app`, a `.zip` and, if `TAURI_SIGNING_PRIVATE_KEY` is exported, the
 updater `.app.tar.gz` with its `.sig`. Then attach it to the draft release:
 
 ```bash
