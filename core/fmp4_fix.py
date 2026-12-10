@@ -341,6 +341,12 @@ def _video_track(init: bytes) -> dict | None:
     return None
 
 
+def init_resolution(init: bytes) -> tuple[int, int] | None:
+    """Resolución real de la pista de vídeo de un segmento de inicio fMP4."""
+    track = _video_track(init)
+    return tuple(track["res"]) if track and track.get("res") else None
+
+
 def _first_sps(data: bytes, off: int | None, size: int | None, nal_len: int) -> bytes | None:
     """SPS que lleve la primera muestra del fragmento (si la lleva)."""
     if off is None or size is None or off < 0 or off + size > len(data):

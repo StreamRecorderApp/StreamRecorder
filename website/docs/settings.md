@@ -21,6 +21,7 @@ table below says which.
 | When the app opens, watching | `recording_on_launch` | `off` | Next app start |
 | Check channels every | `check_interval_seconds` | `30` s | Next check |
 | Maximum simultaneous recordings | `max_concurrent_recordings` | `0` (no limit) | Immediately |
+| Recording quality | `recording_quality` | `best` | Next recording |
 | Restart a recording with no new segments after | `stall_seconds` | `90` s | Immediately |
 | Pause recording when less than this is free | `min_free_gb` | `20` GB | Before the next recording |
 
@@ -53,6 +54,17 @@ default; 60 seconds is safer for large lists.
 `0` means no limit. When the limit is reached, a higher-priority model can preempt the newest
 lower-priority recording. The preempted recording is kept and rendered. See
 [Recording](/docs/recording#recording-limits).
+
+### Recording quality
+
+- **Best available resolution** (default): the highest `RESOLUTION` in the HLS master playlist.
+- **Highest advertised bitrate**: the variant with the highest `BANDWIDTH`.
+- **At most 1080p / 720p / 480p**: the highest resolution that does not exceed the cap (if every
+  variant does, the smallest is used).
+
+If the chosen variant sends no segments (403, CDN down…), the next one is tried in the same
+session and the log says so. When the stream init segment is fMP4, the engine also compares the
+real resolution with the advertised one and warns if the platform is serving something lower.
 
 ### Stall watchdog
 

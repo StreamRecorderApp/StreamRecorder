@@ -9,12 +9,16 @@ offering an update).
 - Webhooks: the notices (model live, video ready, low disk, test) are also sent to a URL
   (Discord, ntfy, Telegram...) with a JSON template you can edit.
 - Proxy: an HTTP/HTTPS proxy for every outgoing connection, including ffmpeg recordings.
+- Recording quality setting: best resolution (default), highest bitrate, or a cap such as
+  `1080p`/`720p`/`480p`.
 
 ### Fixed
 - Render view: the bar now fills while merging without re-encoding, not only with NVENC, because
   the copy step reports ffmpeg's progress too.
 - HLS recording: the highest resolution variant is chosen instead of the highest advertised
   bandwidth, so a lower-resolution variant with a bigger bitrate can no longer win (issue #3).
+  If the chosen variant sends no segments, the next one is tried in the same session, and the
+  real resolution of fMP4 init segments is compared with the advertised one.
 
 ## 0.10.12 - 2026-12-09
 
