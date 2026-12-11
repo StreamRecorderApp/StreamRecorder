@@ -636,14 +636,15 @@ def register_api(
                 "Origin": f"{pu.scheme}://{pu.netloc}"}
 
     async def _fetch_playlist(conn, url: str) -> str:
+        if not await _safe_remote_url(url):
+            return ""
         try:
-            async with _open_remote(conn, url, _live_headers(conn, url), 10) as resp:
-                if resp.status != 200:
-                    return ""
-                # Una lista de reproducción nunca es grande: se corta para que una respuesta
-                # manipulada no llene la memoria.
-                raw = await resp.content.read(1 << 20)
-                return raw.decode(resp.charset or "utf-8", errors="replace")
+            status, _, body = await conn._media_fetch(url, _live_headers(conn, url), timeout=10)
+            if status != 200:
+                return ""
+            # Una lista de reproducción nunca es grande: se corta para que una respuesta
+            # manipulada no llene la memoria.
+            return body[: 1 << 20].decode("utf-8", errors="replace")
         except web.HTTPException:
             return ""
         except Exception:
@@ -772,6 +773,19 @@ def register_api(
         if u not in e.get("urls", {}):
             raise web.HTTPForbidden()
         conn = e["connector"]
+        if conn._browser() is not None:
+            # CDN que filtra por huella TLS (Chaturbate): el segmento es finito, se pide
+            # entero con el cliente de navegador y se devuelve tal cual.
+            if not await _safe_remote_url(u):
+                raise web.HTTPForbidden()
+            status, ctype, data = await conn._media_fetch(u, _live_headers(conn, u), timeout=60)
+            if status != 200:
+                raise web.HTTPBadGateway()
+            return web.Response(body=data, headers={
+                "Content-Type": ctype or "application/octet-stream",
+                "Cache-Control": "no-store",
+                **_cors_headers(request),
+            })
         timeout = aiohttp.ClientTimeout(total=None, sock_connect=15, sock_read=60)
         async with _open_remote(conn, u, _live_headers(conn, u), timeout) as resp:
             if resp.status != 200:

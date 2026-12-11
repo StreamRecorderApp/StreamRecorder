@@ -3,6 +3,15 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## Unreleased
+
+### Fixed
+- Chaturbate recording: the video CDN now answers `403 w3: Forbidden` to every script client
+  (aiohttp, requests, curl, ffmpeg) even with browser headers and a fresh link, while accepting
+  the same link from a real browser. Playlists, init segments and media segments are requested
+  with a browser TLS/HTTP2 fingerprint again, so Chaturbate records and plays in the live viewer.
+  This needs the new `curl_cffi` dependency (bundled in the engine and installed in Docker).
+
 ## 0.10.12 - 2026-12-09
 
 ### Added

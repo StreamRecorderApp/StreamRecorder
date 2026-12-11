@@ -9,6 +9,13 @@ import zlib
 
 import aiohttp
 
+try:
+    # Cliente con la huella TLS/HTTP2 de Chrome. Algunos CDN (Chaturbate) responden
+    # «403 w3: Forbidden» a cualquier cliente "de script", aunque las cabeceras sean las mismas.
+    from curl_cffi.requests import AsyncSession as BrowserSession
+except ImportError:  # sin el paquete se sigue usando aiohttp (con los CDN que no filtran)
+    BrowserSession = None
+
 from core.fmp4_fix import init_resolution
 
 # Claves conocidas de Mouflon (extraídas de bundle de producción de Stripchat)
@@ -41,10 +48,13 @@ class RateLimited(Exception):
 class BasePlatform(ABC):
     name: str = "Base"
     api_min_interval: float = 0.0  # segundos mínimos entre consultas a la API de la plataforma
+    # ¿Las listas y segmentos solo se pueden pedir con la huella TLS de un navegador?
+    media_needs_browser_tls: bool = False
 
     def __init__(self, session: aiohttp.ClientSession, settings: dict):
         self.session = session
         self.settings = settings
+        self._browser_session = None
         self.headers = {
             "User-Agent": (
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -100,6 +110,44 @@ class BasePlatform(ABC):
                 # Respuesta con la codificación mal puesta: se trata como bloqueo y se descansa
                 raise RateLimited(f"{self.name} devolvió una respuesta ilegible ({exc})") from exc
         return 429, None
+
+    def _browser(self):
+        """Sesión con huella de Chrome, creada solo si la plataforma la necesita.
+
+        Chaturbate responde `403 w3: Forbidden` a aiohttp, requests, curl y ffmpeg, y `200`
+        al mismo enlace pedido con la huella TLS/HTTP2 de un navegador. Se reutiliza una sola
+        sesión por conector y se aplica el proxy configurado, igual que la de aiohttp.
+        """
+        if not self.media_needs_browser_tls or BrowserSession is None:
+            return None
+        if self._browser_session is None:
+            options = {"impersonate": "chrome", "timeout": 25}
+            proxy = str(self.settings.get("proxy_url") or "").strip()
+            if proxy:
+                options["proxy"] = proxy
+            self._browser_session = BrowserSession(**options)
+        return self._browser_session
+
+    async def _media_fetch(self, url: str, headers: dict | None = None, timeout: int = 20):
+        """GET de una lista o un segmento. Devuelve (status, content_type, bytes).
+
+        Con `media_needs_browser_tls` se hace con la huella de un navegador; si no, con la
+        sesión aiohttp compartida. Los errores de red se devuelven como status 0.
+        """
+        headers = headers or self.headers
+        browser = self._browser()
+        if browser is not None:
+            try:
+                resp = await browser.get(url, headers=headers, timeout=timeout)
+            except Exception:
+                return 0, "", b""
+            content_type = str(resp.headers.get("content-type") or "")
+            return resp.status_code, content_type, bytes(resp.content)
+        try:
+            async with self.session.get(url, headers=headers, timeout=timeout) as resp:
+                return resp.status, str(resp.content_type or ""), await resp.read()
+        except Exception:
+            return 0, "", b""
 
     @abstractmethod
     async def get_stream_url(self, username: str) -> str | None:
@@ -228,11 +276,11 @@ class BasePlatform(ABC):
             }
 
             try:
-                async with self.session.get(master_url, headers=headers, timeout=15) as resp:
-                    if resp.status != 200:
-                        print(f"[!] Error HTTP {resp.status} al solicitar master playlist: {master_url}")
-                        return (master_url, None)
-                    text = await resp.text()
+                status, _, body = await self._media_fetch(master_url, headers, timeout=15)
+                if status != 200:
+                    print(f"[!] Error HTTP {status} al solicitar master playlist: {master_url}")
+                    return (master_url, None)
+                text = body.decode("utf-8", "replace")
             except Exception as exc:
                 print(f"[!] Excepción de red al resolver master playlist: {exc}")
                 return (master_url, None)
@@ -353,41 +401,40 @@ class BasePlatform(ABC):
         }
 
         try:
-            async with self.session.get(url, headers=headers, timeout=20) as resp:
-                if resp.status != 200:
+            status, content_type, data = await self._media_fetch(url, headers, timeout=20)
+            if status != 200:
+                return False
+            content_type = content_type.lower()
+            if "html" in content_type or "text" in content_type:
+                return False
+
+            if not data or len(data) < 100:
+                return False
+
+            # Descartar respuestas de error HTML disfrazadas
+            head_sample = data[:64].lower()
+            if b"<!doctype" in head_sample or b"<html" in head_sample or b"<error" in head_sample:
+                return False
+            # Una playlist (p. ej. el anuncio previo de Stripchat) no es vídeo
+            if data.lstrip()[:7] == b"#EXTM3U":
+                return False
+
+            # Verificación de integridad elemental para contenedores multimedia
+            dest_suffix = dest_file.suffix.lower()
+            if dest_suffix == ".ts":
+                # MPEG-TS: paquetes de 188 bytes que empiezan por el byte de sincronización 0x47
+                sync = data.find(b"G")
+                if sync < 0 or sync >= 188 or (len(data) > sync + 188 and data[sync + 188] != 0x47):
                     return False
-                content_type = str(resp.content_type).lower()
-                if "html" in content_type or "text" in content_type:
+            elif dest_suffix in (".mp4", ".m4s"):
+                # fMP4 debe contener cajas reconocidas (ftyp, moof, sidx, styp, free)
+                atom_type = data[4:8]
+                if atom_type not in (b"ftyp", b"moof", b"sidx", b"styp", b"free", b"skip"):
                     return False
 
-                data = await resp.read()
-                if not data or len(data) < 100:
-                    return False
-
-                # Descartar respuestas de error HTML disfrazadas
-                head_sample = data[:64].lower()
-                if b"<!doctype" in head_sample or b"<html" in head_sample or b"<error" in head_sample:
-                    return False
-                # Una playlist (p. ej. el anuncio previo de Stripchat) no es vídeo
-                if data.lstrip()[:7] == b"#EXTM3U":
-                    return False
-
-                # Verificación de integridad elemental para contenedores multimedia
-                dest_suffix = dest_file.suffix.lower()
-                if dest_suffix == ".ts":
-                    # MPEG-TS: paquetes de 188 bytes que empiezan por el byte de sincronización 0x47
-                    sync = data.find(b"G")
-                    if sync < 0 or sync >= 188 or (len(data) > sync + 188 and data[sync + 188] != 0x47):
-                        return False
-                elif dest_suffix in (".mp4", ".m4s"):
-                    # fMP4 debe contener cajas reconocidas (ftyp, moof, sidx, styp, free)
-                    atom_type = data[4:8]
-                    if atom_type not in (b"ftyp", b"moof", b"sidx", b"styp", b"free", b"skip"):
-                        return False
-
-                # En otro hilo: con muchas grabaciones a la vez, escribir aquí paraba el motor segundos
-                await asyncio.to_thread(dest_file.write_bytes, data)
-                return True
+            # En otro hilo: con muchas grabaciones a la vez, escribir aquí paraba el motor segundos
+            await asyncio.to_thread(dest_file.write_bytes, data)
+            return True
         except Exception:
             return False
 
@@ -429,16 +476,16 @@ class BasePlatform(ABC):
                 break
 
             try:
-                async with self.session.get(playlist_url, headers=headers, timeout=15) as resp:
-                    if resp.status != 200:
-                        http_errors += 1
-                        if http_errors >= 5 and real_segments_count == 0:
-                            print(f"[!] La lista responde HTTP {resp.status}: se deja de intentar ({playlist_url[:90]})")
-                            break
-                        await asyncio.sleep(poll_interval)
-                        continue
-                    playlist_text = await resp.text()
-                    http_errors = 0
+                status, _, body = await self._media_fetch(playlist_url, headers, timeout=15)
+                if status != 200:
+                    http_errors += 1
+                    if http_errors >= 5 and real_segments_count == 0:
+                        print(f"[!] La lista responde HTTP {status}: se deja de intentar ({playlist_url[:90]})")
+                        break
+                    await asyncio.sleep(poll_interval)
+                    continue
+                playlist_text = body.decode("utf-8", "replace")
+                http_errors = 0
             except Exception:
                 http_errors += 1
                 if http_errors >= 5 and real_segments_count == 0:

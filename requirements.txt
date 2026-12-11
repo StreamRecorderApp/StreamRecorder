@@ -1,2 +1,4 @@
 aiohttp>=3.10.0
 pyyaml>=6.0.2
+# Huella TLS de navegador para los CDN que bloquean clientes de script (Chaturbate)
+curl_cffi>=0.7

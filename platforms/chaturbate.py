@@ -5,6 +5,9 @@ class ChaturbatePlatform(BasePlatform):
     name = "Chaturbate"
     # Chaturbate devuelve 429 si se consulta muy seguido (se comprobó: >1 petición/s ya bloquea).
     api_min_interval = 2.5
+    # El CDN responde «403 w3: Forbidden» a clientes de script (aiohttp, requests, ffmpeg):
+    # solo acepta la huella TLS/HTTP2 de un navegador para las listas y los segmentos.
+    media_needs_browser_tls = True
 
     async def get_stream_url(self, username: str) -> str | None:
         clean_user = username.strip()
