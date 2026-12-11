@@ -5,6 +5,8 @@ import hashlib
 from pathlib import Path
 import re
 from urllib.parse import parse_qs, urlencode, urljoin, urlparse, urlunparse
+import zlib
+
 import aiohttp
 
 from core.fmp4_fix import init_resolution
@@ -65,29 +67,38 @@ class BasePlatform(ABC):
 
     async def _api_get_json(self, url: str, headers: dict | None = None, retries: int = 3):
         """GET de una API con espaciado por host y reintentos ante 429 (demasiadas peticiones).
-        Devuelve (status, json|None). Lanza RateLimited si sigue bloqueando."""
+        Devuelve (status, json|None). Lanza RateLimited si sigue bloqueando o si la respuesta
+        llega corrupta (el WAF de la plataforma a veces devuelve una página mal comprimida)."""
         host = urlparse(url).netloc
         backoff = 3.0
         for attempt in range(retries + 1):
             if self.api_min_interval > 0:
                 await _HostThrottle.wait(host, self.api_min_interval)
-            async with self.session.get(url, headers=headers or self.headers, timeout=15) as resp:
-                if resp.status == 429:
-                    if attempt < retries:
-                        await asyncio.sleep(backoff)
-                        backoff *= 2
-                        continue
-                    raise RateLimited(f"{self.name} bloquea por exceso de peticiones (429)")
-                if resp.status != 200:
-                    # El cuerpo del error suele traer el motivo («sala baneada»...)
+            try:
+                async with self.session.get(url, headers=headers or self.headers, timeout=15) as resp:
+                    if resp.status == 429:
+                        if attempt < retries:
+                            await asyncio.sleep(backoff)
+                            backoff *= 2
+                            continue
+                        raise RateLimited(f"{self.name} bloquea por exceso de peticiones (429)")
+                    if resp.status != 200:
+                        # El cuerpo del error suele traer el motivo («sala baneada»...)
+                        try:
+                            return resp.status, await resp.json(content_type=None)
+                        except zlib.error:
+                            raise
+                        except Exception:
+                            return resp.status, None
                     try:
-                        return resp.status, await resp.json(content_type=None)
+                        return 200, await resp.json(content_type=None)
+                    except zlib.error:
+                        raise
                     except Exception:
-                        return resp.status, None
-                try:
-                    return 200, await resp.json(content_type=None)
-                except Exception:
-                    return 200, None
+                        return 200, None
+            except zlib.error as exc:
+                # Respuesta con la codificación mal puesta: se trata como bloqueo y se descansa
+                raise RateLimited(f"{self.name} devolvió una respuesta ilegible ({exc})") from exc
         return 429, None
 
     @abstractmethod
