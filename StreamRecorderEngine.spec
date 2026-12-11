@@ -13,6 +13,12 @@ hiddenimports = [
 ]
 tmp = collect_all('aiohttp')
 datas += tmp[0]; binaries += tmp[1]; hiddenimports += tmp[2]
+# curl_cffi trae libcurl estático en su extensión: hay que recoger sus binarios/datos
+tmp = collect_all('curl_cffi')
+datas += tmp[0]; binaries += tmp[1]; hiddenimports += tmp[2]
+# ...y certifi, porque curl_cffi toma de ahí el almacén de certificados TLS
+tmp = collect_all('certifi')
+datas += tmp[0]; binaries += tmp[1]; hiddenimports += tmp[2]
 
 a = Analysis(['engine.py'], pathex=['.'], binaries=binaries, datas=datas, hiddenimports=hiddenimports,
              excludes=['webview', 'pystray', 'PIL', 'tkinter'], noarchive=False, optimize=0)
