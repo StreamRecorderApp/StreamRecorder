@@ -25,6 +25,7 @@ from platforms import (
     ChaturbatePlatform,
     StripchatPlatform,
 )
+from platforms.base import RateLimited
 from web_panel import (
     cleanup_partial_renders,
     forget_orphan_dir,
@@ -45,6 +46,11 @@ def describe_error(exc: BaseException) -> str:
         return f"sin conexión con la plataforma ({type(exc).__name__}); se reintenta en la siguiente vuelta"
     text = str(exc).strip()
     return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
+
+
+def offline_backoff(interval: float, fails: int) -> float:
+    """Espera antes de recomprobar un modelo sin directo: 30 s, 60 s, 2 min... hasta 5 min."""
+    return min(300.0, max(30.0, interval) * 2 ** max(0, fails - 1))
 
 
 def parse_stream_url(raw_url: str) -> tuple[str, str] | None:
@@ -154,6 +160,9 @@ async def record_worker(
         print(f"[>] Captura finalizada ({len(valid_segs)} segs) -> Cola NVENC: {formatted_name}")
         await session_mgr.enqueue_render(session_dir, formatted_name)
     else:
+        # Nada grabado: no reintentar en bucle (enlace caducado, CDN que rechaza...); se da
+        # un respiro a este modelo y se vuelve a probar en unos minutos.
+        session_mgr.check_backoff[key] = time.time() + 120
         print(f"[i] Sin segmentos reales en {formatted_name}, limpiando temporal.")
         if session_dir.exists():
             await asyncio.to_thread(shutil.rmtree, session_dir, ignore_errors=True)
@@ -599,24 +608,43 @@ async def poll_loop(
             username = model["username"]
             platform_name = model["platform"]
             connector = connectors.get(platform_name.lower())
+            m_key = model_key(platform_name, username)
 
             if connector is None:
                 print(f"[!] Sin conector para plataforma '{platform_name}' ({username})")
                 continue
 
-            if not session_mgr.state.in_focus(model_key(platform_name, username)):
+            if not session_mgr.state.in_focus(m_key):
                 continue  # modo solo activo y este modelo no está incluido
+
+            # Retroceso: los modelos que llevan un rato sin directo se comprueban menos y
+            # una plataforma que ha bloqueado por exceso de peticiones descansa un poco.
+            if session_mgr.check_backoff.get(m_key, 0) > time.time():
+                continue
+            if session_mgr.platform_cooldown.get(platform_name.lower(), 0) > time.time():
+                continue
 
             if await session_mgr.is_recording(username, platform_name):
                 continue
 
             try:
                 stream_url = await connector.get_stream_url(username)
+            except RateLimited as exc:
+                session_mgr.platform_cooldown[platform_name.lower()] = time.time() + 90
+                print(f"[!] {describe_error(exc)}. Se deja de comprobar {platform_name} un rato.")
+                continue
             except Exception as exc:
                 print(f"[!] Error comprobando {username} ({platform_name}): {describe_error(exc)}")
                 continue
 
-            m_key = model_key(platform_name, username)
+            if stream_url:
+                session_mgr.check_backoff.pop(m_key, None)
+                session_mgr.check_failures.pop(m_key, None)
+            else:
+                fails = session_mgr.check_failures.get(m_key, 0) + 1
+                session_mgr.check_failures[m_key] = fails
+                session_mgr.check_backoff[m_key] = time.time() + offline_backoff(interval, fails)
+
             reason = getattr(connector, "unrecordable", {}).get(username.strip().lower())
             if reason:
                 if session_mgr.unrecordable.get(m_key) != reason:

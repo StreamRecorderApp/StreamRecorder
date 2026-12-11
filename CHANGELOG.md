@@ -17,6 +17,10 @@ offering an update).
   `1080p`/`720p`/`480p`.
 
 ### Fixed
+- Chaturbate: fewer rate-limit (429) hits with a long watch list. Offline models are checked with
+  a growing delay (up to 5 minutes), a rate-limited platform rests, and a model whose session
+  ended without segments waits a couple of minutes before retrying. Banned rooms show the reason
+  in the panel.
 - Render view: the bar now fills while merging without re-encoding, not only with NVENC, because
   the copy step reports ffmpeg's progress too.
 - HLS recording: the highest resolution variant is chosen instead of the highest advertised
