@@ -26,6 +26,9 @@ class SessionManager:
         self.stalled_keys: set[str] = set()           # grabaciones cortadas por el vigilante
         self.recently_ended: dict[str, float] = {}    # clave -> fin de su última grabación (para reabrirla cuanto antes)
         self.unrecordable: dict[str, str] = {}        # clave -> motivo (en directo pero no grabable)
+        self.check_backoff: dict[str, float] = {}     # clave -> no comprobar antes de esta hora
+        self.check_failures: dict[str, int] = {}      # comprobaciones seguidas sin directo
+        self.platform_cooldown: dict[str, float] = {}  # plataforma -> no consultar antes de esta hora
         self.waiting_limit: set[str] = set()          # en directo pero sin hueco (límite de grabaciones)
         self.preempted_keys: set[str] = set()         # cortadas para dejar sitio a una de más prioridad
         from collections import deque

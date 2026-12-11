@@ -49,6 +49,10 @@ Shorter intervals detect live streams sooner but increase platform requests. Cha
 answer with HTTP 429 if you check too often, especially with many models. 30 seconds is a good
 default; 60 seconds is safer for large lists.
 
+The interval is a minimum: a model that stays offline is checked less and less often (up to every
+5 minutes), a platform that answers 429 rests for a bit, and a model whose session ended without
+segments waits a couple of minutes. That keeps a long list from hammering the APIs.
+
 ### Maximum simultaneous recordings
 
 `0` means no limit. When the limit is reached, a higher-priority model can preempt the newest

@@ -1,0 +1,45 @@
+import asyncio
+
+from platforms.chaturbate import ChaturbatePlatform
+
+
+class _Resp:
+    def __init__(self, status: int, data):
+        self.status = status
+        self._data = data
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def json(self, content_type=None):
+        return self._data
+
+
+class _Session:
+    def __init__(self, status: int, data):
+        self.status = status
+        self.data = data
+
+    def get(self, *args, **kwargs):
+        return _Resp(self.status, self.data)
+
+
+def _platform(status: int, data) -> ChaturbatePlatform:
+    plat = ChaturbatePlatform(_Session(status, data), {})
+    plat.api_min_interval = 0  # sin el espaciado real en el test
+    return plat
+
+
+def test_sala_baneada_explica_el_motivo():
+    plat = _platform(403, {"status": 403, "detail": "This room has been banned."})
+    assert asyncio.run(plat.get_stream_url("hidden_gem_")) is None
+    assert plat.unrecordable["hidden_gem_"] == "This room has been banned."
+
+
+def test_sala_publica_devuelve_el_enlace():
+    plat = _platform(200, {"room_status": "public", "hls_source": "https://edge.example/llhls.m3u8"})
+    assert asyncio.run(plat.get_stream_url("Ana")) == "https://edge.example/llhls.m3u8"
+    assert "ana" not in plat.unrecordable
