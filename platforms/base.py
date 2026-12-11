@@ -60,6 +60,8 @@ class BasePlatform(ABC):
         self.last_master_variants: list[dict] = []
         # usuario (minúsculas) -> motivo por el que no se puede grabar aunque esté en directo
         self.unrecordable: dict[str, str] = {}
+        # la última resolución de lista maestra salió bien (para no reintentar un enlace muerto)
+        self.last_resolve_ok: bool = True
 
     async def _api_get_json(self, url: str, headers: dict | None = None, retries: int = 3):
         """GET de una API con espaciado por host y reintentos ante 429 (demasiadas peticiones).
@@ -77,7 +79,11 @@ class BasePlatform(ABC):
                         continue
                     raise RateLimited(f"{self.name} bloquea por exceso de peticiones (429)")
                 if resp.status != 200:
-                    return resp.status, None
+                    # El cuerpo del error suele traer el motivo («sala baneada»...)
+                    try:
+                        return resp.status, await resp.json(content_type=None)
+                    except Exception:
+                        return resp.status, None
                 try:
                     return 200, await resp.json(content_type=None)
                 except Exception:
@@ -201,6 +207,7 @@ class BasePlatform(ABC):
         puede haberlo cambiado otra sesión mientras esta esperaba a la red.
         """
         self.last_master_variants = []
+        self.last_resolve_ok = False
         if not text:
             parsed_master = urlparse(master_url)
             headers = {
@@ -222,6 +229,7 @@ class BasePlatform(ABC):
         if not text or "#EXTM3U" not in text:
             print(f"[!] Respuesta no válida como HLS (#EXTM3U ausente): {master_url}")
             return (master_url, None)
+        self.last_resolve_ok = True
 
         # Detectar tokens Mouflon PSCH en master playlist
         mouflon_schemes = re.findall(r"^#EXT-X-MOUFLON:PSCH:([^:\r\n]+):([^\r\n]+)", text, re.MULTILINE)
@@ -529,6 +537,11 @@ class BasePlatform(ABC):
         )
         session_name = Path(session_dir).name
         self.media_urls[session_name] = (video_playlist_url, audio_playlist_url)
+        if not self.last_resolve_ok and not variants:
+            # El enlace ya no vale (token de un solo uso o caducado): no insistir con la misma
+            # URL. El motor dará un respiro al modelo y lo reintentará más tarde.
+            print(f"[!] {session_name}: no se pudo leer la lista de emisión; se reintentará más tarde")
+            return session_dir
         quality_setting = str(self.settings.get("recording_quality", "best"))
         if variants:
             self.media_variants[session_name] = variants
