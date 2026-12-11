@@ -1,5 +1,9 @@
 import asyncio
+import zlib
 
+import pytest
+
+from platforms.base import RateLimited
 from platforms.chaturbate import ChaturbatePlatform
 
 
@@ -43,3 +47,20 @@ def test_sala_publica_devuelve_el_enlace():
     plat = _platform(200, {"room_status": "public", "hls_source": "https://edge.example/llhls.m3u8"})
     assert asyncio.run(plat.get_stream_url("Ana")) == "https://edge.example/llhls.m3u8"
     assert "ana" not in plat.unrecordable
+
+
+class _RespCorrupta(_Resp):
+    async def json(self, content_type=None):
+        raise zlib.error("Error -3 while decompressing data: incorrect header check")
+
+
+class _SessionCorrupta(_Session):
+    def get(self, *args, **kwargs):
+        return _RespCorrupta(200, None)
+
+
+def test_respuesta_corrupta_se_trata_como_bloqueo():
+    plat = ChaturbatePlatform(_SessionCorrupta(200, None), {})
+    plat.api_min_interval = 0
+    with pytest.raises(RateLimited):
+        asyncio.run(plat._api_get_json("https://chaturbate.com/api/chatvideocontext/x/"))
