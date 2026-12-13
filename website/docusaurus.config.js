@@ -8,6 +8,16 @@ const config = {
   tagline: 'Every live stream, kept.',
   favicon: 'img/icon.png',
 
+  scripts: [
+    // GoatCounter (privacy-friendly analytics). Create the site at goatcounter.com
+    // and change the code below if it is taken.
+    {
+      src: 'https://gc.zgo.at/count.js',
+      defer: true,
+      'data-goatcounter': 'https://streamrecorder.goatcounter.com/count',
+    },
+  ],
+
   url: 'https://streamrecorderapp.github.io',
   baseUrl: '/StreamRecorder/',
   organizationName: 'StreamRecorderApp',
@@ -113,6 +123,7 @@ const config = {
             items: [
               { label: 'Getting started', to: '/docs/' },
               { label: 'Install', to: '/docs/install' },
+              { label: 'Record live streams', to: '/record-live-streams' },
               { label: 'Configuration', to: '/docs/configuration' },
               { label: 'Troubleshooting', to: '/docs/troubleshooting' },
               { label: 'News', to: '/blog' },
