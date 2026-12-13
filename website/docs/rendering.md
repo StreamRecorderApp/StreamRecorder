@@ -52,6 +52,20 @@ fails; the log then shows the original remux error. Keep the temporary folder in
 The codec applies to the next renders. Changing it does not re-encode videos that are already
 finished.
 
+## Watermark
+
+`watermark_text` (default empty) burns a small text into the bottom-right corner of the final video,
+semi-transparent white with a soft shadow, for example `StreamRecorder`. The size and margin scale
+with the video height, so it looks the same on 720p and 1080p.
+
+A watermark forces a re-encode, so a render with it is no longer the instant, lossless merge even in
+copy mode. The engine tries the selected NVENC encoder first and falls back to the CPU (`libx264`)
+if NVENC is missing or fails; if both fail it merges without the watermark rather than losing the
+recording, and the log says so.
+
+The font comes from the system: Arial/Segoe UI on Windows, Arial/Helvetica on macOS, DejaVu Sans or
+Liberation Sans on Linux. The Docker image installs `fonts-dejavu-core`.
+
 ## Simultaneous renders
 
 `max_concurrent_renders` (default `2`) controls how many sessions are rendered at once. More

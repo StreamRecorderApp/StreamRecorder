@@ -258,6 +258,8 @@ export const es: Record<string, string> = {
   "set.codecH264": "H.264 — máxima compatibilidad",
   "set.codecHevc": "H.265 / HEVC — 30-50 % menos espacio",
   "set.codecAv1": "AV1 — el que menos ocupa",
+  "set.watermark": "Marca de agua en el vídeo final",
+  "set.watermarkHint": "Texto discreto en la esquina inferior derecha. Vacío = sin marca. Al aplicarla, el vídeo se recodifica y la unión deja de ser instantánea.",
   "set.folderPerModel": "Una carpeta por modelo",
   "set.folderPerModelHint": "Guarda los vídeos de cada modelo en su propia carpeta.",
   "set.mergeGap": "Unir cortes del mismo modelo separados menos de",

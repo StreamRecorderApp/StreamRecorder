@@ -258,6 +258,8 @@ export const en: Record<string, string> = {
   "set.codecH264": "H.264 — best compatibility",
   "set.codecHevc": "H.265 / HEVC — 30-50 % smaller",
   "set.codecAv1": "AV1 — smallest files",
+  "set.watermark": "Watermark on the final video",
+  "set.watermarkHint": "Small text in the bottom-right corner. Empty = none. Applying it re-encodes the video, so the merge is no longer instant.",
   "set.folderPerModel": "One folder per model",
   "set.folderPerModelHint": "Saves each model's videos in its own folder.",
   "set.mergeGap": "Merge clips of the same model less than this apart",

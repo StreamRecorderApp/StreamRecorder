@@ -90,6 +90,7 @@ disables the check.
 | One folder per model | `folder_per_model` | `true` | Next render |
 | Merge clips less than | `merge_gap_minutes` | `10` min | Next render |
 | Discard final videos shorter than | `min_recording_seconds` | `60` s | Next render |
+| Watermark text | `watermark_text` | Empty (none) | Next render |
 
 ### Render mode
 
@@ -110,6 +111,15 @@ merging.
 ### Discard short videos
 
 Final videos shorter than this are deleted after merging. `0` disables the check.
+
+### Watermark
+
+Set `watermark_text` to burn a small text into the bottom-right corner of the final video, for
+example `StreamRecorder`. Empty means no watermark. A watermarked video has to be re-encoded when it
+is merged, so the render is no longer the instant, lossless merge: the engine tries NVENC first,
+then the CPU (libx264), and if neither encoder is available it merges the fragments without the
+watermark rather than losing the recording. The font is taken from the system; the Docker image
+installs `fonts-dejavu-core` for it.
 
 ## Notifications and window
 

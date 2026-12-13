@@ -1962,6 +1962,11 @@ def _settings_form_html(config_mgr: ConfigManager) -> str:
             </select>
             <small>Se aplica a los siguientes renders. Los trozos con códec distinto no se unen entre sí.</small>
           </label>
+          <label class="field">
+            <span>Marca de agua en el vídeo final</span>
+            <input type="text" name="watermark_text" maxlength="64" placeholder="StreamRecorder" value="{escape(str(st.get('watermark_text', '')))}" />
+            <small>Texto discreto en la esquina inferior derecha. Vacío = sin marca. Al ponerla, el vídeo se recodifica al unirlo (tarda más que la unión instantánea).</small>
+          </label>
           <label class="check"><input type="checkbox" name="folder_per_model"{chk("folder_per_model", True)} /> Guardar cada modelo en su propia carpeta</label>
           <small class="muted">Los vídeos que ya tienes no se mueven.</small>
         </div>
@@ -2064,6 +2069,7 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
     st["webhook_template"] = str(form.get("webhook_template", st.get("webhook_template", "")) or "").strip() or DEFAULT_TEMPLATE
     codec = str(form.get("video_codec", st.get("video_codec", "h264")) or "h264").lower()
     st["video_codec"] = codec if codec in CODECS else "h264"
+    st["watermark_text"] = str(form.get("watermark_text", st.get("watermark_text", "")) or "").strip()[:64]
     st["folder_per_model"] = form.get("folder_per_model") is not None
     launch = str(form.get("recording_on_launch", st.get("recording_on_launch", "off")))
     st["recording_on_launch"] = launch if launch in ("off", "on", "last") else "off"
