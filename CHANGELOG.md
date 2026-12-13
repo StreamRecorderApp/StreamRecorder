@@ -3,7 +3,7 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
-## Unreleased
+## 0.10.13 - 2026-12-13
 
 ### Fixed
 - Chaturbate recording: the video CDN now answers `403 w3: Forbidden` to every script client
