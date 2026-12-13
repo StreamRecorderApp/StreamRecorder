@@ -9,6 +9,8 @@ offering an update).
 - Watermark: `watermark_text` burns a small text into the bottom-right corner of the final video
   (off by default). A watermarked video is re-encoded when it is merged — NVENC first, CPU
   (`libx264`) as a fallback — so the merge is no longer the instant, lossless one.
+- Docs: a `record-live-streams` landing page for people arriving from social and video sites, with
+  GoatCounter analytics.
 
 ## 0.10.13 - 2026-12-13
 
