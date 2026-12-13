@@ -3,6 +3,13 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## Unreleased
+
+### Added
+- Watermark: `watermark_text` burns a small text into the bottom-right corner of the final video
+  (off by default). A watermarked video is re-encoded when it is merged — NVENC first, CPU
+  (`libx264`) as a fallback — so the merge is no longer the instant, lossless one.
+
 ## 0.10.13 - 2026-12-13
 
 ### Fixed

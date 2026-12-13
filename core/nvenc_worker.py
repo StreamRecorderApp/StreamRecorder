@@ -1,8 +1,10 @@
 import asyncio
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import time
 import uuid
 
@@ -56,6 +58,7 @@ class NvencWorker:
         self.audio_bitrate = str(st.get("audio_bitrate", "128k"))
         codec = str(st.get("video_codec", "h264")).lower()
         self.codec = codec if codec in CODECS else "h264"
+        self.watermark_text = str(st.get("watermark_text", "") or "").strip()
         self.folder_per_model = bool(st.get("folder_per_model", True))
         # "copy": une los trozos sin recodificar (rápido, sin pérdida). "nvenc": recodifica con la gráfica
         mode = str(st.get("render_mode", "copy")).lower()
@@ -118,6 +121,129 @@ class NvencWorker:
         ff = Path(self.ffmpeg_path)
         cand = ff.with_name(ff.name.replace("ffmpeg", "ffprobe"))
         return str(cand) if cand.exists() else "ffprobe"
+
+    @staticmethod
+    def _watermark_font() -> str | None:
+        """Primera fuente legible del sistema, para dibujar la marca de agua (drawtext)."""
+        if os.name == "nt":
+            fonts = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
+            cands = [fonts / n for n in ("arialbd.ttf", "segoeuib.ttf", "arial.ttf", "segoeui.ttf")]
+        elif sys.platform == "darwin":
+            cands = [Path("/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
+                     Path("/System/Library/Fonts/Helvetica.ttc")]
+        else:
+            cands = [Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+                     Path("/usr/share/fonts/TTF/DejaVuSans-Bold.ttf"),
+                     Path("/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf"),
+                     Path("/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf")]
+        for cand in cands:
+            try:
+                if cand.is_file():
+                    return str(cand)
+            except OSError:
+                pass
+        return None
+
+    @staticmethod
+    def _filter_path(path: Path) -> str:
+        """Ruta dentro de un valor de filtro ffmpeg: barras normales y ':' escapado."""
+        return str(path).replace("\\", "/").replace(":", "\\:")
+
+    def _drawtext_filter(self, text_file: Path, width: int, height: int) -> str:
+        """Filtro drawtext discreto (esquina inferior derecha) con el texto de la marca de agua."""
+        size = max(16, int(height / 30))
+        margin = max(12, int(height / 60))
+        parts = [
+            f"drawtext=textfile='{self._filter_path(text_file)}'",
+            "expansion=none",
+            "fontcolor=white@0.62",
+            f"fontsize={size}",
+            f"x=w-tw-{margin}",
+            f"y=h-th-{margin}",
+            "shadowcolor=black@0.65",
+            "shadowx=2",
+            "shadowy=2",
+        ]
+        font = self._watermark_font()
+        if font:
+            parts.append(f"fontfile='{self._filter_path(Path(font))}'")
+        return ":".join(parts)
+
+    def _video_size(self, media: Path, key: str | None = None) -> tuple[int, int] | None:
+        """Ancho y alto del primer flujo de vídeo (para el tamaño de la marca de agua)."""
+        try:
+            res = subprocess.run(
+                [self._ffprobe_path(), "-v", "error", *(["-decryption_key", key] if key else []),
+                 "-select_streams", "v:0", "-show_entries", "stream=width,height",
+                 "-of", "json", str(media)],
+                capture_output=True, text=True, timeout=60,
+            )
+            streams = json.loads(res.stdout or "{}").get("streams", [])
+            if streams:
+                return int(streams[0]["width"]), int(streams[0]["height"])
+        except Exception:
+            pass
+        return None
+
+    async def _encode_render(self, merged_video: Path, key: str | None, merged_audio: Path | None,
+                             has_audio: bool, encoder: str, encoder_extra: list[str],
+                             vf: str | None, temp_out: Path, on_progress) -> tuple[bool, str]:
+        """Recodifica el vídeo unido (NVENC o libx264, con marca de agua opcional) en temp_out."""
+        cmd = [self.ffmpeg_path, "-y", "-nostats", "-progress", "pipe:1",
+               *(["-decryption_key", key] if key else []), "-i", str(merged_video)]
+        if has_audio:
+            cmd.extend(["-i", str(merged_audio)])
+        cmd.extend(["-map", "0:v:0"])
+        cmd.extend(["-map", "1:a?"] if has_audio else ["-map", "0:a?"])
+        cmd.extend(["-c:v", encoder, *encoder_extra])
+        if encoder.endswith("_nvenc"):
+            cmd.extend(["-preset", self.preset, "-rc", "vbr", "-cq", self.cq])
+        else:
+            cmd.extend(["-preset", "veryfast", "-crf", "22"])
+        if vf:
+            cmd.extend(["-vf", vf])
+        cmd.extend([
+            "-af", "aresample=async=1",
+            "-c:a", "aac",
+            "-b:a", self.audio_bitrate,
+            "-movflags", "+faststart",
+            str(temp_out),
+        ])
+
+        process = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+
+        async def read_progress() -> None:
+            # Bloques "clave=valor" de -progress; out_time_us = microsegundos de vídeo hechos
+            done, speed = 0.0, None
+            while True:
+                line = await process.stdout.readline()
+                if not line:
+                    break
+                k, _, val = line.decode(errors="ignore").strip().partition("=")
+                if k in ("out_time_us", "out_time_ms") and val.isdigit():
+                    done = int(val) / 1_000_000
+                elif k == "speed" and val.endswith("x"):
+                    try:
+                        speed = float(val[:-1])
+                    except ValueError:
+                        pass
+                elif k == "progress":
+                    on_progress(done, speed)
+
+        self._procs.add(process)
+        progress_task = asyncio.create_task(read_progress())
+        try:
+            stderr = await process.stderr.read()
+            await process.wait()
+            await progress_task
+        finally:
+            self._procs.discard(process)
+        ok = process.returncode == 0 and temp_out.exists() and temp_out.stat().st_size > 0
+        return ok, stderr.decode(errors="ignore")
 
     def _has_audio_stream(self, media: Path) -> bool:
         """True si ffprobe encuentra al menos una pista de audio en el archivo."""
@@ -359,7 +485,7 @@ class NvencWorker:
             if key:
                 print(f"[i] {formatted_name}: emisión cifrada (SAMPLE-AES), se descifra al unir")
 
-            copy_mode = self.render_mode == "copy"
+            copy_mode = self.render_mode == "copy" and not self.watermark_text
 
             def copy_time(seconds: float) -> None:
                 known = total if isinstance(total, (int, float)) and total > 0 else None
@@ -370,12 +496,14 @@ class NvencWorker:
             if copy_mode:
                 print(f"[>] Uniendo sin recodificar: {formatted_name}")
             else:
-                print(f"[>] Renderizando NVENC ({CODECS[self.codec][0]}): {formatted_name}")
+                enc = CODECS[self.codec][0]
+                print(f"[>] Renderizando{' con marca de agua' if self.watermark_text else ''} ({enc}): {formatted_name}")
 
             job_id = uuid.uuid4().hex
             merged_video = self.temp_dir / f"vid_{job_id}.mp4"
             merged_audio = self.temp_dir / f"aud_{job_id}.mp4"
             temp_out = self.temp_dir / f"out_{job_id}.mp4"
+            text_file: Path | None = None
             has_separate_audio = len(audio_chunks) > 0
 
             try:
@@ -424,66 +552,48 @@ class NvencWorker:
 
                 report(stage="Renderizando", done=0.0, total=total, speed=None)
 
-                cmd = [self.ffmpeg_path, "-y", "-nostats", "-progress", "pipe:1",
-                       *(["-decryption_key", key] if key else []), "-i", str(merged_video)]
-                if has_separate_audio:
-                    cmd.extend(["-i", str(merged_audio)])
+                def encode_progress(done: float, speed: float | None) -> None:
+                    report(stage="Renderizando", done=done, total=total, speed=speed)
 
-                cmd.extend(["-map", "0:v:0"])
-                if has_separate_audio:
-                    cmd.extend(["-map", "1:a?"])
-                else:
-                    cmd.extend(["-map", "0:a?"])
+                vf = None
+                if self.watermark_text:
+                    size = await asyncio.to_thread(self._video_size, merged_video, key)
+                    w, h = size if size else (1920, 1080)
+                    text_file = self.temp_dir / f"wm_{job_id}.txt"
+                    await asyncio.to_thread(text_file.write_text, self.watermark_text, encoding="utf-8")
+                    vf = self._drawtext_filter(text_file, w, h)
+                    print(f"[i] {formatted_name}: marca de agua en el vídeo final ({w}x{h})")
 
-                cmd.extend([
-                    "-c:v", CODECS[self.codec][0],
-                    *CODECS[self.codec][1],
-                    "-preset", self.preset,
-                    "-rc", "vbr",
-                    "-cq", self.cq,
-                    # aresample=async: el audio sigue a sus marcas de tiempo (rellena con silencio los
-                    # trozos perdidos y no se atasca con paquetes de duración corrupta)
-                    "-af", "aresample=async=1",
-                    "-c:a", "aac",
-                    "-b:a", self.audio_bitrate,
-                    "-movflags", "+faststart",
-                    str(temp_out),
-                ])
+                attempts = [(CODECS[self.codec][0], CODECS[self.codec][1])]
+                if self.watermark_text:
+                    # Sin NVENC (o si falla) se recodifica en CPU para no perder la marca de agua.
+                    attempts.append(("libx264", []))
 
-                process = await asyncio.create_subprocess_exec(
-                    *cmd,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
+                ok = False
+                last_err = ""
+                for encoder, extra in attempts:
+                    ok, last_err = await self._encode_render(
+                        merged_video, key, merged_audio if has_separate_audio else None,
+                        has_separate_audio, encoder, extra, vf, temp_out, encode_progress,
+                    )
+                    if ok:
+                        print(f"[✓] Completado con éxito: {out_file.name} ({encoder})")
+                        break
+                    print(f"[!] {formatted_name}: fallo al recodificar con {encoder}: {last_err.strip()[-300:]}")
+                    if not self.watermark_text:
+                        break
 
-                async def read_progress() -> None:
-                    # Bloques "clave=valor" de -progress; out_time_us = microsegundos de vídeo hechos
-                    done, speed = 0.0, None
-                    while True:
-                        line = await process.stdout.readline()
-                        if not line:
-                            break
-                        key, _, val = line.decode(errors="ignore").strip().partition("=")
-                        if key in ("out_time_us", "out_time_ms") and val.isdigit():
-                            done = int(val) / 1_000_000
-                        elif key == "speed" and val.endswith("x"):
-                            try:
-                                speed = float(val[:-1])
-                            except ValueError:
-                                pass
-                        elif key == "progress":
-                            report(stage="Renderizando", done=done, total=total, speed=speed)
+                if not ok and self.watermark_text:
+                    # Último recurso: unir sin recodificar antes que perder la grabación.
+                    print(f"[!] {formatted_name}: no se pudo aplicar la marca de agua; se une sin ella")
+                    if await self._copy_render(str(merged_video), audio_arg, formatted_name, out_file,
+                                               job_id, None, key=key, work_dir=session_dir,
+                                               on_time=copy_time):
+                        report(stage="Uniendo sin recodificar", done=total, total=total, speed=None)
+                        await asyncio.to_thread(self._cleanup_session, session_dir, formatted_name)
+                        return True
 
-                self._procs.add(process)
-                progress_task = asyncio.create_task(read_progress())
-                try:
-                    stderr = await process.stderr.read()
-                    await process.wait()
-                    await progress_task
-                finally:
-                    self._procs.discard(process)
-
-                if process.returncode == 0 and temp_out.exists() and temp_out.stat().st_size > 0:
+                if ok:
                     # Mover a otra unidad copia el archivo entero: se copia con un nombre temporal
                     # y se renombra al final, para que un corte a mitad no deje un vídeo a medias
                     # con el nombre definitivo (al reabrir se tomaría por hecho y se borrarían los trozos)
@@ -502,9 +612,11 @@ class NvencWorker:
                     await asyncio.to_thread(self._cleanup_session, session_dir, formatted_name)
                     return True
 
-                print(f"[X] Error FFmpeg en {formatted_name}: {stderr.decode(errors='ignore')[-300:]}")
+                print(f"[X] Error FFmpeg en {formatted_name}: {last_err.strip()[-300:]}")
                 return False
             finally:
                 merged_video.unlink(missing_ok=True)
                 merged_audio.unlink(missing_ok=True)
                 temp_out.unlink(missing_ok=True)
+                if text_file is not None:
+                    text_file.unlink(missing_ok=True)

@@ -3,7 +3,7 @@ FROM python:3.12-slim
 
 # ffmpeg del sistema: el motor lo usa para grabar y unir los vídeos.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg tini \
+    && apt-get install -y --no-install-recommends ffmpeg tini fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

@@ -86,6 +86,7 @@ DEFAULT_CONFIG = {
         "close_to_tray": True,            # la X de la ventana minimiza a la bandeja
         "stall_seconds": 90,              # reiniciar una grabación si no llegan segmentos en X s
         "video_codec": "h264",            # h264 | hevc | av1 (NVENC)
+        "watermark_text": "",             # marca de agua en el vídeo final (vacío = sin marca)
         "folder_per_model": True,         # guardar cada modelo en su subcarpeta
         "cleanup_max_age_days": 0,        # borrar vídeos de más de X días (0 = nunca)
         "cleanup_max_gb_per_model": 0,    # máximo de GB por modelo, borra los más antiguos (0 = sin límite)
