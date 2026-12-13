@@ -188,6 +188,10 @@
             <div><b>{t("set.folderPerModel")}</b><small>{t("set.folderPerModelHint")}</small></div>
             <div class="in"><button type="button" class="sw" class:on={s.folder_per_model} role="switch" aria-checked={!!s.folder_per_model} aria-label={t("set.folderPerModel")} onclick={() => (s!.folder_per_model = !s!.folder_per_model)}></button></div>
           </div>
+          <div class="fld col">
+            <div><b>{t("set.watermark")}</b><small>{t("set.watermarkHint")}</small></div>
+            <input type="text" maxlength="64" bind:value={s.watermark_text} placeholder="StreamRecorder" />
+          </div>
           <div class="fld">
             <div><b>{t("set.mergeGap")}</b><small>{t("set.noMerge")}</small></div>
             <div class="in"><input type="number" min="0" max="240" bind:value={s.merge_gap_minutes} /><span class="u">min</span></div>
