@@ -251,6 +251,10 @@
             <input type="text" bind:value={s.proxy_url} placeholder="http://usuario:clave@proxy:8080" />
           </div>
           <div class="fld col">
+            <div><b>{t("set.dns")}</b><small>{t("set.dnsHint")}</small></div>
+            <input type="text" bind:value={s.dns_servers} placeholder="1.1.1.1, 9.9.9.9" />
+          </div>
+          <div class="fld col">
             <div><b>{t("set.webhook")}</b><small>{t("set.webhookHint")}</small></div>
             <input type="text" bind:value={s.webhook_url} placeholder="https://discord.com/api/webhooks/..." />
           </div>

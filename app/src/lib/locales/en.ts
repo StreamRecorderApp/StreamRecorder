@@ -287,6 +287,8 @@ export const en: Record<string, string> = {
   "set.networkLead": "Proxy for outgoing connections and a webhook that receives the same notices as the app.",
   "set.proxy": "Proxy",
   "set.proxyHint": "Empty = direct connection. HTTP or HTTPS proxy for the platforms and downloads. Applies after the engine restarts.",
+  "set.dns": "DNS servers for downloads",
+  "set.dnsHint": "Empty = the system ones. If your network DNS is slow or failing (HTTP 0 errors on Chaturbate), put responsive servers here, separated by commas. Applies after the engine restarts.",
   "set.webhook": "Webhook",
   "set.webhookHint": "Empty = disabled. Any URL that accepts JSON: Discord, ntfy, Telegram...",
   "set.webhookTemplate": "Webhook JSON body",
