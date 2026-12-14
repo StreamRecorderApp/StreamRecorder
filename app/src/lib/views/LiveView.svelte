@@ -124,6 +124,18 @@
     if (res.ok) { raw = ""; showAdd = false; }
   }
 
+  // ---------- grabar una URL ahora (sin añadirla a la lista)
+  let recordingUrl = $state(false);
+  async function recordNow() {
+    if (!raw.trim()) return;
+    recordingUrl = true;
+    const res = await post<{ ok: boolean; msg: string }>("/api/record-url", { url: raw })
+      .catch(() => ({ ok: false, msg: t("common.engineDown") }));
+    recordingUrl = false;
+    toast(res.msg, res.ok ? "ok" : "warn");
+    if (res.ok) { raw = ""; showAdd = false; }
+  }
+
   // ---------- importar / exportar la lista
   let showTransfer = $state(false);
   let transferText = $state("");
@@ -231,6 +243,7 @@
           {#each ["Chaturbate", "Stripchat", "AmateurTV", "CamSoda"] as p}<option>{p}</option>{/each}
         </select>
         <button class="primary" type="submit" disabled={adding || !raw.trim()}>{t("live.add")}</button>
+        <button class="sm" type="button" title={t("live.recordNowHint")} disabled={recordingUrl || !raw.trim()} onclick={recordNow}>{t("live.recordNow")}</button>
         <button class="ghost" type="button" title={t("common.cancel")} onclick={() => (showAdd = false)}><Icon name="close" size={16} /></button>
       </form>
     {/if}

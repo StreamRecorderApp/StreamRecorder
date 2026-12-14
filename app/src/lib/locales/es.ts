@@ -165,6 +165,8 @@ export const es: Record<string, string> = {
   "live.addPlaceholder": "Pega un enlace (https://chaturbate.com/usuario) o escribe un usuario",
   "live.platformTitle": "Plataforma si escribes solo el usuario",
   "live.add": "Añadir",
+  "live.recordNow": "Grabar ahora",
+  "live.recordNowHint": "Graba esta URL una vez sin añadirla a la lista de vigilancia (sala de una plataforma o lista HLS directa).",
   "live.importExport": "Importar o exportar modelos",
   "live.transferHint": "Copia la lista como copia de seguridad, o pega YAML para añadir modelos. Los que ya existen no se tocan.",
   "live.exportModels": "Rellenar con la lista actual",
