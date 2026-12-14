@@ -2064,6 +2064,16 @@ def _settings_form_html(config_mgr: ConfigManager) -> str:
             <textarea name="webhook_template" rows="3">{escape(str(st.get('webhook_template', '')))}</textarea>
             <small>Marcadores: {{title}}, {{message}}, {{target}}, {{model}}, {{platform}}, {{time}}. Por defecto, el formato de Discord.</small>
           </label>
+          <label class="field">
+            <span>Bot de Telegram (token)</span>
+            <input type="text" name="telegram_bot_token" placeholder="123456789:AA..." value="{escape(str(st.get('telegram_bot_token', '')))}" />
+            <small>Crea un bot con @BotFather y pega aquí su token para controlar la app desde el móvil (/estado, /grabar, /parar, /cola). Vacío = desactivado. Se aplica al reiniciar el motor.</small>
+          </label>
+          <label class="field">
+            <span>Chat autorizado de Telegram</span>
+            <input type="text" name="telegram_chat_id" placeholder="se descubre al escribir al bot" value="{escape(str(st.get('telegram_chat_id', '')))}" />
+            <small>Vacío = el bot contesta a cualquier chat. Con un id fijado, a los demás les responde «No autorizado». Escribe al bot y te dirá el id si no coincide.</small>
+          </label>
         </div>
 
         <div class="settings-actions"><button type="submit">Guardar ajustes</button></div>
@@ -2148,6 +2158,8 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
         st["record_schedule_enabled"] = False
         path_warnings.append("el horario de grabación tenía la misma hora de inicio y fin; se desactivó")
     st["post_action_command"] = str(form.get("post_action_command", st.get("post_action_command", "")) or "").strip()[:500]
+    for key in ("telegram_bot_token", "telegram_chat_id"):
+        st[key] = str(form.get(key, st.get(key, "")) or "").strip()[:200]
     config_mgr.save()
 
     msg = "Ajustes guardados."

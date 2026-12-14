@@ -31,6 +31,7 @@ class SessionManager:
         self.platform_cooldown: dict[str, float] = {}  # plataforma -> no consultar antes de esta hora
         self.waiting_limit: set[str] = set()          # en directo pero sin hueco (límite de grabaciones)
         self.schedule_paused: str | None = None       # motivo si el horario de grabación está en pausa
+        self.watching_count = 0                       # canales vigilados en la última pasada
         self.preempted_keys: set[str] = set()         # cortadas para dejar sitio a una de más prioridad
         from collections import deque
         self.render_history = deque(maxlen=25)        # renders terminados (para el panel)

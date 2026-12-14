@@ -27,6 +27,8 @@ table below says which.
 | Record only within a schedule | `record_schedule_enabled` | `false` | Immediately |
 | Schedule window | `record_schedule_from` / `record_schedule_to` | `00:00` – `08:00` | Immediately |
 | Action when a video finishes | `post_action_command` | Empty (off) | Next finished video |
+| Telegram bot token | `telegram_bot_token` | Empty (off) | Engine restart |
+| Allowed Telegram chat | `telegram_chat_id` | Empty (any chat) | Engine restart |
 
 ### Language
 
@@ -190,6 +192,25 @@ The default is Discord's format (`{"content": "{title}: {message}"}`). For ntfy 
 `{"chat_id": 123, "text": "{title}: {message}"}` with
 `webhook_url: "https://api.telegram.org/bot<TOKEN>/sendMessage"`. See
 [Configuration](/docs/configuration#webhooks) for examples.
+
+### Telegram control
+
+With `telegram_bot_token` set (create a bot with [@BotFather](https://t.me/BotFather)), the engine
+long-polls the bot and answers commands from your phone:
+
+| Command | What it does |
+| --- | --- |
+| `/estado` | Watching on or off, active recordings, schedule note. |
+| `/grabar` | Starts watching and recording. |
+| `/parar` | Stops watching (running captures close and are queued). |
+| `/cola` | Videos waiting in the render queue. |
+| `/modelos` | How many channels are being watched. |
+| `/ayuda` | The command list. |
+
+Set `telegram_chat_id` to the chat that may control the app. Leave it empty at first, send
+`/start` to the bot, and it replies with the chat id when the message comes from an unknown chat;
+then paste that id in Settings. The token and chat id are read when the engine starts, so restart
+the engine after changing them.
 
 ## Automatic cleanup
 
