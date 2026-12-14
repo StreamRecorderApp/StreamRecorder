@@ -1,9 +1,13 @@
 """Perfil público de cada modelo (para su ficha en la app).
 
 Solo se usa lo que la propia plataforma publica en el perfil de la modelo: nombre que muestra,
-foto, descripción, idiomas, intereses, seguidores, edad (si no la oculta) y la zona que ella
-indica. No se guarda el «nombre real» aunque la plataforma lo devuelva, ni se busca nada fuera
-de la plataforma.
+foto, descripción, idiomas, intereses, seguidores, edad (si no la oculta), la zona que ella
+indica, los enlaces que ella misma escribe en su descripción o lista de deseos y algunos datos
+que publica (género, pelo, ojos...). No se guarda el «nombre real» aunque la plataforma lo
+devuelva, ni se busca nada fuera de la plataforma.
+
+Si la modelo está en tu lista en otra plataforma con el mismo nombre y esta no tiene foto, se
+aprovecha la de la otra (se indica de dónde viene).
 
 Se pide solo al abrir la ficha y se guarda en caché unos días (carpeta «profiles» de los datos),
 para no añadir carga: Chaturbate limita las peticiones (429) y va por el mismo freno que el resto.
@@ -17,6 +21,7 @@ import re
 import time
 from html.parser import HTMLParser
 from pathlib import Path
+import shutil
 
 CACHE_DIR = Path("profiles")  # relativa a la carpeta de datos (el motor trabaja allí)
 TTL_SECONDS = 3 * 86400
@@ -105,6 +110,30 @@ def _plain(text: str | None, limit: int = 2000) -> str:
     return out[:limit]
 
 
+_URL_RE = re.compile(r"https?://[^\s<>\"')\]]+", re.I)
+
+
+def _links(*texts: str | None) -> list[str]:
+    """Enlaces que la modelo escribe en su texto (redes sociales, lista de deseos...)."""
+    out: list[str] = []
+    for text in texts:
+        for raw in _URL_RE.findall(_plain(text or "")):
+            url = raw.rstrip(".,;:!?")
+            if url not in out:
+                out.append(url)
+    return out[:10]
+
+
+def _extras(*items: tuple[str, object]) -> list[dict]:
+    """Datos públicos de la ficha como [{key, value}], sin los vacíos."""
+    out = []
+    for key, value in items:
+        text = str(value or "").strip()
+        if text:
+            out.append({"key": key, "value": text[:120]})
+    return out
+
+
 async def _chaturbate(conn, user: str) -> dict:
     status, d = await conn._api_get_json(f"https://chaturbate.com/api/biocontext/{user}/")
     if status == 404:
@@ -127,6 +156,12 @@ async def _chaturbate(conn, user: str) -> dict:
         "last_broadcast": d.get("last_broadcast"),
         "room_url": f"https://chaturbate.com/{user}/",
         "avatar_url": f"https://thumb.live.mmcdn.com/ri/{user}.jpg",
+        "links": _links(d.get("about_me"), d.get("wish_list")),
+        "extra": _extras(
+            ("gender", d.get("sex")),
+            ("body", d.get("body_decorations")),
+            ("fanclub", f"{d.get('fan_club_cost')} tokens" if d.get("performer_has_fanclub") and d.get("fan_club_cost") else ""),
+        ),
     }
 
 
@@ -171,6 +206,16 @@ async def _stripchat(conn, user: str) -> dict:
         "last_broadcast": None,
         "room_url": f"https://stripchat.com/{mo.get('username') or user}",
         "avatar_url": mo.get("avatarUrlThumb") or mo.get("avatarUrl"),
+        "links": _links(mo.get("description"), mo.get("amazonWishlist")),
+        "extra": _extras(
+            ("gender", mo.get("gender")),
+            ("interested", ", ".join(str(x) for x in (mo.get("interestedIn") or []))),
+            ("hair", mo.get("hairColor")),
+            ("eyes", mo.get("eyeColor")),
+            ("ethnicity", mo.get("ethnicity")),
+            ("body", mo.get("bodyType")),
+            ("pornstar", "Sí" if mo.get("isPornStar") else ""),
+        ),
     }
 
 
@@ -212,6 +257,8 @@ async def _amateur(conn, user: str) -> dict:
         "last_broadcast": None,
         "room_url": f"https://www.amateur.tv/{user}",
         "avatar_url": avatar if isinstance(avatar, str) and avatar.startswith("http") else None,
+        "links": _links(d.get("topic")),
+        "extra": [],
     }
 
 
@@ -254,6 +301,22 @@ async def _download_avatar(conn, url: str, dest: Path) -> None:
         pass
 
 
+def _other_avatar(platform: str, user: str) -> tuple[str, Path] | None:
+    """Foto ya guardada del mismo nombre en otra plataforma (si la sigues también allí)."""
+    if not CACHE_DIR.exists():
+        return None
+    for p in sorted(CACHE_DIR.glob("*.img")):
+        plat, _, u = p.stem.partition("__")
+        if not u or u != user.lower() or plat == platform.lower():
+            continue
+        try:
+            if p.stat().st_size > 0:
+                return plat, p
+        except OSError:
+            continue
+    return None
+
+
 async def get_profile(connectors: dict, platform: str, user: str, refresh: bool = False) -> dict:
     """Perfil de la caché si es reciente; si no (o si se pide), lo descarga de la plataforma."""
     platform = platform.lower()
@@ -284,6 +347,16 @@ async def get_profile(connectors: dict, platform: str, user: str, refresh: bool 
         jp, ip = _paths(platform, user)
         if prof.get("avatar_url"):
             await _download_avatar(conn, prof["avatar_url"], ip)
+        if not avatar_file(platform, user):
+            # Sin foto en esta plataforma: se usa la de otra donde la sigas con el mismo nombre
+            other = _other_avatar(platform, user)
+            if other:
+                other_platform, other_file = other
+                try:
+                    shutil.copyfile(other_file, ip)
+                    prof["avatar_from"] = other_platform
+                except OSError:
+                    pass
         tmp = jp.with_suffix(".jsonpart")
         tmp.write_text(json.dumps(prof, ensure_ascii=False), encoding="utf-8")
         tmp.replace(jp)
