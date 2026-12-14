@@ -29,6 +29,11 @@ ORIGIN = "https://www.amateur.tv"
 EASY_SCHEME = "easystream://"
 
 
+def _retry_delay(idle_rounds: int) -> float:
+    """Espera entre intentos de reconexión: 2 s si acaba de llegar algo, y sube si no llega nada."""
+    return 2.0 if idle_rounds <= 0 else min(8.0, 2.0 ** idle_rounds)
+
+
 def _write_parts_manifest(video: Path, parts: list[dict]) -> None:
     """Manifiesto de tramos cuando la emisión cambió de formato a mitad.
 
@@ -246,9 +251,15 @@ class AmateurTVPlatform(BasePlatform):
                 client = EasyStreamClient(self.session, edge_url, token, sub, headers, media_timeout=grace)
                 access = await client.connect()
                 if not access.recordable:
-                    self.unrecordable[username.lower()] = (
-                        f"En directo, pero solo se puede ver {access.media or access.reason}: no se puede grabar"
-                    )
+                    why = access.reason or access.media or "sin acceso"
+                    if str(access.media or "").lower() in ("", "none"):
+                        self.unrecordable[username.lower()] = (
+                            f"En directo, pero la emisión no está disponible ahora mismo ({why})"
+                        )
+                    else:
+                        self.unrecordable[username.lower()] = (
+                            f"En directo, pero solo se puede ver {access.media}: no se puede grabar"
+                        )
                     return
                 init, key = await client.prepare()
                 stage(init, key)
@@ -268,7 +279,13 @@ class AmateurTVPlatform(BasePlatform):
                     got += 1
                     await asyncio.to_thread((video / f"{n:06d}.m4s").write_bytes, data)
             except EasyStreamError as exc:
-                print(f"[!] {username}: conexión de AmateurTV interrumpida ({exc}); se reintenta")
+                text = str(exc)
+                if any(w in text for w in ("stream_unavailable", "emisión terminó", "not available")):
+                    # La sala figura en directo pero el servidor no ofrece la emisión (show
+                    # terminado, reinicio del codificador o privado): no es un fallo de la app.
+                    print(f"[i] {username}: AmateurTV no ofrece la emisión ahora mismo ({text}); se reintenta")
+                else:
+                    print(f"[!] {username}: conexión de AmateurTV interrumpida ({text}); se reintenta")
             finally:
                 if client is not None:
                     await client.close()
@@ -276,9 +293,12 @@ class AmateurTVPlatform(BasePlatform):
                 return
             idle_rounds = 0 if got else idle_rounds + 1
             if idle_rounds >= 3:
+                self.unrecordable[username.lower()] = (
+                    "En directo, pero AmateurTV no ofrece la emisión (el show puede haber terminado o estar en privado)"
+                )
                 print(f"[i] {username}: sin datos tras varios intentos; se cierra la grabación")
                 return
-            await asyncio.sleep(2)
+            await asyncio.sleep(_retry_delay(idle_rounds))
 
     async def _fetch_text(self, url: str) -> str | None:
         try:

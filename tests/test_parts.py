@@ -145,3 +145,10 @@ def test_load_parts_ignora_sesiones_normales(tmp_path):
     video.mkdir()
     (video / "000000_init.mp4").write_bytes(INIT_A)
     assert NvencWorker._load_parts(video) is None
+
+def test_retry_delay_sube_si_no_llega_nada():
+    from platforms.amateurtv import _retry_delay
+    assert _retry_delay(0) == 2.0
+    assert _retry_delay(1) == 2.0
+    assert _retry_delay(2) == 4.0
+    assert _retry_delay(5) == 8.0
