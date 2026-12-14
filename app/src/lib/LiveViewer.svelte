@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Visor de Directo: hasta 4 emisiones a la vez con el mismo reproductor web en todas las
+  // Visor de Directo: hasta 9 emisiones a la vez con el mismo reproductor web en todas las
   // plataformas. HLS: nativo si el navegador lo soporta (WKWebView en macOS); si no, hls.js
   // (WebView2 en Windows). El audio suena solo en la casilla elegida.
   import { onDestroy, tick } from "svelte";
@@ -17,7 +17,7 @@
   type Live = { ok: boolean; msg?: string; url?: string; variants?: Variant[] };
   type Cell = { name: string; user: string; platform: string; status: "loading" | "playing" | "ended" | "error" | "closed"; msg?: string; variants?: Variant[]; quality?: string };
 
-  const MAX = 4;
+  const MAX = 9;
   const MAX_TRIES = 4;
   let cells = $state<Cell[]>([]);
   let cur = $state<string | null>(null);
@@ -211,6 +211,36 @@
   }
   let opening: Promise<void> = Promise.resolve();
 
+  // ---------- combinaciones guardadas (en este equipo, localStorage)
+  type Layout = { name: string; names: string[] };
+  const LAYOUTS_KEY = "sr_viewer_layouts";
+  function loadLayouts(): Layout[] {
+    try { return JSON.parse(localStorage.getItem(LAYOUTS_KEY) ?? "[]") as Layout[]; } catch { return []; }
+  }
+  let layouts = $state<Layout[]>(loadLayouts());
+  let pickedLayout = $state(-1);
+  function persistLayouts() {
+    try { localStorage.setItem(LAYOUTS_KEY, JSON.stringify(layouts)); } catch { /* sin almacenamiento */ }
+  }
+  function saveLayout() {
+    const names = [...seq];
+    if (!names.length) return;
+    if (layouts.some((l) => l.names.join() === names.join())) { toast(t("viewer.layoutExists")); return; }
+    layouts = [...layouts, { name: t("viewer.layoutName", { n: layouts.length + 1 }), names }];
+    persistLayouts();
+    toast(t("viewer.layoutSaved", { n: names.length }));
+  }
+  async function openLayout(index: number) {
+    const layout = layouts[index];
+    if (!layout) return;
+    closeAll();
+    for (const n of layout.names) await add(n);
+  }
+  function deleteLayout(index: number) {
+    layouts = layouts.filter((_, i) => i !== index);
+    persistLayouts();
+  }
+
   async function openCell(c: Cell, name: string, depth = 0) {
     if (isClosed(c)) return;
     // Enlace nuevo cada vez: Chaturbate los da de un solo uso
@@ -354,7 +384,7 @@
     if (e.key === "Escape" && full) { e.preventDefault(); setFull(false); }
     else if (e.key.toLowerCase() === "f") { e.preventDefault(); setFull(!full); }
     else if (e.key.toLowerCase() === "m") { e.preventDefault(); muted = !muted; applyAudio(); }
-    else if (/^[1-4]$/.test(e.key) && ordered[Number(e.key) - 1]) { e.preventDefault(); pick(ordered[Number(e.key) - 1].name); }
+    else if (/^[1-9]$/.test(e.key) && ordered[Number(e.key) - 1]) { e.preventDefault(); pick(ordered[Number(e.key) - 1].name); }
   }
 
   const statusText = (c: Cell) =>
@@ -463,6 +493,16 @@
           </span>
         {/each}
         <span class="hint">{ordered.length < MAX ? t("viewer.hintMore") : ""}{t("viewer.hintKeys")}</span>
+        <span class="layout-bar">
+          <button class="ghost" title={t("viewer.saveLayout")} disabled={!ordered.length} onclick={saveLayout}><Icon name="plus" size={13} />{t("viewer.saveLayoutShort")}</button>
+          {#if layouts.length}
+            <select class="layout" aria-label={t("viewer.layouts")} value="" onchange={(e) => { const el = e.currentTarget as HTMLSelectElement; const v = el.value; el.value = ""; if (v === "") return; pickedLayout = Number(v); openLayout(Number(v)); }}>
+              <option value="">{t("viewer.layouts")}</option>
+              {#each layouts as l, i (l.name + i)}<option value={i}>{l.name} ({l.names.length})</option>{/each}
+            </select>
+            <button class="ghost" title={t("viewer.deleteLayout")} disabled={pickedLayout < 0} onclick={() => { deleteLayout(pickedLayout); pickedLayout = -1; }}><Icon name="trash" size={13} /></button>
+          {/if}
+        </span>
       </div>
     {/if}
   </section>
@@ -475,6 +515,8 @@
   .full .stage { border-radius: 0; }
   .stage.n2 { grid-template-columns: 1fr 1fr; }
   .stage.n3, .stage.n4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+  /* 5-9 casillas: rejilla de 3 columnas (2 filas para 5-6, 3 para 7-9) */
+  .stage.n5, .stage.n6, .stage.n7, .stage.n8, .stage.n9 { grid-template-columns: repeat(3, 1fr); grid-auto-rows: 1fr; }
   .cell { position: relative; min-height: 0; min-width: 0; display: flex; touch-action: none; user-select: none; }
   .stage.multi .cell { cursor: grab; }
   .cell.dragging { cursor: grabbing; opacity: 0.7; }
@@ -507,4 +549,7 @@
   .tab .x { padding: 5px 7px; color: var(--faint); }
   .tab .x:hover { color: var(--text); }
   .hint { color: var(--faint); font-size: 12.5px; margin-left: auto; padding-left: 8px; }
+  .layout-bar { display: inline-flex; align-items: center; gap: 6px; }
+  .layout-bar .ghost { font-size: 12px; padding: 4px 7px; gap: 4px; }
+  .layout { padding: 4px 7px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font-size: 12.5px; }
 </style>

@@ -1,7 +1,7 @@
 ---
 title: Live viewer
 sidebar_position: 7
-description: Watch up to four streams in a grid while recordings continue.
+description: Watch up to nine streams in a grid while recordings continue.
 ---
 
 # Live viewer
@@ -26,9 +26,16 @@ The viewer opens in the lower part of the Live view. The layout adapts to the nu
 | 2 | Two tiles side by side. |
 | 3 | 2×2 grid with one empty slot. |
 | 4 | 2×2 grid. |
+| 5-9 | 3-column grid. |
 
-The maximum is **4 streams at once**. Trying to add a fifth shows a warning asking you to close
+The maximum is **9 streams at once**. Trying to add a tenth shows a warning asking you to close
 one first.
+
+## Saved sets
+
+**Save** under the viewer keeps the current set of cameras (and their order) in this computer.
+Pick a saved set in **Sets** to reopen all of them at once, or delete the chosen one. Sets are
+stored in the webview's local storage, so they are per installation.
 
 ## Arranging the tiles
 
@@ -108,7 +115,7 @@ request a new one. This is expected and does not interrupt the recording.
   playlist.
 - The viewer needs the engine. If the app cannot reach the engine, the tiles show a playback
   error.
-- Four streams is a hard limit in the current UI.
+- Nine streams is a hard limit in the current UI.
 
 ## Troubleshooting
 
