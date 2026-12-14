@@ -13,6 +13,7 @@ from urllib.parse import quote, urlparse
 from aiohttp import web
 
 from core.config_manager import ConfigManager
+from core.compress import LibraryCompressor
 from core.session_manager import SessionManager
 from core import models_store
 from core import system_utils, library, log_buffer, favorites, playlists, watched, tags
@@ -3029,7 +3030,43 @@ def create_web_app(
             pass
         return web.Response(text="ok")
 
+    # ---- comprimir la biblioteca (recodificar vídeos viejos para ocupar menos) ----
+    compressor = LibraryCompressor(config_mgr)
+
+    async def library_compress_status(request: web.Request) -> web.Response:
+        return web.json_response(compressor.status())
+
+    async def library_compress_start(request: web.Request) -> web.Response:
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        raw_ps = body.get("ps")
+        ps = [str(x) for x in raw_ps] if isinstance(raw_ps, list) else None
+
+        def num(name: str, default: float) -> float:
+            try:
+                return max(0.0, float(body.get(name, default)))
+            except (TypeError, ValueError):
+                return default
+
+        res = await compressor.start(
+            ps=ps, codec=str(body.get("codec") or ""),
+            older_than_days=num("older_than_days", 0), min_mb=num("min_mb", 50),
+            cq=int(num("cq", 0)),
+        )
+        return web.json_response(res)
+
+    async def library_compress_stop(request: web.Request) -> web.Response:
+        return web.json_response(compressor.stop())
+
+    async def _compress_cleanup(_app) -> None:
+        await compressor.close()
+
     app = web.Application()
+    app.on_cleanup.append(_compress_cleanup)
     app.router.add_get("/", index)
     app.router.add_post("/app/show", app_show)
     app.router.add_post("/model/pause", model_pause)
@@ -3055,6 +3092,9 @@ def create_web_app(
     app.router.add_post("/library/junk", library_junk)
     app.router.add_get("/library/preview", library_preview)
     app.router.add_post("/library/trim", library_trim)
+    app.router.add_get("/library/compress", library_compress_status)
+    app.router.add_post("/library/compress", library_compress_start)
+    app.router.add_post("/library/compress/stop", library_compress_stop)
     app.router.add_post("/recover-temp", recover_temp_handler)
     app.router.add_get("/thumb/{session_name}", get_thumb)
     app.router.add_post("/add", add_model)

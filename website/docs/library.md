@@ -88,12 +88,21 @@ Press **Select** to enter selection mode. Then you can:
 - select all visible videos (or Ctrl+click to pick individual ones);
 - add the selection to a playlist;
 - mark as seen or unseen;
+- compress the files (re-encode them to HEVC to save space);
 - delete the files;
 - show the file in the system folder;
 - open it in the system player.
 
 Deleting a video removes the file from disk. It does not delete the model or the playlist entry
 metadata beyond removing the item.
+
+### Compress
+
+**Compress** re-encodes the selected videos with NVENC to HEVC, which usually takes half or less
+of the space. Each video is replaced only when the new file is smaller and keeps the same
+duration (checked with ffprobe); otherwise the original stays. It runs one video at a time and the
+progress bar shows how much has been saved. Videos waiting to be merged and files changed in the
+last minutes are skipped.
 
 ## Favorites
 

@@ -307,6 +307,45 @@
     load();
   }
 
+  // ---------- comprimir (recodificar a HEVC para ocupar menos)
+  type CompState = {
+    running: boolean; done: number; total: number; saved: string; current: string | null;
+    codec: string | null; errors: string[];
+  };
+  let comp = $state<CompState | null>(null);
+  let compTimer: ReturnType<typeof setInterval> | null = null;
+
+  async function compressSelected() {
+    const list = selItems;
+    if (!list.length) return;
+    const ok = await confirmDialog(
+      t("lib.compressTitle"),
+      t("lib.compressConfirm", { n: list.length, gb: fmtBytes(selBytes) }),
+      { ok: t("lib.compressOk") },
+    );
+    if (!ok) return;
+    const res = await post<{ ok: boolean; msg: string }>("/library/compress", {
+      ps: list.map((it) => it.p),
+      codec: "hevc",
+    });
+    toast(res.msg, res.ok ? "ok" : "warn");
+    if (!res.ok) return;
+    clearSel();
+    await pollCompress();
+    if (compTimer) clearInterval(compTimer);
+    compTimer = setInterval(pollCompress, 2500);
+  }
+
+  async function pollCompress() {
+    const st = await get<CompState>("/library/compress").catch(() => null);
+    if (!st) return;
+    comp = st;
+    if (st.running) return;
+    if (compTimer) { clearInterval(compTimer); compTimer = null; }
+    toast(t("lib.compressDone", { saved: st.saved }), st.errors.length ? "warn" : "ok");
+    load();
+  }
+
   function onThumb(e: MouseEvent, i: number) {
     if (selecting || e.ctrlKey || e.shiftKey) toggleSel(i, e.shiftKey);
     else openPlayer(items, i, load);
@@ -563,8 +602,17 @@
         {/if}
         <button class="ghost" title={t("lib.markSeen")} onclick={() => markSeen(true)}><Icon name="eye" size={16} /></button>
         <button class="ghost" title={t("lib.markUnseen")} onclick={() => markSeen(false)}><Icon name="refresh" size={16} /></button>
+        <button class="sm" title={t("lib.compressHint")} onclick={compressSelected}><Icon name="download" size={14} />{t("lib.compress")}</button>
         <button class="danger sm" onclick={deleteSelected}><Icon name="trash" size={14} />{t("lib.delete")}</button>
         <button class="ghost" title={t("lib.clearSel")} onclick={clearSel}><Icon name="close" size={16} /></button>
+      </div>
+    {/if}
+
+    {#if comp?.running}
+      <div class="selbar compress">
+        <Icon name="refresh" size={15} />
+        <b>{t("lib.compressProgress", { done: comp.done, total: comp.total, saved: comp.saved })}</b>
+        {#if comp.current}<span class="muted ellipsis">· {comp.current}</span>{/if}
       </div>
     {/if}
 
