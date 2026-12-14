@@ -19,7 +19,8 @@ Download the latest release from
 | Server | Docker (`Dockerfile` + `docker-compose.yml`) | Headless engine with the full panel in the browser. See [Run on a server (Docker)](/docs/server). |
 
 The builds are not signed with a paid developer certificate, so the operating system warns the
-first time.
+first time. Releases also ship `SHA256SUMS` and its OpenPGP signature: see
+[Verify downloads](/docs/verify) to check a file before running it.
 
 ### Windows
 
