@@ -18,6 +18,11 @@ offering an update).
   the same resolution are joined into one video at the end, and a real resolution change is saved
   as one video per resolution. The live viewer also restarts its remux on the part change, so the
   tile keeps playing.
+- Chaturbate: with many recordings at once, playlist and segment requests queued on the browser
+  session (10 at a time) until they timed out and the log only said `Error HTTP 0`. The session now
+  allows 64 parallel requests, and a network error is logged with its real reason once a minute.
+- Panel: two state requests at the same time could delete each other's thumbnail temp file
+  (`[WinError 32]`). Each extraction now uses its own temp names.
 
 ## 0.10.13 - 2026-12-13
 
