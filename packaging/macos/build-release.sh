@@ -10,8 +10,11 @@
 # anterior al script, como 0.10.11 y 0.10.8), con dos parches de compatibilidad:
 #   - si PyInstaller genera StreamRecorderEngine.app en vez del ejecutable suelto;
 #   - si el package-lock.json viejo no cuadra y `npm ci` falla (se usa npm install).
-# Compila sin firma del actualizador: en macOS las actualizaciones son a mano,
-# porque el latest.json del release no trae la entrada darwin.
+#
+# Si exportas TAURI_SIGNING_PRIVATE_KEY (y su contraseña) y el tag tiene
+# tauri.ci.conf.json, la app se firma para el actualizador y se generan también
+# el .app.tar.gz y su .sig. En macOS la actualización automática necesita además
+# la entrada darwin en latest.json (ver RELEASES-PENDIENTES.md).
 #
 # Los tags se compilan en un worktree aparte para no tocar tu copia de trabajo.
 set -uo pipefail
@@ -89,7 +92,13 @@ p.write_text(s)
 PY
 
   rm -rf "$WT/dist" "$WT/build"
-  ( cd "$WT" && env -u TAURI_SIGNING_PRIVATE_KEY -u TAURI_SIGNING_PRIVATE_KEY_PASSWORD bash "$BUILD" )
+  if [ -f "$WT/app/src-tauri/tauri.ci.conf.json" ]; then
+    ( cd "$WT" && bash "$BUILD" )
+  else
+    # Tags viejos sin tauri.ci.conf.json: si se pasara la clave, build.sh
+    # intentaría usar ese config y fallaría.
+    ( cd "$WT" && env -u TAURI_SIGNING_PRIVATE_KEY -u TAURI_SIGNING_PRIVATE_KEY_PASSWORD bash "$BUILD" )
+  fi
   [ $? -eq 0 ] || { echo "[X] Falló la compilación de $TAG (ver arriba)"; continue; }
 
   VERSION=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' \
@@ -103,6 +112,11 @@ PY
   mkdir -p "$OUT/$TAG"
   mv -f "$ZIP" "$OUT/$TAG/"
   echo "[✓] $TAG -> $OUT/$TAG/$(basename "$ZIP")"
+  for EXTRA in "$WT"/dist-macos/*.app.tar.gz "$WT"/dist-macos/*.app.tar.gz.sig; do
+    [ -f "$EXTRA" ] || continue
+    mv -f "$EXTRA" "$OUT/$TAG/"
+    echo "[✓] $TAG -> $OUT/$TAG/$(basename "$EXTRA")"
+  done
 done
 
 echo

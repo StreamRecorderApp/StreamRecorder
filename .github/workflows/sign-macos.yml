@@ -1,0 +1,79 @@
+name: Firmar macOS
+
+# Firma el .app.tar.gz del updater para macOS usando el secreto del repositorio
+# (la clave privada nunca sale de GitHub) y añade la entrada darwin a latest.json.
+# El .app.tar.gz se reconstruye desde el zip macOS ya subido al release.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag de la release (p. ej. 0.10.13)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sign-macos-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    name: Firmar updater
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Instalar Tauri CLI
+        run: npm install --global @tauri-apps/cli@^2
+
+      - name: Descargar el zip macOS del release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          mkdir -p work
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*macos*.zip' --dir work
+          ls -l work
+
+      - name: Crear el .app.tar.gz del updater
+        run: |
+          ZIP=$(ls work/*macos*.zip | head -n 1)
+          python3 packaging/macos/make_updater_archive.py "$ZIP" work/StreamRecorder_aarch64.app.tar.gz
+          tar -tzf work/StreamRecorder_aarch64.app.tar.gz
+
+      - name: Firmar con la clave del repositorio
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          tauri signer sign work/StreamRecorder_aarch64.app.tar.gz
+          ls -l work
+
+      - name: Subir el .app.tar.gz y su firma
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release upload "$TAG" \
+            work/StreamRecorder_aarch64.app.tar.gz \
+            work/StreamRecorder_aarch64.app.tar.gz.sig \
+            --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: Añadir darwin-aarch64-app a latest.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          cd work
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --clobber
+          python3 ../packaging/macos/patch_latest_json.py latest.json \
+            StreamRecorder_aarch64.app.tar.gz.sig \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/StreamRecorder_aarch64.app.tar.gz"
+          gh release delete-asset "$TAG" latest.json --repo "$GITHUB_REPOSITORY" -y
+          gh release upload "$TAG" latest.json --repo "$GITHUB_REPOSITORY"
