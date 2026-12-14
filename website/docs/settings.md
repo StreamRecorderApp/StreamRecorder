@@ -24,6 +24,8 @@ table below says which.
 | Recording quality | `recording_quality` | `best` | Next recording |
 | Restart a recording with no new segments after | `stall_seconds` | `90` s | Immediately |
 | Pause recording when less than this is free | `min_free_gb` | `20` GB | Before the next recording |
+| Record only within a schedule | `record_schedule_enabled` | `false` | Immediately |
+| Schedule window | `record_schedule_from` / `record_schedule_to` | `00:00` – `08:00` | Immediately |
 
 ### Language
 
@@ -79,6 +81,13 @@ immediately. `0` disables it. See [Recording](/docs/recording#stall-watchdog).
 
 New recordings are not started when the temporary disk has less than this much free space. `0`
 disables the check.
+
+### Recording schedule
+
+With `record_schedule_enabled` on, recordings only start inside the window (for example
+`record_schedule_from: "23:00"` and `record_schedule_to: "08:00"` records at night). The window
+can cross midnight. Outside it, no new recordings start; ones already running continue until the
+stream ends. The panel shows the pause reason on the Live page.
 
 ## Final video
 

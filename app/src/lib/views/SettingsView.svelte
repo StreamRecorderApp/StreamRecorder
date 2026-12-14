@@ -162,6 +162,18 @@
             <div><b>{t("set.minFree")}</b><small>{t("set.minFreeHint")}</small></div>
             <div class="in"><input type="number" min="0" max="10000" step="1" bind:value={s.min_free_gb} /><span class="u">GB</span></div>
           </div>
+          <div class="fld">
+            <div><b>{t("set.schedule")}</b><small>{t("set.scheduleHint")}</small></div>
+            <div class="in"><button type="button" class="sw" class:on={s.record_schedule_enabled} role="switch" aria-checked={!!s.record_schedule_enabled} aria-label={t("set.schedule")} onclick={() => (s!.record_schedule_enabled = !s!.record_schedule_enabled)}></button></div>
+          </div>
+          <div class="fld" class:disabled={!s.record_schedule_enabled}>
+            <div><b>{t("set.scheduleWindow")}</b><small>{t("set.scheduleWindowHint")}</small></div>
+            <div class="in">
+              <input type="time" bind:value={s.record_schedule_from} />
+              <span class="u">–</span>
+              <input type="time" bind:value={s.record_schedule_to} />
+            </div>
+          </div>
         </section>
 
         <section id="set-video">
