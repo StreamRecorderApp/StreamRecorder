@@ -13,6 +13,8 @@ app/node_modules/
 app/dist/
 app/src-tauri/target/
 app/src-tauri/binaries/
+dist-macos/
+.venv-mac/
 
 # Datos personales y de ejecución (no se suben hasta confirmarlo)
 urls.txt
