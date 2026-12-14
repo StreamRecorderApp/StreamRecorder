@@ -609,6 +609,24 @@ def register_api(
         lines = [{"t": t, "level": lv, "text": tx} for t, lv, tx in reversed(log_buffer.recent(limit))]
         return web.json_response({"lines": lines, "errors": log_buffer.error_count()})
 
+    async def record_url(request: web.Request) -> web.Response:
+        """Graba una URL pegada a mano (sala de una plataforma o lista HLS) como una sesión más."""
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        url = str(body.get("url") or "").strip()
+        if not url:
+            return web.json_response({"ok": False, "msg": "Pega una URL."}, status=400)
+        import main as _main
+        fn = _main.RUNTIME.get("record_url")
+        if not callable(fn):
+            return web.json_response({"ok": False, "msg": "El motor todavía no está listo."},
+                                     status=503)
+        return web.json_response(await fn(url, bool(body.get("wait"))))
+
     async def shutdown(request: web.Request) -> web.Response:
         """Cierre ordenado pedido por la app: cierra grabaciones (se encolan) y corta los renders."""
         import main as _main
@@ -1207,4 +1225,5 @@ def register_api(
     app.router.add_post("/api/recover-temp", recover_temp)
     app.router.add_post("/api/notify/test", notify_test)
     app.router.add_post("/api/shutdown", shutdown)
+    app.router.add_post("/api/record-url", record_url)
     # Las peticiones OPTIONS (preflight CORS) las responde origin_guard directamente.

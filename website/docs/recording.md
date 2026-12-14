@@ -40,6 +40,14 @@ Stopping watching does **not** stop:
 Use **Settings → General → When the app opens, watching** to choose whether watching starts
 stopped, active, or as it was when the app closed.
 
+### Record a URL once
+
+The add form on the Live page has a **Record now** button next to **Add**: paste a room URL (or a
+direct HLS playlist such as `https://cdn.example.com/live/stream.m3u8`) and it records it once
+without adding it to the watch list. The recording goes through the same pipeline as any other
+session: segments, merge, library. It needs watching to be on, because it reuses the engine's
+connectors.
+
 ## Capture
 
 When a model is live, the platform adapter resolves the stream URL and the engine calls ffmpeg to

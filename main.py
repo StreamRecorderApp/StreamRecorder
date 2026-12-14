@@ -781,6 +781,54 @@ async def main(start_recording: bool = False, port: int = 8085, host: str = "127
         }
         RUNTIME["connectors"] = connectors  # la API los usa para leer perfiles públicos
 
+        async def record_from_url(raw_url: str, wait: bool = False) -> dict:
+            """Graba una URL pegada a mano: sala de una plataforma o lista HLS directa."""
+            from record_url import parse_stream_url
+            raw_url = str(raw_url or "").strip()
+            if not raw_url.startswith(("http://", "https://")):
+                raw_url = f"https://{raw_url}"
+            media_path = raw_url.split("?")[0].lower()
+            if media_path.endswith((".m3u8", ".mp4", ".ts")):
+                # Enlace directo a la emisión: ffmpeg la captura (con el conector de AmateurTV,
+                # que sabe partir la salida en trozos y admite cualquier lista HLS).
+                host = urlparse(raw_url).hostname or "url"
+                platform_name = "URL"
+                username = re.sub(r"[^\w.-]+", "_", host)[:40] or "url"
+                connector = amateur_tv
+            else:
+                parsed = parse_stream_url(raw_url)
+                if not parsed:
+                    return {"ok": False, "msg": "No se pudo interpretar la URL."}
+                platform_name, username = parsed
+                connector = connectors.get(platform_name.lower())
+                if connector is None:
+                    return {"ok": False, "msg": f"Plataforma no soportada: {platform_name}."}
+            if await session_mgr.is_recording(username, platform_name):
+                return {"ok": False, "msg": f"{username} ya se está grabando."}
+
+            async def capture() -> None:
+                model = {"username": username, "platform": platform_name}
+                while not stop_event.is_set():
+                    if platform_name == "URL":
+                        stream_url = raw_url
+                    else:
+                        stream_url = await connector.get_stream_url(username)
+                    if stream_url:
+                        await record_worker(connector, model, stream_url, config_mgr,
+                                            session_mgr, stop_event)
+                        return
+                    if not wait:
+                        print(f"[i] {username} ({platform_name}) no está emitiendo en público ahora mismo.")
+                        return
+                    await asyncio.sleep(float(config_mgr.data["settings"].get("check_interval_seconds", 30)))
+
+            if not await session_mgr.register_session(username, platform_name, capture()):
+                return {"ok": False, "msg": "Esa sesión ya está abierta."}
+            return {"ok": True, "msg": (f"Esperando a que {username} esté en directo..."
+                                        if wait else f"Grabando {username} ({platform_name})...")}
+
+        RUNTIME["record_url"] = record_from_url
+
         def webhook_listener(title: str, message: str, target: str | None = None) -> None:
             """Manda cada aviso al webhook configurado, sin bloquear la grabación."""
             st = config_mgr.data["settings"]

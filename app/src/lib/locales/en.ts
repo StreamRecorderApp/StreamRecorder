@@ -165,6 +165,8 @@ export const en: Record<string, string> = {
   "live.addPlaceholder": "Paste a link (https://chaturbate.com/user) or type a username",
   "live.platformTitle": "Platform when you type only the username",
   "live.add": "Add",
+  "live.recordNow": "Record now",
+  "live.recordNowHint": "Records this URL once without adding it to the watch list (a platform room or a direct HLS playlist).",
   "live.importExport": "Import or export models",
   "live.transferHint": "Copy the list as a backup, or paste YAML to add models. Existing models are kept as they are.",
   "live.exportModels": "Fill with current list",
