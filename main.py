@@ -17,6 +17,7 @@ from core.names import valid_username
 from core import profiles
 from core.postprocess import PostProcessor, clean_model_key, parse_session_name
 from core.schedule import schedule_state
+from core.telegram import telegram_loop
 from core.system_utils import drive_label, free_gb
 from core import library, log_buffer, webhooks
 import time
@@ -580,6 +581,7 @@ async def poll_loop(
             continue
 
         models = load_targets()
+        session_mgr.watching_count = len(models)
 
         active_keys = [
             key for key, task in session_mgr.active_sessions.items() if not task.done()
@@ -844,6 +846,8 @@ async def main(start_recording: bool = False, port: int = 8085, host: str = "127
         session_mgr.notify_listeners.append(webhook_listener)
 
         avatar_task = asyncio.create_task(avatar_loop(connectors, stop_event))
+        telegram_task = asyncio.create_task(
+            telegram_loop(config_mgr, session_mgr, http_session, stop_event))
 
         print("=== StreamRecorder iniciado (Ctrl+C para detener) ===")
         shown = "127.0.0.1" if host in ("0.0.0.0", "::") else host
@@ -861,7 +865,9 @@ async def main(start_recording: bool = False, port: int = 8085, host: str = "127
             recovery_task.cancel()
             watchdog_task.cancel()
             avatar_task.cancel()
-            await asyncio.gather(reporter_task, recovery_task, watchdog_task, avatar_task, return_exceptions=True)
+            telegram_task.cancel()
+            await asyncio.gather(reporter_task, recovery_task, watchdog_task, avatar_task,
+                                 telegram_task, return_exceptions=True)
             await session_mgr.wait_all_sessions()
             if RUNTIME.get("fast_exit"):
                 # Cierre de la app: no esperar a la cola de render; lo pendiente se rehace al abrir

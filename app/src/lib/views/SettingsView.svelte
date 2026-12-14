@@ -258,6 +258,14 @@
             <div><b>{t("set.webhookTemplate")}</b><small>{t("set.webhookTemplateHint")}</small></div>
             <textarea rows="3" bind:value={s.webhook_template}></textarea>
           </div>
+          <div class="fld col">
+            <div><b>{t("set.telegramToken")}</b><small>{t("set.telegramTokenHint")}</small></div>
+            <input type="text" bind:value={s.telegram_bot_token} placeholder="123456789:AA..." />
+          </div>
+          <div class="fld col">
+            <div><b>{t("set.telegramChat")}</b><small>{t("set.telegramChatHint")}</small></div>
+            <input type="text" bind:value={s.telegram_chat_id} placeholder={t("set.telegramChatPlaceholder")} />
+          </div>
         </section>
 
         <section id="set-clean">

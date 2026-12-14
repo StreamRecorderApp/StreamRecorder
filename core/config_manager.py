@@ -98,6 +98,8 @@ DEFAULT_CONFIG = {
         "record_schedule_from": "00:00",   # inicio de la ventana (HH:MM)
         "record_schedule_to": "08:00",     # fin de la ventana (HH:MM); puede cruzar la medianoche
         "post_action_command": "",        # comando a ejecutar cuando un vídeo final está listo
+        "telegram_bot_token": "",         # bot de Telegram para controlar la app desde el móvil
+        "telegram_chat_id": "",           # chat autorizado (vacío = cualquiera que escriba al bot)
     },
     "models": [],
 }
