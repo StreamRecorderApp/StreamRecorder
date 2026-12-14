@@ -2055,6 +2055,11 @@ def _settings_form_html(config_mgr: ConfigManager) -> str:
             <small>Vacío = conexión directa. Proxy HTTP o HTTPS para las plataformas y las descargas. Se aplica al reiniciar el motor.</small>
           </label>
           <label class="field">
+            <span>Servidores DNS para las descargas</span>
+            <input type="text" name="dns_servers" placeholder="1.1.1.1, 9.9.9.9" value="{escape(str(st.get('dns_servers', '')))}" />
+            <small>Vacío = los del sistema. Si el DNS de tu red tarda o falla (errores «HTTP 0» en Chaturbate), pon aquí servidores que respondan, separados por comas. Se aplica al reiniciar el motor.</small>
+          </label>
+          <label class="field">
             <span>Webhook de los avisos</span>
             <input type="text" name="webhook_url" placeholder="https://discord.com/api/webhooks/..." value="{escape(str(st.get('webhook_url', '')))}" />
             <small>Vacío = desactivado. Recibe los mismos avisos que la app (en directo, vídeo listo, poco espacio...). Sirve cualquier URL que acepte JSON: Discord, ntfy, Telegram...</small>
@@ -2137,6 +2142,19 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
             st[key] = val
         else:
             st[key] = ""
+    if form.get("dns_servers") is not None:
+        import ipaddress
+        servers = str(form.get("dns_servers") or "").replace(",", " ").split()
+        bad = []
+        for server in servers:
+            try:
+                ipaddress.ip_address(server)
+            except ValueError:
+                bad.append(server)
+        if bad:
+            path_warnings.append(f"no son direcciones IP de DNS válidas: {', '.join(bad)}")
+        else:
+            st["dns_servers"] = " ".join(servers)
     from core.webhooks import DEFAULT_TEMPLATE
     st["webhook_template"] = str(form.get("webhook_template", st.get("webhook_template", "")) or "").strip() or DEFAULT_TEMPLATE
     codec = str(form.get("video_codec", st.get("video_codec", "h264")) or "h264").lower()

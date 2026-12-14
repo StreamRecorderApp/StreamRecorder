@@ -92,6 +92,7 @@ DEFAULT_CONFIG = {
         "cleanup_max_gb_per_model": 0,    # máximo de GB por modelo, borra los más antiguos (0 = sin límite)
         "update_channel": "stable",      # stable | beta (las betas incluyen pre-lanzamientos)
         "proxy_url": "",                 # proxy para las conexiones salientes (vacío = directo)
+        "dns_servers": "",               # DNS propios para las descargas (vacío = los del sistema)
         "webhook_url": "",               # URL de webhook para los avisos (vacío = desactivado)
         "webhook_template": '{"content": "{title}: {message}"}',  # cuerpo JSON con marcadores
         "record_schedule_enabled": False,  # grabar solo dentro de un horario

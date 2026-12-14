@@ -105,3 +105,18 @@ def test_una_plataforma_normal_sigue_usando_aiohttp(monkeypatch):
     assert body == b"#EXTM3U\n"
     assert session.calls
     assert _BrowserSession.instances == []
+
+def test_los_dns_configurados_se_pasan_a_la_sesion(monkeypatch):
+    _BrowserSession.instances.clear()
+    monkeypatch.setattr(base_module, "BrowserSession", _BrowserSession)
+    plat = ChaturbatePlatform(_AiohttpSession(), {"dns_servers": "1.1.1.1, 9.9.9.9"})
+    asyncio.run(plat._media_fetch("https://edge.example/master.m3u8"))
+    assert _BrowserSession.instances[0].options["dns"] == ["1.1.1.1", "9.9.9.9"]
+
+
+def test_sin_dns_configurados_se_usan_los_del_sistema(monkeypatch):
+    _BrowserSession.instances.clear()
+    monkeypatch.setattr(base_module, "BrowserSession", _BrowserSession)
+    plat = ChaturbatePlatform(_AiohttpSession(), {})
+    asyncio.run(plat._media_fetch("https://edge.example/master.m3u8"))
+    assert "dns" not in _BrowserSession.instances[0].options

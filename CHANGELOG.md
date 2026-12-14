@@ -21,6 +21,9 @@ offering an update).
 - Chaturbate: with many recordings at once, playlist and segment requests queued on the browser
   session (10 at a time) until they timed out and the log only said `Error HTTP 0`. The session now
   allows 64 parallel requests, and a network error is logged with its real reason once a minute.
+- Chaturbate: when the system DNS is slow or failing (`Resolving timed out`), downloads now use
+  the DNS servers set in `dns_servers` instead, so a broken DNS server in the network no longer
+  leaves `Error HTTP 0` sessions.
 - Panel: two state requests at the same time could delete each other's thumbnail temp file
   (`[WinError 32]`). Each extraction now uses its own temp names.
 

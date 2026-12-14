@@ -131,6 +131,11 @@ class BasePlatform(ABC):
             proxy = str(self.settings.get("proxy_url") or "").strip()
             if proxy:
                 options["proxy"] = proxy
+            # DNS propio para el cliente de navegador (vacío = los del sistema). Sirve cuando
+            # el DNS del sistema tarda o se cae: libcurl espera 15 s y la petición falla.
+            dns = str(self.settings.get("dns_servers") or "").replace(",", " ").split()
+            if dns:
+                options["dns"] = dns
             self._browser_session = BrowserSession(**options)
         return self._browser_session
 

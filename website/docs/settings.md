@@ -164,6 +164,7 @@ a notification daemon.
 | Setting | Config key | Default | Applies |
 | --- | --- | --- | --- |
 | Proxy | `proxy_url` | Empty (direct) | After the engine restarts |
+| DNS servers for downloads | `dns_servers` | Empty (system) | After the engine restarts |
 | Webhook | `webhook_url` | Empty (off) | Immediately |
 | Webhook JSON body | `webhook_template` | Discord format | Immediately |
 
@@ -172,6 +173,13 @@ a notification daemon.
 `proxy_url` sends every outgoing connection through an HTTP or HTTPS proxy
 (`http://user:pass@host:port`): platform requests, the live viewer, the downloads and ffmpeg
 recording. Useful when your IP is blocked or you want to route traffic through another country.
+
+### DNS servers
+
+`dns_servers` (for example `"1.1.1.1 9.9.9.9"`) makes the browser-fingerprint downloads
+(Chaturbate) resolve names with those DNS servers instead of the system ones. Use it when your
+network DNS is slow or failing: the symptom is `Error HTTP 0` and `Resolving timed out` in the
+log. Empty uses the system DNS. It applies after the engine restarts.
 
 ### Webhook
 
