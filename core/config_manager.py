@@ -97,6 +97,7 @@ DEFAULT_CONFIG = {
         "record_schedule_enabled": False,  # grabar solo dentro de un horario
         "record_schedule_from": "00:00",   # inicio de la ventana (HH:MM)
         "record_schedule_to": "08:00",     # fin de la ventana (HH:MM); puede cruzar la medianoche
+        "post_action_command": "",        # comando a ejecutar cuando un vídeo final está listo
     },
     "models": [],
 }

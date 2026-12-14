@@ -1969,6 +1969,11 @@ def _settings_form_html(config_mgr: ConfigManager) -> str:
             </span>
             <small>Puede cruzar la medianoche (23:00–08:00). Fuera del horario no se empiezan grabaciones nuevas; las que ya están en marcha siguen hasta que la emisión termina.</small>
           </label>
+          <label class="field">
+            <span>Acción al terminar cada vídeo</span>
+            <input type="text" name="post_action_command" placeholder="ej.: mover el vídeo a otra carpeta o subirlo" value="{escape(str(st.get('post_action_command', '')))}" />
+            <small>Comando propio que se ejecuta cuando un vídeo final está listo (vacío = nada). Marcadores: {{path}}, {{dir}}, {{name}}, {{model}}, {{platform}}. Su salida se guarda en <code>temporales\\logs\\post_action.log</code>.</small>
+          </label>
         </div>
 
         <div class="card">
@@ -2141,6 +2146,7 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
     if st["record_schedule_enabled"] and parse_hhmm(st["record_schedule_from"]) == parse_hhmm(st["record_schedule_to"]):
         st["record_schedule_enabled"] = False
         path_warnings.append("el horario de grabación tenía la misma hora de inicio y fin; se desactivó")
+    st["post_action_command"] = str(form.get("post_action_command", st.get("post_action_command", "")) or "").strip()[:500]
     config_mgr.save()
 
     msg = "Ajustes guardados."

@@ -174,6 +174,10 @@
               <input type="time" bind:value={s.record_schedule_to} />
             </div>
           </div>
+          <div class="fld col">
+            <div><b>{t("set.postAction")}</b><small>{t("set.postActionHint")}</small></div>
+            <input type="text" maxlength="500" bind:value={s.post_action_command} placeholder={t("set.postActionPlaceholder")} />
+          </div>
         </section>
 
         <section id="set-video">
