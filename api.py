@@ -813,10 +813,32 @@ def register_api(
         safe = re.sub(r"[^\w.-]+", "_", key)
         return Path(config_mgr.data["paths"]["temp_dir"]) / ".live" / safe
 
-    async def _feed_easy(proc, video: Path) -> None:
-        """Pasa al ffmpeg los fragmentos cifrados que la grabación EasyStream va dejando."""
-        try:
-            init = video / "000000_init.mp4"
+    async def _feed_easy(proc, video: Path, spawn=None) -> None:
+        """Pasa al ffmpeg los fragmentos cifrados que la grabación EasyStream va dejando.
+
+        Si la emisión cambia de formato a mitad (otra capa o resolución), ffmpeg no admite
+        un segundo `moov` dentro del mismo flujo: se cierra ese proceso y `spawn` arranca
+        otro con el inicio del tramo nuevo, continuando la numeración del HLS.
+        """
+        def part_of(number: int) -> int:
+            manifest = video / "parts.json"
+            if not manifest.exists():
+                return 0
+            try:
+                parts = json.loads(manifest.read_text(encoding="utf-8")).get("parts") or []
+            except (OSError, ValueError, AttributeError):
+                return 0
+            chosen = 0
+            for item in parts:
+                try:
+                    if int(item.get("first") or 0) <= number:
+                        chosen = int(str(item.get("init") or "000000_init.mp4")[:6])
+                except (TypeError, ValueError):
+                    continue
+            return chosen
+
+        async def write_init(current: int) -> None:
+            init = video / (f"{current:06d}_init.mp4" if current else "000000_init.mp4")
             for _ in range(50):
                 if init.exists():
                     break
@@ -824,15 +846,32 @@ def register_api(
             if init.exists():
                 proc.stdin.write(await asyncio.to_thread(init.read_bytes))
                 await proc.stdin.drain()
+
+        try:
+            current = 0
+            await write_init(0)
             n = 0
             while proc.returncode is None:
                 frag = video / f"{n + 1:06d}.m4s"
-                if frag.exists():
-                    proc.stdin.write(await asyncio.to_thread(frag.read_bytes))
-                    await proc.stdin.drain()
-                    n += 1
-                else:
+                if not frag.exists():
                     await asyncio.sleep(0.3)
+                    continue
+                wanted = part_of(n + 1)
+                if spawn is not None and wanted != current:
+                    with contextlib.suppress(Exception):
+                        proc.stdin.close()
+                    with contextlib.suppress(Exception):
+                        await asyncio.wait_for(proc.wait(), timeout=10)
+                    if proc.returncode is None:
+                        with contextlib.suppress(Exception):
+                            proc.kill()
+                    proc = await spawn(wanted)
+                    current = wanted
+                    await write_init(wanted)
+                    continue
+                proc.stdin.write(await asyncio.to_thread(frag.read_bytes))
+                await proc.stdin.drain()
+                n += 1
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         finally:
@@ -841,11 +880,12 @@ def register_api(
 
     async def _reap_remux(key: str, r: dict) -> None:
         """Cierra el ffmpeg cuando el visor deja de pedir la lista."""
-        proc = r["proc"]
         while True:
             await asyncio.sleep(5)
             idle = time.time() - r["last_seen"]
-            if proc.returncode is None and idle > 600:
+            # El proceso cambia si la emisión pasa a otro tramo: siempre se mira el actual.
+            proc = r.get("proc")
+            if proc is not None and proc.returncode is None and idle > 600:
                 proc.terminate()
                 with contextlib.suppress(Exception):
                     await asyncio.wait_for(proc.wait(), timeout=10)
@@ -853,7 +893,8 @@ def register_api(
             # reproduciendo lo que ya tenía en el búfer y pedir los últimos segmentos.
             if idle > 600:
                 break
-        if proc.returncode is None:
+        proc = r.get("proc")
+        if proc is not None and proc.returncode is None:
             with contextlib.suppress(Exception):
                 proc.kill()
         if r.get("feed"):
@@ -896,17 +937,40 @@ def register_api(
         if e.get("easy"):
             sdir = session_mgr.session_dirs.get(key)
             if not sdir:
+                log.close()
                 raise web.HTTPNotFound()
             video = Path(sdir) / "video"
-            key_file = video / "000000_key.bin"
-            key_hex = (await asyncio.to_thread(key_file.read_text)).strip() if key_file.exists() else ""
-            cmd = [ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y",
-                   *(["-decryption_key", key_hex] if key_hex else []),
-                   "-f", "mp4", "-i", "pipe:0", *tail]
-            proc = await asyncio.create_subprocess_exec(
-                *cmd, stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.DEVNULL, stderr=log)
-            feed = asyncio.create_task(_feed_easy(proc, video))
+            r = {"proc": None, "dir": out, "last_seen": time.time(), "feed": None, "log": log}
+
+            async def spawn_easy(part: int):
+                """ffmpeg para un tramo concreto; continúa la numeración de segmentos."""
+                nums = [int(m.group(1)) for p in out.iterdir()
+                        if (m := re.fullmatch(r"seg(\d+)\.ts", p.name))]
+                number = max(nums, default=-1) + 1
+                key_file = video / (f"{part:06d}_key.bin" if part else "000000_key.bin")
+                if not key_file.exists():
+                    key_file = video / "000000_key.bin"
+                key_hex = ((await asyncio.to_thread(key_file.read_text)).strip()
+                           if key_file.exists() else "")
+                cmd = [ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y",
+                       *(["-decryption_key", key_hex] if key_hex else []),
+                       "-f", "mp4", "-i", "pipe:0",
+                       "-c", "copy", "-f", "hls",
+                       "-hls_time", "2", "-hls_list_size", "30",
+                       "-hls_flags", "delete_segments+omit_endlist+independent_segments+temp_file",
+                       "-hls_delete_threshold", "10",
+                       "-start_number", str(number),
+                       "-hls_segment_filename", str(out / "seg%06d.ts"),
+                       str(out / "index.m3u8")]
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd, stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.DEVNULL, stderr=log)
+                r["proc"] = proc
+                return proc
+
+            r["proc"] = await spawn_easy(0)
+            r["feed"] = asyncio.create_task(_feed_easy(r["proc"], video, spawn_easy))
+            feed = r["feed"]
         else:
             conn, url = e["connector"], e["url"]
             headers = "".join(f"{k}: {v}\r\n" for k, v in conn.headers.items())
@@ -916,7 +980,8 @@ def register_api(
                    "-headers", headers, *ffmpeg_proxy_args(config_mgr.data["settings"]), "-i", url, *tail]
             proc = await asyncio.create_subprocess_exec(
                 *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=log)
-        r = {"proc": proc, "dir": out, "last_seen": time.time(), "feed": feed, "log": log}
+            r = {"proc": proc, "dir": out, "last_seen": time.time(), "feed": feed, "log": log}
+
         remuxes[key] = r
         asyncio.create_task(_reap_remux(key, r))
         return r

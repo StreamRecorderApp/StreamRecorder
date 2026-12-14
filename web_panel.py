@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 from html import escape
 from pathlib import Path
@@ -1201,6 +1202,35 @@ def _is_init_segment(f: Path) -> bool:
     return "_init." in f.name
 
 
+def _init_and_key_for_segment(v_dir: Path, seg: Path) -> tuple[Path | None, Path | None]:
+    """Inicio y clave que corresponden a un fragmento (la emisión pudo cambiar de formato).
+
+    Con `parts.json`, cada tramo tiene su propio `init` y, si cambió la clave, su propio
+    `key`. Sin manifiesto se usa el inicio único de siempre.
+    """
+    inits = sorted((f for f in _segment_files(v_dir, include_init=True) if _is_init_segment(f)),
+                   key=lambda f: f.name)
+    default_init = inits[0] if inits else None
+    default_key = v_dir / "000000_key.bin"
+    manifest = v_dir / "parts.json"
+    if manifest.exists():
+        try:
+            parts = json.loads(manifest.read_text(encoding="utf-8")).get("parts") or []
+            number = int(seg.stem)
+            chosen = None
+            for item in parts:
+                if int(item.get("first") or 0) <= number:
+                    chosen = item
+            if chosen:
+                init = v_dir / str(chosen.get("init") or "")
+                key = v_dir / str(chosen["key"]) if chosen.get("key") else default_key
+                if init.is_file() and init.stat().st_size > 0:
+                    return init, key if key.is_file() else None
+        except (OSError, ValueError, TypeError):
+            pass
+    return default_init, default_key if default_key.exists() else None
+
+
 def segment_stats(seg_dir: Path) -> tuple[int, int, float]:
     """(trozos sin contar el de inicio, bytes de todos, fecha del más reciente) de una carpeta video/ o audio/.
     Usa os.scandir: en Windows el tamaño y la fecha vienen con el listado de la carpeta, sin consultar
@@ -1410,14 +1440,18 @@ def _estimate_session_duration_sync(ffprobe_bin: str, session_dir: Path | None) 
         return None  # la sesión se borró mientras se medía
 
 
-def _probe_segment_with_init(ffprobe_bin: str, init_seg: Path, seg: Path) -> float | None:
+def _probe_segment_with_init(ffprobe_bin: str, init_seg: Path, seg: Path,
+                             key_file: Path | None = None) -> float | None:
     """Los fragmentos fMP4 no se pueden medir sueltos: se mide init+fragmento (duración - inicio)."""
     tmp = seg.parent.parent.parent / ".probe" / f"{seg.parent.parent.name}_{seg.stem}{seg.suffix}"
     try:
         tmp.parent.mkdir(parents=True, exist_ok=True)
         tmp.write_bytes(init_seg.read_bytes() + seg.read_bytes())
+        k = key_file.read_text().strip() if key_file and key_file.exists() else ""
+        decrypt = ["-decryption_key", k] if len(k) == 32 else []
         res = subprocess.run(
-            [ffprobe_bin, "-v", "error", "-show_entries", "format=start_time,duration", "-of", "csv=p=0", str(tmp)],
+            [ffprobe_bin, "-v", "error", *decrypt, "-show_entries", "format=start_time,duration",
+             "-of", "csv=p=0", str(tmp)],
             capture_output=True, text=True, timeout=10,
         )
         parts = [float(x) for x in res.stdout.strip().split(",") if x.strip() not in ("", "N/A")]
@@ -1507,7 +1541,13 @@ def _estimate_session_duration_unsafe(ffprobe_bin: str, session_dir: Path | None
     inits = [f for f in _segment_files(v_dir, include_init=True) if _is_init_segment(f)]
     for idx in sample_indices:
         seg = segs[idx]
-        dur = _probe_segment_with_init(ffprobe_bin, inits[0], seg) if inits else _probe_single_media_duration(ffprobe_bin, seg)
+        if inits:
+            # Con tramos (cambió el formato a mitad), cada muestra usa su inicio y su clave.
+            init_seg, key_file = _init_and_key_for_segment(v_dir, seg)
+            dur = (_probe_segment_with_init(ffprobe_bin, init_seg, seg, key_file)
+                   if init_seg else None)
+        else:
+            dur = _probe_single_media_duration(ffprobe_bin, seg)
         if dur is not None:
             sampled_durations.append(dur)
             sampled_bytes += seg.stat().st_size
@@ -1536,11 +1576,9 @@ def _extract_frame_sync(ffmpeg_bin: str, v_dir: Path, out_jpg: Path) -> bool:
         return False
 
     latest_seg = segs[-1]
-    inits = [f for f in _segment_files(v_dir, include_init=True) if _is_init_segment(f)]
-    init_seg = inits[0] if inits else None
+    init_seg, key_file = _init_and_key_for_segment(v_dir, latest_seg)
     # Emisiones cifradas (SAMPLE-AES/ClearKey): la clave hex va junto a los fragmentos
-    key_file = v_dir / "000000_key.bin"
-    k = key_file.read_text().strip() if key_file.exists() else ""
+    k = key_file.read_text().strip() if key_file and key_file.exists() else ""
     decrypt = ["-decryption_key", k] if len(k) == 32 else []
 
     out_jpg.parent.mkdir(parents=True, exist_ok=True)

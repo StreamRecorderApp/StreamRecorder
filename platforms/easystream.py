@@ -272,8 +272,13 @@ class EasyStreamClient:
                 raise EasyStreamError("la emisión terminó antes de la clave")
         raise EasyStreamError("sin clave de descifrado")
 
-    async def frames(self, stop_event: asyncio.Event | None = None):
-        """Fragmentos multimedia posteriores al inicio, hasta `stop_event`, cierre o cambio de capa."""
+    async def frames(self, stop_event: asyncio.Event | None = None, on_init=None):
+        """Fragmentos multimedia posteriores al inicio, hasta `stop_event`, cierre o cambio de capa.
+
+        Si se pasa `on_init` (una función asíncrona), un cambio real de inicio no corta la
+        grabación: se avisa con `await on_init(data)` y se sigue con los fragmentos. Así una
+        emisión que cambia de capa o resolución a mitad se puede seguir grabando por tramos.
+        """
         loop = asyncio.get_running_loop()
         last_data = loop.time()
         while True:
@@ -302,8 +307,12 @@ class EasyStreamClient:
             if is_init(data):
                 # El servidor reenvía el inicio cada pocos minutos para quien entra tarde.
                 # Si describe la misma emisión, se ignora; si cambia de verdad (capa,
-                # resolución o clave), hace falta otro inicio y otra sesión.
+                # resolución o clave), se avisa para abrir otro tramo y se sigue grabando.
                 if self.init is not None and same_format(self.init, data):
                     continue
-                return
+                if on_init is None:
+                    return
+                self.init = data
+                await on_init(data)
+                continue
             yield data

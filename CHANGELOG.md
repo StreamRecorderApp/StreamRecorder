@@ -12,6 +12,13 @@ offering an update).
 - Docs: a `record-live-streams` landing page for people arriving from social and video sites, with
   GoatCounter analytics.
 
+### Fixed
+- AmateurTV: a resolution or layer change in the middle of a show no longer ends the recording and
+  leaves a few-second file. The new init segment opens a part inside the same session; parts with
+  the same resolution are joined into one video at the end, and a real resolution change is saved
+  as one video per resolution. The live viewer also restarts its remux on the part change, so the
+  tile keeps playing.
+
 ## 0.10.13 - 2026-12-13
 
 ### Fixed
