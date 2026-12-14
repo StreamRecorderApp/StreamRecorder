@@ -77,6 +77,22 @@ AUR account registration is temporarily closed. Once it reopens, `yay -S streamr
 will work. The name carries the `-bin` suffix because the plain `streamrecorder` name on the AUR
 belongs to an unrelated project.
 
+### Package managers
+
+Manifests for the common package managers live in the repository under `packaging/`, built from
+each release's files and hashes:
+
+| Manager | Manifest | Install from a clone |
+| --- | --- | --- |
+| winget (Windows) | `packaging/winget/` | `winget install --manifest packaging/winget/manifests/s/StreamRecorderApp/StreamRecorder/0.10.13` |
+| Scoop (Windows) | `packaging/scoop/streamrecorder.json` | `scoop install packaging/scoop/streamrecorder.json` |
+| Homebrew (macOS) | `packaging/homebrew/Casks/streamrecorder.rb` | `brew install --cask packaging/homebrew/Casks/streamrecorder.rb` |
+
+They are not in the official winget, Scoop or Homebrew repositories yet; once they are accepted,
+`winget install StreamRecorderApp.StreamRecorder`, `scoop install streamrecorder` and
+`brew install --cask streamrecorder` will work without a clone. A Flatpak is not provided: the
+Linux AppImage already runs without installing anything and the app needs ffmpeg from the system.
+
 ## First launch
 
 When the app opens for the first time it creates its data folder and a default `config.yaml`.
