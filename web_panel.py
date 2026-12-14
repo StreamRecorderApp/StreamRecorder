@@ -1960,6 +1960,15 @@ def _settings_form_html(config_mgr: ConfigManager) -> str:
             <span class="inline"><input type="number" name="min_free_gb" min="0" max="10000" step="1" value="{float(st.get('min_free_gb', 20)):g}" /> GB libres</span>
             <small>Se comprueba en la unidad de grabaciones y en la de temporales. 0 = no comprobar.</small>
           </label>
+          <label class="check"><input type="checkbox" name="record_schedule_enabled"{chk("record_schedule_enabled", False)} /> Grabar solo dentro de un horario</label>
+          <label class="field">
+            <span>Horario de grabación (de–a)</span>
+            <span class="inline">
+              <input type="time" name="record_schedule_from" value="{escape(str(st.get('record_schedule_from', '00:00')))}" />
+              <input type="time" name="record_schedule_to" value="{escape(str(st.get('record_schedule_to', '08:00')))}" />
+            </span>
+            <small>Puede cruzar la medianoche (23:00–08:00). Fuera del horario no se empiezan grabaciones nuevas; las que ya están en marcha siguen hasta que la emisión termina.</small>
+          </label>
         </div>
 
         <div class="card">
@@ -2124,6 +2133,14 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
     st["update_channel"] = channel if channel in ("stable", "beta") else "stable"
     for flag in ("notify_on_live", "notify_on_render", "close_to_tray"):
         st[flag] = form.get(flag) is not None
+    st["record_schedule_enabled"] = form.get("record_schedule_enabled") is not None
+    from core.schedule import parse_hhmm
+    for key, default in (("record_schedule_from", "00:00"), ("record_schedule_to", "08:00")):
+        raw = str(form.get(key, st.get(key, default)) or "").strip()
+        st[key] = raw if parse_hhmm(raw) else str(st.get(key, default))
+    if st["record_schedule_enabled"] and parse_hhmm(st["record_schedule_from"]) == parse_hhmm(st["record_schedule_to"]):
+        st["record_schedule_enabled"] = False
+        path_warnings.append("el horario de grabación tenía la misma hora de inicio y fin; se desactivó")
     config_mgr.save()
 
     msg = "Ajustes guardados."
@@ -2174,6 +2191,8 @@ def create_web_app(
             banner_html = f'<div class="{cls}">{escape(banner_text)}</div>'
         if getattr(session_mgr, "disk_warning", None):
             banner_html += f'<div class="msg-warn">{escape(session_mgr.disk_warning)}</div>'
+        if getattr(session_mgr, "schedule_paused", None):
+            banner_html += f'<div class="msg-warn">Grabación en pausa: {escape(session_mgr.schedule_paused)}</div>'
 
         config_mgr.reload()
         temp_root = Path(config_mgr.data["paths"]["temp_dir"])
