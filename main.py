@@ -16,6 +16,7 @@ from core import models_store
 from core.names import valid_username
 from core import profiles
 from core.postprocess import PostProcessor, clean_model_key, parse_session_name
+from core.schedule import schedule_state
 from core.system_utils import drive_label, free_gb
 from core import library, log_buffer, webhooks
 import time
@@ -563,6 +564,18 @@ async def poll_loop(
             if last_summary != "paused":
                 print("[~] Vigilancia y grabación en pausa (pulsa Iniciar en el panel).")
                 last_summary = "paused"
+            await _wait_poll_interval(session_mgr, stop_event, interval)
+            continue
+
+        # Horario de grabación: fuera de la ventana no se empiezan grabaciones nuevas (las
+        # que ya están en marcha siguen hasta que la emisión termina).
+        allowed, schedule_note = schedule_state(config_mgr.data["settings"], datetime.now().time())
+        session_mgr.schedule_paused = None if allowed else schedule_note
+        if not allowed:
+            session_mgr.waiting_limit = set()
+            if last_summary != "schedule":
+                print(f"[~] Grabación en pausa: {schedule_note}.")
+                last_summary = "schedule"
             await _wait_poll_interval(session_mgr, stop_event, interval)
             continue
 

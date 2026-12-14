@@ -94,6 +94,9 @@ DEFAULT_CONFIG = {
         "proxy_url": "",                 # proxy para las conexiones salientes (vacío = directo)
         "webhook_url": "",               # URL de webhook para los avisos (vacío = desactivado)
         "webhook_template": '{"content": "{title}: {message}"}',  # cuerpo JSON con marcadores
+        "record_schedule_enabled": False,  # grabar solo dentro de un horario
+        "record_schedule_from": "00:00",   # inicio de la ventana (HH:MM)
+        "record_schedule_to": "08:00",     # fin de la ventana (HH:MM); puede cruzar la medianoche
     },
     "models": [],
 }

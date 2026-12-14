@@ -377,6 +377,7 @@ def register_api(
                 "limit": int(float(st.get("max_concurrent_recordings", 0) or 0)),
                 "waiting": len(getattr(session_mgr, "waiting_limit", ())),
                 "disk_warning": session_mgr.disk_warning,
+                "schedule_paused": getattr(session_mgr, "schedule_paused", None),
             },
             "active": active,
             "models": models,
