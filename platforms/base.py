@@ -4,6 +4,7 @@ import base64
 import hashlib
 from pathlib import Path
 import re
+import time
 from urllib.parse import parse_qs, urlencode, urljoin, urlparse, urlunparse
 import zlib
 
@@ -117,11 +118,16 @@ class BasePlatform(ABC):
         Chaturbate responde `403 w3: Forbidden` a aiohttp, requests, curl y ffmpeg, y `200`
         al mismo enlace pedido con la huella TLS/HTTP2 de un navegador. Se reutiliza una sola
         sesión por conector y se aplica el proxy configurado, igual que la de aiohttp.
+
+        `max_clients` es cuántas peticiones caben a la vez: con el valor por defecto (10) y
+        muchas grabaciones simultáneas, las peticiones hacían cola hasta agotar su tiempo de
+        espera y el registro mostraba «Error HTTP 0». Se deja holgado para el número normal
+        de canales grabando a la vez.
         """
         if not self.media_needs_browser_tls or BrowserSession is None:
             return None
         if self._browser_session is None:
-            options = {"impersonate": "chrome", "timeout": 25}
+            options = {"impersonate": "chrome", "timeout": 25, "max_clients": 64}
             proxy = str(self.settings.get("proxy_url") or "").strip()
             if proxy:
                 options["proxy"] = proxy
@@ -139,15 +145,25 @@ class BasePlatform(ABC):
         if browser is not None:
             try:
                 resp = await browser.get(url, headers=headers, timeout=timeout)
-            except Exception:
+            except Exception as exc:
+                self._warn_media_error(exc)
                 return 0, "", b""
             content_type = str(resp.headers.get("content-type") or "")
             return resp.status_code, content_type, bytes(resp.content)
         try:
             async with self.session.get(url, headers=headers, timeout=timeout) as resp:
                 return resp.status, str(resp.content_type or ""), await resp.read()
-        except Exception:
+        except Exception as exc:
+            self._warn_media_error(exc)
             return 0, "", b""
+
+    def _warn_media_error(self, exc: Exception) -> None:
+        """Explica un «HTTP 0» una vez cada minuto por plataforma (antes se perdía el motivo)."""
+        now = time.time()
+        if now - getattr(self, "_last_media_warn", 0.0) < 60:
+            return
+        self._last_media_warn = now
+        print(f"[!] {self.name}: error de red al pedir medios ({type(exc).__name__}: {str(exc)[:160]})")
 
     @abstractmethod
     async def get_stream_url(self, username: str) -> str | None:

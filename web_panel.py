@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import time
+import uuid
 from typing import Any
 from urllib.parse import quote, urlparse
 from aiohttp import web
@@ -1582,7 +1583,11 @@ def _extract_frame_sync(ffmpeg_bin: str, v_dir: Path, out_jpg: Path) -> bool:
     decrypt = ["-decryption_key", k] if len(k) == 32 else []
 
     out_jpg.parent.mkdir(parents=True, exist_ok=True)
-    tmp_jpg = out_jpg.with_suffix(".tmp.jpg")
+    # Nombres únicos por llamada: dos extracciones a la vez de la misma sesión (la app pide el
+    # estado varias veces en paralelo) compartían el temporal y una borraba el de la otra
+    # mientras ffmpeg lo tenía abierto ([WinError 32]).
+    token = uuid.uuid4().hex[:8]
+    tmp_jpg = out_jpg.with_suffix(f".{token}.tmp.jpg")
 
     def grab(source: Path) -> bool:
         cmd = [
@@ -1598,7 +1603,7 @@ def _extract_frame_sync(ffmpeg_bin: str, v_dir: Path, out_jpg: Path) -> bool:
         if init_seg is not None and init_seg.exists() and init_seg.stat().st_size > 0:
             # Un fragmento fMP4 suelto suele ser un fotograma P: hacen falta varios hasta el
             # siguiente fotograma clave. Se prueba con más y más si aún no hay ninguno.
-            merged_ts = out_jpg.with_suffix(".tmp" + latest_seg.suffix.lower())
+            merged_ts = out_jpg.with_suffix(f".{token}.tmp" + latest_seg.suffix.lower())
             for count in (40, 120):
                 with merged_ts.open("wb") as dst:
                     dst.write(init_seg.read_bytes())
@@ -1616,9 +1621,13 @@ def _extract_frame_sync(ffmpeg_bin: str, v_dir: Path, out_jpg: Path) -> bool:
     except Exception:
         pass
     finally:
-        tmp_jpg.unlink(missing_ok=True)
-        if merged_ts is not None:
-            merged_ts.unlink(missing_ok=True)
+        for tmp in (tmp_jpg, merged_ts):
+            if tmp is None:
+                continue
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass  # otro proceso todavía lo tiene abierto; se queda como temporal
 
     return False
 
