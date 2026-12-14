@@ -307,13 +307,16 @@ def register_api(
 
         # Grabaciones en curso + miniaturas
         rows = await asyncio.to_thread(wp._collect_active_sessions, temp_root, session_mgr)
-        thumbs = await asyncio.gather(*[
-            wp._ensure_session_thumb(temp_root, r["name"], ffmpeg_bin, min_age_sec=20.0) for r in rows
-        ])
+        # La miniatura se extrae en segundo plano y se usa la que ya exista: esperarla aquí
+        # (una por sesión, cada una con ffmpeg) dejaba /api/state en más de un minuto con
+        # muchas grabaciones, y la app parecía congelada.
+        for r in rows:
+            wp.schedule_session_thumb(temp_root, r["name"], ffmpeg_bin)
         active = []
         thumb_by_session = {}
-        for r, t in zip(rows, thumbs):
-            url = f"/thumb/{wp.quote(r['name'])}?t={bucket}" if t is not None and t.exists() else None
+        for r in rows:
+            t = wp.session_thumb_path(temp_root, r["name"])
+            url = f"/thumb/{wp.quote(r['name'])}?t={bucket}" if t is not None else None
             if url:
                 thumb_by_session[r["name"]] = url
             active.append({

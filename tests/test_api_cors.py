@@ -78,3 +78,27 @@ def test_no_origin_no_cors():
     status, headers, _ = asyncio.run(_get("/api/live/seg/tok/s.mp4", None))
     assert status == 200
     assert "Access-Control-Allow-Origin" not in headers
+
+def test_las_miniaturas_no_bloquean_el_estado(tmp_path, monkeypatch):
+    import asyncio
+    import web_panel as wp
+
+    calls = []
+
+    async def fake_ensure(*args, **kwargs):
+        calls.append(args)
+        return None
+
+    monkeypatch.setattr(wp, "_ensure_session_thumb", fake_ensure)
+    monkeypatch.setattr(wp, "_THUMB_ATTEMPTS", {})
+    monkeypatch.setattr(wp, "_THUMB_TASKS", {})
+    name = "Modelo-Chaturbate-2026-12-14T12_00_00+01_00"
+
+    async def run():
+        wp.schedule_session_thumb(tmp_path, name, "ffmpeg")
+        wp.schedule_session_thumb(tmp_path, name, "ffmpeg")  # no se duplica
+        await asyncio.sleep(0.05)
+
+    asyncio.run(run())
+    assert len(calls) == 1
+    assert wp.session_thumb_path(tmp_path, name) is None

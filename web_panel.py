@@ -1658,6 +1658,54 @@ async def _ensure_session_thumb(
     return None
 
 
+def session_thumb_path(temp_root: Path, session_name: str) -> Path | None:
+    """Miniatura ya guardada de una sesión (o None). No ejecuta nada."""
+    safe_name = Path(session_name).name
+    if safe_name != session_name or safe_name.startswith("test_"):
+        return None
+    thumb = temp_root / ".thumbs" / f"{safe_name}.jpg"
+    try:
+        return thumb if thumb.exists() and thumb.stat().st_size > 0 else None
+    except OSError:
+        return None
+
+
+# Miniaturas en segundo plano: como mucho _THUMB_CONCURRENCY a la vez, un intento por sesión
+# cada _THUMB_RETRY_SECONDS, y nunca dos para la misma sesión.
+_THUMB_CONCURRENCY = 2
+_THUMB_RETRY_SECONDS = 60.0
+_THUMB_ATTEMPTS: dict[str, float] = {}
+_THUMB_TASKS: dict[str, asyncio.Task] = {}
+
+
+def schedule_session_thumb(temp_root: Path, session_name: str, ffmpeg_bin: str,
+                           min_age_sec: float = 20.0) -> None:
+    """Lanza (sin esperar) la miniatura de una sesión si toca. Pensado para el estado de la API."""
+    safe_name = Path(session_name).name
+    if safe_name != session_name or safe_name.startswith("test_"):
+        return
+    thumb = temp_root / ".thumbs" / f"{safe_name}.jpg"
+    now = time.time()
+    try:
+        if thumb.exists() and now - thumb.stat().st_mtime < min_age_sec:
+            return
+    except OSError:
+        return
+    if now - _THUMB_ATTEMPTS.get(safe_name, 0.0) < _THUMB_RETRY_SECONDS:
+        return
+    task = _THUMB_TASKS.get(safe_name)
+    if task is not None and not task.done():
+        return
+    if sum(1 for t in _THUMB_TASKS.values() if not t.done()) >= _THUMB_CONCURRENCY:
+        return  # las demás esperan a la siguiente consulta del estado
+    _THUMB_ATTEMPTS[safe_name] = now
+
+    async def run() -> None:
+        await _ensure_session_thumb(temp_root, session_name, ffmpeg_bin, min_age_sec=0)
+
+    _THUMB_TASKS[safe_name] = asyncio.create_task(run())
+
+
 def _collect_active_sessions(temp_root: Path, session_mgr: SessionManager) -> list[dict]:
     active_keys = {k for k, t in session_mgr.active_sessions.items() if not t.done()}
     rows = []

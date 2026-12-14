@@ -34,6 +34,19 @@ def is_init(data: bytes) -> bool:
     return len(data) >= 8 and data[4:8] in (b"ftyp", b"moov")
 
 
+def has_moov(data: bytes) -> bool:
+    """True si el inicio trae de verdad un `moov` (un inicio a medias no sirve para unir)."""
+    i = 0
+    while i + 8 <= len(data):
+        size = int.from_bytes(data[i:i + 4], "big")
+        if data[i + 4:i + 8] == b"moov":
+            return True
+        if size < 8:
+            return False
+        i += size
+    return False
+
+
 def _box(data: bytes, box_type: bytes) -> tuple[int, int] | None:
     """(inicio, tamaño) de la primera caja de nivel superior del tipo dado."""
     index = data.find(box_type)
@@ -237,7 +250,7 @@ class EasyStreamClient:
             if not self.layer_confirmed:
                 continue  # aún llega la capa por defecto
             data = bytes(msg.data)
-            if not is_init(data):
+            if not is_init(data) or not has_moov(data):
                 continue
             self.init = data
             kid = kid_from_init(data)
@@ -308,6 +321,8 @@ class EasyStreamClient:
                 # El servidor reenvía el inicio cada pocos minutos para quien entra tarde.
                 # Si describe la misma emisión, se ignora; si cambia de verdad (capa,
                 # resolución o clave), se avisa para abrir otro tramo y se sigue grabando.
+                if not has_moov(data):
+                    continue  # inicio incompleto: no se usa ni como tramo nuevo
                 if self.init is not None and same_format(self.init, data):
                     continue
                 if on_init is None:
