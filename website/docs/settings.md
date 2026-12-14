@@ -26,6 +26,7 @@ table below says which.
 | Pause recording when less than this is free | `min_free_gb` | `20` GB | Before the next recording |
 | Record only within a schedule | `record_schedule_enabled` | `false` | Immediately |
 | Schedule window | `record_schedule_from` / `record_schedule_to` | `00:00` – `08:00` | Immediately |
+| Action when a video finishes | `post_action_command` | Empty (off) | Next finished video |
 
 ### Language
 
@@ -88,6 +89,13 @@ With `record_schedule_enabled` on, recordings only start inside the window (for 
 `record_schedule_from: "23:00"` and `record_schedule_to: "08:00"` records at night). The window
 can cross midnight. Outside it, no new recordings start; ones already running continue until the
 stream ends. The panel shows the pause reason on the Live page.
+
+### Action when a video finishes
+
+`post_action_command` runs your own command once a final video is ready, for example to move it to
+another folder or upload it. Placeholders: `{path}` (file), `{dir}` (folder), `{name}` (name without
+extension), `{model}` and `{platform}`. It runs in the background and its output is appended to
+`post_action.log` in the `logs` folder inside the temporary folder.
 
 ## Final video
 
