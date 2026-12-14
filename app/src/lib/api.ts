@@ -38,6 +38,7 @@ export type Profile = {
   display_name?: string | null; about?: string; languages?: string[]; interests?: string[]; interests_label?: string;
   followers?: number | null; age?: number | null; location?: string | null; status_text?: string | null;
   last_broadcast?: string | null; room_url?: string; avatar_url?: string | null;
+  avatar_from?: string; links?: string[]; extra?: { key: string; value: string }[];
 };
 export type ApiResult = { ok: boolean; msg: string; [k: string]: unknown };
 

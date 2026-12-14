@@ -147,11 +147,20 @@ The migration is one-way. After it, `models.yaml` is the only source of truth.
 ## Public profile data
 
 The model page can show public profile information from the platform: display name, followers,
-age, location, languages, interests and last stream. This data is cached and refreshed on
-demand. If the platform does not answer, the cached copy is shown with a warning.
+age, location, languages, interests and last stream. It also lists what the model publishes
+about herself: gender, hair, eyes, body, fan club, and the links she writes in her description or
+wish list (Twitter, Instagram, OnlyFans...). This data is cached and refreshed on demand. If the
+platform does not answer, the cached copy is shown with a warning.
+
+AmateurTV rooms are included: their show API already publishes the photo, the topic and the
+services offered.
+
+If a model is in your list on another platform with the same name and this one has no photo, the
+saved photo from the other platform is used instead.
 
 The profile photo is also downloaded in the background for every model in the list, one at a
 time, so the Live view shows real avatars instead of initials. It can take a while with a long
 list because the engine spaces the requests to avoid platform rate limits.
 
-Profile data is optional. Recording works without it.
+Profile data is optional. Recording works without it. Nothing is searched outside the platforms:
+a link only appears if the model published it herself.

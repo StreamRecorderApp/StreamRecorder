@@ -41,7 +41,7 @@
   let aboutOpen = $state(false);
   async function loadProfile(refresh = false) {
     const k = key;
-    if (!k || !["chaturbate", "stripchat"].includes(k.split("::")[0])) { prof = null; return; }
+    if (!k || !["chaturbate", "stripchat", "amateurtv"].includes(k.split("::")[0])) { prof = null; return; }
     profBusy = true;
     const u = m?.user ?? k.split("::")[1];
     const r = await get<Profile>(`/api/profile?model=${encodeURIComponent(k)}&user=${encodeURIComponent(u)}${refresh ? "&refresh=1" : ""}`)
@@ -60,6 +60,10 @@
   let avatarFailed = $state(false);
   $effect(() => { void avatarSrc; avatarFailed = false; });
   const fmtNum = (n: number) => n.toLocaleString(i18n.lang === "es" ? "es-ES" : "en-GB");
+  const extraLabel = (key: string) => {
+    const text = t(`model.extra.${key}`);
+    return text === `model.extra.${key}` ? key : text;
+  };
   const ago = (epoch?: number) => {
     if (!epoch) return "";
     const s = Date.now() / 1000 - epoch;
@@ -139,11 +143,17 @@
         {#if prof.location}<div><small>{t("model.location")}</small><b>{prof.location}</b></div>{/if}
         {#if prof.languages?.length}<div><small>{t("model.languages")}</small><b>{prof.languages.join(", ")}</b></div>{/if}
         {#if lastBroadcast}<div><small>{t("model.lastBroadcast")}</small><b>{lastBroadcast}</b></div>{/if}
+        {#each prof.extra ?? [] as ex (ex.key)}
+          <div><small>{extraLabel(ex.key)}</small><b>{ex.value}</b></div>
+        {/each}
       </div>
       {#if prof.status_text}<p class="status">«{prof.status_text}»</p>{/if}
       {#if prof.about}
         <p class="about" class:open={aboutOpen}>{prof.about}</p>
         {#if prof.about.length > 280}<button class="ghost sm" onclick={() => (aboutOpen = !aboutOpen)}>{aboutOpen ? t("model.less") : t("model.more")}</button>{/if}
+      {/if}
+      {#if prof.links?.length}
+        <div class="tags links"><small>{t("model.links")}</small>{#each prof.links as link}<a href={link} onclick={(e) => { e.preventDefault(); openUrl(link); }}>{link.replace(/^https?:\/\/(www\.)?/, "").slice(0, 40)}</a>{/each}</div>
       {/if}
       {#if prof.interests?.length}
         <div class="tags"><small>{prof.interests_label ?? t("model.interests")}</small>{#each prof.interests as t}<span>{t}</span>{/each}</div>
@@ -245,6 +255,8 @@
   .tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
   .tags small { color: var(--faint); font-size: 12.5px; margin-right: 4px; }
   .tags span { font-size: 12.5px; padding: 1px 9px; border-radius: 99px; background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); }
+  .links a { font-size: 12.5px; padding: 1px 9px; border-radius: 99px; background: var(--panel-2); border: 1px solid var(--border); color: var(--accent); text-decoration: none; }
+  .links a:hover { border-color: var(--accent); }
   .pfoot { display: flex; align-items: center; gap: 6px; margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); flex-wrap: wrap; }
   .pload { margin: -6px 0 16px; display: flex; align-items: center; gap: 8px; }
   @media (max-width: 1000px) { .charts { grid-template-columns: 1fr; } }
