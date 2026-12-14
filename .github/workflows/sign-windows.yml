@@ -1,0 +1,88 @@
+name: Firmar Windows
+
+# Firma el instalador de Windows con SignPath Foundation (gratis para OSS).
+# Requiere, creados en GitHub tras la aprobación de la solicitud:
+#   secret  SIGNPATH_API_TOKEN
+#   vars    SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG, SIGNPATH_SIGNING_POLICY_SLUG
+# El certificado y la clave viven en el HSM de SignPath: aquí no hay ningún .pfx.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag de la release (p. ej. 0.10.13)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: sign-windows-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    name: Firmar instalador
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Comprobar la configuración de SignPath
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+        run: |
+          missing=0
+          for name in SIGNPATH_API_TOKEN SIGNPATH_ORGANIZATION_ID SIGNPATH_PROJECT_SLUG SIGNPATH_SIGNING_POLICY_SLUG; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Falta $name (secret o variable del repositorio)"
+              missing=1
+            fi
+          done
+          exit $missing
+
+      - name: Descargar el instalador del release
+        id: download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          mkdir -p work
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*_x64-setup.exe' --dir work
+          ls -l work
+          EXE=$(ls work/*_x64-setup.exe | head -n 1)
+          echo "exe=$EXE" >> "$GITHUB_OUTPUT"
+
+      - name: Subir el artefacto sin firmar
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-windows-installer
+          path: ${{ steps.download.outputs.exe }}
+          archive: false
+          retention-days: 1
+
+      - name: Pedir la firma a SignPath
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+          skip-decompress: true
+
+      - name: Subir el instalador firmado
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          EXE=$(find signed -name '*.exe' | head -n 1)
+          [ -n "$EXE" ] || { echo "::error::No se encontró el instalador firmado"; exit 1; }
+          echo "firmado: $EXE"
+          gh release upload "$TAG" "$EXE" --repo "$GITHUB_REPOSITORY" --clobber
