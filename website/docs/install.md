@@ -22,6 +22,9 @@ The builds are not signed with a paid developer certificate, so the operating sy
 first time. Releases also ship `SHA256SUMS` and its OpenPGP signature: see
 [Verify downloads](/docs/verify) to check a file before running it.
 
+The Windows installer is code-signed with the free open-source code signing provided by
+[SignPath Foundation](https://signpath.org/).
+
 ### Windows
 
 SmartScreen may show **“Windows protected your PC”**. Choose **More info → Run anyway**.
