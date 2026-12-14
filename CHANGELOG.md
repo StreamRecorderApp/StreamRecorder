@@ -13,6 +13,12 @@ offering an update).
   GoatCounter analytics.
 
 ### Fixed
+- Engine state: with many recordings, `/api/state` took over a minute because it waited for a
+  thumbnail of every session (one ffmpeg each) on every request. Thumbnails are now extracted in
+  the background (two at a time, one try per session per minute) and the state returns the ones
+  that already exist, so the app no longer looks frozen.
+- AmateurTV: an init segment without a `moov` is ignored instead of being used as a part, which
+  left ffmpeg with no video stream (`Stream map '' matches no streams`).
 - AmateurTV: a resolution or layer change in the middle of a show no longer ends the recording and
   leaves a few-second file. The new init segment opens a part inside the same session; parts with
   the same resolution are joined into one video at the end, and a real resolution change is saved
