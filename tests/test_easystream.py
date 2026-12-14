@@ -137,3 +137,11 @@ def test_el_reenvio_del_inicio_no_avisa_de_un_tramo_nuevo():
 
     assert _frames(_init(), [_binary(repeated), _binary(b"sigue")], on_init=keep) == [b"sigue"]
     assert seen == []
+
+def test_un_inicio_sin_moov_se_ignora():
+    from platforms.easystream import has_moov
+    medio = _box(b"ftyp", b"iso6")           # ftyp solo: no sirve como inicio
+    assert not has_moov(medio)
+    assert has_moov(_init())
+    # no se entrega como fragmento ni corta la grabación
+    assert _frames(_init(), [_binary(medio), _binary(b"despues")]) == [b"despues"]
