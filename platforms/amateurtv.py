@@ -11,18 +11,35 @@ por WebSocket (ver platforms/easystream.py); su dirección se representa con el 
 `easystream://<sub>/<usuario>`.
 """
 import asyncio
+import json
 from pathlib import Path
 import re
+import time
 from urllib.parse import urljoin
 
 from platforms.base import BasePlatform
-from platforms.easystream import EasyStreamClient, EasyStreamError, format_signature
+from platforms.easystream import (
+    EasyStreamClient, EasyStreamError, format_signature, kid_from_init,
+)
 from core.config_manager import ffmpeg_proxy_args
 
 API_URL = "https://www.amateur.tv/v3/readmodel/show/{user}/es"
 VIEWER_TOKEN_URL = "https://www.amateur.tv/v3/readmodel/easystream/viewer-token"
 ORIGIN = "https://www.amateur.tv"
 EASY_SCHEME = "easystream://"
+
+
+def _write_parts_manifest(video: Path, parts: list[dict]) -> None:
+    """Manifiesto de tramos cuando la emisión cambió de formato a mitad.
+
+    Solo se escribe si hay más de un tramo: una grabación normal sigue teniendo únicamente
+    `000000_init.mp4`, sin pasos nuevos que puedan fallar.
+    """
+    if len(parts) < 2:
+        return
+    tmp = video / ".parts.json.tmp"
+    tmp.write_text(json.dumps({"parts": parts}, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(video / "parts.json")
 
 
 class AmateurTVPlatform(BasePlatform):
@@ -157,10 +174,14 @@ class AmateurTVPlatform(BasePlatform):
 
     async def _record_easy(self, sub: str, username: str, session_dir: Path,
                            stop_event: asyncio.Event | None) -> None:
-        """Graba la emisión WebSocket: inicio, clave y fragmentos cifrados en video/.
+        """Graba la emisión WebSocket: inicios, claves y fragmentos cifrados en video/.
 
         Si la conexión se corta (la emisión deja de mandar datos unos segundos), se
-        reconecta y sigue en la misma sesión: así no salen trozos de pocos minutos.
+        reconecta y sigue en la misma sesión. Si el servidor cambia de formato a mitad
+        (otra capa, resolución o clave), tampoco se cierra: se abre un tramo nuevo con su
+        propio inicio en la misma carpeta y el posprocesado los une (mismo formato) o los
+        guarda por separado. Antes se cerraba la sesión y un cambio de resolución dejaba
+        vídeos de pocos segundos.
         """
         video = session_dir / "video"
         video.mkdir(parents=True, exist_ok=True)
@@ -171,9 +192,52 @@ class AmateurTVPlatform(BasePlatform):
             "Origin": ORIGIN,
         }
         n = 0
-        first_sig: tuple | None = None
-        first_key: str | None = None
+        part = 0
+        current_sig: tuple | None = None
+        current_key: str | None = None
+        current_init: bytes | None = None
+        pending_init: bytes | None = None
+        pending_key: str | None = None
+        pending_started = 0.0
+        parts: list[dict] = []
         idle_rounds = 0
+
+        def stage(init: bytes, key: str | None) -> None:
+            """Deja un inicio pendiente hasta que llegue el primer fragmento que le toca."""
+            nonlocal pending_init, pending_key, pending_started
+            pending_init, pending_key, pending_started = init, key, time.time()
+
+        async def start_pending_part() -> None:
+            """Abre un tramo con el inicio pendiente si el formato cambió de verdad.
+
+            Se hace al llegar el primer fragmento, no al recibir el inicio: el servidor
+            manda un inicio de la capa por defecto antes de confirmar la elegida, y ese
+            inicio no debe quedar como un tramo vacío ni descuadrado con sus fragmentos.
+            """
+            nonlocal part, current_sig, current_key, current_init, pending_init, pending_key
+            if pending_init is None:
+                return
+            init, key = pending_init, pending_key
+            sig = format_signature(init)
+            pending_init = pending_key = None
+            if part and sig == current_sig and key == current_key:
+                return
+            index = part
+            part += 1
+            await asyncio.to_thread((video / f"{index:06d}_init.mp4").write_bytes, init)
+            key_name = None
+            if key:
+                key_name = f"{index:06d}_key.bin"
+                await asyncio.to_thread((video / key_name).write_text, key)
+            parts.append({
+                "init": f"{index:06d}_init.mp4",
+                "key": key_name,
+                "first": n + 1,
+                "started": pending_started or time.time(),
+            })
+            current_sig, current_key, current_init = sig, key, init
+            await asyncio.to_thread(_write_parts_manifest, video, list(parts))
+
         while stop_event is None or not stop_event.is_set():
             client: EasyStreamClient | None = None
             got = 0
@@ -187,19 +251,19 @@ class AmateurTVPlatform(BasePlatform):
                     )
                     return
                 init, key = await client.prepare()
-                sig = format_signature(init)
-                if first_sig is None:
-                    first_sig = sig
-                    first_key = key
-                    if key:
-                        await asyncio.to_thread((video / "000000_key.bin").write_text, key)
-                    await asyncio.to_thread((video / "000000_init.mp4").write_bytes, init)
-                elif sig != first_sig or (key and first_key and key != first_key):
-                    # Otra capa, resolución o clave: el inicio ya no encaja con lo grabado; se
-                    # cierra esta sesión y el motor abrirá una nueva.
-                    print(f"[i] {username}: la emisión cambió de formato; se cierra esta grabación")
-                    return
-                async for data in client.frames(stop_event):
+                stage(init, key)
+
+                async def on_init(new_init: bytes, easy: EasyStreamClient = client) -> None:
+                    base_init = pending_init if pending_init is not None else current_init
+                    base_key = pending_key if pending_init is not None else current_key
+                    kid = kid_from_init(new_init)
+                    new_key = base_key
+                    if kid and (base_init is None or kid != kid_from_init(base_init)):
+                        new_key = await easy._request_key(kid)
+                    stage(new_init, new_key)
+
+                async for data in client.frames(stop_event, on_init=on_init):
+                    await start_pending_part()
                     n += 1
                     got += 1
                     await asyncio.to_thread((video / f"{n:06d}.m4s").write_bytes, data)

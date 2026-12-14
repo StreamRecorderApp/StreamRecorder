@@ -105,7 +105,7 @@ async def run_for_url(raw_url: str, config_mgr: ConfigManager, nvenc_worker: Nve
             f for f in session_dir.rglob("*")
             if f.is_file()
             and f.suffix.lower() in (".ts", ".mp4", ".m4s")
-            and not f.name.startswith("000000_init")
+            and "_init." not in f.name
         ] if session_dir.exists() else []
 
         if valid_segs:

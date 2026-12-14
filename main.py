@@ -153,7 +153,7 @@ async def record_worker(
         f for f in session_dir.rglob("*")
         if f.is_file()
         and f.suffix.lower() in (".ts", ".mp4", ".m4s")
-        and not f.name.startswith("000000_init")
+        and "_init." not in f.name
     ] if session_dir.exists() else []
 
     if valid_segs:
