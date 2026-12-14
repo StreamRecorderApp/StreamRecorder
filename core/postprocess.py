@@ -211,6 +211,18 @@ class PostProcessor:
             print(f"[-] Descartado por corto ({_fmt_dur(total)} < {_fmt_dur(min_secs)}): {target.name}")
             return None
 
+        # Acción propia del usuario (mover, subir, avisar...): en segundo plano, sin frenar
+        # la unión de los demás vídeos.
+        try:
+            from core import post_action
+            post_action.run(
+                str(self._settings.get("post_action_command") or ""),
+                target, target.stem,
+                Path(self._paths.get("temp_dir") or ".") / "logs",
+            )
+        except Exception as exc:  # un comando mal escrito nunca debe romper el postproceso
+            print(f"[!] Acción al terminar: {exc}")
+
         extra = f" · {len(chain)} trozos unidos" if len(chain) > 1 else ""
         return f"{target.name} ({_fmt_dur(total)}{extra})"
 
