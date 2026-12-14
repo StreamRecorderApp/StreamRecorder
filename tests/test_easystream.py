@@ -91,13 +91,13 @@ def _binary(data: bytes):
     return SimpleNamespace(type=aiohttp.WSMsgType.BINARY, data=data)
 
 
-def _frames(init: bytes, incoming: list) -> list[bytes]:
+def _frames(init: bytes, incoming: list, on_init=None) -> list[bytes]:
     client = EasyStreamClient(None, "", "", "", {})
     client.init = init
     client.ws = _FakeWS(incoming)
 
     async def run():
-        return [data async for data in client.frames()]
+        return [data async for data in client.frames(on_init=on_init)]
 
     return asyncio.run(run())
 
@@ -114,3 +114,26 @@ def test_el_reenvio_del_inicio_no_corta_la_grabacion():
 def test_un_cambio_real_de_inicio_corta_los_fragmentos():
     changed = _init(kid=bytes(16))
     assert _frames(_init(), [_binary(changed), _binary(b"cuatro")]) == []
+
+
+def test_un_cambio_de_resolucion_puede_seguir_en_otro_tramo():
+    # Con `on_init` la grabación no se corta: se avisa del inicio nuevo y se sigue.
+    seen: list[bytes] = []
+    changed = _init(res=(468, 832))
+
+    async def keep(data: bytes) -> None:
+        seen.append(data)
+
+    assert _frames(_init(), [_binary(changed), _binary(b"despues")], on_init=keep) == [b"despues"]
+    assert seen == [changed]
+
+
+def test_el_reenvio_del_inicio_no_avisa_de_un_tramo_nuevo():
+    seen: list[bytes] = []
+    repeated = _init(extra=_box(b"mvex", _box(b"mehd", b"\x00" * 8)))
+
+    async def keep(data: bytes) -> None:
+        seen.append(data)
+
+    assert _frames(_init(), [_binary(repeated), _binary(b"sigue")], on_init=keep) == [b"sigue"]
+    assert seen == []

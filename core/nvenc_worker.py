@@ -447,8 +447,128 @@ class NvencWorker:
             for f in tmp_dir.glob(f".cp_{job_id}_*.rendering.tmp.mp4"):
                 f.unlink(missing_ok=True)
 
+    @staticmethod
+    def _load_parts(video_dir: Path) -> list[dict] | None:
+        """Tramos de una emisión que cambió de formato a mitad (manifiesto `parts.json`).
+
+        Devuelve una lista ordenada por el primer fragmento de cada tramo, o None si la
+        sesión es normal (un solo inicio). Cada tramo tiene su propio `init` y, si cambió
+        la clave, su propio `key`.
+        """
+        manifest = video_dir / "parts.json"
+        if not manifest.exists():
+            return None
+        try:
+            doc = json.loads(manifest.read_text(encoding="utf-8"))
+            raw = doc.get("parts") or []
+        except (OSError, ValueError, AttributeError):
+            return None
+        parts: list[dict] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            try:
+                first = int(item.get("first") or 0)
+            except (TypeError, ValueError):
+                continue
+            init = video_dir / str(item.get("init") or "000000_init.mp4")
+            try:
+                if first < 1 or not init.is_file() or init.stat().st_size <= 0:
+                    continue
+            except OSError:
+                continue
+            key_name = item.get("key")
+            key_path = video_dir / str(key_name) if key_name else None
+            try:
+                started = float(item.get("started") or 0.0)
+            except (TypeError, ValueError):
+                started = 0.0
+            parts.append({"init": init, "key_path": key_path, "started": started, "first": first})
+        if len(parts) < 2:
+            return None
+        parts.sort(key=lambda p: p["first"])
+        return parts
+
+    async def _process_parts(self, session_dir: Path, formatted_name: str,
+                             parts: list[dict], on_progress=None) -> bool:
+        """Procesa cada tramo de una sesión partida y deja que el posprocesado los una.
+
+        Los tramos del mismo formato se unen después (postprocess); si cambió la
+        resolución, cada uno queda como un vídeo propio, igual que cuando una sesión
+        normal cambia de resolución a mitad.
+        """
+        video_dir = session_dir / "video"
+        try:
+            numbered = []
+            for f in video_dir.iterdir():
+                if not f.is_file() or f.suffix.lower() not in (".ts", ".mp4", ".m4s"):
+                    continue
+                if "_init." in f.name:
+                    continue
+                try:
+                    numbered.append((int(f.stem), f))
+                except ValueError:
+                    continue
+            numbered.sort(key=lambda item: item[0])
+        except OSError:
+            return False
+        if not numbered:
+            return False
+
+        parsed = parse_session_name(formatted_name)
+        base = float(parsed[1]) if parsed else 0.0
+        if not base:
+            base = parts[0]["started"] or time.time()
+        work = self.temp_dir / f"partes_{uuid.uuid4().hex}"
+        extras: list[tuple[Path, str]] = []
+        last_offset = 0.0
+        ok = True
+        try:
+            for i, part in enumerate(parts):
+                end = parts[i + 1]["first"] - 1 if i + 1 < len(parts) else None
+                selected = [f for num, f in numbered
+                            if num >= part["first"] and (end is None or num <= end)]
+                if not selected:
+                    continue
+                part_dir = work / f"p{i:03d}"
+                part_video = part_dir / "video"
+                part_video.mkdir(parents=True)
+                await asyncio.to_thread(shutil.copyfile, part["init"], part_video / "000000_init.mp4")
+                key_path = part.get("key_path")
+                if key_path and key_path.exists():
+                    await asyncio.to_thread(shutil.copyfile, key_path, part_video / "000000_key.bin")
+                for j, frag in enumerate(selected, 1):
+                    dst = part_video / f"{j:06d}.m4s"
+                    try:
+                        await asyncio.to_thread(os.link, frag, dst)
+                    except OSError:
+                        await asyncio.to_thread(shutil.copy2, frag, dst)
+                offset = max(0.0, (part["started"] or base) - base) if i else 0.0
+                # `_shifted_name` redondea a segundos: si dos tramos empiezan en el mismo
+                # segundo, el segundo se desplaza uno para no pisar al primero.
+                offset = max(offset, last_offset + (1.0 if i else 0.0))
+                last_offset = offset
+                name = formatted_name if i == 0 else self._shifted_name(formatted_name, offset)
+                if not await self._process_session(part_dir, name, on_progress=on_progress):
+                    ok = False
+                    continue
+                if i:
+                    out = await asyncio.to_thread(self.output_path_for, name)
+                    extras.append((out, name))
+            if ok:
+                await asyncio.to_thread(self._cleanup_session, session_dir, formatted_name)
+            if extras:
+                self.extra_outputs.setdefault(formatted_name, []).extend(extras)
+            return ok
+        finally:
+            await asyncio.to_thread(shutil.rmtree, work, ignore_errors=True)
+
     async def process_session(self, session_dir: Path, formatted_name: str, on_progress=None) -> bool:
         """on_progress(dict) recibe: stage, done, total, speed (segundos de vídeo y velocidad x)."""
+        return await self._process_session(session_dir, formatted_name, on_progress)
+
+    async def _process_session(self, session_dir: Path, formatted_name: str, on_progress=None) -> bool:
+        """Cuerpo de `process_session`; cada tramo toma el semáforo por su cuenta."""
 
         def report(**info) -> None:
             if on_progress is not None:
@@ -456,6 +576,15 @@ class NvencWorker:
                     on_progress(info)
                 except Exception:
                     pass
+
+        # Emisión que cambió de formato a mitad (AmateurTV/EasyStream): cada inicio
+        # nuevo abre un tramo y aquí se procesan por separado. Así no se intenta leer
+        # un segundo `moov` dentro del mismo fichero, que ffmpeg no entiende. Se mira
+        # antes que "el vídeo ya existe": si solo se terminó el primer tramo, el resto
+        # sigue en la carpeta temporal y hay que procesarlo.
+        parts = await asyncio.to_thread(self._load_parts, session_dir / "video")
+        if parts:
+            return await self._process_parts(session_dir, formatted_name, parts, on_progress)
 
         async with self.semaphore:
             out_file = await asyncio.to_thread(self.output_path_for, formatted_name)
@@ -476,7 +605,7 @@ class NvencWorker:
                  if f.is_file() and f.suffix.lower() in (".ts", ".mp4", ".m4s")]
             ) if audio_dir.exists() else []
 
-            real_chunks = [f for f in video_chunks if not f.name.startswith("000000_init")]
+            real_chunks = [f for f in video_chunks if "_init." not in f.name]
             if not real_chunks:
                 print(f"[!] Sin fragmentos reales de video en: {session_dir.name}")
                 return False

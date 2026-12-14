@@ -18,7 +18,9 @@ StreamRecorder records [amateur.tv](https://www.amateur.tv) rooms automatically 
 **live and public**. AmateurTV is the most unusual of the supported platforms: the streams are
 encrypted and some rooms do not publish a normal HLS playlist, so the engine handles both cases.
 
-The result is still **one MP4 per session**, with video and audio.
+The result is still **one MP4 per session**, with video and audio. If the model changes the
+resolution in the middle of a show, each resolution ends up in its own MP4 (the parts with the
+same resolution are joined).
 
 ## What you need
 
@@ -62,7 +64,8 @@ arrive. If the connection stops sending data (the room freezes, the network drop
 expires), the engine **reconnects into the same session** instead of closing the file:
 
 - it requests the playlist again and keeps appending;
-- it starts a new session only if the **init segment** or the **decryption key** changed.
+- a real format change (another layer or resolution) opens a new **part** in the same session;
+  parts with the same resolution are joined into one file at the end.
 
 That is what prevents the "a new video every few minutes" problem. A two-hour show should give you
 one two-hour file, not thirty small ones.
@@ -89,8 +92,9 @@ stream remuxed with no quality loss.
 **Is the video encrypted after recording?** No. The key is downloaded during the session and the
 MP4 you get plays in any player.
 
-**Why did it create several files?** Only if the init segment or the key changed mid-show. A
-normal interruption reconnects into the same file.
+**Why did it create several files?** Only if the stream really changed resolution mid-show. A new
+layer or resolution is recorded as a part of the same session; parts with the same resolution are
+joined into one MP4, and a real resolution change is saved as one video per resolution.
 
 **Does the live viewer work with these rooms?** Yes, including the EasyStream ones.
 
