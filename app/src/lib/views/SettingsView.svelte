@@ -10,6 +10,7 @@
   type S = Record<string, any>;
   let s = $state<S | null>(null);
   let bundled = $state<string | null>(null);
+  let gpu = $state<{ method: string; name: string; available: string[] } | null>(null);
   let autostart = $state(false);
   let saving = $state(false);
   let snapshot = $state("");
@@ -37,10 +38,15 @@
     { id: "av1", label: t("set.codecAv1") },
   ]);
 
+  const gpuLabel = $derived(
+    gpu?.method ? `${gpu.name || "GPU"} · ${gpu.method.toUpperCase()}` : t("set.gpuNone")
+  );
+
   async function load() {
-    const d = await get<{ settings: S; paths: S; ffmpeg_bundled: string | null }>("/api/settings");
+    const d = await get<{ settings: S; paths: S; ffmpeg_bundled: string | null; gpu?: { method: string; name: string; available: string[] } }>("/api/settings");
     s = { ...d.settings, ...d.paths };
     bundled = d.ffmpeg_bundled;
+    gpu = d.gpu ?? null;
     try { autostart = await isEnabled(); } catch {}
     snapshot = JSON.stringify([s, autostart]);
     runPreview();
@@ -163,6 +169,10 @@
             <div class="in"><input type="number" min="0" max="10000" step="1" bind:value={s.min_free_gb} /><span class="u">GB</span></div>
           </div>
           <div class="fld">
+            <div><b>{t("set.lowPriority")}</b><small>{t("set.lowPriorityHint")}</small></div>
+            <div class="in"><button type="button" class="sw" class:on={s.low_priority} role="switch" aria-checked={!!s.low_priority} aria-label={t("set.lowPriority")} onclick={() => (s!.low_priority = !s!.low_priority)}></button></div>
+          </div>
+          <div class="fld">
             <div><b>{t("set.schedule")}</b><small>{t("set.scheduleHint")}</small></div>
             <div class="in"><button type="button" class="sw" class:on={s.record_schedule_enabled} role="switch" aria-checked={!!s.record_schedule_enabled} aria-label={t("set.schedule")} onclick={() => (s!.record_schedule_enabled = !s!.record_schedule_enabled)}></button></div>
           </div>
@@ -200,6 +210,11 @@
             <div><b>{t("set.codec")}</b><small>{t("set.codecHint")}</small></div>
             <div class="in"><select bind:value={s.video_codec}>{#each codecs as c}<option value={c.id}>{c.label}</option>{/each}</select></div>
           </div>
+          <div class="fld">
+            <div><b>{t("set.gpuDecode")}</b><small>{gpuLabel}</small></div>
+            <div class="in"><button type="button" class="sw" class:on={s.hwaccel !== "off"} role="switch" aria-checked={s.hwaccel !== "off"} aria-label={t("set.gpuDecode")} onclick={() => (s!.hwaccel = s!.hwaccel === "off" ? "auto" : "off")}></button></div>
+          </div>
+          <p class="lead">{t("set.gpuDecodeHint")}</p>
           <div class="fld">
             <div><b>{t("set.folderPerModel")}</b><small>{t("set.folderPerModelHint")}</small></div>
             <div class="in"><button type="button" class="sw" class:on={s.folder_per_model} role="switch" aria-checked={!!s.folder_per_model} aria-label={t("set.folderPerModel")} onclick={() => (s!.folder_per_model = !s!.folder_per_model)}></button></div>
