@@ -519,6 +519,21 @@ class NvencWorker:
         base = float(parsed[1]) if parsed else 0.0
         if not base:
             base = parts[0]["started"] or time.time()
+        # Reintentos acotados: una sesión a medias se vuelve a intentar (los tramos ya
+        # renderizados se saltan solos), pero no para siempre.
+        attempts_file = video_dir / ".parts_attempts"
+        try:
+            attempts = int(attempts_file.read_text(encoding="utf-8").strip() or 0)
+        except (OSError, ValueError):
+            attempts = 0
+        if attempts >= 3:
+            print(f"[!] {formatted_name}: los tramos no se pudieron unir tras varios intentos; se descarta el temporal")
+            await asyncio.to_thread(self._cleanup_session, session_dir, formatted_name)
+            return False
+        try:
+            attempts_file.write_text(str(attempts + 1), encoding="utf-8")
+        except OSError:
+            pass
         work = self.temp_dir / f"partes_{uuid.uuid4().hex}"
         extras: list[tuple[Path, str]] = []
         last_offset = 0.0
