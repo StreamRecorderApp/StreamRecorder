@@ -3,6 +3,19 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.11.2 - 2026-12-16
+
+### Fixed
+- macOS: the engine did not start (`código 255`). The app was signed with the hardened runtime, and
+  that stops the engine (a PyInstaller executable) from loading its own Python libraries, so macOS
+  killed it before it could write a log. macOS builds are now signed with the needed exceptions.
+  The engine also gets the Homebrew folders in its `PATH`, because a Finder launch does not inherit
+  the shell's `PATH` and ffmpeg was not found.
+- Updates no longer depend on the engine: if the engine is down, the app asks GitHub directly for
+  the new version instead of failing with "could not fetch a valid release JSON".
+- If the engine stops, its last console lines are saved to `logs/engine-sidecar.log` and shown in
+  the warning, so a crash that never reaches `logs/engine.log` is still diagnosable.
+
 ## 0.11.1 - 2026-12-15
 
 ### Changed
