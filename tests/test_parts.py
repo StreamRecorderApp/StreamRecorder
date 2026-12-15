@@ -29,17 +29,28 @@ def _mdhd(timescale: int) -> bytes:
     return _box(b"mdhd", body)
 
 
+def _hdlr(kind: bytes) -> bytes:
+    return _box(b"hdlr", b"\x00" * 8 + kind + b"\x00" * 12)
+
+
 def _init(res: tuple[int, int], kid: bytes = KID) -> bytes:
     tenc = _box(b"tenc", b"\x00" + b"\x00" * 6 + kid)
     entry = _box(b"avc1", b"avcC-1" + _box(b"sinf", _box(b"schi", tenc)))
     stsd = _box(b"stsd", b"\x00\x00\x00\x00" + struct.pack(">I", 1) + entry)
-    trak = _box(b"trak", _tkhd(1, *res) + _box(b"mdia", _mdhd(90000) +
+    trak = _box(b"trak", _tkhd(1, *res) + _box(b"mdia", _mdhd(90000) + _hdlr(b"vide") +
                                               _box(b"minf", _box(b"stbl", stsd))))
+    return _box(b"ftyp", b"iso6") + _box(b"moov", trak)
+
+
+def _audio_init() -> bytes:
+    """Inicio solo de audio (la cámara se apaga un rato y EasyStream manda solo el sonido)."""
+    trak = _box(b"trak", _tkhd(2, 0, 0) + _box(b"mdia", _mdhd(48000) + _hdlr(b"soun")))
     return _box(b"ftyp", b"iso6") + _box(b"moov", trak)
 
 
 INIT_A = _init((720, 1280))
 INIT_B = _init((468, 832))
+AUDIO_INIT = _audio_init()
 KEY = "11" * 16
 
 
@@ -152,3 +163,15 @@ def test_retry_delay_sube_si_no_llega_nada():
     assert _retry_delay(1) == 2.0
     assert _retry_delay(2) == 4.0
     assert _retry_delay(5) == 8.0
+
+def test_el_rato_solo_de_audio_se_descarta(tmp_path, monkeypatch):
+    # Tras un inicio solo de audio no se guarda nada hasta que vuelve el vídeo con otro inicio
+    video = _record(tmp_path, monkeypatch,
+                    [b"uno", ("init", AUDIO_INIT), b"dos", b"tres", ("init", INIT_B), b"cuatro"])
+
+    assert (video / "000000_init.mp4").read_bytes() == INIT_A
+    assert (video / "000001_init.mp4").read_bytes() == INIT_B
+    assert not (video / "000002_init.mp4").exists()
+    assert [f.name for f in sorted(video.glob("*.m4s"))] == ["000001.m4s", "000002.m4s"]
+    parts = json.loads((video / "parts.json").read_text())["parts"]
+    assert [p["first"] for p in parts] == [1, 2]
