@@ -2011,6 +2011,8 @@ def _settings_form_html(config_mgr: ConfigManager) -> str:
             <span class="inline"><input type="number" name="min_free_gb" min="0" max="10000" step="1" value="{float(st.get('min_free_gb', 20)):g}" /> GB libres</span>
             <small>Se comprueba en la unidad de grabaciones y en la de temporales. 0 = no comprobar.</small>
           </label>
+          <label class="check"><input type="checkbox" name="low_priority"{chk("low_priority", True)} /> Prioridad baja del motor (no quitar fps a juegos)</label>
+          <small class="muted">El motor y sus ffmpeg corren por debajo de lo normal: grabando o uniendo no compiten con el juego. Se aplica al reiniciar el motor.</small>
           <label class="check"><input type="checkbox" name="record_schedule_enabled"{chk("record_schedule_enabled", False)} /> Grabar solo dentro de un horario</label>
           <label class="field">
             <span>Horario de grabación (de–a)</span>
@@ -2073,6 +2075,14 @@ def _settings_form_html(config_mgr: ConfigManager) -> str:
               {codec_opt("av1", "AV1 — el que menos ocupa, menos compatible")}
             </select>
             <small>Se aplica a los siguientes renders. Los trozos con códec distinto no se unen entre sí.</small>
+          </label>
+          <label class="field">
+            <span>Decodificación al recodificar</span>
+            <select name="hwaccel">
+              <option value="auto"{" selected" if str(st.get('hwaccel', 'auto')).lower() != 'off' else ""}>GPU (automático)</option>
+              <option value="off"{" selected" if str(st.get('hwaccel', 'auto')).lower() == 'off' else ""}>Procesador (CPU)</option>
+            </select>
+            <small>Recodificar (cola NVENC y «comprimir» de la biblioteca) decodifica en la GPU y deja el procesador libre: un minuto de vídeo pasa de ~63 s de CPU a ~0,4 s. Unir sin recodificar no usa ni una cosa ni la otra.</small>
           </label>
           <label class="field">
             <span>Marca de agua en el vídeo final</span>
@@ -2157,6 +2167,11 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
     st["max_concurrent_recordings"] = int(num("max_concurrent_recordings", 0, 500, 0))
     mode = str(form.get("render_mode", st.get("render_mode", "copy")) or "copy").lower()
     st["render_mode"] = mode if mode in ("copy", "nvenc") else "copy"
+    # Decodificación al recodificar: "auto" (GPU) u "off" (procesador). Si el formulario no
+    # trae el campo (llamadas de la API), se queda como está.
+    hv = form.get("hwaccel", None)
+    if isinstance(hv, str) and hv.strip():
+        st["hwaccel"] = "off" if hv.strip().lower() in ("off", "no", "0", "false") else "auto"
     st["stall_seconds"] = num("stall_seconds", 0, 3600, 90)
     st["check_interval_seconds"] = num("check_interval_seconds", 10, 600, 30)
     quality = str(form.get("recording_quality", st.get("recording_quality", "best")) or "best").strip().lower()
@@ -2217,6 +2232,7 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
     st["update_channel"] = channel if channel in ("stable", "beta") else "stable"
     for flag in ("notify_on_live", "notify_on_render", "close_to_tray"):
         st[flag] = form.get(flag) is not None
+    st["low_priority"] = form.get("low_priority") is not None
     st["record_schedule_enabled"] = form.get("record_schedule_enabled") is not None
     from core.schedule import parse_hhmm
     for key, default in (("record_schedule_from", "00:00"), ("record_schedule_to", "08:00")):

@@ -25,7 +25,7 @@ from aiohttp import web
 import yaml
 
 import web_panel as wp
-from core import auth, library, log_buffer, models_store, profiles, system_utils
+from core import auth, hwaccel, library, log_buffer, models_store, profiles, system_utils
 from core.config_manager import ConfigManager, bundled_ffmpeg, ffmpeg_proxy_args, proxy_url
 from core.nvenc_worker import CODECS
 from core.session_manager import SessionManager
@@ -591,6 +591,7 @@ def register_api(
             "paths": config_mgr.data["paths"],
             "codecs": list(CODECS.keys()),
             "ffmpeg_bundled": bundled_ffmpeg(),
+            "gpu": hwaccel.describe(wp._resolve_ffmpeg_bin(config_mgr)),
         })
 
     async def post_settings(request: web.Request) -> web.Response:

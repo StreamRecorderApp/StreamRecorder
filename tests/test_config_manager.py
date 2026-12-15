@@ -46,3 +46,11 @@ def test_proxy_helpers():
     assert proxy_url({"proxy_url": " http://p:8080 "}) == "http://p:8080"
     assert ffmpeg_proxy_args({}) == []
     assert ffmpeg_proxy_args({"proxy_url": "http://p:8080"}) == ["-http_proxy", "http://p:8080"]
+
+def test_baja_la_prioridad_del_proceso():
+    import os
+    from core.system_utils import lower_process_priority
+    applied = lower_process_priority()
+    assert applied is not None
+    if os.name != 'nt':
+        assert os.nice(0) >= 10

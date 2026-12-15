@@ -34,8 +34,20 @@ This is the best choice for most people. The output is the stream as it arrived.
 - Takes longer than copy mode and uses GPU resources.
 - Chunks with a different codec are not merged.
 
+With `hwaccel: auto` (the default) the *decoding* also runs on the GPU, so re-encoding barely
+touches the processor. Measured on a real 1080p stream, one minute of video:
+
+| Decoding | Encoding | ffmpeg CPU time |
+| --- | --- | --- |
+| CPU | `libx264` (fallback) | 63 s |
+| GPU (CUDA) | `libx264` (fallback) | 53 s |
+| GPU (CUDA) | `h264_nvenc` | 0.4 s |
+
 Use it when you want to save space or standardize the codec. If NVENC is unavailable, use copy
 mode; the engine does not fall back to CPU encoding.
+
+If the GPU cannot decode a particular file, the engine logs it, retries that video on the
+processor and keeps using the CPU-only path until it restarts.
 
 Copy mode has one safety net: if a remux fails because the fragments are incompatible, the engine
 retries that session with NVENC. On a machine without a usable NVENC encoder, that retry also

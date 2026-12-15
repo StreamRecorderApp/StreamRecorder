@@ -70,6 +70,7 @@ DEFAULT_CONFIG = {
         "max_concurrent_recordings": 0,
         "recording_quality": "best",     # best | bitrate | tope de altura (720p, 1080p...)
         "render_mode": "copy",
+        "hwaccel": "auto",               # auto | off: decodificar con la GPU al recodificar
         "grace_period_seconds": 40,
         "segment_poll_seconds": 2.0,
         "nvenc_preset": "p4",
@@ -101,6 +102,7 @@ DEFAULT_CONFIG = {
         "post_action_command": "",        # comando a ejecutar cuando un vídeo final está listo
         "telegram_bot_token": "",         # bot de Telegram para controlar la app desde el móvil
         "telegram_chat_id": "",           # chat autorizado (vacío = cualquiera que escriba al bot)
+        "low_priority": True,             # motor y ffmpeg con prioridad baja (no quitan fps a juegos)
     },
     "models": [],
 }

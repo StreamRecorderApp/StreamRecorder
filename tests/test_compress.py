@@ -78,6 +78,38 @@ def test_compress_replaces_only_when_smaller(tmp_path, monkeypatch):
     assert src.read_bytes() == b"y" * 400
 
 
+def test_compress_decodifica_en_la_gpu_y_reintenta_con_el_procesador(tmp_path, monkeypatch):
+    """Con GPU se decodifica en la gráfica; si falla, se repite sin ella y se apunta el fallo."""
+    comp = LibraryCompressor(_mgr(tmp_path))
+    src = tmp_path / NAME
+    src.write_bytes(b"x" * 1000)
+    llamadas = []
+
+    async def fake_exec(*args, **kwargs):
+        llamadas.append(list(args))
+        if "-hwaccel" in args:  # este archivo no lo puede decodificar la GPU
+            Path(args[-1]).write_bytes(b"")
+            return FakeProc(1)
+        Path(args[-1]).write_bytes(b"y" * 400)
+        return FakeProc(0)
+
+    async def same_duration(self, path):
+        return 10.0
+
+    fallos = []
+    monkeypatch.setattr(compress_mod.asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(LibraryCompressor, "_duration", same_duration)
+    monkeypatch.setattr(compress_mod.hwaccel, "decode_args", lambda *a, **k: ["-hwaccel", "cuda"])
+    monkeypatch.setattr(compress_mod.hwaccel, "disable", fallos.append)
+
+    saved = asyncio.run(comp._compress(src, "hevc_nvenc", [], "p4", 23))
+
+    assert saved == 600
+    assert len(llamadas) == 2
+    assert "-hwaccel" in llamadas[0] and "-hwaccel" not in llamadas[1]
+    assert fallos  # se recuerda que la GPU falló con ese ffmpeg
+
+
 def test_compress_keeps_original_when_bigger_or_other_duration(tmp_path, monkeypatch):
     comp = LibraryCompressor(_mgr(tmp_path))
     src = tmp_path / NAME
