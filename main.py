@@ -170,6 +170,27 @@ async def record_worker(
             await asyncio.to_thread(shutil.rmtree, session_dir, ignore_errors=True)
 
 
+def interleave_platforms(models: list[dict]) -> list[dict]:
+    """Alterna plataformas para que ninguna espere detrás de otra en el barrido.
+
+    Chaturbate limita las consultas (2,5 s cada una): sin esto, una modelo de AmateurTV que
+    está al final de la lista podía tardar minutos en comprobarse. Se respeta el orden de
+    cada plataforma (prioridad y recién grabadas primero).
+    """
+    groups: dict[str, list[dict]] = {}
+    for m in models:
+        groups.setdefault(str(m.get("platform", "")).lower(), []).append(m)
+    queues = list(groups.values())
+    out: list[dict] = []
+    while queues:
+        for q in list(queues):
+            if not q:
+                queues.remove(q)
+                continue
+            out.append(q.pop(0))
+    return out
+
+
 def busy_models(session_mgr: SessionManager, render_queue: asyncio.Queue, temp_root: Path) -> set[str]:
     """Modelos (clave normalizada) con algo pendiente: grabando, en cola, renderizando o temporal reciente."""
     busy = {clean_model_key(k) for k, t in session_mgr.active_sessions.items() if not t.done()}
@@ -613,6 +634,7 @@ async def poll_loop(
             0 if model_key(m["platform"], m["username"]) in session_mgr.recently_ended else 1,
             -store.get_priority(model_key(m["platform"], m["username"])),
         ))
+        models = interleave_platforms(models)
         limit = int(float(config_mgr.data["settings"].get("max_concurrent_recordings", 0) or 0))
         waiting: set[str] = set()
 
