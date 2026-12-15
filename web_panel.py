@@ -1347,7 +1347,9 @@ async def recover_orphan_temp_sessions(
             if now - latest_mtime < idle_seconds:
                 continue
 
-            if _session_has_final_output(sdir, output_dir):
+            if _session_has_final_output(sdir, output_dir) and not (v_dir / "parts.json").exists():
+                # Con tramos a medias sí se reintenta: los ya renderizados se saltan solos
+                # (con un máximo de intentos dentro del render).
                 continue
 
             cleanup_partial_renders(sdir)
