@@ -8,6 +8,7 @@ import sys
 import time
 import uuid
 
+from core import hwaccel
 from core.fmp4_fix import TimelineFixer, fixed_bytes, has_video, merge_fragments, scan_fragments
 from core.postprocess import SESSION_RE, parse_session_name
 
@@ -63,6 +64,8 @@ class NvencWorker:
         # "copy": une los trozos sin recodificar (rápido, sin pérdida). "nvenc": recodifica con la gráfica
         mode = str(st.get("render_mode", "copy")).lower()
         self.render_mode = mode if mode in ("copy", "nvenc") else "copy"
+        # Decodificación por GPU al recodificar (auto = la mejor que ofrezca el ffmpeg)
+        self.hwaccel = str(st.get("hwaccel", "auto") or "auto").lower()
 
     def output_path_for(self, formatted_name: str) -> Path:
         for cand in output_candidates(self.output_dir, formatted_name):
@@ -189,61 +192,77 @@ class NvencWorker:
                              has_audio: bool, encoder: str, encoder_extra: list[str],
                              vf: str | None, temp_out: Path, on_progress) -> tuple[bool, str]:
         """Recodifica el vídeo unido (NVENC o libx264, con marca de agua opcional) en temp_out."""
-        cmd = [self.ffmpeg_path, "-y", "-nostats", "-progress", "pipe:1",
-               *(["-decryption_key", key] if key else []), "-i", str(merged_video)]
-        if has_audio:
-            cmd.extend(["-i", str(merged_audio)])
-        cmd.extend(["-map", "0:v:0"])
-        cmd.extend(["-map", "1:a?"] if has_audio else ["-map", "0:a?"])
-        cmd.extend(["-c:v", encoder, *encoder_extra])
-        if encoder.endswith("_nvenc"):
-            cmd.extend(["-preset", self.preset, "-rc", "vbr", "-cq", self.cq])
-        else:
-            cmd.extend(["-preset", "veryfast", "-crf", "22"])
-        if vf:
-            cmd.extend(["-vf", vf])
-        cmd.extend([
-            "-af", "aresample=async=1",
-            "-c:a", "aac",
-            "-b:a", self.audio_bitrate,
-            "-movflags", "+faststart",
-            str(temp_out),
-        ])
+        # La decodificación va a la GPU: recodificar es lo único que gasta procesador de verdad
+        # (un minuto de 1080p pasa de ~63 s de CPU a ~0,4 s con NVENC). Si la GPU falla con un
+        # archivo raro, se reintenta con el procesador.
+        hw = hwaccel.decode_args(self.ffmpeg_path, getattr(self, "hwaccel", "auto"),
+                                 encoder=encoder, has_filters=bool(vf))
 
-        process = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
+        async def run(hw_args: list[str]) -> tuple[bool, str]:
+            cmd = [self.ffmpeg_path, "-y", "-nostats", "-progress", "pipe:1",
+                   *hw_args,
+                   *(["-decryption_key", key] if key else []), "-i", str(merged_video)]
+            if has_audio:
+                cmd.extend(["-i", str(merged_audio)])
+            cmd.extend(["-map", "0:v:0"])
+            cmd.extend(["-map", "1:a?"] if has_audio else ["-map", "0:a?"])
+            cmd.extend(["-c:v", encoder, *encoder_extra])
+            if encoder.endswith("_nvenc"):
+                cmd.extend(["-preset", self.preset, "-rc", "vbr", "-cq", self.cq])
+            else:
+                cmd.extend(["-preset", "veryfast", "-crf", "22"])
+            if vf:
+                cmd.extend(["-vf", vf])
+            cmd.extend([
+                "-af", "aresample=async=1",
+                "-c:a", "aac",
+                "-b:a", self.audio_bitrate,
+                "-movflags", "+faststart",
+                str(temp_out),
+            ])
 
-        async def read_progress() -> None:
-            # Bloques "clave=valor" de -progress; out_time_us = microsegundos de vídeo hechos
-            done, speed = 0.0, None
-            while True:
-                line = await process.stdout.readline()
-                if not line:
-                    break
-                k, _, val = line.decode(errors="ignore").strip().partition("=")
-                if k in ("out_time_us", "out_time_ms") and val.isdigit():
-                    done = int(val) / 1_000_000
-                elif k == "speed" and val.endswith("x"):
-                    try:
-                        speed = float(val[:-1])
-                    except ValueError:
-                        pass
-                elif k == "progress":
-                    on_progress(done, speed)
+            process = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
 
-        self._procs.add(process)
-        progress_task = asyncio.create_task(read_progress())
-        try:
-            stderr = await process.stderr.read()
-            await process.wait()
-            await progress_task
-        finally:
-            self._procs.discard(process)
-        ok = process.returncode == 0 and temp_out.exists() and temp_out.stat().st_size > 0
-        return ok, stderr.decode(errors="ignore")
+            async def read_progress() -> None:
+                # Bloques "clave=valor" de -progress; out_time_us = microsegundos de vídeo hechos
+                done, speed = 0.0, None
+                while True:
+                    line = await process.stdout.readline()
+                    if not line:
+                        break
+                    k, _, val = line.decode(errors="ignore").strip().partition("=")
+                    if k in ("out_time_us", "out_time_ms") and val.isdigit():
+                        done = int(val) / 1_000_000
+                    elif k == "speed" and val.endswith("x"):
+                        try:
+                            speed = float(val[:-1])
+                        except ValueError:
+                            pass
+                    elif k == "progress":
+                        on_progress(done, speed)
+
+            self._procs.add(process)
+            progress_task = asyncio.create_task(read_progress())
+            try:
+                stderr = await process.stderr.read()
+                await process.wait()
+                await progress_task
+            finally:
+                self._procs.discard(process)
+            ok = process.returncode == 0 and temp_out.exists() and temp_out.stat().st_size > 0
+            return ok, stderr.decode(errors="ignore")
+
+        ok, err = await run(hw)
+        if not ok and hw:
+            print(f"[i] La GPU no pudo decodificar este vídeo ({err.strip()[:140]}); "
+                  "se recodifica con el procesador")
+            hwaccel.disable(self.ffmpeg_path)
+            ok, err = await run([])
+        return ok, err
 
     def _has_audio_stream(self, media: Path) -> bool:
         """True si ffprobe encuentra al menos una pista de audio en el archivo."""

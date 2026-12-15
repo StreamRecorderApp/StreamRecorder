@@ -1,12 +1,40 @@
-"""Utilidades de sistema: espacio en disco y arranque con Windows."""
+"""Utilidades de sistema: espacio en disco, prioridad del proceso y arranque con Windows."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import shutil
 import sys
 
 AUTOSTART_NAME = "StreamRecorderStudio"
 _RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+# Clases de prioridad de Windows
+_BELOW_NORMAL = 0x4000
+
+
+def lower_process_priority() -> str | None:
+    """Baja la prioridad del motor (y de los ffmpeg que lanza) para no quitar fps a un juego.
+
+    En Windows los procesos hijos heredan la clase de prioridad del padre, así que basta con
+    hacerlo aquí una vez al arrancar. Devuelve una descripción de lo aplicado o None.
+    """
+    try:
+        if os.name == "nt":
+            import ctypes
+            kernel = ctypes.windll.kernel32
+            # El pseudo-handle del proceso es (HANDLE)-1: sin los tipos correctos se trunca
+            # a 32 bits y SetPriorityClass falla.
+            kernel.GetCurrentProcess.restype = ctypes.c_void_p
+            kernel.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+            kernel.SetPriorityClass.restype = ctypes.c_bool
+            if kernel.SetPriorityClass(kernel.GetCurrentProcess(), _BELOW_NORMAL):
+                return "por debajo de lo normal"
+            return None
+        os.nice(10)  # Linux / macOS
+        return "nice 10"
+    except Exception:
+        return None
 
 
 def free_gb(path: Path | str) -> float | None:

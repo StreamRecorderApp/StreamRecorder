@@ -18,7 +18,7 @@ from core import profiles
 from core.postprocess import PostProcessor, clean_model_key, parse_session_name
 from core.schedule import schedule_state
 from core.telegram import telegram_loop
-from core.system_utils import drive_label, free_gb
+from core.system_utils import drive_label, free_gb, lower_process_priority
 from core import library, log_buffer, webhooks
 import time
 from platforms import (
@@ -745,6 +745,12 @@ def _make_room(session_mgr: SessionManager, key: str, limit: int, username: str)
 async def main(start_recording: bool = False, port: int = 8085, host: str = "127.0.0.1"):
     log_buffer.install()
     config_mgr = ConfigManager("config.yaml")
+    if config_mgr.data["settings"].get("low_priority", True):
+        # El motor (y sus ffmpeg, que heredan la prioridad) va por debajo de lo normal:
+        # grabando y uniendo no le quita fps a un juego abierto a la vez.
+        applied = lower_process_priority()
+        if applied:
+            print(f"[i] Prioridad del motor bajada ({applied}) para no quitar fps a otros programas")
     nvenc_worker = NvencWorker(config_mgr.data)
     render_queue = asyncio.Queue()
     session_mgr = SessionManager(render_queue)

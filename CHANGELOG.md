@@ -3,6 +3,15 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## Unreleased
+
+### Changed
+- GPU decoding: re-encoding (NVENC queue, watermark and Library **Compress**) now decodes on the
+  GPU too, so it barely uses the processor while you game. Measured on a real 1080p stream, one
+  minute of video goes from 63 s of CPU time to 0.4 s. New setting `hwaccel` (`auto` by default,
+  `off` forces the CPU). If the GPU cannot decode a file, the engine logs it and retries that
+  video on the processor. Merging without re-encoding decodes nothing, so it is unchanged.
+
 ## 0.11.0 - 2026-12-15
 
 ### Added

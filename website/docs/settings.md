@@ -24,6 +24,8 @@ table below says which.
 | Recording quality | `recording_quality` | `best` | Next recording |
 | Restart a recording with no new segments after | `stall_seconds` | `90` s | Immediately |
 | Pause recording when less than this is free | `min_free_gb` | `20` GB | Before the next recording |
+| Low engine priority | `low_priority` | `true` | Engine restart |
+| Decode on the GPU when re-encoding | `hwaccel` | `auto` | Next render or compression |
 | Record only within a schedule | `record_schedule_enabled` | `false` | Immediately |
 | Schedule window | `record_schedule_from` / `record_schedule_to` | `00:00` – `08:00` | Immediately |
 | Action when a video finishes | `post_action_command` | Empty (off) | Next finished video |

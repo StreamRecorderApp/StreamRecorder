@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import time
 
+from core import hwaccel
 from core.nvenc_worker import CODECS
 from core.postprocess import SESSION_RE
 
@@ -170,15 +171,27 @@ class LibraryCompressor:
     async def _compress(self, src: Path, encoder: str, extra: list[str], preset: str, cq: int) -> int:
         """Recodifica `src`; si sale bien y más pequeño, lo sustituye. Devuelve bytes ahorrados."""
         tmp = src.with_name(f"{src.stem}.compressing.tmp.mp4")
-        cmd = [self._ffmpeg(), "-hide_banner", "-loglevel", "error", "-y", "-i", str(src),
-               "-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0",
-               "-c:v", encoder, "-preset", preset, "-cq", str(cq), *extra,
-               "-c:a", "copy", "-movflags", "+faststart", str(tmp)]
-        try:
+        # La decodificación va a la GPU (medido: 1 min de 1080p pasa de ~63 s de CPU a ~0,4 s).
+        hw = hwaccel.decode_args(self._ffmpeg(), self.config_mgr.data["settings"].get("hwaccel", "auto"),
+                                 encoder=encoder)
+
+        async def run(hw_args: list[str]):
+            cmd = [self._ffmpeg(), "-hide_banner", "-loglevel", "error", "-y", *hw_args, "-i", str(src),
+                   "-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0",
+                   "-c:v", encoder, "-preset", preset, "-cq", str(cq), *extra,
+                   "-c:a", "copy", "-movflags", "+faststart", str(tmp)]
             self.proc = await asyncio.create_subprocess_exec(
                 *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
             _, err = await self.proc.communicate()
-            if self.cancel_requested or self.proc.returncode != 0:
+            return self.proc.returncode, err
+
+        try:
+            code, err = await run(hw)
+            if code != 0 and hw and not self.cancel_requested:
+                print(f"[i] La GPU no pudo decodificar {src.name}; se comprime con el procesador")
+                hwaccel.disable(self._ffmpeg())
+                code, err = await run([])
+            if self.cancel_requested or code != 0:
                 if err and not self.cancel_requested:
                     self.state["errors"].append(f"{src.name}: {err.decode(errors='replace')[-160:]}")
                 return 0
