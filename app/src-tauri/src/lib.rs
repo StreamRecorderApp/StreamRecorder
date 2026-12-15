@@ -114,6 +114,21 @@ fn set_engine_error(app: &AppHandle, msg: Option<String>) {
     let _ = app.emit("engine-status", msg);
 }
 
+/// PATH para el motor en macOS: Finder no da el PATH del shell, y ffmpeg suele estar en Homebrew.
+#[cfg(target_os = "macos")]
+fn engine_path() -> String {
+    let mut dirs: Vec<String> = ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"]
+        .iter()
+        .map(|d| d.to_string())
+        .collect();
+    for part in std::env::var("PATH").unwrap_or_default().split(':') {
+        if !part.is_empty() && !dirs.iter().any(|d| d.as_str() == part) {
+            dirs.push(part.to_string());
+        }
+    }
+    dirs.join(":")
+}
+
 fn start_engine(app: &AppHandle) {
     let state = app.state::<AppState>();
     let data_dir = resolve_data_dir(app);
@@ -164,6 +179,10 @@ fn start_engine(app: &AppHandle) {
     // Windows devuelve la ruta con prefijo \\?\ (ruta extendida): funciona, pero se ve feo en Ajustes
     let ffmpeg_dir = ffmpeg_dir.to_string_lossy().trim_start_matches(r"\\?\").to_string();
     let command = command.map(|c| c.env("SR_FFMPEG_DIR", ffmpeg_dir));
+    // macOS: al abrir la app desde el Finder no se hereda el PATH del shell, así que Homebrew
+    // (/opt/homebrew/bin) no aparecería y ffmpeg "no existiría" para el motor.
+    #[cfg(target_os = "macos")]
+    let command = command.map(|c| c.env("PATH", engine_path()));
     let command = match command {
         Ok(c) => c,
         Err(e) => {
@@ -177,22 +196,58 @@ fn start_engine(app: &AppHandle) {
             state.engine_running.store(true, Ordering::SeqCst);
             set_engine_error(app, None);
             let handle = app.clone();
+            // Lo que el motor escriba por consola (fallos del lanzador de PyInstaller, avisos de
+            // macOS al bloquear el binario...) se guarda aquí: es lo único que queda cuando el
+            // motor no llega ni a escribir logs/engine.log.
+            let sidecar_log = data_dir.join("logs").join("engine-sidecar.log");
             tauri::async_runtime::spawn(async move {
+                let mut recent: Vec<String> = Vec::new();
                 while let Some(event) = rx.recv().await {
-                    if let CommandEvent::Terminated(payload) = event {
-                        let st = handle.state::<AppState>();
-                        st.engine_running.store(false, Ordering::SeqCst);
-                        *st.child.lock().unwrap() = None;
-                        if !st.quitting.load(Ordering::SeqCst) {
-                            set_engine_error(
-                                &handle,
-                                Some(format!(
-                                    "El motor se ha detenido inesperadamente (código {:?}). Revisa logs\\engine.log y pulsa Reintentar.",
-                                    payload.code
-                                )),
-                            );
+                    match event {
+                        CommandEvent::Stdout(line) | CommandEvent::Stderr(line) => {
+                            let text = String::from_utf8_lossy(&line).trim_end().to_string();
+                            if text.is_empty() {
+                                continue;
+                            }
+                            recent.push(text.clone());
+                            if recent.len() > 12 {
+                                recent.remove(0);
+                            }
+                            if let Some(dir) = sidecar_log.parent() {
+                                let _ = std::fs::create_dir_all(dir);
+                            }
+                            if let Ok(mut f) = std::fs::OpenOptions::new()
+                                .create(true)
+                                .append(true)
+                                .open(&sidecar_log)
+                            {
+                                let _ = writeln!(f, "{text}");
+                            }
                         }
-                        break;
+                        CommandEvent::Terminated(payload) => {
+                            let st = handle.state::<AppState>();
+                            st.engine_running.store(false, Ordering::SeqCst);
+                            *st.child.lock().unwrap() = None;
+                            if !st.quitting.load(Ordering::SeqCst) {
+                                let detail = if recent.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!(" Dice: {}", recent.join(" | "))
+                                };
+                                let code = payload
+                                    .code
+                                    .map(|c| c.to_string())
+                                    .unwrap_or_else(|| "desconocido".to_string());
+                                set_engine_error(
+                                    &handle,
+                                    Some(format!(
+                                        "El motor se ha detenido inesperadamente (código {code}).{detail} Revisa logs/engine.log y pulsa Reintentar."
+                                    )),
+                                );
+                            }
+                            break;
+                        }
+                        _ => {}
                     }
                 }
             });
