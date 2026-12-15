@@ -8,7 +8,7 @@ import sys
 import time
 import uuid
 
-from core.fmp4_fix import TimelineFixer, fixed_bytes, merge_fragments, scan_fragments
+from core.fmp4_fix import TimelineFixer, fixed_bytes, has_video, merge_fragments, scan_fragments
 from core.postprocess import SESSION_RE, parse_session_name
 
 # Códecs NVENC disponibles: clave de ajuste -> (encoder de ffmpeg, argumentos extra)
@@ -529,6 +529,14 @@ class NvencWorker:
                 selected = [f for num, f in numbered
                             if num >= part["first"] and (end is None or num <= end)]
                 if not selected:
+                    continue
+                try:
+                    if not has_video(part["init"].read_bytes()):
+                        # Inicio solo de audio (cámara apagada un rato): no hay pista de vídeo
+                        # que unir. Se salta en vez de tumbar toda la sesión.
+                        print(f"[i] {formatted_name}: tramo {i} solo de audio; se salta")
+                        continue
+                except OSError:
                     continue
                 part_dir = work / f"p{i:03d}"
                 part_video = part_dir / "video"

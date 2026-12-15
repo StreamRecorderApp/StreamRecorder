@@ -22,6 +22,7 @@ from platforms.easystream import (
     EasyStreamClient, EasyStreamError, format_signature, kid_from_init,
 )
 from core.config_manager import ffmpeg_proxy_args
+from core.fmp4_fix import has_video
 
 API_URL = "https://www.amateur.tv/v3/readmodel/show/{user}/es"
 VIEWER_TOKEN_URL = "https://www.amateur.tv/v3/readmodel/easystream/viewer-token"
@@ -206,27 +207,38 @@ class AmateurTVPlatform(BasePlatform):
         pending_started = 0.0
         parts: list[dict] = []
         idle_rounds = 0
+        discard = False  # el servidor manda solo audio: se tira hasta que vuelva el vídeo
 
         def stage(init: bytes, key: str | None) -> None:
             """Deja un inicio pendiente hasta que llegue el primer fragmento que le toca."""
             nonlocal pending_init, pending_key, pending_started
             pending_init, pending_key, pending_started = init, key, time.time()
 
-        async def start_pending_part() -> None:
+        async def start_pending_part() -> bool:
             """Abre un tramo con el inicio pendiente si el formato cambió de verdad.
 
             Se hace al llegar el primer fragmento, no al recibir el inicio: el servidor
             manda un inicio de la capa por defecto antes de confirmar la elegida, y ese
             inicio no debe quedar como un tramo vacío ni descuadrado con sus fragmentos.
+
+            Devuelve False si el fragmento no se puede guardar (inicio solo de audio).
             """
-            nonlocal part, current_sig, current_key, current_init, pending_init, pending_key
+            nonlocal part, current_sig, current_key, current_init, pending_init, pending_key, discard
             if pending_init is None:
-                return
+                return not discard
             init, key = pending_init, pending_key
             sig = format_signature(init)
             pending_init = pending_key = None
             if part and sig == current_sig and key == current_key:
-                return
+                return not discard
+            if not has_video(init):
+                # Sin pista de vídeo no se puede unir con lo anterior (ffmpeg no encuentra
+                # el stream). Se descarta ese rato de audio y se sigue con el siguiente tramo.
+                if not discard:
+                    print(f"[i] {username}: la emisión manda solo audio; se descarta hasta que vuelva el vídeo")
+                discard = True
+                return False
+            discard = False
             index = part
             part += 1
             await asyncio.to_thread((video / f"{index:06d}_init.mp4").write_bytes, init)
@@ -242,6 +254,7 @@ class AmateurTVPlatform(BasePlatform):
             })
             current_sig, current_key, current_init = sig, key, init
             await asyncio.to_thread(_write_parts_manifest, video, list(parts))
+            return True
 
         while stop_event is None or not stop_event.is_set():
             client: EasyStreamClient | None = None
@@ -274,7 +287,8 @@ class AmateurTVPlatform(BasePlatform):
                     stage(new_init, new_key)
 
                 async for data in client.frames(stop_event, on_init=on_init):
-                    await start_pending_part()
+                    if not await start_pending_part():
+                        continue  # tramo solo de audio: no se guarda
                     n += 1
                     got += 1
                     await asyncio.to_thread((video / f"{n:06d}.m4s").write_bytes, data)

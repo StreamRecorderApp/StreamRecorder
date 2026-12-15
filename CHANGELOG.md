@@ -13,6 +13,7 @@ offering an update).
   GoatCounter analytics.
 
 ### Fixed
+- AmateurTV: a part that only carries audio (the server sends an audio-only init when the camera is off for a while) is discarded instead of failing the whole session with `Stream map '' matches no streams`. Stuck sessions with those parts are rendered again and recovered.
 - Engine state: with many recordings, `/api/state` took over a minute because it waited for a
   thumbnail of every session (one ffmpeg each) on every request. Thumbnails are now extracted in
   the background (two at a time, one try per session per minute) and the state returns the ones
