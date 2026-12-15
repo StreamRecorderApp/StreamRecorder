@@ -35,13 +35,25 @@ def _mdhd(timescale: int) -> bytes:
     return _box(b"mdhd", body)
 
 
+def _hdlr(kind: bytes) -> bytes:
+    # versión+flags (4) + predefinido (4) + tipo de manejador (4) + resto
+    return _box(b"hdlr", b"\x00" * 8 + kind + b"\x00" * 12)
+
+
 def _init(kid: bytes = KID, codec: bytes = b"avcC-1", res: tuple = (720, 1280),
           timescale: int = 90000, extra: bytes = b"") -> bytes:
     tenc = _box(b"tenc", b"\x00" + b"\x00" * 6 + kid)
     entry = _box(b"avc1", codec + _box(b"sinf", _box(b"schi", tenc)))
     stsd = _box(b"stsd", b"\x00\x00\x00\x00" + struct.pack(">I", 1) + entry)
-    trak = _box(b"trak", _tkhd(1, *res) + _box(b"mdia", _mdhd(timescale) + _box(b"minf", _box(b"stbl", stsd))))
+    trak = _box(b"trak", _tkhd(1, *res) + _box(b"mdia", _mdhd(timescale) + _hdlr(b"vide") +
+                                              _box(b"minf", _box(b"stbl", stsd))))
     return _box(b"ftyp", b"iso6") + _box(b"moov", trak + extra)
+
+
+def _audio_init() -> bytes:
+    """Inicio solo de audio, como los que manda EasyStream con la cámara apagada."""
+    trak = _box(b"trak", _tkhd(2, 0, 0) + _box(b"mdia", _mdhd(48000) + _hdlr(b"soun")))
+    return _box(b"ftyp", b"iso6") + _box(b"moov", trak)
 
 
 def test_resenviar_el_inicio_con_la_misma_emision_es_igual():
@@ -145,3 +157,8 @@ def test_un_inicio_sin_moov_se_ignora():
     assert has_moov(_init())
     # no se entrega como fragmento ni corta la grabación
     assert _frames(_init(), [_binary(medio), _binary(b"despues")]) == [b"despues"]
+
+def test_has_video_distingue_video_de_solo_audio():
+    from core.fmp4_fix import has_video
+    assert has_video(_init())
+    assert not has_video(_audio_init())

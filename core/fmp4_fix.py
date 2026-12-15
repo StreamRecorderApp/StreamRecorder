@@ -294,6 +294,28 @@ def sps_resolution(sps: bytes) -> tuple[int, int] | None:
         return None
 
 
+def has_video(init: bytes) -> bool:
+    """True si el segmento de inicio trae una pista de vídeo.
+
+    EasyStream a veces manda un inicio solo de audio (cámara apagada o capa sin vídeo):
+    sus fragmentos no se pueden unir con el vídeo de antes.
+    """
+    for typ, b, e in _boxes(init, 0, len(init)):
+        if typ != b"moov":
+            continue
+        for t2, b2, e2 in _boxes(init, b, e):
+            if t2 != b"trak":
+                continue
+            for t3, b3, e3 in _boxes(init, b2, e2):
+                if t3 != b"mdia":
+                    continue
+                for t4, b4, e4 in _boxes(init, b3, e3):
+                    # hdlr: versión+flags (4) + predefinido (4) + tipo de manejador (4)
+                    if t4 == b"hdlr" and init[b4 + 8:b4 + 12] == b"vide":
+                        return True
+    return False
+
+
 def _video_track(init: bytes) -> dict | None:
     """Pista de vídeo H.264 del segmento de inicio: id, longitud de NAL, SPS inicial y resolución."""
     for typ, b, e in _boxes(init, 0, len(init)):
