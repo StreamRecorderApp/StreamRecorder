@@ -3,17 +3,39 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
-## Unreleased
+## 0.11.0 - 2026-12-15
 
 ### Added
+- Recording schedule: `record_schedule_enabled` with `record_schedule_from`/`record_schedule_to`
+  records only inside the window (it can cross midnight). Outside it no new recordings start;
+  ones already running continue.
+- Post action: `post_action_command` runs your own command when a final video is ready, with
+  `{path}`, `{dir}`, `{name}`, `{model}` and `{platform}` placeholders. Its output goes to
+  `logs/post_action.log`.
+- Library: select videos and press **Compress** to re-encode them to HEVC with NVENC. Each file is
+  replaced only when the new one is smaller and keeps the same duration, and the progress shows
+  the space saved.
+- Live: **Record now** records a pasted URL once (a platform room or a direct HLS playlist)
+  without adding it to the watch list.
+- Telegram control: with `telegram_bot_token` set, `/estado`, `/grabar`, `/parar`, `/cola`,
+  `/modelos` and `/ayuda` work from your phone; `telegram_chat_id` restricts who can use it.
+- Live viewer: up to 9 streams at once (3-column grid, keys 1-9), and the current set of cameras
+  can be saved and reopened later from the **Sets** picker.
+- Model page: AmateurTV profiles are read too, it shows more published data (gender, hair, eyes,
+  body, fan club) and the links the model writes in her description or wish list. When a model has
+  no photo on one platform, the saved photo from another platform with the same name is used.
 - Watermark: `watermark_text` burns a small text into the bottom-right corner of the final video
-  (off by default). A watermarked video is re-encoded when it is merged — NVENC first, CPU
-  (`libx264`) as a fallback — so the merge is no longer the instant, lossless one.
+  (off by default). A watermarked video is re-encoded when it is merged - NVENC first, CPU
+  (`libx264`) as a fallback - so the merge is no longer the instant, lossless one.
 - Docs: a `record-live-streams` landing page for people arriving from social and video sites, with
   GoatCounter analytics.
+- Packaging: winget, Scoop and Homebrew manifests in `packaging/`, ready to submit.
 
 ### Fixed
-- AmateurTV: a part that only carries audio (the server sends an audio-only init when the camera is off for a while) is discarded instead of failing the whole session with `Stream map '' matches no streams`. Stuck sessions with those parts are rendered again and recovered.
+- AmateurTV: a part that only carries audio (the server sends an audio-only init when the camera
+  is off for a while) is discarded instead of failing the whole session with
+  `Stream map '' matches no streams`. Stuck sessions with those parts are rendered again and
+  recovered.
 - Engine state: with many recordings, `/api/state` took over a minute because it waited for a
   thumbnail of every session (one ffmpeg each) on every request. Thumbnails are now extracted in
   the background (two at a time, one try per session per minute) and the state returns the ones
@@ -25,6 +47,11 @@ offering an update).
   the same resolution are joined into one video at the end, and a real resolution change is saved
   as one video per resolution. The live viewer also restarts its remux on the part change, so the
   tile keeps playing.
+- AmateurTV: when the room is live but the stream is not offered (`stream_unavailable`, a break
+  or a restart) the log says so as information instead of an error, retries back off 2-8 s, and
+  the panel explains the reason.
+- Polling: the watch sweep alternates platforms, so a model on a fast platform no longer waits
+  behind Chaturbate's 2.5 s API pacing before being checked.
 - Chaturbate: with many recordings at once, playlist and segment requests queued on the browser
   session (10 at a time) until they timed out and the log only said `Error HTTP 0`. The session now
   allows 64 parallel requests, and a network error is logged with its real reason once a minute.
