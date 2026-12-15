@@ -3,7 +3,7 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
-## Unreleased
+## 0.11.1 - 2026-12-15
 
 ### Changed
 - GPU decoding: re-encoding (NVENC queue, watermark and Library **Compress**) now decodes on the
