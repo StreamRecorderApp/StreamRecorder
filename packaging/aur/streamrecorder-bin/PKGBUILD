@@ -1,6 +1,6 @@
 # Maintainer: StreamRecorderApp <StreamRecorderApp@users.noreply.github.com>
 pkgname=streamrecorder-bin
-pkgver=0.11.2
+pkgver=0.11.3
 pkgrel=1
 pkgdesc='Record Chaturbate, Stripchat, AmateurTV and CamSoda live streams with a desktop app and a local engine.'
 arch=('x86_64')
