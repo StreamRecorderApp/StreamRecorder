@@ -3,7 +3,7 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
-## Unreleased
+## 0.11.3 - 2026-12-16
 
 ### Added
 - Focus mode can include new models automatically: with **Add new models to focus mode**
