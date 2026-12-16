@@ -28,6 +28,22 @@ xattr -dr com.apple.quarantine /Applications/StreamRecorder.app
 
 Then open it again. If it still fails, check that the version matches your macOS version.
 
+#### The engine does not start (code 255) — 0.11.1 and older
+
+The window opens but the warning says the engine stopped with `código 255`, and the update check
+fails too (the app asks the engine for the list of versions). Those versions were signed with the
+hardened runtime, which stops the engine from loading its own Python libraries.
+
+Update to **0.11.2 or newer**, or re-sign the installed app:
+
+```bash
+codesign --force --deep --sign - /Applications/StreamRecorder.app
+open /Applications/StreamRecorder.app
+```
+
+Because the update check needs the engine in those versions, the new version has to be downloaded
+by hand from the releases page.
+
 ### Linux
 
 - Install the WebKitGTK runtime (`libwebkit2gtk-4.1-0` on Debian/Ubuntu).
