@@ -79,6 +79,8 @@ The builds are not signed with a paid developer certificate, so the system warns
 - **Windows**: SmartScreen may show «Windows protected your PC». Choose **More info** → **Run anyway**.
 - **macOS**: if it says the app is damaged or cannot be verified, run
   `xattr -dr com.apple.quarantine /Applications/StreamRecorder.app` and open it again.
+  On **0.11.1 and older** the engine does not start (`código 255`); update to 0.11.2 or re-sign the
+  app with `codesign --force --deep --sign - /Applications/StreamRecorder.app`.
 
 ## Run from source
 
