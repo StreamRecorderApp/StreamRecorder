@@ -10,7 +10,7 @@ depends=('ffmpeg' 'gtk3' 'webkit2gtk-4.1' 'libayatana-appindicator')
 options=('!strip' '!debug')
 install="${pkgname}.install"
 source_x86_64=("StreamRecorder_${pkgver}_amd64.deb::https://github.com/StreamRecorderApp/StreamRecorder/releases/download/${pkgver}/StreamRecorder_${pkgver}_amd64.deb")
-sha256sums_x86_64=('187012f5b4e291720eb38f73c47a12178debdbd970c770f32dd21c00be24674a')
+sha256sums_x86_64=('ecdd91954ea1d984e5838693e40cf70a51696df33eb2d3acbee44041cf0bfadc')
 
 package() {
   # El .deb trae la app y el motor en /usr/bin, el icono y el lanzador de escritorio.
