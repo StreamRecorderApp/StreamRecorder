@@ -173,6 +173,10 @@
             <div class="in"><button type="button" class="sw" class:on={s.low_priority} role="switch" aria-checked={!!s.low_priority} aria-label={t("set.lowPriority")} onclick={() => (s!.low_priority = !s!.low_priority)}></button></div>
           </div>
           <div class="fld">
+            <div><b>{t("set.focusNewModels")}</b><small>{t("set.focusNewModelsHint")}</small></div>
+            <div class="in"><button type="button" class="sw" class:on={s.focus_new_models} role="switch" aria-checked={!!s.focus_new_models} aria-label={t("set.focusNewModels")} onclick={() => (s!.focus_new_models = !s!.focus_new_models)}></button></div>
+          </div>
+          <div class="fld">
             <div><b>{t("set.schedule")}</b><small>{t("set.scheduleHint")}</small></div>
             <div class="in"><button type="button" class="sw" class:on={s.record_schedule_enabled} role="switch" aria-checked={!!s.record_schedule_enabled} aria-label={t("set.schedule")} onclick={() => (s!.record_schedule_enabled = !s!.record_schedule_enabled)}></button></div>
           </div>

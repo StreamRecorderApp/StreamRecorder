@@ -2032,6 +2032,7 @@ def _settings_form_html(config_mgr: ConfigManager) -> str:
         <div class="card">
           <h2>Avisos y ventana</h2>
           <label class="check"><input type="checkbox" name="notify_on_live"{chk("notify_on_live", True)} /> Avisar cuando un modelo con campana se conecta</label>
+          <label class="check"><input type="checkbox" name="focus_new_models"{chk("focus_new_models", False)} /> Incluir en el modo solo las modelos nuevas</label>
           <label class="check"><input type="checkbox" name="notify_on_render"{chk("notify_on_render", False)} /> Avisar cuando un vídeo final está listo</label>
           <label class="check"><input type="checkbox" name="close_to_tray"{chk("close_to_tray", True)} /> La X de la ventana minimiza a la bandeja (salir desde el icono de la bandeja)</label>
           <label class="check{"" if autostart_ok else " disabled"}"><input type="checkbox" name="start_with_windows"{" checked" if autostart_on else ""}{"" if autostart_ok else " disabled"} /> Abrir con Windows</label>
@@ -2230,7 +2231,7 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
     st["recording_on_launch"] = launch if launch in ("off", "on", "last") else "off"
     channel = str(form.get("update_channel", st.get("update_channel", "stable")) or "stable").lower()
     st["update_channel"] = channel if channel in ("stable", "beta") else "stable"
-    for flag in ("notify_on_live", "notify_on_render", "close_to_tray"):
+    for flag in ("notify_on_live", "notify_on_render", "close_to_tray", "focus_new_models"):
         st[flag] = form.get(flag) is not None
     st["low_priority"] = form.get("low_priority") is not None
     st["record_schedule_enabled"] = form.get("record_schedule_enabled") is not None

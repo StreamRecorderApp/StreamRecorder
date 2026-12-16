@@ -3,6 +3,18 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## Unreleased
+
+### Added
+- Focus mode can include new models automatically: with **Add new models to focus mode**
+  (`focus_new_models`) on, a model you add while focus mode is active joins it right away.
+
+### Fixed
+- **Pause this model** now also stops a recording already in progress for that model. What was
+  captured is kept, closed cleanly and queued for rendering, and the model moves to **Paused**.
+  **Resume** starts watching it again immediately. This also gives a quick way to stop recording
+  a single model without toggling watching for everyone.
+
 ## 0.11.2 - 2026-12-16
 
 ### Fixed

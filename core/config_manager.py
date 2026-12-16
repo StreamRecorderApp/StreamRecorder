@@ -83,6 +83,7 @@ DEFAULT_CONFIG = {
         "min_free_gb": 20,                # pausar la grabación si queda menos espacio libre
         "recording_on_launch": "off",     # off | on | last
         "notify_on_live": True,           # avisar cuando un modelo marcado con campana empieza a emitir
+        "focus_new_models": False,        # al añadir una modelo con el modo solo activo, incluirla en él
         "notify_on_render": False,        # avisar cuando un vídeo final está listo
         "close_to_tray": True,            # la X de la ventana minimiza a la bandeja
         "stall_seconds": 90,              # reiniciar una grabación si no llegan segmentos en X s
