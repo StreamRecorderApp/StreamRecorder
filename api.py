@@ -509,7 +509,13 @@ def register_api(
         key = f"{plat.lower()}::{user.lower()}"
         if action == "pause":
             paused = not models_store.get_store().toggle_enabled(key)
-            return ok(f"{user} ({plat}) pausado." if paused else f"{user} ({plat}) se vuelve a vigilar.", paused=paused)
+            stopped = await session_mgr.stop_session(user, plat, reason="paused") if paused else False
+            # Al reanudar: que se compruebe ya, sin esperar al intervalo de vigilancia
+            session_mgr.wake_event.set()
+            if paused:
+                tail = " Se detuvo su grabación y se está renderizando." if stopped else ""
+                return ok(f"{user} ({plat}) pausado.{tail}", paused=True, stopped=stopped)
+            return ok(f"{user} ({plat}) se vuelve a vigilar.", paused=False)
         if action == "focus":
             on = session_mgr.state.toggle_focus(key)
             if getattr(session_mgr, "wake_event", None) is not None:
@@ -555,8 +561,13 @@ def register_api(
             models_store.get_store().add(plat, user)
         except ValueError as exc:
             return fail(str(exc))
+        # Con el modo solo activo y el ajuste puesto, la modelo nueva entra directamente
+        # (si no, habría que buscarla y añadirla a mano para que se vigile).
+        focused = False
+        if bool(config_mgr.data["settings"].get("focus_new_models")) and session_mgr.state.focus_models:
+            focused = session_mgr.state.add_focus(f"{plat.lower()}::{user.lower()}")
         session_mgr.wake_event.set()  # comprobarlo ya, sin esperar al intervalo
-        return ok(f"Añadido {user} ({plat}).")
+        return ok(f"Añadido {user} ({plat})." + (" En modo solo." if focused else ""))
 
     async def models_export(request: web.Request) -> web.Response:
         return web.json_response({"ok": True, "yaml": models_store.get_store().export_yaml()})

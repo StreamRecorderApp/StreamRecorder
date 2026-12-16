@@ -94,6 +94,10 @@ mode. It is useful when you want to record one stream without pausing the rest o
 Open a model's menu and choose **Add to focus mode**. The banner shows **Focus mode: n of total**
 and offers **Back to all**. Focus mode is stored in `app_state.json`, so it survives a restart.
 
+With **Settings → Recording → Add new models to focus mode** (`focus_new_models`) on, any model
+you add while focus mode is active joins it automatically. If focus mode is not active, nothing
+changes.
+
 ## Notifications
 
 Notifications are per model. Turn on **Notify me** in the model menu and make sure
@@ -132,7 +136,9 @@ A model can be:
 
 ## Remove or pause
 
-- **Pause** keeps the model in the list but stops checking it.
+- **Pause** keeps the model in the list but stops checking it. If the model is recording at that
+  moment, the recording is closed cleanly and queued for rendering, and the model moves to
+  **Paused**. **Resume** makes it watched again right away.
 - **Remove** deletes it from `models.yaml`. Existing videos are not deleted.
 - Deleting a video from the library does not remove the model.
 

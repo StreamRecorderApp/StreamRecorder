@@ -33,6 +33,7 @@ class SessionManager:
         self.schedule_paused: str | None = None       # motivo si el horario de grabación está en pausa
         self.watching_count = 0                       # canales vigilados en la última pasada
         self.preempted_keys: set[str] = set()         # cortadas para dejar sitio a una de más prioridad
+        self.paused_keys: set[str] = set()            # cortadas a mano al pausar la modelo
         from collections import deque
         self.render_history = deque(maxlen=25)        # renders terminados (para el panel)
 
@@ -85,6 +86,22 @@ class SessionManager:
     @staticmethod
     def make_key(username: str, platform: str) -> str:
         return f"{platform.lower()}::{username.lower()}"
+
+    async def stop_session(self, username: str, platform: str, reason: str = "paused") -> bool:
+        """Corta la grabación en curso de una modelo.
+
+        Lo grabado se encola para render igual que cuando se apaga la vigilancia entera.
+        Devuelve True si había una grabación activa.
+        """
+        key = self.make_key(username, platform)
+        async with self._lock:
+            task = self.active_sessions.get(key)
+        if task is None or task.done():
+            return False
+        if reason == "paused":
+            self.paused_keys.add(key)
+        task.cancel()
+        return True
 
     async def is_recording(self, username: str, platform: str) -> bool:
         key = self.make_key(username, platform)

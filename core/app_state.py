@@ -52,6 +52,14 @@ class AppState:
         self.save()
         return key in self.focus_models
 
+    def add_focus(self, key: str) -> bool:
+        """Añade `key` al modo solo (si ya estaba, no cambia nada). Devuelve True si lo añadió."""
+        if key in self.focus_models:
+            return False
+        self.focus_models.add(key)
+        self.save()
+        return True
+
     def clear_focus(self) -> None:
         if self.focus_models:
             self.focus_models.clear()

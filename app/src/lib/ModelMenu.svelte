@@ -58,7 +58,7 @@
     </div>
     <button onclick={() => act("notify")}><Icon name="bell" size={16} />{m.notify ? t("modelMenu.notifyOff") : t("modelMenu.notifyOn")}</button>
     <button onclick={() => act("focus")}><Icon name="target" size={16} />{m.focus ? t("modelMenu.focusRemove") : app.engine?.recording.focus?.length ? t("modelMenu.focusAdd") : t("modelMenu.focusOnly")}</button>
-    <button onclick={() => act("pause")}><Icon name={m.paused ? "play" : "pause"} size={16} />{m.paused ? t("modelMenu.resume") : t("modelMenu.pause")}</button>
+    <button onclick={() => act("pause")}><Icon name={m.paused ? "play" : "pause"} size={16} />{m.paused ? t("modelMenu.resume") : m.state === "Grabando" ? t("modelMenu.stopRecording") : t("modelMenu.pause")}</button>
     <div class="sep"></div>
     <button class="danger-item" onclick={() => act("remove")}><Icon name="trash" size={16} />{t("modelMenu.remove")}</button>
   </div>

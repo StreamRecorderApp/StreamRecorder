@@ -1,0 +1,91 @@
+import asyncio
+import json
+
+from core.app_state import AppState
+from core.config_manager import ConfigManager, DEFAULT_CONFIG
+from core.session_manager import SessionManager
+from main import record_worker
+from web_panel import apply_settings_mapping
+
+
+def test_add_focus_persists_and_is_idempotent(data_dir):
+    state = AppState(data_dir / "app_state.json")
+    assert state.add_focus("chaturbate::nueva") is True
+    assert state.add_focus("chaturbate::nueva") is False
+    assert "chaturbate::nueva" in state.focus_models
+    saved = json.loads((data_dir / "app_state.json").read_text(encoding="utf-8"))
+    assert saved["focus_models"] == ["chaturbate::nueva"]
+
+
+def test_stop_session_cancels_recording_and_marks_paused(data_dir):
+    async def scenario():
+        mgr = SessionManager(asyncio.Queue())
+        started = asyncio.Event()
+
+        async def fake_record():
+            started.set()
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                assert "chaturbate::modelo" in mgr.paused_keys
+                mgr.paused_keys.discard("chaturbate::modelo")
+                raise
+
+        await mgr.register_session("Modelo", "Chaturbate", fake_record())
+        await started.wait()
+        assert await mgr.stop_session("Modelo", "Chaturbate") is True
+        task = mgr.active_sessions["chaturbate::modelo"]
+        await asyncio.gather(task, return_exceptions=True)
+        assert task.cancelled()
+        assert await mgr.stop_session("Modelo", "Chaturbate") is False
+
+    asyncio.run(scenario())
+
+
+def test_pausing_keeps_partial_recording_and_queues_render(data_dir):
+    async def scenario():
+        render_queue = asyncio.Queue()
+        mgr = SessionManager(render_queue)
+        cm = ConfigManager(data_dir / "config.yaml")
+        cm.data["paths"]["temp_dir"] = str(data_dir / "temp")
+        started = asyncio.Event()
+
+        class FakeConnector:
+            headers = {}
+            media_urls = {}
+            media_variants = {}
+
+            async def record_stream(self, stream_url, session_dir, stop_event=None):
+                (session_dir / "video").mkdir(parents=True, exist_ok=True)
+                (session_dir / "video" / "seg001.ts").write_bytes(b"x" * 16)
+                started.set()
+                await asyncio.sleep(60)
+
+        await mgr.register_session(
+            "Modelo",
+            "Chaturbate",
+            record_worker(
+                FakeConnector(), {"username": "Modelo", "platform": "Chaturbate"},
+                "http://live", cm, mgr, mgr.record_stop_event,
+            ),
+        )
+        await started.wait()
+        assert await mgr.stop_session("Modelo", "Chaturbate") is True
+        task = mgr.active_sessions["chaturbate::modelo"]
+        await asyncio.gather(task, return_exceptions=True)
+        assert mgr.session_dirs == {}
+        assert render_queue.qsize() == 1
+        session_dir, name = render_queue.get_nowait()
+        assert name.startswith("Modelo-Chaturbate-")
+        assert (session_dir / "video" / "seg001.ts").exists()
+
+    asyncio.run(scenario())
+
+
+def test_focus_new_models_setting(data_dir):
+    assert DEFAULT_CONFIG["settings"]["focus_new_models"] is False
+    cm = ConfigManager(data_dir / "config.yaml")
+    apply_settings_mapping(cm, {"focus_new_models": True}, manage_autostart=False)
+    assert cm.data["settings"]["focus_new_models"] is True
+    apply_settings_mapping(cm, {}, manage_autostart=False)
+    assert cm.data["settings"]["focus_new_models"] is False
