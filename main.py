@@ -122,6 +122,7 @@ async def record_worker(
     session_dir = temp_root / formatted_name
     key = SessionManager.make_key(username, platform_name)
     session_mgr.preempted_keys.discard(key)
+    session_mgr.paused_keys.discard(key)
     session_mgr.session_dirs[key] = session_dir
     session_mgr.session_started[key] = time.time()
     session_mgr.live_urls[key] = (stream_url, dict(getattr(platform_connector, "headers", {}) or {}), platform_connector)
@@ -137,6 +138,10 @@ async def record_worker(
             # Cortada por el vigilante de atascos: se conserva lo grabado y se reconecta enseguida
             session_mgr.stalled_keys.discard(key)
             print(f"[!] Grabación atascada, se cierra y se reintenta: {formatted_name}")
+        elif key in session_mgr.paused_keys:
+            # Pausada a mano desde la app: se conserva lo grabado y se renderiza
+            session_mgr.paused_keys.discard(key)
+            print(f"[i] Grabación detenida (modelo en pausa): {formatted_name}")
         else:
             print(f"[i] Grabación interrumpida al cerrar: {formatted_name}")
     except Exception as exc:

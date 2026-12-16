@@ -25,6 +25,7 @@ table below says which.
 | Restart a recording with no new segments after | `stall_seconds` | `90` s | Immediately |
 | Pause recording when less than this is free | `min_free_gb` | `20` GB | Before the next recording |
 | Low engine priority | `low_priority` | `true` | Engine restart |
+| Add new models to focus mode | `focus_new_models` | `false` | Immediately |
 | Decode on the GPU when re-encoding | `hwaccel` | `auto` | Next render or compression |
 | Record only within a schedule | `record_schedule_enabled` | `false` | Immediately |
 | Schedule window | `record_schedule_from` / `record_schedule_to` | `00:00` – `08:00` | Immediately |

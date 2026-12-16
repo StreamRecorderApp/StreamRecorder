@@ -129,7 +129,7 @@
           <button class:on={m.priority === 2} onclick={() => act("priority", { value: 2 })}>{t("common.high")}</button>
         </div>
         <button class:on-bell={m.notify} onclick={() => act("notify")} title={t("model.notifyHint")}><Icon name="bell" size={15} />{m.notify ? t("model.notifyOn") : t("model.notifyOff")}</button>
-        <button onclick={() => act("pause")}><Icon name={m.paused ? "play" : "pause"} size={15} />{m.paused ? t("modelMenu.resume") : t("model.pause")}</button>
+        <button onclick={() => act("pause")}><Icon name={m.paused ? "play" : "pause"} size={15} />{m.paused ? t("modelMenu.resume") : m.state === "Grabando" ? t("modelMenu.stopRecording") : t("model.pause")}</button>
         <ModelMenu {m} />
       </div>
     {/if}

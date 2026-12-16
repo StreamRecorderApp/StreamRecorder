@@ -104,6 +104,7 @@ executable.
 | `min_free_gb` | number | `20` | Pause new recordings below this free space. `0` = disabled. |
 | `recording_on_launch` | string | `off` | `off`, `on` or `last`. |
 | `notify_on_live` | boolean | `true` | Notify when a model with a bell goes live. |
+| `focus_new_models` | boolean | `false` | Adding a model while focus mode is active also adds it to focus mode. |
 | `notify_on_render` | boolean | `false` | Notify when a render finishes. |
 | `close_to_tray` | boolean | `true` | The window's X minimizes to the tray. |
 | `stall_seconds` | number | `90` | Restart a recording after this many seconds without new segments. `0` = disabled. |
