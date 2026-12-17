@@ -311,7 +311,8 @@ def register_api(
         # (una por sesión, cada una con ffmpeg) dejaba /api/state en más de un minuto con
         # muchas grabaciones, y la app parecía congelada.
         for r in rows:
-            wp.schedule_session_thumb(temp_root, r["name"], ffmpeg_bin)
+            wp.schedule_session_thumb(temp_root, r["name"], ffmpeg_bin,
+                                      session_dir=Path(r["dir"]) if r.get("dir") else None)
         active = []
         thumb_by_session = {}
         for r in rows:

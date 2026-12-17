@@ -1,0 +1,43 @@
+from types import SimpleNamespace
+
+import web_panel as wp
+
+
+class _RunningTask:
+    def done(self) -> bool:
+        return False
+
+
+def _session(root, name: str):
+    sdir = root / name
+    (sdir / "video").mkdir(parents=True)
+    (sdir / "video" / "000001.ts").write_bytes(b"x" * 128)
+    return sdir
+
+
+def test_las_sesiones_de_la_carpeta_temporal_anterior_siguen_visibles(tmp_path):
+    """Al cambiar temp_dir con grabaciones abiertas, no deben desaparecer del panel."""
+    old_root = tmp_path / "temporales_viejos"
+    new_root = tmp_path / "temporales_nuevos"
+    old_dir = _session(old_root, "Modelo-Chaturbate-2026-12-17T22_00_00+01_00")
+    new_dir = _session(new_root, "Otra-Stripchat-2026-12-17T22_05_00+01_00")
+    mgr = SimpleNamespace(
+        active_sessions={"chaturbate::modelo": _RunningTask(), "stripchat::otra": _RunningTask()},
+        session_dirs={
+            "chaturbate::modelo": str(old_dir),
+            "stripchat::otra": str(new_dir),
+        },
+    )
+
+    rows = wp._collect_active_sessions(new_root, mgr)
+
+    assert {r["name"] for r in rows} == {old_dir.name, new_dir.name}
+    assert {r["dir"] for r in rows} == {str(old_dir), str(new_dir)}
+
+
+def test_sin_sesiones_abiertas_no_lista_carpetas_viejas(tmp_path):
+    old_root = tmp_path / "temporales_viejos"
+    _session(old_root, "Modelo-Chaturbate-2026-12-17T22_00_00+01_00")
+    mgr = SimpleNamespace(active_sessions={}, session_dirs={})
+
+    assert wp._collect_active_sessions(old_root, mgr) == []
