@@ -2157,6 +2157,48 @@ def _settings_form_html(config_mgr: ConfigManager) -> str:
     """
 
 
+def _merge_render_candidates(old_dir: Path, new_dir: Path) -> None:
+    """Pasa las uniones pendientes al cambiar la carpeta temporal.
+
+    Los v\u00eddeos ya renderizados esperan en `.render_candidates.json` para unirse con los
+    cortes siguientes del mismo modelo. Si se cambia temp_dir sin migrar esa lista, la app
+    dejar\u00eda de leerla y esas uniones no se har\u00edan nunca.
+    """
+    if not old_dir or not new_dir or old_dir.resolve() == new_dir.resolve():
+        return
+    src = old_dir / ".render_candidates.json"
+    if not src.exists():
+        return
+    try:
+        old = json.loads(src.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(old, list) or not old:
+        return
+    dst = new_dir / ".render_candidates.json"
+    try:
+        new = json.loads(dst.read_text(encoding="utf-8"))
+        if not isinstance(new, list):
+            new = []
+    except (OSError, ValueError):
+        new = []
+    seen = {str(it.get("path", "")).lower() for it in new if isinstance(it, dict)}
+    merged = list(new)
+    for it in old:
+        if not isinstance(it, dict):
+            continue
+        key = str(it.get("path", "")).lower()
+        if key and key not in seen:
+            merged.append(it)
+            seen.add(key)
+    if len(merged) == len(new):
+        return
+    new_dir.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_suffix(".migrating.tmp")
+    tmp.write_text(json.dumps(merged, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(dst)
+
+
 def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bool = True) -> tuple[str, list[str]]:
     """Valida y guarda los ajustes. `form` es un mapping (formulario o JSON):
     las casillas cuentan como activas si la clave existe. Devuelve (mensaje, avisos)."""
@@ -2196,6 +2238,10 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
         if val and val != paths_cfg.get(key):
             try:
                 Path(val).mkdir(parents=True, exist_ok=True)
+                if key == "temp_dir":
+                    old_val = str(paths_cfg.get(key) or "").strip()
+                    if old_val:
+                        _merge_render_candidates(Path(old_val), Path(val))
                 paths_cfg[key] = val
             except OSError:
                 path_warnings.append(f"no se pudo usar la carpeta de {label} «{val}»")
