@@ -3,6 +3,15 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.11.4 - 2026-12-17
+
+### Fixed
+- Recordings that were already running no longer disappear from the active list after changing
+  the temporary folder while recording. They stay visible, with their thumbnails, until they
+  finish and are rendered from their original folder.
+- When the temporary folder is changed in Settings, pending merge entries move to the new folder,
+  so pieces of the same session keep joining up across the change.
+
 ## 0.11.3 - 2026-12-16
 
 ### Added
