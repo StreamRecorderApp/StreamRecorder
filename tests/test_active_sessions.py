@@ -1,6 +1,9 @@
+import json
 from types import SimpleNamespace
 
 import web_panel as wp
+from core.config_manager import ConfigManager
+from web_panel import apply_settings_mapping
 
 
 class _RunningTask:
@@ -41,3 +44,26 @@ def test_sin_sesiones_abiertas_no_lista_carpetas_viejas(tmp_path):
     mgr = SimpleNamespace(active_sessions={}, session_dirs={})
 
     assert wp._collect_active_sessions(old_root, mgr) == []
+
+
+def test_cambiar_temp_dir_conserva_las_uniones_pendientes(tmp_path):
+    cm = ConfigManager(tmp_path / "config.yaml")
+    old = tmp_path / "temp_viejo"
+    new = tmp_path / "temp_nuevo"
+    old.mkdir()
+    new.mkdir()
+    (old / ".render_candidates.json").write_text(json.dumps([
+        {"path": "H:\\grab\\a.mp4", "model": "chaturbate::a", "start": 1.0},
+    ]), encoding="utf-8")
+    (new / ".render_candidates.json").write_text(json.dumps([
+        {"path": "H:\\grab\\b.mp4", "model": "stripchat::b", "start": 2.0},
+    ]), encoding="utf-8")
+    cm.data["paths"]["temp_dir"] = str(old)
+    cm.data["paths"]["output_dir"] = str(tmp_path / "out")
+    cm.save()
+
+    apply_settings_mapping(cm, {"temp_dir": str(new)}, manage_autostart=False)
+
+    items = json.loads((new / ".render_candidates.json").read_text(encoding="utf-8"))
+    assert {i["path"] for i in items} == {"H:\\grab\\a.mp4", "H:\\grab\\b.mp4"}
+    assert cm.data["paths"]["temp_dir"] == str(new)
