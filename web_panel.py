@@ -1640,11 +1640,14 @@ async def _ensure_session_thumb(
     session_name: str,
     ffmpeg_bin: str,
     min_age_sec: float = 8.0,
+    session_dir: Path | None = None,
 ) -> Path | None:
     safe_name = Path(session_name).name
     if safe_name != session_name or safe_name.startswith("test_"):
         return None
-    sdir = temp_root / safe_name
+    # La sesión puede estar en otra carpeta temporal (p. ej. si se cambió temp_dir con
+    # grabaciones en curso): se extrae de su carpeta real y la miniatura se guarda en la actual.
+    sdir = session_dir if session_dir is not None else temp_root / safe_name
     v_dir = sdir / "video"
     thumb_path = temp_root / ".thumbs" / f"{safe_name}.jpg"
 
@@ -1681,7 +1684,7 @@ _THUMB_TASKS: dict[str, asyncio.Task] = {}
 
 
 def schedule_session_thumb(temp_root: Path, session_name: str, ffmpeg_bin: str,
-                           min_age_sec: float = 20.0) -> None:
+                           min_age_sec: float = 20.0, session_dir: Path | None = None) -> None:
     """Lanza (sin esperar) la miniatura de una sesión si toca. Pensado para el estado de la API."""
     safe_name = Path(session_name).name
     if safe_name != session_name or safe_name.startswith("test_"):
@@ -1703,7 +1706,8 @@ def schedule_session_thumb(temp_root: Path, session_name: str, ffmpeg_bin: str,
     _THUMB_ATTEMPTS[safe_name] = now
 
     async def run() -> None:
-        await _ensure_session_thumb(temp_root, session_name, ffmpeg_bin, min_age_sec=0)
+        await _ensure_session_thumb(temp_root, session_name, ffmpeg_bin, min_age_sec=0,
+                                    session_dir=session_dir)
 
     _THUMB_TASKS[safe_name] = asyncio.create_task(run())
 
@@ -1713,34 +1717,40 @@ def _collect_active_sessions(temp_root: Path, session_mgr: SessionManager) -> li
     rows = []
     if not active_keys:
         return rows
-    current = {Path(p).name for p in getattr(session_mgr, "session_dirs", {}).values()}
-    if temp_root.exists():
-        for sdir in sorted(temp_root.iterdir(), key=lambda p: p.name):
-            if not sdir.is_dir() or sdir.name.startswith("test_") or sdir.name.startswith("."):
-                continue
-            if current:
-                is_act = sdir.name in current
-            else:
-                is_act = any(k.split("::", 1)[-1] in sdir.name.lower() for k in active_keys)
-            if not is_act:
-                continue
-            v_segs, v_bytes, v_new = segment_stats(sdir / "video")
-            a_segs, a_bytes, a_new = segment_stats(sdir / "audio")
-            mb = (v_bytes + a_bytes) / (1024 * 1024)
-            newest = max(v_new, a_new)
-            if not newest:
-                try:
-                    newest = sdir.stat().st_mtime
-                except OSError:
-                    continue  # la carpeta se acaba de renderizar y borrar
-            if True:
-                rows.append({
-                    "name": sdir.name,
-                    "media": f"{v_segs}v" + (f" / {a_segs}a" if a_segs else ""),
-                    "mb": f"{mb:.1f}",
-                    "has_video": v_segs > 0,
-                    "age": time.time() - newest,
-                })
+    # Las carpetas reales de las grabaciones en curso. No se recorre solo temp_root: si se
+    # cambió la carpeta temporal con sesiones abiertas, esas siguen escribiendo en la antigua
+    # y antes desaparecían del panel aunque seguían grabando.
+    session_dirs = [Path(p) for p in getattr(session_mgr, "session_dirs", {}).values()]
+    dirs = session_dirs
+    if not dirs and temp_root.exists():
+        dirs = [d for d in temp_root.iterdir() if d.is_dir()]
+    current = {d.name for d in session_dirs}
+    for sdir in sorted(dirs, key=lambda p: p.name):
+        if not sdir.is_dir() or sdir.name.startswith("test_") or sdir.name.startswith("."):
+            continue
+        if current:
+            is_act = sdir.name in current
+        else:
+            is_act = any(k.split("::", 1)[-1] in sdir.name.lower() for k in active_keys)
+        if not is_act:
+            continue
+        v_segs, v_bytes, v_new = segment_stats(sdir / "video")
+        a_segs, a_bytes, a_new = segment_stats(sdir / "audio")
+        mb = (v_bytes + a_bytes) / (1024 * 1024)
+        newest = max(v_new, a_new)
+        if not newest:
+            try:
+                newest = sdir.stat().st_mtime
+            except OSError:
+                continue  # la carpeta se acaba de renderizar y borrar
+        rows.append({
+            "name": sdir.name,
+            "dir": str(sdir),
+            "media": f"{v_segs}v" + (f" / {a_segs}a" if a_segs else ""),
+            "mb": f"{mb:.1f}",
+            "has_video": v_segs > 0,
+            "age": time.time() - newest,
+        })
     return rows
 
 
@@ -2311,7 +2321,8 @@ def create_web_app(
         cache_bust = int(time.time() // 20)
         # Generar miniaturas en paralelo (antes iban una a una y la página tardaba >10 s)
         thumb_files = await asyncio.gather(*[
-            _ensure_session_thumb(temp_root, r["name"], ffmpeg_bin, min_age_sec=20.0)
+            _ensure_session_thumb(temp_root, r["name"], ffmpeg_bin, min_age_sec=20.0,
+                                  session_dir=Path(r["dir"]) if r.get("dir") else None)
             for r in active_rows_data
         ])
         for r, thumb_file in zip(active_rows_data, thumb_files):
@@ -2503,7 +2514,14 @@ def create_web_app(
         thumb_path = temp_root / ".thumbs" / f"{safe_name}.jpg"
         if not thumb_path.exists():
             ffmpeg_bin = _resolve_ffmpeg_bin(config_mgr)
-            thumb_path = await _ensure_session_thumb(temp_root, safe_name, ffmpeg_bin, min_age_sec=0.0)
+            # La sesión puede seguir en la carpeta temporal anterior si se cambió el ajuste.
+            sdir = next(
+                (Path(p) for p in getattr(session_mgr, "session_dirs", {}).values()
+                 if Path(p).name == safe_name),
+                None,
+            )
+            thumb_path = await _ensure_session_thumb(temp_root, safe_name, ffmpeg_bin,
+                                                     min_age_sec=0.0, session_dir=sdir)
 
         if not thumb_path or not thumb_path.exists():
             raise web.HTTPNotFound()
