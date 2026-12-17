@@ -10,7 +10,8 @@ offering an update).
   the temporary folder while recording. They stay visible, with their thumbnails, until they
   finish and are rendered from their original folder.
 - When the temporary folder is changed in Settings, pending merge entries move to the new folder,
-  so pieces of the same session keep joining up across the change.
+  so pieces of the same session keep joining up across the change. Recordings left unfinished in a
+  previous temporary folder are also picked up and rendered on the next start.
 
 ## 0.11.3 - 2026-12-16
 

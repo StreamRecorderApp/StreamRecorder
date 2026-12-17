@@ -1,4 +1,7 @@
+import asyncio
 import json
+import os
+import time
 from types import SimpleNamespace
 
 import web_panel as wp
@@ -67,3 +70,63 @@ def test_cambiar_temp_dir_conserva_las_uniones_pendientes(tmp_path):
     items = json.loads((new / ".render_candidates.json").read_text(encoding="utf-8"))
     assert {i["path"] for i in items} == {"H:\\grab\\a.mp4", "H:\\grab\\b.mp4"}
     assert cm.data["paths"]["temp_dir"] == str(new)
+    assert cm.data["paths"]["previous_temp_dirs"] == [str(old)]
+
+
+def _old_session(root, name):
+    sdir = root / name
+    v = sdir / "video"
+    v.mkdir(parents=True)
+    seg = v / "000001.ts"
+    seg.write_bytes(b"x" * 2048)
+    old = time.time() - 120
+    os.utime(seg, (old, old))
+    return sdir
+
+
+def test_recupera_temporales_de_la_carpeta_anterior(tmp_path):
+    cm = ConfigManager(tmp_path / "config.yaml")
+    cur = tmp_path / "actual"
+    old = tmp_path / "anterior"
+    cur.mkdir()
+    old.mkdir()
+    cm.data["paths"]["temp_dir"] = str(cur)
+    cm.data["paths"]["output_dir"] = str(tmp_path / "out")
+    cm.data["paths"]["previous_temp_dirs"] = [str(old)]
+    cm.save()
+    old_dir = _old_session(old, "Modelo-Chaturbate-2026-12-17T21_00_00+01_00")
+    cur_dir = _old_session(cur, "Otra-Stripchat-2026-12-17T21_05_00+01_00")
+    mgr = SimpleNamespace(active_sessions={}, session_dirs={}, render_progress={})
+    q = asyncio.Queue()
+
+    added = asyncio.run(wp.recover_orphan_temp_sessions(cm, mgr, q, idle_seconds=5.0))
+
+    assert set(added) == {old_dir.name, cur_dir.name}
+    queued = set()
+    while not q.empty():
+        queued.add(str(q.get_nowait()[0]))
+    assert queued == {str(old_dir), str(cur_dir)}
+
+
+def test_recupera_la_antigua_aunque_el_modelo_este_grabando_de_nuevo(tmp_path):
+    cm = ConfigManager(tmp_path / "config.yaml")
+    cur = tmp_path / "actual"
+    old = tmp_path / "anterior"
+    cur.mkdir()
+    old.mkdir()
+    cm.data["paths"]["temp_dir"] = str(cur)
+    cm.data["paths"]["output_dir"] = str(tmp_path / "out")
+    cm.data["paths"]["previous_temp_dirs"] = [str(old)]
+    cm.save()
+    active_dir = _old_session(cur, "modelo-Chaturbate-2026-12-17T22_30_00+01_00")
+    legacy_dir = _old_session(old, "modelo-Chaturbate-2026-12-17T21_00_00+01_00")
+    mgr = SimpleNamespace(
+        active_sessions={"chaturbate::modelo": _RunningTask()},
+        session_dirs={"chaturbate::modelo": str(active_dir)},
+        render_progress={},
+    )
+    q = asyncio.Queue()
+
+    added = asyncio.run(wp.recover_orphan_temp_sessions(cm, mgr, q, idle_seconds=5.0))
+
+    assert added == [legacy_dir.name]
