@@ -437,15 +437,21 @@ async def avatar_loop(connectors: dict, stop_event: asyncio.Event, interval_sec:
             continue
 
 
-def _status_lines(temp_root: Path, current: set[str], active_keys: list[str]) -> list[str]:
+def _status_lines(temp_root: Path, current_dirs: list[Path], active_keys: list[str]) -> list[str]:
     lines = []
-    if not active_keys or not temp_root.exists():
+    if not active_keys:
         return lines
-    for sdir in sorted(temp_root.iterdir(), key=lambda p: p.name):
+    # Carpetas reales de las grabaciones en curso; pueden estar en la carpeta temporal
+    # anterior si se cambió el ajuste sin cerrar las sesiones abiertas.
+    dirs = list(current_dirs)
+    if not dirs and temp_root.exists():
+        dirs = [d for d in temp_root.iterdir() if d.is_dir()]
+    current_names = {d.name for d in current_dirs}
+    for sdir in sorted(dirs, key=lambda p: p.name):
         if not sdir.is_dir() or sdir.name.startswith(("test_", ".")):
             continue
-        if current:
-            if sdir.name not in current:
+        if current_names:
+            if sdir.name not in current_names:
                 continue
         elif not any(k.split("::", 1)[-1] in sdir.name.lower() for k in active_keys):
             continue
@@ -484,8 +490,8 @@ async def status_reporter(
         now_str = datetime.now().strftime("%H:%M:%S")
         # Solo las grabaciones en curso (las de la cola ya se ven en la pestaña Renderizado);
         # contar sus trozos se hace en otro hilo para no frenar el motor.
-        current = {Path(p).name for p in getattr(session_mgr, "session_dirs", {}).values()}
-        lines = await asyncio.to_thread(_status_lines, temp_root, current, active_keys)
+        current_dirs = [Path(p) for p in getattr(session_mgr, "session_dirs", {}).values()]
+        lines = await asyncio.to_thread(_status_lines, temp_root, current_dirs, active_keys)
         print(f"\n--- Estado [{now_str}] | Grabando: {len(active_keys)} | Cola NVENC: {queued_renders} ---")
         for line in lines:
             print(line)
