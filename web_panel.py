@@ -1285,12 +1285,37 @@ async def recover_orphan_temp_sessions(
     idle_seconds: float = 25.0,
 ) -> list[str]:
     config_mgr.reload()
-    temp_root = Path(config_mgr.data["paths"]["temp_dir"])
-    if not temp_root.exists():
+    paths_cfg = config_mgr.data["paths"]
+    temp_root = Path(paths_cfg["temp_dir"])
+
+    # Además de la carpeta actual, revisar las anteriores: si se cambió temp_dir con
+    # grabaciones abiertas y la app se cerró antes de que terminaran, sus trozos siguen ahí.
+    roots: list[Path] = [temp_root]
+    seen_roots = {os.path.normcase(str(temp_root))}
+    prev = paths_cfg.get("previous_temp_dirs") or []
+    if isinstance(prev, str):
+        prev = [prev]
+    for raw in prev:
+        val = str(raw or "").strip()
+        if not val:
+            continue
+        cand = Path(val)
+        key = os.path.normcase(str(cand))
+        if key in seen_roots:
+            continue
+        seen_roots.add(key)
+        if cand.is_dir():
+            roots.append(cand)
+    roots = [r for r in roots if r.is_dir()]
+    if not roots:
         return []
 
     output_dir = _resolve_output_dir(config_mgr, temp_root)
     active_keys = {k.lower() for k, t in session_mgr.active_sessions.items() if not t.done()}
+    active_dirs = {
+        str(Path(p).resolve()).lower()
+        for p in getattr(session_mgr, "session_dirs", {}).values()
+    }
 
     queued_names = set()
     for entry in list(getattr(render_queue, "_queue", [])):
@@ -1306,59 +1331,64 @@ async def recover_orphan_temp_sessions(
     now = time.time()
     recovered = []
 
-    for sdir in sorted(temp_root.iterdir(), key=lambda p: p.name):
-        if not sdir.is_dir() or sdir.name.startswith(("test_", ".")):
-            continue
-        if sdir.name in queued_names:
-            continue
+    for root in roots:
+        for sdir in sorted(root.iterdir(), key=lambda p: p.name):
+            if not sdir.is_dir() or sdir.name.startswith(("test_", ".")):
+                continue
+            if sdir.name in queued_names:
+                continue
 
-        resolved_key = str(sdir.resolve()).lower()
-        if resolved_key in _ENQUEUED_ORPHAN_DIRS:
-            continue
+            resolved_key = str(sdir.resolve()).lower()
+            if resolved_key in _ENQUEUED_ORPHAN_DIRS:
+                continue
 
-        if any(k.split("::", 1)[-1] in sdir.name.lower() for k in active_keys):
-            continue
-
-        v_dir = sdir / "video"
-        if not v_dir.exists():
-            continue
-
-        # Reservar antes del primer await: si dos vueltas (o el botón de la interfaz y la
-        # comprobación periódica) coinciden, la segunda ve la marca y no encola otra vez.
-        _ENQUEUED_ORPHAN_DIRS.add(resolved_key)
-        queued = False
-        try:
-            try:
-                # Revisar miles de trozos tarda: en otro hilo para no frenar el motor
-                segs = await asyncio.to_thread(lambda d=v_dir: [f for f in _segment_files(d) if f.stat().st_size > 0])
-                if not segs:
-                    # Sesión sin ningún segmento (falló al empezar): se elimina pasada 1 h
-                    has_audio = bool(_segment_files(sdir / "audio"))
-                    if not has_audio and now - sdir.stat().st_mtime > 3600 and not any(
-                        f.is_file() and f.stat().st_size > 0 and f.suffix.lower() in _SEGMENT_SUFFIXES
-                        for f in sdir.rglob("*")
-                    ):
-                        shutil.rmtree(sdir, ignore_errors=True)
-                        print(f"[i] Eliminada sesión temporal vacía: {sdir.name}")
+            if active_dirs:
+                if resolved_key in active_dirs:
                     continue
-                latest_mtime = await asyncio.to_thread(lambda: max(f.stat().st_mtime for f in segs))
-            except OSError:
-                continue
-            if now - latest_mtime < idle_seconds:
+            elif any(k.split("::", 1)[-1] in sdir.name.lower() for k in active_keys):
+                # Compatibilidad con SessionManager mínimos (sin session_dirs)
                 continue
 
-            if _session_has_final_output(sdir, output_dir) and not (v_dir / "parts.json").exists():
-                # Con tramos a medias sí se reintenta: los ya renderizados se saltan solos
-                # (con un máximo de intentos dentro del render).
+            v_dir = sdir / "video"
+            if not v_dir.exists():
                 continue
 
-            cleanup_partial_renders(sdir)
-            await render_queue.put((sdir, sdir.name))
-            queued = True
-            recovered.append(sdir.name)
-        finally:
-            if not queued:
-                _ENQUEUED_ORPHAN_DIRS.discard(resolved_key)
+            # Reservar antes del primer await: si dos vueltas (o el botón de la interfaz y la
+            # comprobación periódica) coinciden, la segunda ve la marca y no encola otra vez.
+            _ENQUEUED_ORPHAN_DIRS.add(resolved_key)
+            queued = False
+            try:
+                try:
+                    # Revisar miles de trozos tarda: en otro hilo para no frenar el motor
+                    segs = await asyncio.to_thread(lambda d=v_dir: [f for f in _segment_files(d) if f.stat().st_size > 0])
+                    if not segs:
+                        # Sesión sin ningún segmento (falló al empezar): se elimina pasada 1 h
+                        has_audio = bool(_segment_files(sdir / "audio"))
+                        if not has_audio and now - sdir.stat().st_mtime > 3600 and not any(
+                            f.is_file() and f.stat().st_size > 0 and f.suffix.lower() in _SEGMENT_SUFFIXES
+                            for f in sdir.rglob("*")
+                        ):
+                            shutil.rmtree(sdir, ignore_errors=True)
+                            print(f"[i] Eliminada sesión temporal vacía: {sdir.name}")
+                        continue
+                    latest_mtime = await asyncio.to_thread(lambda: max(f.stat().st_mtime for f in segs))
+                except OSError:
+                    continue
+                if now - latest_mtime < idle_seconds:
+                    continue
+
+                if _session_has_final_output(sdir, output_dir) and not (v_dir / "parts.json").exists():
+                    # Con tramos a medias sí se reintenta: los ya renderizados se saltan solos
+                    # (con un máximo de intentos dentro del render).
+                    continue
+
+                cleanup_partial_renders(sdir)
+                await render_queue.put((sdir, sdir.name))
+                queued = True
+                recovered.append(sdir.name)
+            finally:
+                if not queued:
+                    _ENQUEUED_ORPHAN_DIRS.discard(resolved_key)
 
     return recovered
 
@@ -2242,6 +2272,15 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
                     old_val = str(paths_cfg.get(key) or "").strip()
                     if old_val:
                         _merge_render_candidates(Path(old_val), Path(val))
+                        # Guardar la carpeta anterior mientras pueda tener sesiones a medias.
+                        norm = lambda s: os.path.normcase(str(Path(s)))
+                        prev = paths_cfg.get("previous_temp_dirs") or []
+                        if isinstance(prev, str):
+                            prev = [prev]
+                        prev = [str(p) for p in prev if str(p or "").strip()]
+                        prev = [p for p in prev if norm(p) not in (norm(val), norm(old_val))]
+                        prev.append(old_val)
+                        paths_cfg["previous_temp_dirs"] = prev
                 paths_cfg[key] = val
             except OSError:
                 path_warnings.append(f"no se pudo usar la carpeta de {label} «{val}»")

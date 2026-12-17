@@ -48,7 +48,14 @@ def platform_paths() -> dict:
         videos = Path(os.environ.get("XDG_VIDEOS_DIR") or home / "Videos")
         temp = cache / "StreamRecorder" / "temp"
         output = videos / "StreamRecorder"
-    return {"temp_dir": str(temp), "output_dir": str(output), "ffmpeg_path": "ffmpeg"}
+    return {
+        "temp_dir": str(temp),
+        "output_dir": str(output),
+        "ffmpeg_path": "ffmpeg",
+        # Carpetas temporales usadas antes: si quedan sesiones a medias al cambiar la
+        # carpeta, la recuperación de huérfanos las sigue revisando hasta vaciarlas.
+        "previous_temp_dirs": [],
+    }
 
 
 def foreign_path(value: str) -> bool:
