@@ -87,18 +87,41 @@ jobs:
       - name: ffmpeg para Windows
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $zip = Join-Path $env:RUNNER_TEMP "ffmpeg.zip"
-          # La descarga externa falla de vez en cuando: se reintenta antes de rendirse
-          for ($i = 1; $i -le 3; $i++) {
-            try {
-              Invoke-WebRequest "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile $zip
-              break
-            } catch {
-              if ($i -eq 3) { throw }
-              Start-Sleep -Seconds (10 * $i)
-            }
+          # gyan.dev da 503 a menudo: se prueban primero su release en GitHub y luego
+          # gyan.dev y BtbN como alternativas.
+          $urls = @()
+          try {
+            $rel = Invoke-RestMethod -Headers @{
+              Authorization = "Bearer $env:GH_TOKEN"
+              Accept = "application/vnd.github+json"
+              "User-Agent" = "StreamRecorder"
+            } -Uri "https://api.github.com/repos/GyanD/codexffmpeg/releases/latest"
+            $asset = $rel.assets | Where-Object { $_.name -like "*essentials_build.zip" } | Select-Object -First 1
+            if ($asset) { $urls += $asset.browser_download_url }
+          } catch {
+            Write-Warning "No se pudo consultar el release de GyanD en GitHub: $($_.Exception.Message)"
           }
+          $urls += "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+          $urls += "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
+          $descargado = $false
+          foreach ($url in $urls) {
+            for ($i = 1; $i -le 2; $i++) {
+              try {
+                Invoke-WebRequest $url -OutFile $zip
+                $descargado = $true
+                break
+              } catch {
+                if ($i -eq 2) { Write-Warning "No se pudo descargar $url : $($_.Exception.Message)" }
+                else { Start-Sleep -Seconds 5 }
+              }
+            }
+            if ($descargado) { break }
+          }
+          if (-not $descargado) { throw "No se pudo descargar ffmpeg de ninguna fuente" }
           Expand-Archive $zip (Join-Path $env:RUNNER_TEMP "ffmpeg")
           $exe = Get-ChildItem (Join-Path $env:RUNNER_TEMP "ffmpeg") -Recurse -Filter ffmpeg.exe | Select-Object -First 1
           New-Item -ItemType Directory -Force app/src-tauri/resources/ffmpeg | Out-Null
