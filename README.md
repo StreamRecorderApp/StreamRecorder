@@ -8,7 +8,7 @@ StreamRecorder watches the models you follow on **Chaturbate**, **Stripchat**, *
 It runs on Windows, macOS and Linux and keeps every session in a library you can play, tag and organize. Free and open source.
 
 [![Latest release](https://img.shields.io/github/v/release/StreamRecorderApp/StreamRecorder?label=release)](https://github.com/StreamRecorderApp/StreamRecorder/releases)
-[![Build](https://img.shields.io/github/actions/workflow/status/StreamRecorderApp/StreamRecorder/build.yml?branch=main&label=build)](https://github.com/StreamRecorderApp/StreamRecorder/actions)
+[![Build](https://img.shields.io/github/actions/workflow/status/StreamRecorderApp/StreamRecorder/build.yml?label=build)](https://github.com/StreamRecorderApp/StreamRecorder/actions)
 [![Downloads](https://img.shields.io/github/downloads/StreamRecorderApp/StreamRecorder/total?label=downloads)](https://github.com/StreamRecorderApp/StreamRecorder/releases)
 [![License: GPL-3.0](https://img.shields.io/github/license/StreamRecorderApp/StreamRecorder)](LICENSE)
 
