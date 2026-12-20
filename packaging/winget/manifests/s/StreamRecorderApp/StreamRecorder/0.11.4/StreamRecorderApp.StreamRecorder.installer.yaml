@@ -1,13 +1,13 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
 PackageIdentifier: StreamRecorderApp.StreamRecorder
-PackageVersion: 0.11.3
+PackageVersion: 0.11.4
 InstallerType: nullsoft
 Scope: user
 UpgradeBehavior: install
-ReleaseDate: 2026-12-16
+ReleaseDate: 2026-12-20
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/StreamRecorderApp/StreamRecorder/releases/download/0.11.3/StreamRecorder_0.11.3_x64-setup.exe
-    InstallerSha256: 12E2713ADC28EF516CD57A1B05DFCB41014039BB8413F496460C92F453E28E3B
+    InstallerUrl: https://github.com/StreamRecorderApp/StreamRecorder/releases/download/0.11.4/StreamRecorder_0.11.4_x64-setup.exe
+    InstallerSha256: 95F263E2E7AC88A28F6C8B39FB9B8429620F23160B6D0519348F95A2FEDC401F
 ManifestType: installer
 ManifestVersion: 1.6.0
