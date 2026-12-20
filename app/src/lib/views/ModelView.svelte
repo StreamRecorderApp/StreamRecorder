@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import { app, go, openPlayer, parseSession, report, showModelVideos, watchLive, type PlayItem } from "../store.svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { get, post, url, type ModelStats, type Profile, type StatsResponse } from "../api";
+  import { get, post, url, type ModelStats, type Profile, type ProfileMedia, type StatsResponse } from "../api";
   import { age, ageLevel, hm, platformName, since } from "../format";
   import BarChart from "../BarChart.svelte";
   import { i18n, t } from "../i18n.svelte";
@@ -71,6 +71,7 @@
   const photos = $derived((prof?.media ?? []).filter((x) => x.kind === "photo"));
   const videos = $derived((prof?.media ?? []).filter((x) => x.kind === "video"));
   const mediaSrc = (id: string) => url(`/api/profile/media?model=${encodeURIComponent(key)}&user=${encodeURIComponent(userKey)}&id=${encodeURIComponent(id)}`);
+  let mediaOpen = $state<ProfileMedia | null>(null);
   const ago = (epoch?: number) => {
     if (!epoch) return "";
     const s = Date.now() / 1000 - epoch;
@@ -173,7 +174,7 @@
       {#if photos.length || videos.length}
         <div class="medias">
           {#each [...photos, ...videos] as item (item.id)}
-            <button class="mt" class:vid={item.kind === "video"} title={`${item.title}${item.host ? ` · ${item.host}` : ""}`} onclick={() => item.source && openUrl(item.source)}>
+            <button class="mt" class:vid={item.kind === "video"} title={`${item.title}${item.host ? ` · ${item.host}` : ""}`} onclick={() => (mediaOpen = item)}>
               <img loading="lazy" src={mediaSrc(item.id)} alt={item.title} />
               {#if item.kind === "video"}<span class="mplay"><Icon name="play" size={16} /></span>{/if}
               {#if item.origin === "online"}<span class="mtag">{t("model.onlineTag")}</span>{/if}
@@ -254,7 +255,28 @@
       {/each}
     </div>
   {/if}
+
+  {#if mediaOpen}
+    <div class="lightbox" role="dialog" aria-modal="true" aria-label={mediaOpen.title} tabindex="-1">
+      <button type="button" class="lbback" aria-label={t("model.closeMedia")} onclick={() => (mediaOpen = null)}></button>
+      <figure>
+        <img src={mediaSrc(mediaOpen.id)} alt={mediaOpen.title} />
+        <figcaption>
+          <span class="ltitle">{mediaOpen.title}</span>
+          {#if mediaOpen.origin === "online"}<span class="chip">{t("model.onlineTag")}</span>{/if}
+          {#if mediaOpen.kind === "video"}<span class="chip">{t("model.videoCover")}</span>{/if}
+          <span class="grow"></span>
+          {#if mediaOpen.source}
+            <button class="ghost sm" onclick={() => openUrl(mediaOpen!.source!)}><Icon name="external" size={14} />{t("model.openSource")}</button>
+          {/if}
+          <button class="ghost sm" onclick={() => (mediaOpen = null)}><Icon name="close" size={14} />{t("model.closeMedia")}</button>
+        </figcaption>
+      </figure>
+    </div>
+  {/if}
 </div>
+
+<svelte:window onkeydown={(ev) => { if (ev.key === "Escape") mediaOpen = null; }} />
 
 <style>
   .back { color: var(--muted); padding: 4px 8px 4px 4px; margin-bottom: 14px; }
@@ -318,5 +340,12 @@
   .others { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .others small { width: 100%; margin-bottom: 0; }
   .pfoot { display: flex; align-items: center; gap: 6px; margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); flex-wrap: wrap; }
   .pload { margin: -6px 0 16px; display: flex; align-items: center; gap: 8px; }
+  .lightbox { position: fixed; inset: 0; z-index: 200; background: rgba(3, 5, 9, .86); backdrop-filter: blur(3px); display: grid; place-items: center; padding: 32px; }
+  .lbback { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; cursor: zoom-out; }
+  .lightbox figure { position: relative; z-index: 1; margin: 0; max-width: min(1100px, 92vw); max-height: 88vh; display: flex; flex-direction: column; gap: 8px; }
+  .lightbox img { max-width: 100%; max-height: calc(88vh - 52px); object-fit: contain; border-radius: 10px; background: #07090d; }
+  .lightbox figcaption { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: 13px; }
+  .ltitle { color: var(--text); font-weight: 550; }
+  .chip { font-size: 11px; padding: 0 7px; border-radius: 99px; border: 1px solid var(--border); background: var(--panel-2); color: var(--faint); }
   @media (max-width: 1000px) { .charts { grid-template-columns: 1fr; } }
 </style>
