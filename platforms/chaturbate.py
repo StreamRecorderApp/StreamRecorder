@@ -30,3 +30,19 @@ class ChaturbatePlatform(BasePlatform):
             return str(hls_source).strip()
 
         return None
+
+    async def photo_video_links(self, set_id: int) -> list[str]:
+        """URLs públicas de un conjunto gratuito de fotos o vídeos de su galería."""
+        try:
+            set_id = int(set_id)
+        except (TypeError, ValueError):
+            return []
+        status, data = await self._api_get_json(
+            f"https://chaturbate.com/photo_videos/api/photoset_links/{set_id}/",
+            headers={**self.headers,
+                     "Accept": "application/json, text/javascript, */*; q=0.01",
+                     "X-Requested-With": "XMLHttpRequest",
+                     "Referer": "https://chaturbate.com/"},
+        )
+        urls = data.get("urls") if status == 200 and isinstance(data, dict) else None
+        return [str(u) for u in urls or [] if isinstance(u, str) and u.startswith("https://")]

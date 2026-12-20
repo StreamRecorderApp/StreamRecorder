@@ -35,7 +35,7 @@ export type StatsResponse = {
 };
 export type ProfileMedia = {
   id: string; kind: "photo" | "video"; title: string; source: string;
-  origin: "platform" | "online"; host: string;
+  origin: "platform" | "online"; host: string; video?: boolean;
 };
 export type Profile = {
   ok: boolean; msg?: string; cached?: boolean; stale?: boolean; fetched_at?: number;

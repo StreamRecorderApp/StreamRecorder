@@ -1182,11 +1182,12 @@ def register_api(
 
     async def get_profile_media(request: web.Request) -> web.StreamResponse:
         plat, user = _split_model(request)
-        f = profiles.media_file(plat, user, request.query.get("id", ""))
+        video = request.query.get("video") == "1"
+        f = profiles.media_file(plat, user, request.query.get("id", ""), video=video)
         if not f:
             raise web.HTTPNotFound()
         return web.FileResponse(f, headers={"Cache-Control": "max-age=86400",
-                                           "Content-Type": profiles.image_mime(f)})
+                                           "Content-Type": profiles.media_mime(f)})
 
     async def get_avatars(request: web.Request) -> web.Response:
         return web.json_response({"keys": profiles.avatar_keys()})
