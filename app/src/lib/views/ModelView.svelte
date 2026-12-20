@@ -102,13 +102,16 @@
   });
   let modelSettings = $state<ModelSettingsForm>(emptyModelSettings());
   let settingsFor = "";
+  let settingsSnapshot = "";
   let savingSettings = $state(false);
   $effect(() => {
     const k = key;
-    if (k === settingsFor) return;
+    const snapshot = JSON.stringify(m?.settings ?? {});
+    if (k === settingsFor && snapshot === settingsSnapshot) return;
     settingsFor = k;
+    settingsSnapshot = snapshot;
     untrack(() => {
-      const raw = (m?.settings ?? {}) as Record<string, unknown>;
+      const raw = JSON.parse(snapshot) as Record<string, unknown>;
       modelSettings = {
         recording_quality: String(raw.recording_quality ?? ""),
         render_mode: String(raw.render_mode ?? ""),
