@@ -76,7 +76,7 @@ allowed. The desktop app uses its own allowed origins.
 | `POST` | `/api/notify/test` | Send a test notification. |
 | `POST` | `/api/shutdown` | Close recordings, stop renders and shut down. |
 | `GET` | `/api/updates/latest.json` | Update manifest used by the app. |
-| `GET` | `/api/profile?model=platform::user` | Public profile data (platform fields, cached info). With `profile_online_search` on, also online results and other-platform profiles. `refresh=1` forces a redownload. |
+| `GET` | `/api/profile?model=platform::user` | Public profile data (platform fields, cached info). `refresh=1` forces a redownload. |
 | `GET` | `/api/profile/avatar?model=platform::user` | Cached profile photo. |
 | `GET` | `/api/profile/media?model=platform::user&id=...` | Cached public photo or video thumbnail from a profile (`media[].id`). |
 | `GET` | `/api/live` | Live stream information. |

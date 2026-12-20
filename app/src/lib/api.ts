@@ -37,15 +37,6 @@ export type ProfileMedia = {
   id: string; kind: "photo" | "video"; title: string; source: string;
   origin: "platform" | "online"; host: string;
 };
-export type ProfileOnline = {
-  status: "ok" | "empty" | "error"; queried_at?: number; msg?: string; stale?: boolean;
-  sources: { title: string; url: string; host: string }[];
-};
-export type ProfileOther = {
-  platform: string; label: string; url: string; display_name?: string | null;
-  followers?: number | null; age?: number | null; location?: string | null;
-  languages?: string[]; about?: string; extra?: { key: string; value: string }[]; is_live?: boolean;
-};
 export type Profile = {
   ok: boolean; msg?: string; cached?: boolean; stale?: boolean; fetched_at?: number;
   display_name?: string | null; real_name?: string | null; birth_date?: string | null;
@@ -54,7 +45,7 @@ export type Profile = {
   followers?: number | null; age?: number | null; location?: string | null; status_text?: string | null;
   last_broadcast?: string | null; room_url?: string; avatar_url?: string | null;
   avatar_from?: string; links?: string[]; wishlist?: string | null; extra?: { key: string; value: string }[];
-  media?: ProfileMedia[]; online?: ProfileOnline; other_profiles?: ProfileOther[];
+  media?: ProfileMedia[];
 };
 export type ApiResult = { ok: boolean; msg: string; [k: string]: unknown };
 

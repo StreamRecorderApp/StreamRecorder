@@ -1159,9 +1159,8 @@ def register_api(
         import main as _main
         plat, user = _split_model(request)
         config_mgr.reload()
-        online = bool(config_mgr.data["settings"].get("profile_online_search", True))
         res = await profiles.get_profile(_main.RUNTIME.get("connectors") or {}, plat, user,
-                                         refresh=request.query.get("refresh") == "1", online=online)
+                                         refresh=request.query.get("refresh") == "1")
         return web.json_response(res)
 
     def _valid_avatar_platform(plat: str) -> str:
