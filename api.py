@@ -1176,7 +1176,9 @@ def register_api(
         f = profiles.avatar_file(plat, user)
         if not f:
             raise web.HTTPNotFound()
-        return web.FileResponse(f, headers={"Cache-Control": "max-age=3600",
+        # no-cache: el navegador revalida (304 si no cambió) y ve al momento una foto
+        # sustituida; con max-age largo la lista seguía mostrando la imagen genérica.
+        return web.FileResponse(f, headers={"Cache-Control": "no-cache",
                                            "Content-Type": profiles.image_mime(f)})
 
     async def get_profile_media(request: web.Request) -> web.StreamResponse:
