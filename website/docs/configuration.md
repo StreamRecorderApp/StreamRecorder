@@ -38,7 +38,6 @@ settings:
   notify_on_render: false
   close_to_tray: true
   focus_new_models: false
-  profile_online_search: true
   stall_seconds: 90
   video_codec: "h264"
   folder_per_model: true
@@ -109,7 +108,6 @@ executable.
 | `recording_on_launch` | string | `off` | `off`, `on` or `last`. |
 | `notify_on_live` | boolean | `true` | Notify when a model with a bell goes live. |
 | `focus_new_models` | boolean | `false` | Adding a model while focus mode is active also adds it to focus mode. |
-| `profile_online_search` | boolean | `true` | Search Bing for public photos/videos and check other platforms when a model profile is opened. Off = platform data only. |
 | `notify_on_render` | boolean | `false` | Notify when a render finishes. |
 | `close_to_tray` | boolean | `true` | The window's X minimizes to the tray. |
 | `stall_seconds` | number | `90` | Restart a recording after this many seconds without new segments. `0` = disabled. |
