@@ -178,8 +178,9 @@ With `profile_online_search` on, opening a model page queries Bing Images and Bi
 username and platform, stores public photos and video thumbnails in the local data folder and
 lists the source pages. It also checks whether the same username has a public profile on the other
 supported platforms. Piracy/leak sites, private or paid sites and results without the username
-are filtered out; real names and exact birth dates are never stored. Turn it off to keep profiles
-limited to the platform's own public data. See [Models and platforms](/docs/models#public-profile-data).
+are filtered out. The real name and birth date from the platform profile are only cached locally
+and are not sent to the search. Turn it off to keep profiles limited to the platform's own public
+data. See [Models and platforms](/docs/models#public-profile-data).
 
 ### Proxy
 

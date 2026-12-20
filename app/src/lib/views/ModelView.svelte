@@ -147,6 +147,8 @@
       <div class="pgrid">
         {#if prof.followers != null}<div><small>{t("model.followers")}</small><b class="num">{fmtNum(prof.followers)}</b></div>{/if}
         {#if prof.age}<div><small>{t("model.age")}</small><b>{t("model.years", { n: prof.age })}</b></div>{/if}
+        {#if prof.real_name}<div><small>{t("model.realName")}</small><b>{prof.real_name}</b></div>{/if}
+        {#if prof.birth_date}<div><small>{t("model.birthDate")}</small><b>{prof.birth_date}</b></div>{/if}
         {#if prof.location}<div><small>{t("model.location")}</small><b>{prof.location}</b></div>{/if}
         {#if prof.languages?.length}<div><small>{t("model.languages")}</small><b>{prof.languages.join(", ")}</b></div>{/if}
         {#if lastBroadcast}<div><small>{t("model.lastBroadcast")}</small><b>{lastBroadcast}</b></div>{/if}

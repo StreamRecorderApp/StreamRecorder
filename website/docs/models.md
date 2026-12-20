@@ -152,12 +152,12 @@ The migration is one-way. After it, `models.yaml` is the only source of truth.
 
 ## Public profile data
 
-The model page shows the public profile information the platform publishes: display name,
-followers, age (only if the model does not hide it), location, languages, interests/services,
-status, last stream, wish list and the links written in the description. It also lists the fields
-in her public profile: gender, hair, eyes, body, ethnicity, subculture, tags, height and weight
-when available, private and group rates on Stripchat, fan club and activity lists. Real names and
-exact birth dates are never stored, even if the platform returns them. This data is cached and
+The model page shows the public profile information the platform publishes: display name, real
+name and birth date when the platform shows them in the public profile, followers, age (only if
+the model does not hide it), location, languages, interests/services, status, last stream, wish
+list and the links written in the description. It also lists the fields in her public profile:
+gender, hair, eyes, body, ethnicity, subculture, tags, height and weight when available, private
+and group rates on Stripchat, fan club and activity lists. This data is cached locally and
 refreshed on demand. If the platform does not answer, the cached copy is shown with a warning.
 
 AmateurTV rooms are included: their show API already publishes the photo, the topic and the
@@ -176,8 +176,9 @@ public profile found is listed with a link to it.
 The search only respects public data: results from piracy/leak sites and private or paid sites
 (OnlyFans, Fansly, ManyVids, Clips4Sale and similar) are dropped, as are results without the
 username and adult context. No private show, fan-club content or credential is ever accessed.
-Search requests are spaced out and cached for 3 days; if Bing rate-limits or fails, the previous
-saved results are kept and the platform profile keeps working.
+Search requests are spaced out and cached for 3 days; the search only uses the username and
+platform (and display name if different), never the real name or birth date. If Bing rate-limits
+or fails, the previous saved results are kept and the platform profile keeps working.
 
 If a model is in your list on another platform with the same name and this one has no photo, the
 saved photo from the other platform is used instead.
