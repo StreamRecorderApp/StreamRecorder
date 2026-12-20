@@ -64,3 +64,20 @@ def test_respuesta_corrupta_se_trata_como_bloqueo():
     plat.api_min_interval = 0
     with pytest.raises(RateLimited):
         asyncio.run(plat._api_get_json("https://chaturbate.com/api/chatvideocontext/x/"))
+
+def test_photo_video_links_uses_the_public_api(monkeypatch):
+    calls = []
+
+    async def fake(self, url, headers=None, retries=3):
+        calls.append((url, headers or {}))
+        return 200, {"error": None, "urls": ["https://cdn.example/a.jpg", "http://insecure/x"]}
+
+    monkeypatch.setattr(ChaturbatePlatform, "_api_get_json", fake)
+    plat = ChaturbatePlatform.__new__(ChaturbatePlatform)
+    plat.headers = {"User-Agent": "test"}
+    assert asyncio.run(plat.photo_video_links(123)) == ["https://cdn.example/a.jpg"]
+    assert "photo_videos/api/photoset_links/123/" in calls[0][0]
+    assert calls[0][1].get("X-Requested-With") == "XMLHttpRequest"
+    # Un id que no es un número no llega a pedir nada
+    assert asyncio.run(plat.photo_video_links("no-es-un-id")) == []
+    assert len(calls) == 1

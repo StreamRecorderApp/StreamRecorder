@@ -300,11 +300,19 @@ def test_media_file_validation_and_storage(tmp_path, monkeypatch):
         return True
 
     monkeypatch.setattr(pr, "_download_media", fake_download)
+
+    async def fake_video(conn, url, dest, referer=""):
+        assert url == "https://cdn.example/v.mp4"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"\x00\x00\x00\x18ftypmp42fake")
+        return True
+
+    monkeypatch.setattr(pr, "_download_video", fake_video)
     items = [
         {"kind": "photo", "title": "Pública", "source": "https://site.example/p", "image": "https://cdn.example/murl.jpg",
          "thumb": "https://cdn.example/turl.jpg", "referer": "https://site.example/"},
         {"kind": "video", "title": "Vídeo", "source": "https://site.example/v", "thumb": "https://cdn.example/v.jpg",
-         "referer": "https://site.example/"},
+         "video_url": "https://cdn.example/v.mp4", "referer": "https://site.example/"},
     ]
     stored = asyncio.run(pr._store_media(object(), "chaturbate", "Modelo", items, origin="platform", limit_per_kind=(6, 4)))
     assert [s["kind"] for s in stored] == ["photo", "video"]
@@ -313,6 +321,34 @@ def test_media_file_validation_and_storage(tmp_path, monkeypatch):
     assert any(c[1] == "https://cdn.example/turl.jpg" for c in calls)
     for s in stored:
         assert pr.media_file("chaturbate", "Modelo", s["id"]) is not None
+    assert stored[1].get("video") is True
+    video_file = pr.media_file("chaturbate", "Modelo", stored[1]["id"], video=True)
+    assert video_file is not None
+    assert pr.media_mime(video_file) == "video/mp4"
+
+
+def test_expand_media_sources_uses_the_public_links():
+    import asyncio
+    from core.profiles import _expand_media_sources
+
+    class Conn:
+        async def photo_video_links(self, set_id):
+            return {7: ["https://cdn.example/a.jpg", "https://cdn.example/b.jpg"],
+                    8: ["https://cdn.example/v.mp4"]}[set_id]
+
+    items = [
+        {"kind": "photo", "title": "Conjunto", "url": "https://cdn.example/cover.jpg", "set_id": 7},
+        {"kind": "video", "title": "Vídeo gratis", "url": "https://cdn.example/vcover.jpg", "set_id": 8},
+        {"kind": "photo", "title": "Sin id", "url": "https://cdn.example/c.jpg"},
+    ]
+    out = asyncio.run(_expand_media_sources(Conn(), items))
+    assert [x["url"] for x in out] == [
+        "https://cdn.example/a.jpg", "https://cdn.example/b.jpg",
+        "https://cdn.example/vcover.jpg", "https://cdn.example/c.jpg",
+    ]
+    assert out[0]["title"].endswith("(1/2)") and out[1]["title"].endswith("(2/2)")
+    assert out[2]["video_url"] == "https://cdn.example/v.mp4"
+    assert out[2]["kind"] == "video"
 
 
 def test_without_online_hides_web_data():

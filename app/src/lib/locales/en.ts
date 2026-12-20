@@ -473,6 +473,7 @@ export const en: Record<string, string> = {
   "model.openRoom": "Open their room",
   "model.openSource": "Open on the platform",
   "model.videoCover": "Video cover · the video opens on the platform",
+  "model.publicVideo": "Public video",
   "model.closeMedia": "Close",
   "model.prevMedia": "Previous",
   "model.nextMedia": "Next",

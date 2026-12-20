@@ -65,13 +65,18 @@ def _media_dir(platform: str, user: str) -> Path:
     return MEDIA_DIR / _key(platform, user)
 
 
-def media_file(platform: str, user: str, mid: str) -> Path | None:
+def media_file(platform: str, user: str, mid: str, video: bool = False) -> Path | None:
     plat = PLATFORM_ALIASES.get(str(platform or "").lower(), str(platform or "").lower())
     if (plat not in PLATFORM_LABELS or not VALID_USER.match(user or "")
             or not VALID_MEDIA_ID.match(mid or "")):
         return None
-    p = _media_dir(plat, user) / f"{mid}.img"
+    p = _media_dir(plat, user) / f"{mid}{'.mp4' if video else '.img'}"
     return p if p.exists() and p.stat().st_size > 0 else None
+
+
+def media_mime(path: Path) -> str:
+    """Tipo real del archivo guardado: vídeo MP4 o imagen (JPEG/PNG/WebP...)."""
+    return "video/mp4" if Path(path).suffix.lower() == ".mp4" else image_mime(Path(path))
 
 
 def cached(platform: str, user: str) -> dict | None:
@@ -355,6 +360,7 @@ def _parse_chaturbate(d: dict, user: str) -> dict:
             title = f"{title} ({count})"
         media_sources.append({
             "kind": kind, "title": title, "url": cover,
+            "set_id": item.get("id"),
             "source": f"https://chaturbate.com/{user}/",
         })
     real_name = _clean_text(d.get("real_name"), 120) or None
@@ -785,6 +791,9 @@ async def _download_avatar(conn, url: str, dest: Path) -> None:
         pass
 
 
+MAX_VIDEO_BYTES = 800 * 1024 * 1024  # tope de un vídeo público de la galería
+
+
 async def _download_media(conn, url: str, dest: Path, referer: str = "") -> bool:
     if not _http_url(url):
         return False
@@ -814,6 +823,84 @@ async def _download_media(conn, url: str, dest: Path, referer: str = "") -> bool
         return False
 
 
+async def _download_video(conn, url: str, dest: Path, referer: str = "") -> bool:
+    """Descarga un vídeo público de la galería (MP4) sin recodificarlo."""
+    if not _http_url(url):
+        return False
+    headers = {"User-Agent": SEARCH_UA, "Accept": "video/mp4,video/*;q=0.9,*/*;q=0.8"}
+    if _http_url(referer):
+        headers["Referer"] = referer
+    tmp = dest.with_suffix(".part")
+    try:
+        async with conn.session.get(url, headers=headers, timeout=300) as resp:
+            if resp.status != 200:
+                return False
+            ctype = (resp.headers.get("Content-Type") or "").lower()
+            if ctype and not (ctype.startswith("video/") or "octet-stream" in ctype):
+                return False
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            total = 0
+            head = b""
+            with open(tmp, "wb") as fh:
+                async for chunk in resp.content.iter_chunked(256 * 1024):
+                    if not chunk:
+                        continue
+                    total += len(chunk)
+                    if total > MAX_VIDEO_BYTES:
+                        raise ValueError("vídeo demasiado grande")
+                    if len(head) < 32:
+                        head += chunk[:32 - len(head)]
+                    fh.write(chunk)
+        if total <= 0 or b"ftyp" not in head:
+            tmp.unlink(missing_ok=True)
+            return False
+        tmp.replace(dest)
+        return True
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return False
+
+
+async def _expand_media_sources(conn, items: list[dict]) -> list[dict]:
+    """Cambia un conjunto de la galería por sus URLs públicas completas (fotos o vídeo)."""
+    resolver = getattr(conn, "photo_video_links", None)
+    out: list[dict] = []
+    resolved = 0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        set_id = item.get("set_id")
+        links: list[str] = []
+        if set_id and callable(resolver) and resolved < 8:
+            resolved += 1
+            for attempt in range(2):
+                try:
+                    links = await resolver(set_id)
+                    break
+                except Exception as exc:
+                    links = []
+                    if attempt == 0 and "429" in str(exc):
+                        await asyncio.sleep(20)
+        if not links:
+            out.append(item)
+            continue
+        cover = _http_url(item.get("url"))
+        for i, link in enumerate(links[:30]):
+            entry = {**item, "url": link,
+                     "media_key": f"{set_id}:{'video' if item.get('kind') == 'video' else i}"}
+            if item.get("kind") == "video":
+                entry["url"] = cover or link
+                entry["video_url"] = link
+            elif len(links) > 1:
+                entry["title"] = f"{item.get('title') or 'Foto'} ({i + 1}/{len(links)})"
+            out.append(entry)
+        await asyncio.sleep(1.5)  # las galerías también cuentan para el límite de la plataforma
+    return out
+
+
 async def _store_media(conn, platform: str, user: str, raw_items: list[dict], *,
                        origin: str, limit_per_kind: tuple[int, int]) -> list[dict]:
     """Descarga miniaturas/fotos públicas a la caché local y devuelve su manifiesto."""
@@ -839,7 +926,8 @@ async def _store_media(conn, platform: str, user: str, raw_items: list[dict], *,
             continue
         source = _http_url(item.get("source"))
         title = _clean_text(item.get("title") or ("Vídeo" if kind == "video" else "Foto"), 100)
-        mid = hashlib.sha1(f"{origin}:{url}:{title}".encode("utf-8")).hexdigest()[:16]
+        seed = item.get("media_key") or f"{url}:{title}"
+        mid = hashlib.sha1(f"{origin}:{seed}".encode("utf-8")).hexdigest()[:16]
         if mid in seen:
             continue
         seen.add(mid)
@@ -847,7 +935,7 @@ async def _store_media(conn, platform: str, user: str, raw_items: list[dict], *,
         selected.append({
             "id": mid, "kind": kind, "title": title, "source": source,
             "origin": origin, "host": urlparse(source).netloc.lower() if source else "",
-            "url": url, "fallback": fallback,
+            "url": url, "fallback": fallback, "video_url": _http_url(item.get("video_url")),
             "referer": item.get("referer") or source,
         })
     if not selected:
@@ -855,19 +943,31 @@ async def _store_media(conn, platform: str, user: str, raw_items: list[dict], *,
     media_dir = _media_dir(platform, user)
     media_dir.mkdir(parents=True, exist_ok=True)
     sem = asyncio.Semaphore(4)
+    video_sem = asyncio.Semaphore(1)
 
     async def one(item: dict):
         dest = media_dir / f"{item['id']}.img"
-        async with sem:
-            ok = await _download_media(conn, item["url"], dest, item.get("referer", ""))
-            if not ok and item.get("fallback"):
-                ok = await _download_media(conn, item["fallback"], dest, "https://www.bing.com/")
-            if not ok:
-                return None
-        return {
+        ok = dest.exists() and dest.stat().st_size > 0
+        if not ok:
+            async with sem:
+                ok = await _download_media(conn, item["url"], dest, item.get("referer", ""))
+                if not ok and item.get("fallback"):
+                    ok = await _download_media(conn, item["fallback"], dest, item.get("referer", ""))
+                if not ok:
+                    return None
+        out = {
             "id": item["id"], "kind": item["kind"], "title": item["title"],
             "source": item["source"], "origin": item["origin"], "host": item["host"],
         }
+        if item.get("video_url"):
+            vdest = media_dir / f"{item['id']}.mp4"
+            have = vdest.exists() and vdest.stat().st_size > 0
+            if not have:
+                async with video_sem:
+                    have = await _download_video(conn, item["video_url"], vdest, item.get("referer", ""))
+            if have:
+                out["video"] = True
+        return out
 
     results = await asyncio.gather(*(one(item) for item in selected))
     return [r for r in results if r]
@@ -877,7 +977,7 @@ def _cleanup_media(platform: str, user: str, keep_ids: set[str]) -> None:
     d = _media_dir(platform, user)
     if not d.exists():
         return
-    for p in d.glob("*.img"):
+    for p in list(d.glob("*.img")) + list(d.glob("*.mp4")):
         if p.stem not in keep_ids:
             try:
                 p.unlink()
@@ -945,10 +1045,12 @@ async def get_profile(connectors: dict, platform: str, user: str, refresh: bool 
             return ({**_without_online(old), "cached": True, "stale": True, "msg": prof.get("msg")}
                     if old else prof)
         raw_platform_media = prof.pop("_media_sources", []) or []
+        raw_platform_media = await _expand_media_sources(conn, raw_platform_media)
+        has_video = any(isinstance(m, dict) and m.get("video_url") for m in raw_platform_media)
         try:
             media = await asyncio.wait_for(
-                _store_media(conn, platform, user, raw_platform_media, origin="platform", limit_per_kind=(4, 2)),
-                timeout=25,
+                _store_media(conn, platform, user, raw_platform_media, origin="platform", limit_per_kind=(30, 4)),
+                timeout=300 if has_video else 25,
             )
         except Exception:
             media = []
