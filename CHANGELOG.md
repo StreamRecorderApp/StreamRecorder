@@ -3,7 +3,7 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
-## Unreleased
+## 0.11.4 - 2026-12-20
 
 ### Added
 - Model page: complete public profile extraction. Chaturbate adds body type, decorations, smoker
@@ -26,10 +26,6 @@ offering an update).
 ### Fixed
 - The profile **Refresh** button now forces a real redownload even if the cached profile is only a
   few seconds old; parallel requests still share a single download.
-
-## 0.11.4 - 2026-12-17
-
-### Fixed
 - Recordings that were already running no longer disappear from the active list after changing
   the temporary folder while recording. They stay visible, with their thumbnails, until they
   finish and are rendered from their original folder.
