@@ -11,9 +11,8 @@ import os
 from pathlib import Path
 import time
 
-from core import hwaccel
+from core import filenames, hwaccel, library
 from core.nvenc_worker import CODECS
-from core.postprocess import SESSION_RE
 
 
 def _round(x: float) -> float:
@@ -63,6 +62,7 @@ class LibraryCompressor:
         que superan `min_mb` y tienen más de `older_than_days` días."""
         root = self.output_dir
         protected = self._protected()
+        index = filenames.load_index(root)
         wanted = None
         if ps:
             wanted = set()
@@ -78,7 +78,7 @@ class LibraryCompressor:
         min_age = max(0.0, older_than_days) * 86400
         found: list[Path] = []
         for f in root.rglob("*.mp4"):
-            if not f.is_file() or SESSION_RE.match(f.name) is None:
+            if not f.is_file() or library.video_at(root, f, index) is None:
                 continue
             if any(x in f.name for x in (".rendering.tmp.", ".merging.tmp.", ".compressing.tmp.")):
                 continue

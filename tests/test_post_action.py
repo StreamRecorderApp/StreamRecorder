@@ -18,6 +18,13 @@ def test_build_command_empty():
     assert post_action.build_command("   ", Path("x.mp4"), "x") is None
 
 
+def test_build_command_accepts_metadata_for_custom_names(tmp_path):
+    path = tmp_path / "STRIPCHAT_[Modelo]_[2026-12-14T12_00_00+01_00].mp4"
+    cmd = post_action.build_command("{model}|{platform}|{name}", path, path.stem,
+                                    model="Modelo", platform="Stripchat")
+    assert cmd == f"Modelo|Stripchat|{path.stem}"
+
+
 def test_run_launches_process(tmp_path, monkeypatch):
     video = tmp_path / "Modelo-Chaturbate-2026-12-14T12_00_00+01_00.mp4"
     video.write_bytes(b"x")

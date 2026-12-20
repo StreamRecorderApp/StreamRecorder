@@ -1,8 +1,9 @@
 """Vídeos finales en la carpeta de grabaciones y limpieza automática.
 
-Solo se consideran archivos .mp4 con el nombre que genera la app
-(`usuario-Plataforma-AAAA-MM-DDTHH_MM_SS...mp4`), en la raíz de la carpeta de grabaciones
-o en una subcarpeta de primer nivel (carpetas por modelo). Nunca se tocan otros archivos.
+Se consideran .mp4 de la app: los del nombre clásico (`usuario-Plataforma-AAAA-MM-DDTHH_MM_SS...mp4`),
+también los antiguos, y los de nombre personalizado que están en el índice oculto de la carpeta,
+en la raíz de la carpeta de grabaciones o en una subcarpeta de primer nivel (carpetas por modelo).
+Nunca se tocan otros archivos.
 """
 from __future__ import annotations
 
@@ -11,33 +12,87 @@ import json
 from pathlib import Path
 import time
 
-from core.postprocess import parse_session_name
+from core import filenames
 
 
 @dataclass
 class Video:
     path: Path
     model: str        # 'platform::user' (normalizado como en el nombre del archivo)
-    start: float      # epoch de inicio según el nombre
+    start: float      # epoch de inicio según el nombre o el índice
     size: int
+    username: str | None = None
+    platform: str | None = None
+
+
+def _is_temp_name(name: str) -> bool:
+    return ".tmp." in name or ".rendering.tmp." in name or ".merging.tmp." in name or ".compressing.tmp." in name
+
+
+def _video_from_details(path: Path, size: int, details: dict) -> Video:
+    return Video(
+        path,
+        str(details["model"]),
+        float(details["start"]),
+        size,
+        details.get("username"),
+        details.get("platform"),
+    )
+
+
+def _video_from_entry(path: Path, size: int, entry: dict | None) -> Video | None:
+    if entry:
+        model = str(entry.get("model") or "")
+        try:
+            start = float(entry.get("start"))
+        except (TypeError, ValueError):
+            start = None
+        if "::" in model and start is not None:
+            plat_key, _, user_key = model.partition("::")
+            return Video(
+                path,
+                model,
+                start,
+                size,
+                str(entry.get("username") or user_key),
+                str(entry.get("platform") or plat_key.capitalize()),
+            )
+    details = filenames.parse_session_details(path.stem, None)
+    if not details:
+        return None
+    return _video_from_details(path, size, details)
+
+
+def _relative_to_output(output_dir: Path, file: Path) -> str | None:
+    try:
+        return file.resolve().relative_to(output_dir.resolve()).as_posix().lower()
+    except (ValueError, OSError):
+        return None
 
 
 def list_videos(output_dir: Path) -> list[Video]:
+    output_dir = Path(output_dir)
     if not output_dir.exists():
         return []
+    table = filenames.load_index(output_dir)
     files = list(output_dir.glob("*.mp4")) + list(output_dir.glob("*/*.mp4"))
     videos = []
     for f in files:
-        if ".tmp." in f.name or f.name.startswith("."):
+        if _is_temp_name(f.name):
             continue
-        parsed = parse_session_name(f.stem)
-        if not parsed:
+        rel = _relative_to_output(output_dir, f)
+        entry = table.get(rel) if rel else None
+        if f.name.startswith(".") and entry is None:
             continue
         try:
+            if not f.is_file():
+                continue
             size = f.stat().st_size
         except OSError:
             continue
-        videos.append(Video(f, parsed[0], parsed[1], size))
+        video = _video_from_entry(f, size, entry)
+        if video is not None:
+            videos.append(video)
     return videos
 
 
@@ -125,6 +180,7 @@ def apply_cleanup(
             if p.stat().st_size != v.size:
                 continue
             p.unlink()
+            filenames.remove_output(output_dir, p)
             deleted += 1
             freed += v.size
             print(f"[-] Limpieza automática ({reason}): {p.name}")
@@ -211,17 +267,38 @@ def make_thumb(v: Video, ffmpeg_path: str, thumbs_dir: Path, duration: float | N
     return out if out.exists() and out.stat().st_size > 0 else None
 
 
-def resolve_library_path(output_dir: Path, rel: str) -> Path | None:
-    """Convierte la ruta relativa que manda el panel en una ruta segura de un vídeo de la app."""
+def video_at(output_dir: Path, path: Path, index: dict[str, dict] | None = None) -> Video | None:
+    """Metadatos de un vídeo final concreto (índice de nombres personalizados o nombre clásico)."""
+    output_dir = Path(output_dir)
+    p = Path(path)
     try:
-        base = output_dir.resolve()
-        p = (output_dir / rel).resolve()
+        if p.suffix.lower() != ".mp4" or _is_temp_name(p.name) or not p.is_file():
+            return None
+        if not p.resolve().is_relative_to(output_dir.resolve()):
+            return None
+        size = p.stat().st_size
+    except OSError:
+        return None
+    entry = filenames.lookup_output(output_dir, p, index)
+    return _video_from_entry(p, size, entry)
+
+
+def resolve_library_video(output_dir: Path, rel: str,
+                          index: dict[str, dict] | None = None) -> Video | None:
+    """Vídeo de la biblioteca a partir de la ruta relativa que manda el panel (o None)."""
+    try:
+        base = Path(output_dir).resolve()
+        p = (Path(output_dir) / rel).resolve()
         p.relative_to(base)
     except (ValueError, OSError):
         return None
-    if p.suffix.lower() != ".mp4" or not p.is_file() or parse_session_name(p.stem) is None:
-        return None
-    return p
+    return video_at(output_dir, p, index)
+
+
+def resolve_library_path(output_dir: Path, rel: str) -> Path | None:
+    """Convierte la ruta relativa que manda el panel en una ruta segura de un vídeo de la app."""
+    v = resolve_library_video(output_dir, rel)
+    return v.path if v is not None else None
 
 
 def frame_path(v: Video, frames_dir: Path, at: float) -> Path:

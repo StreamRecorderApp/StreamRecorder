@@ -14,14 +14,23 @@ import sys
 from core.postprocess import parse_session_name
 
 
-def build_command(template: str, path: Path, name: str) -> str | None:
-    """Comando con los marcadores sustituidos, o None si la plantilla está vacía."""
+def build_command(template: str, path: Path, name: str,
+                  model: str = "", platform: str = "") -> str | None:
+    """Comando con los marcadores sustituidos, o None si la plantilla está vacía.
+
+    `model` y `platform` pueden venir ya resueltos (vídeos con nombre personalizado);
+    si no, se sacan del nombre de sesión clásico.
+    """
     template = str(template or "").strip()
     if not template:
         return None
     parsed = parse_session_name(name)
     key = parsed[0] if parsed else ""
-    platform, _, model = key.partition("::")
+    plat_key, _, model_key = key.partition("::")
+    if not platform:
+        platform = plat_key
+    if not model:
+        model = model_key
     return (template
             .replace("{path}", str(path))
             .replace("{dir}", str(path.parent))
@@ -30,9 +39,10 @@ def build_command(template: str, path: Path, name: str) -> str | None:
             .replace("{platform}", platform))
 
 
-def run(template: str, path: Path, name: str, log_dir: Path) -> subprocess.Popen | None:
+def run(template: str, path: Path, name: str, log_dir: Path,
+        model: str = "", platform: str = "") -> subprocess.Popen | None:
     """Lanza el comando (sin esperar). Devuelve el proceso o None si no hay nada que hacer."""
-    command = build_command(template, path, name)
+    command = build_command(template, path, name, model, platform)
     if not command or not path.exists():
         return None
     try:

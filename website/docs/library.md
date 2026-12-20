@@ -180,8 +180,9 @@ Cleanup is configured in **Settings → Automatic cleanup**:
 - **Max per model** (`cleanup_max_gb_per_model`, `0` = no limit). When a model exceeds the limit,
   its oldest videos are deleted first.
 
-Cleanup runs every 10 minutes. It only deletes final videos in the recordings folder that match
-the app's session naming pattern. Favorites are never deleted.
+Cleanup runs every 10 minutes. It only deletes final videos in the recordings folder that belong
+to the app: classic session names and custom-named videos listed in the hidden index. Favorites
+are never deleted.
 
 The settings page previews how many videos and how much space would be deleted before you save.
 
@@ -199,6 +200,11 @@ The library stores metadata in the data folder, not next to the videos:
 Back up these files if you want to keep your organization when moving to another machine. The
 video paths are relative to the recordings folder, so keep the same folder structure.
 
+The recordings folder also keeps a hidden `.streamrecorder_index.json` with the model, platform and
+start time of each final video. That index is what keeps custom file names working across the
+Library, search, cleanup and compression: do not delete it. A video renamed or moved by hand falls
+back to the classic name pattern.
+
 ## Library is empty
 
 If the Library shows no videos:
@@ -207,7 +213,7 @@ If the Library shows no videos:
 2. Confirm the folder contains `.mp4` files.
 3. Press **Refresh** in the Library.
 4. Check the system log for permission errors.
-5. Remember that only files matching the app's naming pattern are treated as recordings for
-   cleanup; the Library itself lists videos in the folder, but some features rely on the naming.
+5. Remember that only files recorded by the app (classic names or custom names in the hidden
+   index) are treated as recordings for cleanup; the Library itself lists videos in the folder.
 
 If you moved the recordings folder, update the path in Settings and refresh.

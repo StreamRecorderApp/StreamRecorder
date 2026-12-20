@@ -16,7 +16,7 @@ from core.config_manager import ConfigManager
 from core.compress import LibraryCompressor
 from core.session_manager import SessionManager
 from core import models_store
-from core import system_utils, library, log_buffer, favorites, playlists, watched, tags
+from core import system_utils, library, log_buffer, favorites, playlists, watched, tags, filenames
 from core.nvenc_worker import CODECS, output_candidates
 
 
@@ -879,6 +879,37 @@ HTML_TEMPLATE = """<!doctype html>
       };
       [cleanDays, cleanGb].forEach((el) => el && el.addEventListener("input", () => { clearTimeout(previewTimer); previewTimer = setTimeout(runPreview, 400); }));
       if (cleanDays) runPreview();
+
+      // Ajustes: vista previa del nombre del vídeo final
+      const filenameTemplate = document.getElementById("filenameTemplate");
+      const filenamePreview = document.getElementById("filenamePreview");
+      const pad2 = (n) => String(n).padStart(2, "0");
+      const tzLabel = () => {
+        const m = -new Date().getTimezoneOffset(), a = Math.abs(m);
+        return (m >= 0 ? "+" : "-") + pad2(Math.floor(a / 60)) + "_" + pad2(a % 60);
+      };
+      const updateFilenamePreview = () => {
+        if (!filenameTemplate || !filenamePreview) return;
+        const d = new Date();
+        const date = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+        const hms = `${pad2(d.getHours())}_${pad2(d.getMinutes())}_${pad2(d.getSeconds())}`;
+        const values = {
+          "{model_username}": "model1294", "{Platform}": "STRIPCHAT", "{platform}": "Stripchat",
+          "{DateTime}": `${date}T${hms}${tzLabel()}`, "{Date}": date, "{Time}": hms,
+        };
+        let name = (filenameTemplate.value || "").trim();
+        for (const [k, v] of Object.entries(values)) name = name.split(k).join(v);
+        if (!name) name = `model1294-Stripchat-${date}T${hms}${tzLabel()}`;
+        const bad = (c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127 || c.charCodeAt(0) === 92 || '<>:"/|?*'.includes(c);
+        name = name.split("").map((c) => bad(c) ? "_" : c).join("").replace(/[ .]+$/, "");
+        if (!name.toLowerCase().endsWith(".mp4")) name += ".mp4";
+        filenamePreview.textContent = "Ejemplo: " + name;
+        filenamePreview.className = "clean-preview";
+      };
+      if (filenameTemplate) {
+        filenameTemplate.addEventListener("input", updateFilenamePreview);
+        updateFilenamePreview();
+      }
       const settingsForm = document.getElementById("settingsForm");
       if (settingsForm) settingsForm.addEventListener("submit", (ev) => {
         if (ev.submitter && ev.submitter.getAttribute("formaction")) return;  // p. ej. "Probar aviso"
@@ -1185,6 +1216,11 @@ def _session_has_final_output(session_dir: Path, output_dir: Path) -> bool:
                 return True
         except OSError:
             pass
+    try:
+        if filenames.find_session_output(output_dir, name) is not None:
+            return True
+    except OSError:
+        pass
     candidates = [
         *[f for f in session_dir.glob(f"{name}*.mp4") if ".rendering.tmp." not in f.name],
         *[f for f in session_dir.glob(f"{name}*.mkv") if ".rendering.tmp." not in f.name],
@@ -2130,13 +2166,20 @@ def _settings_form_html(config_mgr: ConfigManager) -> str:
             <input type="text" name="watermark_text" maxlength="64" placeholder="StreamRecorder" value="{escape(str(st.get('watermark_text', '')))}" />
             <small>Texto discreto en la esquina inferior derecha. Vacío = sin marca. Al ponerla, el vídeo se recodifica al unirlo (tarda más que la unión instantánea).</small>
           </label>
+          <label class="field">
+            <span>Nombre del vídeo final</span>
+            <input type="text" id="filenameTemplate" name="filename_template" maxlength="200" value="{escape(str(st.get('filename_template', '')))}" placeholder="{escape(filenames.DEFAULT_FILENAME_TEMPLATE)}" />
+            <small>Marcadores: <code>{{model_username}}</code>, <code>{{Platform}}</code> (MAYÚSCULAS), <code>{{platform}}</code> (tal cual), <code>{{DateTime}}</code>, <code>{{Date}}</code> y <code>{{Time}}</code>. Todo lo demás se escribe tal cual (_, [, ], -, espacios...); solo se sustituyen los caracteres que Windows no admite en un nombre de archivo. <code>.mp4</code> se añade solo. Vacío = nombre clásico.</small>
+            <div class="inline"><code>{{Platform}}_[{{model_username}}]_[{{DateTime}}]</code></div>
+            <div id="filenamePreview" class="clean-preview"></div>
+          </label>
           <label class="check"><input type="checkbox" name="folder_per_model"{chk("folder_per_model", True)} /> Guardar cada modelo en su propia carpeta</label>
           <small class="muted">Los vídeos que ya tienes no se mueven.</small>
         </div>
 
         <div class="card">
           <h2>Limpieza automática</h2>
-          <p class="warn-note">Borra vídeos finales de la carpeta de grabaciones (solo los que tienen el nombre <code>modelo-Plataforma-fecha.mp4</code>, también los antiguos). Se revisa cada 10 min. Desactivada con 0.</p>
+          <p class="warn-note">Borra vídeos finales de la carpeta de grabaciones (los de la app: nombre clásico o personalizado, también los antiguos). Se revisa cada 10 min. Desactivada con 0.</p>
           <label class="field">
             <span>Borrar vídeos de más de</span>
             <span class="inline"><input type="number" id="cleanDays" name="cleanup_max_age_days" min="0" max="3650" step="1" value="{float(st.get('cleanup_max_age_days', 0)):g}" /> días</span>
@@ -2323,6 +2366,8 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
     codec = str(form.get("video_codec", st.get("video_codec", "h264")) or "h264").lower()
     st["video_codec"] = codec if codec in CODECS else "h264"
     st["watermark_text"] = str(form.get("watermark_text", st.get("watermark_text", "")) or "").strip()[:64]
+    template = str(form.get("filename_template", st.get("filename_template", "")) or "").strip()[:200]
+    st["filename_template"] = template or filenames.DEFAULT_FILENAME_TEMPLATE
     st["folder_per_model"] = form.get("folder_per_model") is not None
     launch = str(form.get("recording_on_launch", st.get("recording_on_launch", "off")))
     st["recording_on_launch"] = launch if launch in ("off", "on", "last") else "off"
@@ -2719,11 +2764,12 @@ def create_web_app(
                   tag_map: dict[str, list[str]] | None = None) -> dict:
         plat, _, user = v.model.partition("::")
         tag = {"chaturbate": "Chaturbate", "stripchat": "Stripchat", "amateurtv": "AmateurTV", "camsoda": "CamSoda"}.get(plat, plat.capitalize())
+        shown_user = str(v.username or user)
         rel = v.path.relative_to(out).as_posix()
         return {
             "p": rel,
             "name": v.path.name,
-            "user": v.path.name.split(f"-{tag}-")[0] if f"-{tag}-" in v.path.name else user,
+            "user": shown_user,
             "platform": tag,
             "date": time.strftime("%d/%m/%Y %H:%M", time.localtime(v.start)),
             "duration": _format_duration(d),
@@ -2742,12 +2788,11 @@ def create_web_app(
         seen = await asyncio.to_thread(watched.load)
         tag_map = await asyncio.to_thread(tags.load)
         items = []
+        index = await asyncio.to_thread(filenames.load_index, out)
         for rel in request.query.getall("p", [])[:500]:
-            p = await asyncio.to_thread(library.resolve_library_path, out, rel)
-            if p is None:
+            v = await asyncio.to_thread(library.resolve_library_video, out, rel, index)
+            if v is None:
                 continue
-            parsed = library.parse_session_name(p.stem)
-            v = library.Video(p, parsed[0], parsed[1], (await asyncio.to_thread(p.stat)).st_size)
             d = await asyncio.to_thread(library.video_duration, v, ffmpeg, tmp / ".library_durations.json")
             items.append(_lib_item(v, out, d, favs, seen, tag_map))
         return web.json_response({"items": items})
@@ -2791,12 +2836,11 @@ def create_web_app(
                 seen = await asyncio.to_thread(watched.load)
                 tag_map = await asyncio.to_thread(tags.load)
                 items = []
+                index = await asyncio.to_thread(filenames.load_index, out)
                 for rel in pl["items"]:
-                    p = await asyncio.to_thread(library.resolve_library_path, out, rel)
-                    if p is None:
+                    v = await asyncio.to_thread(library.resolve_library_video, out, rel, index)
+                    if v is None:
                         continue
-                    parsed = library.parse_session_name(p.stem)
-                    v = library.Video(p, parsed[0], parsed[1], (await asyncio.to_thread(p.stat)).st_size)
                     d = await asyncio.to_thread(library.video_duration, v, ffmpeg, tmp / ".library_durations.json")
                     items.append(_lib_item(v, out, d, favs, seen, tag_map))
                 entry["items"] = items
@@ -3012,11 +3056,9 @@ def create_web_app(
 
     async def library_thumb(request: web.Request) -> web.Response:
         out, tmp, ffmpeg = _lib_dirs()
-        p = library.resolve_library_path(out, request.query.get("p", ""))
-        if p is None:
+        v = library.resolve_library_video(out, request.query.get("p", ""))
+        if v is None:
             raise web.HTTPNotFound()
-        parsed = library.parse_session_name(p.stem)
-        v = library.Video(p, parsed[0], parsed[1], p.stat().st_size)
         d = await asyncio.to_thread(library.video_duration, v, ffmpeg, tmp / ".library_durations.json")
         thumb = await asyncio.to_thread(library.make_thumb, v, ffmpeg, tmp / ".libthumbs", d)
         if thumb is None:
@@ -3027,15 +3069,13 @@ def create_web_app(
     async def library_frame(request: web.Request) -> web.Response:
         """Miniatura de un segundo concreto, para la vista previa de la línea de tiempo."""
         out, tmp, ffmpeg = _lib_dirs()
-        p = library.resolve_library_path(out, request.query.get("p", ""))
-        if p is None:
+        v = library.resolve_library_video(out, request.query.get("p", ""))
+        if v is None:
             raise web.HTTPNotFound()
         try:
             at = float(request.query.get("t", "0"))
         except ValueError:
             at = 0.0
-        parsed = library.parse_session_name(p.stem)
-        v = library.Video(p, parsed[0], parsed[1], p.stat().st_size)
         frame = await asyncio.to_thread(library.make_frame, v, ffmpeg, tmp / ".libframes", at)
         if frame is None:
             raise web.HTTPNotFound()
@@ -3068,6 +3108,10 @@ def create_web_app(
                 if str(p.resolve()).lower() in library.protected_paths(tmp):
                     return web.json_response({"ok": False, "msg": "Ese vídeo está pendiente de unirse con otro trozo; espera a que termine."})
                 p.unlink()
+                try:
+                    filenames.remove_output(out, p)
+                except OSError:
+                    pass
                 favorites.set_fav(p.relative_to(out.resolve()).as_posix(), False)
                 print(f"[-] Borrado desde la Biblioteca: {p.name}")
             else:
@@ -3109,9 +3153,10 @@ def create_web_app(
             tag = _PLAT_TAG.get(plat, plat.capitalize())
             # nombre con mayúsculas tal como aparece en el archivo más reciente
             names = [v.path.name.split(f"-{tag}-")[0] for v in videos if v.model == key and f"-{tag}-" in v.path.name]
+            shown = next((str(v.username) for v in videos if v.model == key and v.username), "")
             models.append({
                 "key": key,
-                "user": names[0] if names else user,
+                "user": shown or (names[0] if names else user),
                 "platform": tag,
                 "count": st["count"],
                 "bytes": st["bytes"],
@@ -3136,11 +3181,9 @@ def create_web_app(
 
     async def library_preview(request: web.Request) -> web.Response:
         out, tmp, ffmpeg = _lib_dirs()
-        p = library.resolve_library_path(out, request.query.get("p", ""))
-        if p is None:
+        v = library.resolve_library_video(out, request.query.get("p", ""))
+        if v is None:
             raise web.HTTPNotFound()
-        parsed = library.parse_session_name(p.stem)
-        v = library.Video(p, parsed[0], parsed[1], p.stat().st_size)
         d = await asyncio.to_thread(library.video_duration, v, ffmpeg, tmp / ".library_durations.json")
         async with _preview_sem:
             strip = await asyncio.to_thread(library.make_preview, v, ffmpeg, tmp / ".libthumbs", d)
@@ -3158,21 +3201,30 @@ def create_web_app(
             start, end = float(body.get("start")), float(body.get("end"))
         except Exception:
             return web.json_response({"ok": False, "msg": "Faltan el inicio y el fin del recorte."})
-        p = library.resolve_library_path(out, str(body.get("p", "")))
-        if p is None:
+        v = library.resolve_library_video(out, str(body.get("p", "")))
+        if v is None:
             return web.json_response({"ok": False, "msg": "Ese vídeo ya no existe o no es de la app."})
+        p = v.path
         start = max(0.0, start)
         if end - start < 1:
             return web.json_response({"ok": False, "msg": "El recorte tiene que durar al menos 1 segundo."})
         m = SESSION_RE.match(p.stem)
-        parsed = library.parse_session_name(p.stem)
-        if not m or not parsed:
-            return web.json_response({"ok": False, "msg": "Nombre de vídeo no reconocido."})
-        # El recorte lleva la hora real de su inicio, así aparece bien ordenado en la Biblioteca
-        new_ts = time.strftime("%Y-%m-%dT%H_%M_%S", time.localtime(parsed[1] + start))
-        rest = p.stem[m.end():].replace("-recorte", "")
-        rest = re.sub(r"-\d+$", "", rest)
-        base = f"{m.group('user')}-{m.group('plat')}-{new_ts}{rest}-recorte"
+        new_start = v.start + start
+        if m:
+            # El recorte lleva la hora real de su inicio, así aparece bien ordenado en la Biblioteca
+            new_ts = time.strftime("%Y-%m-%dT%H_%M_%S", time.localtime(new_start))
+            rest = p.stem[m.end():].replace("-recorte", "")
+            rest = re.sub(r"-\d+$", "", rest)
+            base = f"{m.group('user')}-{m.group('plat')}-{new_ts}{rest}-recorte"
+        else:
+            from datetime import datetime, timedelta, timezone
+            st = config_mgr.data["settings"]
+            tz = timezone(timedelta(hours=float(st.get("timezone_offset_hours", 1))))
+            plat_key, _, user_key = v.model.partition("::")
+            fname = config_mgr.format_filename(
+                v.username or user_key, v.platform or plat_key,
+                datetime.fromtimestamp(new_start, tz))
+            base = Path(fname).stem
         dest = p.with_name(base + ".mp4")
         n = 2
         while dest.exists():
@@ -3192,6 +3244,13 @@ def create_web_app(
                 err = (res.stderr or "").strip().splitlines()
                 return web.json_response({"ok": False, "msg": "ffmpeg no pudo recortar: " + (err[-1] if err else "error desconocido")})
             part.replace(dest)
+            try:
+                filenames.register_output(
+                    out, dest, model=v.model, start=new_start,
+                    username=v.username, platform=v.platform, kind="trim",
+                )
+            except OSError:
+                pass
         except Exception as exc:
             part.unlink(missing_ok=True)
             return web.json_response({"ok": False, "msg": f"No se pudo recortar: {exc}"})

@@ -41,6 +41,18 @@ def test_format_session_name(tmp_path):
     assert re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}_\d{2}_\d{2}", name.split("Chaturbate-", 1)[1])
 
 
+def test_filename_template_default_and_format(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from core import filenames
+    cm = ConfigManager(tmp_path / "config.yaml")
+    assert cm.data["settings"]["filename_template"] == filenames.DEFAULT_FILENAME_TEMPLATE
+    dt = datetime(2026, 12, 16, 16, 11, 3, tzinfo=timezone(timedelta(hours=1)))
+    assert cm.format_filename("Modelo", "Stripchat", dt) == \
+        "Modelo-Stripchat-2026-12-16T16_11_03+01_00.mp4"
+    assert cm.format_filename("Modelo", "Stripchat", dt, template="{Platform}_{Date}") == \
+        "STRIPCHAT_2026-12-16.mp4"
+
+
 def test_proxy_helpers():
     assert proxy_url({}) == ""
     assert proxy_url({"proxy_url": " http://p:8080 "}) == "http://p:8080"
