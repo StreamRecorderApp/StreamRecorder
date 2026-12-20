@@ -72,6 +72,13 @@
   const videos = $derived((prof?.media ?? []).filter((x) => x.kind === "video"));
   const mediaSrc = (id: string) => url(`/api/profile/media?model=${encodeURIComponent(key)}&user=${encodeURIComponent(userKey)}&id=${encodeURIComponent(id)}`);
   let mediaOpen = $state<ProfileMedia | null>(null);
+  const mediaList = $derived([...photos, ...videos]);
+  const mediaIndex = $derived(mediaOpen ? mediaList.findIndex((x) => x.id === mediaOpen!.id) : -1);
+  function stepMedia(delta: number) {
+    if (!mediaOpen || mediaList.length < 2) return;
+    const i = mediaList.findIndex((x) => x.id === mediaOpen!.id);
+    mediaOpen = mediaList[(i + delta + mediaList.length) % mediaList.length];
+  }
   const ago = (epoch?: number) => {
     if (!epoch) return "";
     const s = Date.now() / 1000 - epoch;
@@ -259,10 +266,13 @@
   {#if mediaOpen}
     <div class="lightbox" role="dialog" aria-modal="true" aria-label={mediaOpen.title} tabindex="-1">
       <button type="button" class="lbback" aria-label={t("model.closeMedia")} onclick={() => (mediaOpen = null)}></button>
+      <button type="button" class="lbnav prev" aria-label={t("model.prevMedia")} onclick={() => stepMedia(-1)}>‹</button>
+      <button type="button" class="lbnav next" aria-label={t("model.nextMedia")} onclick={() => stepMedia(1)}>›</button>
       <figure>
         <img src={mediaSrc(mediaOpen.id)} alt={mediaOpen.title} />
         <figcaption>
           <span class="ltitle">{mediaOpen.title}</span>
+          {#if mediaList.length > 1}<span class="chip">{t("model.mediaCount", { i: mediaIndex + 1, n: mediaList.length })}</span>{/if}
           {#if mediaOpen.origin === "online"}<span class="chip">{t("model.onlineTag")}</span>{/if}
           {#if mediaOpen.kind === "video"}<span class="chip">{t("model.videoCover")}</span>{/if}
           <span class="grow"></span>
@@ -276,7 +286,12 @@
   {/if}
 </div>
 
-<svelte:window onkeydown={(ev) => { if (ev.key === "Escape") mediaOpen = null; }} />
+<svelte:window onkeydown={(ev) => {
+  if (!mediaOpen) return;
+  if (ev.key === "Escape") mediaOpen = null;
+  else if (ev.key === "ArrowLeft") stepMedia(-1);
+  else if (ev.key === "ArrowRight") stepMedia(1);
+}} />
 
 <style>
   .back { color: var(--muted); padding: 4px 8px 4px 4px; margin-bottom: 14px; }
@@ -347,5 +362,9 @@
   .lightbox figcaption { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: 13px; }
   .ltitle { color: var(--text); font-weight: 550; }
   .chip { font-size: 11px; padding: 0 7px; border-radius: 99px; border: 1px solid var(--border); background: var(--panel-2); color: var(--faint); }
+  .lbnav { position: absolute; top: 50%; transform: translateY(-50%); z-index: 2; width: 46px; height: 64px; padding: 0; border-radius: 10px; border: 1px solid var(--border); background: rgba(15, 20, 32, .82); color: var(--text); font-size: 34px; line-height: 1; display: grid; place-items: center; cursor: pointer; }
+  .lbnav:hover { border-color: var(--accent); }
+  .lbnav.prev { left: 18px; }
+  .lbnav.next { right: 18px; }
   @media (max-width: 1000px) { .charts { grid-template-columns: 1fr; } }
 </style>
