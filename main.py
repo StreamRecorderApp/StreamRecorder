@@ -415,17 +415,36 @@ async def avatar_loop(connectors: dict, stop_event: asyncio.Event, interval_sec:
     except asyncio.TimeoutError:
         pass
 
+    retry: dict[str, tuple[int, float]] = {}  # clave -> (intentos, cuándo reintentar)
     while not stop_event.is_set():
         store = models_store.get_store()
         store.reload_if_changed()
-        pending = [m for m in store.all() if not profiles.avatar_file(m.platform, m.username)]
+        models = store.all()
+        known = {m.key for m in models}
+        retry = {k: v for k, v in retry.items() if k in known}
+        now = time.time()
+        pending = [
+            m for m in models
+            if (not profiles.avatar_file(m.platform, m.username)
+                or profiles.avatar_is_generic(m.platform, m.username))
+            and retry.get(m.key, (0, 0.0))[1] <= now
+        ]
         for m in pending:
             if stop_event.is_set():
                 return
+            ok = False
             try:
-                await profiles.ensure_avatar(connectors, m.platform, m.username)
+                ok = await profiles.ensure_avatar(connectors, m.platform, m.username)
             except Exception as exc:
                 print(f"[!] No se pudo descargar la foto de {m.username}: {exc}")
+            if ok:
+                retry.pop(m.key, None)
+            else:
+                # Sin foto disponible (por ejemplo, sala oculta sin estar en directo):
+                # se reintenta cada vez más tarde en vez de cada pasada.
+                tries = retry.get(m.key, (0, 0.0))[0] + 1
+                delay = min(1800.0, 600.0 * (2 ** min(tries - 1, 6)))
+                retry[m.key] = (tries, time.time() + delay)
             try:
                 await asyncio.wait_for(stop_event.wait(), timeout=4.0)
             except asyncio.TimeoutError:

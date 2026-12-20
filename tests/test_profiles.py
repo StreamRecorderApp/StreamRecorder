@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from core.profiles import _extras, _image_mime_bytes, _key, _links, _plain
 
 
@@ -18,6 +20,62 @@ def test_image_mime_by_signature():
     assert _image_mime_bytes(b"GIF89a") == "image/gif"
     assert _image_mime_bytes(b"RIFF\x00\x00\x00\x00WEBP") == "image/webp"
     assert _image_mime_bytes(b"no es una imagen") == ""
+
+
+def test_page_avatar_prefers_twitter_and_skips_logo():
+    from core.profiles import _page_avatar
+    html = '<meta name="twitter:image" content="https://cdn.example/real.jpg">'
+    assert _page_avatar(html) == "https://cdn.example/real.jpg"
+    html = '<meta property="og:image" content="https://web2.static.mmcdn.com/images/logo-og.png" />'
+    assert _page_avatar(html) == ""
+    assert _page_avatar("") == ""
+
+
+def test_avatar_is_generic(tmp_path, monkeypatch):
+    import hashlib
+    from core import profiles
+    monkeypatch.setattr(profiles, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(profiles, "_GENERIC_AVATAR_SHA256",
+                        {hashlib.sha256(b"generic").hexdigest()})
+    _, ip = profiles._paths("chaturbate", "Modelo")
+    ip.write_bytes(b"generic")
+    assert profiles.avatar_is_generic("chaturbate", "Modelo") is True
+    ip.write_bytes(b"real")
+    assert profiles.avatar_is_generic("chaturbate", "Modelo") is False
+    assert profiles.avatar_is_generic("chaturbate", "Otra") is False
+
+
+def test_ensure_avatar_refreshes_a_generic_photo(tmp_path, monkeypatch):
+    import asyncio
+    from core import profiles
+    calls = []
+
+    async def fake_profile(connectors, platform, user, online=False, refresh=False):
+        calls.append((platform, user, refresh))
+        return {"ok": True, "avatar_url": "https://cdn.example/real.jpg"}
+
+    async def fake_download(conn, url, dest):
+        Path(dest).write_bytes(b"real")
+        states["generic"] = False
+
+    states = {"generic": True}
+
+    def fake_avatar_file(platform, user):
+        p = tmp_path / f"{platform}__{user}.img"
+        return p if p.exists() else None
+
+    monkeypatch.setattr(profiles, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(profiles, "get_profile", fake_profile)
+    monkeypatch.setattr(profiles, "_download_avatar", fake_download)
+    monkeypatch.setattr(profiles, "avatar_file", fake_avatar_file)
+    monkeypatch.setattr(profiles, "avatar_is_generic", lambda platform, user: states["generic"])
+    (tmp_path / "chaturbate__Modelo.img").write_bytes(b"generic")
+
+    assert asyncio.run(profiles.ensure_avatar({"chaturbate": object()}, "chaturbate", "Modelo")) is True
+    assert calls == [("chaturbate", "Modelo", True)]  # se fuerza la descarga
+    states["generic"] = False
+    assert asyncio.run(profiles.ensure_avatar({"chaturbate": object()}, "chaturbate", "Modelo")) is True
+    assert len(calls) == 1  # con foto real ya no se pide el perfil
 
 
 def test_cache_key_is_lowercase():
@@ -89,6 +147,44 @@ def test_parse_chaturbate_public_fields_and_safe_media():
     media = p["_media_sources"]
     assert [m["title"] for m in media] == ["Gratis (3)", "Vídeo (2)"]
     assert media[0]["kind"] == "photo" and media[1]["kind"] == "video"
+
+
+def test_parse_amateur_cache_show_fields():
+    from core.profiles import _parse_amateur
+    d = {
+        "online": False,
+        "topic": {"text": "hola"},
+        "user": {"username": "Kristel18", "genre": {"type": "W"}, "age": ["23"]},
+        "avatar": {"big": "https://www.amateur.tv/a/big.jpg",
+                   "small": "https://www.amateur.tv/a/small.jpg"},
+        "aboutMe": "<p>Bienvenido</p>",
+        "languages": "SPANISH",
+        "followersNumber": 39343,
+        "interestedIn": ["WOMANS"],
+        "likeTags": ["cute", "tattoos"],
+        "country": "España",
+        "region": "Provincia de La Rioja",
+        "isVerified": True,
+    }
+    p = _parse_amateur(d, "Kristel18")
+    assert p["ok"] is True
+    assert p["avatar_url"] == "https://www.amateur.tv/a/big.jpg"
+    assert p["display_name"] == "Kristel18"
+    assert p["about"] == "Bienvenido"
+    assert p["languages"] == ["español"]
+    assert p["followers"] == 39343
+    assert p["age"] == 23
+    assert p["location"] == "Provincia de La Rioja, España"
+    assert p["status_text"] == "hola"
+    assert p["is_live"] is False
+    assert "cute" in p["interests"] and "tattoos" in p["interests"]
+    assert {x["key"]: x["value"] for x in p["extra"]}["gender"] == "Mujer"
+
+
+def test_parse_amateur_minimal_offline_is_not_found():
+    from core.profiles import _parse_amateur
+    p = _parse_amateur({"status": "offline", "restrictionCode": None}, "Kristel18")
+    assert p["ok"] is False
 
 
 def test_parse_stripchat_public_fields_and_birth_date():
