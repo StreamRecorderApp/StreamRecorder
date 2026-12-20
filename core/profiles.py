@@ -132,6 +132,33 @@ def avatar_file(platform: str, user: str) -> Path | None:
     return ip if ip.exists() and ip.stat().st_size > 0 else None
 
 
+# Imágenes genéricas que el CDN de Chaturbate sirve cuando la modelo no tiene foto propia.
+# Se comparan por contenido: el nombre del archivo es válido, pero no es una foto real.
+_GENERIC_AVATAR_SHA256 = {
+    "bd1e7963d2d705590db5bb5a1b5842cc6d2154508229a70b8bcbb62daa0f17bf",
+    "3f3140a6f9a28b03915d7d3d161c0c1103eba71a102ec443a2e09261699cc481",
+}
+_AVATAR_CHECK: dict[str, tuple[int, int, bool]] = {}
+
+
+def avatar_is_generic(platform: str, user: str) -> bool:
+    """True si la foto guardada es una de las imágenes genéricas de la plataforma."""
+    f = avatar_file(platform, user)
+    if f is None:
+        return False
+    try:
+        st = f.stat()
+        key = str(f.resolve())
+        hit = _AVATAR_CHECK.get(key)
+        if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+            return hit[2]
+        result = hashlib.sha256(f.read_bytes()).hexdigest() in _GENERIC_AVATAR_SHA256
+        _AVATAR_CHECK[key] = (st.st_mtime_ns, st.st_size, result)
+        return result
+    except OSError:
+        return False
+
+
 def avatar_keys() -> list[str]:
     """Modelos con foto guardada, como 'plataforma::usuario'."""
     if not CACHE_DIR.exists():
@@ -333,6 +360,13 @@ def _meta_tags(text: str) -> dict[str, str]:
     return out.tags
 
 
+def _page_avatar(page_html: str) -> str:
+    """Foto de la ficha pública de la sala (og/twitter), sin el logo genérico del sitio."""
+    meta = _meta_tags(page_html) if page_html else {}
+    url = _http_url(meta.get("twitter:image") or meta.get("og:image"))
+    return "" if not url or "logo-og" in url else url
+
+
 def _parse_chaturbate(d: dict, user: str) -> dict:
     if not isinstance(d, dict):
         return {"ok": False, "msg": "Chaturbate no devolvó el perfil."}
@@ -406,12 +440,41 @@ def _parse_chaturbate(d: dict, user: str) -> dict:
 
 
 async def _chaturbate(conn, user: str) -> dict:
-    status, d = await conn._api_get_json(f"https://chaturbate.com/api/biocontext/{user}/")
+    api_url = f"https://chaturbate.com/api/biocontext/{user}/"
+    page_url = f"https://chaturbate.com/{user}/"
+    # La ficha solo se pide si hace falta la foto: la API no la trae y el CDN devuelve una
+    # imagen genérica cuando la modelo no tiene una propia.
+    need_page = not avatar_file("chaturbate", user) or avatar_is_generic("chaturbate", user)
+
+    async def fetch_page() -> str:
+        if not need_page:
+            return ""
+        headers = {
+            "User-Agent": conn.headers.get("User-Agent", "Mozilla/5.0"),
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": conn.headers.get("Accept-Language", "en-US,en;q=0.9"),
+            "Referer": "https://chaturbate.com/",
+        }
+        try:
+            async with conn.session.get(page_url, headers=headers, timeout=20) as resp:
+                return await resp.text(errors="ignore") if resp.status == 200 else ""
+        except Exception:
+            return ""
+
+    api_res, page_html = await asyncio.gather(
+        conn._api_get_json(api_url), fetch_page(), return_exceptions=True)
+    if isinstance(api_res, Exception):
+        raise api_res
+    status, d = api_res
     if status == 404:
         return {"ok": False, "msg": "Chaturbate no encuentra esa sala."}
     if status != 200 or not isinstance(d, dict):
         return {"ok": False, "msg": f"Chaturbate no devolvió el perfil (HTTP {status})."}
-    return _parse_chaturbate(d, user)
+    prof = _parse_chaturbate(d, user)
+    page_avatar = _page_avatar(page_html) if isinstance(page_html, str) else ""
+    if prof.get("ok") and page_avatar:
+        prof["avatar_url"] = page_avatar
+    return prof
 
 
 def _parse_stripchat(state: dict, user: str) -> dict:
@@ -536,20 +599,29 @@ async def _stripchat(conn, user: str) -> dict:
 def _parse_amateur(d: dict, user: str, page_html: str = "") -> dict:
     d = d if isinstance(d, dict) else {}
     meta = _meta_tags(page_html) if page_html else {}
-    online = str(d.get("status") or "").lower() == "online"
+    user_info = d.get("user") if isinstance(d.get("user"), dict) else {}
+    online = str(d.get("status") or "").lower() == "online" or bool(d.get("online"))
     img = d.get("img") if isinstance(d.get("img"), dict) else {}
     optimized = img.get("optimized") if isinstance(img.get("optimized"), dict) else {}
+    raw_avatar = d.get("avatarUrl") or d.get("avatar") or d.get("imageURL")
+    if isinstance(raw_avatar, dict):
+        raw_avatar = (raw_avatar.get("large") or raw_avatar.get("big")
+                      or raw_avatar.get("medium") or raw_avatar.get("small"))
+    opt = d.get("optimized") if isinstance(d.get("optimized"), dict) else {}
     avatar = _http_url(
-        d.get("avatarUrl") or d.get("avatar") or img.get("thumb") or optimized.get("thumb")
-        or img.get("full") or optimized.get("full") or meta.get("og:image") or meta.get("twitter:image")
+        raw_avatar or img.get("thumb") or optimized.get("thumb")
+        or img.get("full") or optimized.get("full") or opt.get("avatar")
+        or meta.get("og:image") or meta.get("twitter:image")
     )
     if not avatar and not d and not meta.get("og:image") and not meta.get("profile:username"):
         return {"ok": False, "msg": "AmateurTV no encuentra esa sala."}
-    if not online and not d.get("img") and not meta.get("og:image") and not meta.get("profile:username"):
+    if not online and not d.get("img") and not avatar and not meta.get("og:image") and not meta.get("profile:username"):
         return {"ok": False, "msg": "AmateurTV no encuentra esa sala."}
 
     interests: list[str] = []
-    for key in ("normalPrivateSkills", "exclusivePrivateSkills", "publicSkills", "skills"):
+    for key in ("normalPrivateSkills", "exclusivePrivateSkills", "publicSkills", "skills",
+                "allNormalPrivateSkillsTranslated", "allExclusivePrivateSkillsTranslated",
+                "likeTags", "tags", "categories"):
         val = d.get(key)
         if isinstance(val, (list, tuple)):
             for item in val:
@@ -560,30 +632,26 @@ def _parse_amateur(d: dict, user: str, page_html: str = "") -> dict:
                 text = str(text).strip()
                 if text and text not in interests:
                     interests.append(text)
-    if not interests:
-        for key in ("tags", "categories"):
-            val = d.get(key)
-            if isinstance(val, (list, tuple)):
-                for item in val:
-                    text = item.get("name", "") if isinstance(item, dict) else str(item or "")
-                    text = str(text).strip()
-                    if text and text not in interests:
-                        interests.append(text)
     interests = interests[:12]
 
     langs: list[str] = []
     raw_langs = d.get("languages")
     if isinstance(raw_langs, str):
-        langs = [x.strip() for x in raw_langs.split(",") if x.strip()]
-    elif isinstance(raw_langs, (list, tuple)):
+        raw_langs = [x.strip() for x in raw_langs.split(",") if x.strip()]
+    if isinstance(raw_langs, (list, tuple)):
+        aliases = {"spanish": "es", "english": "en", "italian": "it", "french": "fr",
+                   "german": "de", "portuguese": "pt", "russian": "ru"}
         for code in raw_langs:
             c = str(code or "").strip()
-            if c:
-                langs.append(LANG_NAMES.get(c.lower(), c.upper() if len(c) == 2 else c))
+            if not c:
+                continue
+            low = c.lower()
+            langs.append(LANG_NAMES.get(aliases.get(low, low), c.title() if len(c) > 2 else c.upper()))
 
     country = str(d.get("country") or "").strip()
     city = str(d.get("city") or "").strip()
-    location = ", ".join(x for x in (city, country.upper() if len(country) == 2 else country) if x) or None
+    region = str(d.get("region") or "").strip()
+    location = ", ".join(x for x in (city or region, country.upper() if len(country) == 2 else country) if x) or None
 
     def _dim(val, unit: str) -> str:
         if isinstance(val, (int, float)) and val > 0:
@@ -593,16 +661,27 @@ def _parse_amateur(d: dict, user: str, page_html: str = "") -> dict:
         return ""
 
     gender = meta.get("profile:gender") or d.get("gender") or d.get("broadcastGender") or ""
+    if not gender:
+        genre = user_info.get("genre")
+        if isinstance(genre, dict):
+            gender = {"W": "Mujer", "M": "Hombre", "T": "Trans", "C": "Pareja"}.get(
+                str(genre.get("type") or "").upper(), "")
     topics = d.get("topic")
+    if isinstance(topics, dict):
+        topics = topics.get("text") or topics.get("gameName") or ""
+    social = d.get("socialMediaLinks")
+    social_text = " ".join(str(v) for v in social.values() if isinstance(v, str)) if isinstance(social, dict) else ""
     about = _plain(d.get("aboutMe") or d.get("about") or d.get("description") or d.get("biography"), 1200)
-    links = _links(topics, d.get("aboutMe"), d.get("about"), d.get("description"), d.get("wishList") or d.get("wishlist"))
+    links = _links(topics, d.get("aboutMe"), d.get("about"), d.get("description"),
+                   d.get("wishList") or d.get("wishlist"), social_text)
     followers = None
-    for key in ("followers", "followersCount", "numFollowers", "follower_count"):
+    for key in ("followers", "followersCount", "numFollowers", "follower_count", "followersNumber"):
         val = d.get(key)
         if isinstance(val, int) and val >= 0:
             followers = val
             break
-    display_name = str(d.get("name") or d.get("displayName") or d.get("nick") or "").strip() or None
+    display_name = str(d.get("name") or d.get("displayName") or d.get("nick")
+                       or user_info.get("username") or "").strip() or None
     if not display_name and meta.get("og:title"):
         title = meta["og:title"]
         if user.lower() in title.lower():
@@ -611,6 +690,10 @@ def _parse_amateur(d: dict, user: str, page_html: str = "") -> dict:
                 display_name = candidate
     real_name = _clean_text(d.get("realName") or d.get("real_name"), 120) or None
     birth_date = _clean_text(d.get("birthDate") or d.get("birthday") or d.get("birth_date"), 60) or None
+    age_raw = d.get("age")
+    if age_raw is None:
+        ages = user_info.get("age")
+        age_raw = ages[0] if isinstance(ages, (list, tuple)) and ages else ages
     return {
         "ok": True,
         "display_name": display_name,
@@ -622,7 +705,7 @@ def _parse_amateur(d: dict, user: str, page_html: str = "") -> dict:
         "interests_label": "Lo que ofrece",
         "interests_label_key": "model.offers",
         "followers": followers,
-        "age": _int_or_none(d.get("age")),
+        "age": _int_or_none(age_raw),
         "location": location,
         "status_text": _plain(topics, 300) or None,
         "last_broadcast": d.get("lastBroadcast") or None,
@@ -645,9 +728,10 @@ def _parse_amateur(d: dict, user: str, page_html: str = "") -> dict:
 
 
 async def _amateur(conn, user: str) -> dict:
-    """Perfil público de AmateurTV: API del show + metadatos públicos de su ficha."""
+    """Perfil público de AmateurTV: ficha cacheada, API del show y metadatos de su página."""
     page_url = f"https://www.amateur.tv/{user}"
     api_url = f"https://www.amateur.tv/v3/readmodel/show/{user}/es"
+    cache_url = f"https://www.amateur.tv/v3/readmodel/cache/show/{user}/es"
     ua = conn.headers.get("User-Agent", "Mozilla/5.0")
     page_headers = {
         "User-Agent": ua,
@@ -667,8 +751,8 @@ async def _amateur(conn, user: str) -> dict:
             text = await resp.text(errors="ignore") if resp.status == 200 else ""
             return resp.status, text
 
-    async def fetch_api():
-        async with conn.session.get(api_url, headers=api_headers, timeout=20) as resp:
+    async def fetch_json(url: str):
+        async with conn.session.get(url, headers=api_headers, timeout=20) as resp:
             if resp.status != 200:
                 return resp.status, {}
             try:
@@ -677,15 +761,24 @@ async def _amateur(conn, user: str) -> dict:
                 d = {}
             return 200, d if isinstance(d, dict) else {}
 
-    page_res, api_res = await asyncio.gather(fetch_page(), fetch_api(), return_exceptions=True)
+    page_res, api_res, cache_res = await asyncio.gather(
+        fetch_page(), fetch_json(api_url), fetch_json(cache_url), return_exceptions=True)
     page_status, page_html = page_res if isinstance(page_res, tuple) else (None, "")
     api_status, api_data = api_res if isinstance(api_res, tuple) else (None, {})
-    if page_status == 404 and api_status == 404:
+    cache_status, cache_data = cache_res if isinstance(cache_res, tuple) else (None, {})
+    statuses = [s for s in (page_status, api_status, cache_status) if s is not None]
+    if statuses and all(s == 404 for s in statuses):
         return {"ok": False, "msg": "AmateurTV no encuentra esa sala."}
-    if not isinstance(page_res, tuple) and not isinstance(api_res, tuple):
-        raise page_res if isinstance(page_res, Exception) else api_res  # type: ignore[misc]
-    prof = _parse_amateur(api_data, user, page_html)
+    if (not isinstance(page_res, tuple) and not isinstance(api_res, tuple)
+            and not isinstance(cache_res, tuple)):
+        raise page_res if isinstance(page_res, Exception) else (  # type: ignore[misc]
+            api_res if isinstance(api_res, Exception) else cache_res)
+    # La ficha cacheada trae foto y datos también cuando la modelo está desconectada.
+    data = cache_data if isinstance(cache_data, dict) and cache_data else api_data
+    prof = _parse_amateur(data, user, page_html)
     if not prof.get("ok"):
+        if cache_status not in (None, 200) and api_status in (None, 404) and page_status in (None, 404):
+            return {"ok": False, "msg": f"AmateurTV no devolvió el perfil (HTTP {cache_status})."}
         if api_status not in (None, 200) and page_status in (None, 404):
             return {"ok": False, "msg": f"AmateurTV no devolvió el perfil (HTTP {api_status})."}
         if page_status not in (None, 200) and api_status in (None, 404):
@@ -1266,14 +1359,16 @@ async def get_profile(connectors: dict, platform: str, user: str, refresh: bool 
 
 
 async def ensure_avatar(connectors: dict, platform: str, user: str) -> bool:
-    """Descarga la foto de perfil si falta (aunque el perfil ya esté en caché). True si hay foto."""
+    """Descarga la foto de perfil si falta (o es una imagen genérica). True si hay foto real."""
     platform = PLATFORM_ALIASES.get(str(platform or "").lower(), str(platform or "").lower())
     if not VALID_USER.match(user or ""):
         return False
-    if avatar_file(platform, user):
+    if avatar_file(platform, user) and not avatar_is_generic(platform, user):
         return True
-    prof = await get_profile(connectors, platform, user, online=False)
-    if avatar_file(platform, user):
+    # Se fuerza la descarga: si no, una ficha guardada hace días (sin foto) no se reintenta
+    # hasta que caduque la caché, aunque la modelo ya esté en directo.
+    prof = await get_profile(connectors, platform, user, online=False, refresh=True)
+    if avatar_file(platform, user) and not avatar_is_generic(platform, user):
         return True
     url = prof.get("avatar_url") if isinstance(prof, dict) else None
     conn = connectors.get(platform)
@@ -1282,4 +1377,4 @@ async def ensure_avatar(connectors: dict, platform: str, user: str) -> bool:
     CACHE_DIR.mkdir(exist_ok=True)
     _, ip = _paths(platform, user)
     await _download_avatar(conn, url, ip)
-    return avatar_file(platform, user) is not None
+    return avatar_file(platform, user) is not None and not avatar_is_generic(platform, user)
