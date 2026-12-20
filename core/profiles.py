@@ -1,10 +1,10 @@
 """Perfil público de cada modelo (para su ficha en la app).
 
-Se usa lo que la propia plataforma publica en el perfil de la modelo: nombre visible, foto,
-descripción, idiomas, intereses/servicios, seguidores, edad (si no la oculta), zona que indica,
-enlaces que escribe en su descripción o lista de deseos, datos físicos, foto/vídeos públicos del
-perfil y estado. No se guarda el «nombre real» ni la fecha de nacimiento aunque la plataforma los
-devuelva, ni se accede a contenido privado o de pago.
+Se usa lo que la propia plataforma publica en el perfil de la modelo: nombre visible, nombre real y
+fecha de nacimiento (si la plataforma los muestra en su ficha pública), foto, descripción, idiomas,
+intereses/servicios, seguidores, edad (si no la oculta), zona que indica, enlaces que escribe en su
+descripción o lista de deseos, datos físicos, foto/vídeos públicos del perfil y estado. Nunca se
+accede a contenido privado o de pago.
 
 Además, si está activado el ajuste `profile_online_search`, al abrir la ficha se busca en internet
 con el nombre de usuaria y la plataforma (Bing Images) para enseñar fotos/vídeos públicos y
@@ -35,6 +35,7 @@ from urllib.parse import quote_plus, urlparse
 CACHE_DIR = Path("profiles")  # relativa a la carpeta de datos (el motor trabaja allí)
 MEDIA_DIR = CACHE_DIR / "media"
 TTL_SECONDS = 3 * 86400
+PROFILE_SCHEMA = 2  # 2: incluye nombre real, fecha de nacimiento y búsqueda online
 VALID_USER = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
 VALID_MEDIA_ID = re.compile(r"^[a-f0-9]{8,40}$")
 _locks: dict[str, asyncio.Lock] = {}
@@ -367,9 +368,13 @@ def _parse_chaturbate(d: dict, user: str) -> dict:
             "kind": kind, "title": title, "url": cover,
             "source": f"https://chaturbate.com/{user}/",
         })
+    real_name = _clean_text(d.get("real_name"), 120) or None
+    birth_date = _clean_text(d.get("display_birthday") or d.get("birthday") or d.get("birth_date"), 60) or None
     return {
         "ok": True,
         "display_name": None,
+        "real_name": real_name,
+        "birth_date": birth_date,
         "about": _plain(d.get("about_me")),
         "languages": langs,
         "interests": [str(x) for x in (d.get("interested_in") or []) if str(x).strip()][:12],
@@ -459,9 +464,13 @@ def _parse_stripchat(state: dict, user: str) -> dict:
     broadcast_type = _humanize_enum(mo.get("broadcastGender"))
     if broadcast_type.lower() == gender.lower():
         broadcast_type = ""
+    real_name = _clean_text(mo.get("realName") or mo.get("real_name"), 120) or None
+    birth_date = _clean_text(mo.get("birthDate") or mo.get("birthday") or mo.get("birth_date"), 60) or None
     return {
         "ok": True,
         "display_name": (mo.get("name") or "").strip() or None,
+        "real_name": real_name,
+        "birth_date": birth_date,
         "about": _plain(mo.get("description")),
         "languages": langs,
         "interests": interests,
@@ -600,9 +609,13 @@ def _parse_amateur(d: dict, user: str, page_html: str = "") -> dict:
             candidate = title.split(" - ")[0].strip()
             if candidate and candidate.lower() != user.lower() and len(candidate) <= 60:
                 display_name = candidate
+    real_name = _clean_text(d.get("realName") or d.get("real_name"), 120) or None
+    birth_date = _clean_text(d.get("birthDate") or d.get("birthday") or d.get("birth_date"), 60) or None
     return {
         "ok": True,
         "display_name": display_name,
+        "real_name": real_name,
+        "birth_date": birth_date,
         "about": about,
         "languages": langs,
         "interests": interests,
@@ -1149,7 +1162,8 @@ async def get_profile(connectors: dict, platform: str, user: str, refresh: bool 
     if platform not in FETCHERS:
         return {"ok": False, "msg": "Esta plataforma no ofrece un perfil público que se pueda leer."}
     old = cached(platform, user)
-    old_fresh = bool(old and time.time() - old.get("fetched_at", 0) < TTL_SECONDS)
+    old_fresh = bool(old and old.get("schema") == PROFILE_SCHEMA
+                     and time.time() - old.get("fetched_at", 0) < TTL_SECONDS)
     if old_fresh and not refresh and (not online or "online" in old):
         return {**_without_online(old, online), "cached": True}
     conn = connectors.get(platform)
@@ -1161,7 +1175,8 @@ async def get_profile(connectors: dict, platform: str, user: str, refresh: bool 
         again = cached(platform, user)
         # Solo se reutiliza si otra petición en paralelo acaba de escribir la caché mientras esperábamos
         # (con «Actualizar» se fuerza una descarga nueva aunque la caché tenga segundos).
-        if (isinstance(again, dict) and again.get("fetched_at", 0) >= started
+        if (isinstance(again, dict) and again.get("schema") == PROFILE_SCHEMA
+                and again.get("fetched_at", 0) >= started
                 and (not online or "online" in again)):
             return {**_without_online(again, online), "cached": True}
         try:
@@ -1216,6 +1231,7 @@ async def get_profile(connectors: dict, platform: str, user: str, refresh: bool 
             prof["online"] = online_info
             prof["other_profiles"] = other_profiles
         prof["media"] = media
+        prof["schema"] = PROFILE_SCHEMA
         prof["fetched_at"] = time.time()
         CACHE_DIR.mkdir(exist_ok=True)
         jp, ip = _paths(platform, user)

@@ -426,6 +426,8 @@ export const en: Record<string, string> = {
   "model.agoDays": "{n} days ago",
   "model.followers": "Followers",
   "model.age": "Age",
+  "model.realName": "Real name",
+  "model.birthDate": "Birth date",
   "model.years": "{n} years old",
   "model.location": "Location",
   "model.languages": "Languages",
