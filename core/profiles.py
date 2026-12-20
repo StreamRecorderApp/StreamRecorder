@@ -30,6 +30,7 @@ CACHE_DIR = Path("profiles")  # relativa a la carpeta de datos (el motor trabaja
 MEDIA_DIR = CACHE_DIR / "media"
 TTL_SECONDS = 3 * 86400
 PROFILE_SCHEMA = 3  # 3: galería pública descargada (2: nombre real y fecha de nacimiento)
+MAX_TAG_LEN = 30
 VALID_USER = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
 VALID_MEDIA_ID = re.compile(r"^[a-f0-9]{8,40}$")
 _locks: dict[str, asyncio.Lock] = {}
@@ -1086,6 +1087,30 @@ def _without_online(prof: dict) -> dict:
     if isinstance(out.get("media"), list):
         out["media"] = [m for m in out["media"] if isinstance(m, dict) and m.get("origin") != "online"]
     return out
+
+
+def suggest_tags(prof: dict) -> list[str]:
+    """Etiquetas cortas para la modelo a partir de su perfil público (nada privado)."""
+    if not isinstance(prof, dict):
+        return []
+    out: list[str] = []
+
+    def add(value: object) -> None:
+        text = " ".join(str(value or "").split())[:MAX_TAG_LEN]
+        if text and text.lower() not in {x.lower() for x in out}:
+            out.append(text)
+
+    for lang in (prof.get("languages") or [])[:3]:
+        add(lang)
+    loc = str(prof.get("location") or "").strip()
+    if loc:
+        add(loc.rsplit(",", 1)[-1].strip())
+    for item in (prof.get("interests") or [])[:5]:
+        add(item)
+    for item in prof.get("extra") or []:
+        if isinstance(item, dict) and item.get("key") in ("gender", "body", "hair"):
+            add(item.get("value"))
+    return out[:8]
 
 
 async def get_profile(connectors: dict, platform: str, user: str, refresh: bool = False) -> dict:

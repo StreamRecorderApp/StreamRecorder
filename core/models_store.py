@@ -27,6 +27,35 @@ PRIORITY_VALUES = {
 }
 DEFAULT_PATH = Path("models.yaml")
 
+# Ajustes que se pueden pisar por modelo (el resto son globales).
+OVERRIDABLE = ("recording_quality", "render_mode", "video_codec", "watermark_text",
+               "folder_per_model", "filename_template")
+
+
+def clean_settings(raw) -> dict:
+    """Ajustes por modelo: solo las claves permitidas y valores con sentido."""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict = {}
+    for key in OVERRIDABLE:
+        if key not in raw or raw[key] is None:
+            continue
+        val = raw[key]
+        if key == "folder_per_model":
+            if isinstance(val, bool):
+                out[key] = val
+            else:
+                text = str(val).strip().lower()
+                if text in ("1", "true", "on", "yes", "si", "sí"):
+                    out[key] = True
+                elif text in ("0", "false", "off", "no"):
+                    out[key] = False
+            continue
+        text = str(val).strip()[:200]
+        if text:
+            out[key] = text
+    return out
+
 HEADER = (
     "# Modelos que vigila StreamRecorder. Se puede editar a mano.\n"
     "# enabled: false = pausado   priority: alta | normal | baja\n"
@@ -51,6 +80,7 @@ class Model:
     priority: int = 1
     tags: list[str] = field(default_factory=list)
     notes: str = ""
+    settings: dict = field(default_factory=dict)
 
     @property
     def key(self) -> str:
@@ -72,6 +102,8 @@ class Model:
             data["tags"] = list(self.tags)
         if self.notes:
             data["notes"] = self.notes
+        if self.settings:
+            data["settings"] = dict(self.settings)
         return data
 
 
@@ -142,6 +174,7 @@ class ModelsStore:
                 priority=priority,
                 tags=[str(tag) for tag in item.get("tags") or []],
                 notes=str(item.get("notes") or ""),
+                settings=clean_settings(item.get("settings")),
             ))
         return out
 
@@ -269,6 +302,15 @@ class ModelsStore:
             m.priority = max(0, min(2, int(value)))
         model = self._change(key, change)
         return model.priority if model else 1
+
+    def get_settings(self, key: str) -> dict:
+        model = self.get(key)
+        return dict(model.settings) if model else {}
+
+    def set_settings(self, key: str, raw) -> Model | None:
+        def change(m: Model) -> None:
+            m.settings = clean_settings(raw)
+        return self._change(key, change)
 
     # ---------------------------------------------------------------- migración
     def migrate(self, parse_url, urls_path: Path, app_state_path: Path,
