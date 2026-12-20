@@ -767,6 +767,34 @@ def _image_mime_bytes(data: bytes) -> str:
     return ""
 
 
+def _image_complete(data: bytes) -> bool:
+    """True si la imagen está entera (un JPEG cortado no lo estaría)."""
+    mime = _image_mime_bytes(data)
+    if mime == "image/jpeg":
+        return data.endswith(b"\xff\xd9")
+    if mime == "image/png":
+        return b"IEND" in data[-16:]
+    if mime == "image/gif":
+        return data.endswith(b";")
+    return mime == "image/webp" and len(data) >= 16
+
+
+def _saved_image_ok(path: Path) -> bool:
+    try:
+        return _image_complete(path.read_bytes())
+    except OSError:
+        return False
+
+
+def _saved_video_ok(path: Path) -> bool:
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(32)
+        return path.stat().st_size > 0 and b"ftyp" in head
+    except OSError:
+        return False
+
+
 def image_mime(path: Path) -> str:
     """Tipo real de la foto guardada (la plataforma puede devolver JPEG o WebP)."""
     try:
@@ -783,7 +811,7 @@ async def _download_avatar(conn, url: str, dest: Path) -> None:
                 return
             data = await resp.read()
         # Algunos CDN sirven la imagen como application/octet-stream: manda la firma del archivo.
-        if 0 < len(data) < 3 * 1024 * 1024 and _image_mime_bytes(data):
+        if 0 < len(data) < 3 * 1024 * 1024 and _image_complete(data):
             tmp = dest.with_suffix(".imgpart")
             tmp.write_bytes(data)
             tmp.replace(dest)
@@ -811,8 +839,13 @@ async def _download_media(conn, url: str, dest: Path, referer: str = "") -> bool
             ctype = (resp.headers.get("Content-Type") or "").lower()
             if ctype and not ctype.startswith("image/") and "octet-stream" not in ctype:
                 return False
-            data = await resp.content.read(5 * 1024 * 1024 + 1)
-        if not data or len(data) > 5 * 1024 * 1024 or not _image_mime_bytes(data):
+            buf = bytearray()
+            async for chunk in resp.content.iter_chunked(256 * 1024):
+                buf += chunk
+                if len(buf) > 5 * 1024 * 1024:
+                    return False
+        data = bytes(buf)
+        if not data or not _image_complete(data):
             return False
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_suffix(".part")
@@ -947,7 +980,7 @@ async def _store_media(conn, platform: str, user: str, raw_items: list[dict], *,
 
     async def one(item: dict):
         dest = media_dir / f"{item['id']}.img"
-        ok = dest.exists() and dest.stat().st_size > 0
+        ok = _saved_image_ok(dest)
         if not ok:
             async with sem:
                 ok = await _download_media(conn, item["url"], dest, item.get("referer", ""))
@@ -961,7 +994,7 @@ async def _store_media(conn, platform: str, user: str, raw_items: list[dict], *,
         }
         if item.get("video_url"):
             vdest = media_dir / f"{item['id']}.mp4"
-            have = vdest.exists() and vdest.stat().st_size > 0
+            have = _saved_video_ok(vdest)
             if not have:
                 async with video_sem:
                     have = await _download_video(conn, item["video_url"], vdest, item.get("referer", ""))

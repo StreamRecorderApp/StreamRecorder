@@ -22,6 +22,13 @@ def test_image_mime_by_signature():
     assert _image_mime_bytes(b"no es una imagen") == ""
 
 
+def test_image_complete_detects_a_truncated_jpeg():
+    from core.profiles import _image_complete
+    good = b"\xff\xd8\xff\xe0" + b"x" * 20 + b"\xff\xd9"
+    assert _image_complete(good)
+    assert not _image_complete(good[:-2])
+
+
 def test_page_avatar_prefers_twitter_and_skips_logo():
     from core.profiles import _page_avatar
     html = '<meta name="twitter:image" content="https://cdn.example/real.jpg">'
