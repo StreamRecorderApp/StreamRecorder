@@ -8,7 +8,7 @@ hiddenimports = [
     'main', 'web_panel', 'api',
     'core.config_manager', 'core.nvenc_worker', 'core.session_manager', 'core.app_state',
     'core.postprocess', 'core.system_utils', 'core.library', 'core.log_buffer', 'core.winproc',
-    'core.filenames',
+    'core.filenames', 'core.auto_tags',
     'platforms', 'platforms.base', 'platforms.chaturbate', 'platforms.stripchat',
     'platforms.amateurtv', 'platforms.camsoda', 'yaml',
 ]
