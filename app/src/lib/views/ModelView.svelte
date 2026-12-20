@@ -70,7 +70,7 @@
   );
   const photos = $derived((prof?.media ?? []).filter((x) => x.kind === "photo"));
   const videos = $derived((prof?.media ?? []).filter((x) => x.kind === "video"));
-  const mediaSrc = (id: string) => url(`/api/profile/media?model=${encodeURIComponent(key)}&user=${encodeURIComponent(userKey)}&id=${encodeURIComponent(id)}`);
+  const mediaSrc = (id: string, video = false) => url(`/api/profile/media?model=${encodeURIComponent(key)}&user=${encodeURIComponent(userKey)}&id=${encodeURIComponent(id)}${video ? "&video=1" : ""}`);
   let mediaOpen = $state<ProfileMedia | null>(null);
   const mediaList = $derived([...photos, ...videos]);
   const mediaIndex = $derived(mediaOpen ? mediaList.findIndex((x) => x.id === mediaOpen!.id) : -1);
@@ -244,11 +244,16 @@
       <button type="button" class="lbnav prev" aria-label={t("model.prevMedia")} onclick={() => stepMedia(-1)}>‹</button>
       <button type="button" class="lbnav next" aria-label={t("model.nextMedia")} onclick={() => stepMedia(1)}>›</button>
       <figure>
-        <img src={mediaSrc(mediaOpen.id)} alt={mediaOpen.title} />
+        {#if mediaOpen.kind === "video" && mediaOpen.video}
+          <!-- svelte-ignore a11y_media_has_caption -->
+          <video controls autoplay playsinline poster={mediaSrc(mediaOpen.id)} src={mediaSrc(mediaOpen.id, true)}></video>
+        {:else}
+          <img src={mediaSrc(mediaOpen.id)} alt={mediaOpen.title} />
+        {/if}
         <figcaption>
           <span class="ltitle">{mediaOpen.title}</span>
           {#if mediaList.length > 1}<span class="chip">{t("model.mediaCount", { i: mediaIndex + 1, n: mediaList.length })}</span>{/if}
-          {#if mediaOpen.kind === "video"}<span class="chip">{t("model.videoCover")}</span>{/if}
+          {#if mediaOpen.kind === "video"}<span class="chip">{mediaOpen.video ? t("model.publicVideo") : t("model.videoCover")}</span>{/if}
           <span class="grow"></span>
           {#if mediaOpen.source}
             <button class="ghost sm" onclick={() => openUrl(mediaOpen!.source!)}><Icon name="external" size={14} />{t("model.openSource")}</button>
@@ -329,6 +334,7 @@
   .lbback { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; cursor: zoom-out; }
   .lightbox figure { position: relative; z-index: 1; margin: 0; max-width: min(1100px, 92vw); max-height: 88vh; display: flex; flex-direction: column; gap: 8px; }
   .lightbox img { max-width: 100%; max-height: calc(88vh - 52px); object-fit: contain; border-radius: 10px; background: #07090d; }
+  .lightbox video { max-width: 100%; max-height: calc(88vh - 52px); border-radius: 10px; background: #000; }
   .lightbox figcaption { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: 13px; }
   .ltitle { color: var(--text); font-weight: 550; }
   .chip { font-size: 11px; padding: 0 7px; border-radius: 99px; border: 1px solid var(--border); background: var(--panel-2); color: var(--faint); }
