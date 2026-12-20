@@ -5,10 +5,11 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
-from core import hwaccel
+from core import filenames, hwaccel
 from core.fmp4_fix import TimelineFixer, fixed_bytes, has_video, merge_fragments, scan_fragments
 from core.postprocess import SESSION_RE, parse_session_name
 
@@ -41,6 +42,10 @@ class NvencWorker:
         # Escrituras en la carpeta de destino de una en una (si es un disco mecánico, dos a la vez
         # lo hacen ir mucho más lento). Unir los trozos en temporales sí va en paralelo.
         self._dest_lock: asyncio.Lock | None = None
+        self._alloc_lock = threading.RLock()
+        self._allocated_paths: dict[str, Path] = {}
+        self._allocation_key: tuple | None = None
+        self._render_settings: dict = {}
         self.apply_settings(config)
         # El número de renders a la vez lo controlan los puestos de main.nvenc_consumer
         self.semaphore = asyncio.Semaphore(8)
@@ -54,6 +59,17 @@ class NvencWorker:
         self.ffmpeg_path = config["paths"]["ffmpeg_path"]
         self.output_dir = Path(config["paths"]["output_dir"])
         self.temp_dir = Path(config["paths"]["temp_dir"])
+        template = str(st.get("filename_template", filenames.DEFAULT_FILENAME_TEMPLATE) or "").strip()
+        self.filename_template = template or filenames.DEFAULT_FILENAME_TEMPLATE
+        with self._alloc_lock:
+            alloc_key = (str(self.output_dir), self.filename_template, bool(st.get("folder_per_model", True)))
+            if self._allocation_key != alloc_key:
+                self._allocated_paths.clear()
+                self._allocation_key = alloc_key
+            self._render_settings = {
+                "timezone_offset_hours": st.get("timezone_offset_hours", 1),
+                "timezone_label": st.get("timezone_label", "+01_00"),
+            }
         self.preset = st.get("nvenc_preset", "p4")
         self.cq = str(st.get("nvenc_cq", 23))
         self.audio_bitrate = str(st.get("audio_bitrate", "128k"))
@@ -68,12 +84,53 @@ class NvencWorker:
         self.hwaccel = str(st.get("hwaccel", "auto") or "auto").lower()
 
     def output_path_for(self, formatted_name: str) -> Path:
-        for cand in output_candidates(self.output_dir, formatted_name):
-            if cand.exists() and cand.stat().st_size > 0:
-                return cand
-        if self.folder_per_model:
-            return output_candidates(self.output_dir, formatted_name)[0]
-        return self.output_dir / f"{formatted_name}.mp4"
+        """Ruta final de una sesión según la plantilla; nunca pisa otro vídeo distinto."""
+        with self._alloc_lock:
+            cached = self._allocated_paths.get(formatted_name)
+            if cached is not None:
+                return cached
+            existing = filenames.find_session_output(self.output_dir, formatted_name)
+            if existing is not None:
+                self._allocated_paths[formatted_name] = existing
+                return existing
+            fname = filenames.format_filename_for_session(
+                self.filename_template, formatted_name, self._render_settings,
+            )
+            if not fname:
+                fname = f"{formatted_name}.mp4"
+            folder = (self.output_dir / model_folder_name(formatted_name)
+                      if self.folder_per_model else self.output_dir)
+            base = folder / fname
+            candidate = base
+            n = 1
+            while True:
+                if not self._path_allocated(candidate, formatted_name):
+                    entry = filenames.lookup_output(self.output_dir, candidate)
+                    if not candidate.exists():
+                        break
+                    if entry and entry.get("session") == formatted_name:
+                        break
+                    if not entry and candidate.name == f"{formatted_name}.mp4":
+                        # Nombre clásico ya renderizado por una versión anterior
+                        break
+                n += 1
+                candidate = base.with_name(f"{base.stem}-{n}{base.suffix}")
+            self._allocated_paths[formatted_name] = candidate
+            return candidate
+
+    def _path_allocated(self, path: Path, owner: str) -> bool:
+        key = os.path.normcase(str(path))
+        return any(other != owner and os.path.normcase(str(p)) == key
+                   for other, p in self._allocated_paths.items())
+
+    def _register_output(self, file: Path, formatted_name: str) -> None:
+        """Apunta en el índice quién es el vídeo aunque el nombre sea personalizado."""
+        try:
+            filenames.register_output_for_session(
+                self.output_dir, file, formatted_name, self._render_settings,
+            )
+        except OSError as exc:
+            print(f"[!] No se pudo guardar el índice de {file.name}: {exc}")
 
     def _remove_stale_intermediates(self) -> None:
         """Al arrancar no hay ningún render en curso: borra intermedios de renders interrumpidos."""
@@ -456,6 +513,7 @@ class NvencWorker:
                     self._dest_lock = asyncio.Lock()
                 async with self._dest_lock:
                     await asyncio.to_thread(shutil.move, str(tmp), str(final))
+                await asyncio.to_thread(self._register_output, final, name)
                 print(f"[✓] Completado con éxito (sin recodificar): {final.name}")
                 if i:
                     extras.append((final, name))
@@ -632,6 +690,7 @@ class NvencWorker:
             out_file = await asyncio.to_thread(self.output_path_for, formatted_name)
             if await asyncio.to_thread(lambda: out_file.exists() and out_file.stat().st_size > 0):
                 print(f"[i] Ya existe en destino, omitiendo y limpiando temporal: {formatted_name}")
+                await asyncio.to_thread(self._register_output, out_file, formatted_name)
                 await asyncio.to_thread(self._cleanup_session, session_dir, formatted_name)
                 return True
 
@@ -779,6 +838,7 @@ class NvencWorker:
                     except BaseException:
                         await asyncio.to_thread(part.unlink, missing_ok=True)
                         raise
+                    await asyncio.to_thread(self._register_output, out_file, formatted_name)
                     print(f"[✓] Completado con éxito: {out_file.name}")
                     await asyncio.to_thread(self._cleanup_session, session_dir, formatted_name)
                     return True

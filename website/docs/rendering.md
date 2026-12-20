@@ -135,13 +135,20 @@ Rendering keeps working even if watching is stopped.
 
 ## Output naming
 
-The final file uses the session name:
+The final file name comes from `filename_template` (default: the classic name):
 
 ```text
-<user>-<Platform>-<YYYY-MM-DD>T<HH_MM_SS><tz>.mp4
+{model_username}-{platform}-{DateTime}   ->   <user>-<Platform>-<YYYY-MM-DD>T<HH_MM_SS><tz>.mp4
 ```
 
-The timezone comes from `timezone_offset_hours` and `timezone_label` in `config.yaml`.
+Placeholders: `{model_username}`, `{Platform}` (uppercase), `{platform}` (as written),
+`{DateTime}`, `{Date}` and `{Time}`. Anything else is kept literally; only characters Windows
+does not allow are replaced by `_`, and `.mp4` is added automatically. See
+[Settings → File name](/docs/settings#file-name).
+
+The timezone of `{DateTime}` comes from `timezone_offset_hours` and `timezone_label` in
+`config.yaml`. Model, platform and start time are stored in a hidden index next to the
+recordings, so custom names keep working in the Library, search, cleanup and the rest of the app.
 
 ## Recovering a failed render
 

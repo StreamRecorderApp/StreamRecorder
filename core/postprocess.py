@@ -18,6 +18,8 @@ import subprocess
 import threading
 import time
 
+from core import filenames
+
 SESSION_RE = re.compile(r"^(?P<user>.+)-(?P<plat>[A-Za-z]+)-(?P<ts>\d{4}-\d{2}-\d{2}T\d{2}_\d{2}_\d{2})")
 
 
@@ -123,9 +125,15 @@ class PostProcessor:
         if not parsed or not info:
             return
         key, start = parsed
+        m = SESSION_RE.match(Path(session_name).stem if session_name.endswith(".mp4") else session_name)
         with self._lock:
             items = [c for c in self._load() if c["path"] != str(output_file)]
-            items.append({"path": str(output_file), "model": key, "start": start, **info})
+            entry = {"path": str(output_file), "model": key, "start": start, **info,
+                     "session": session_name}
+            if m:
+                entry["username"] = m.group("user")
+                entry["platform"] = m.group("plat")
+            items.append(entry)
             self._save(items)
 
     def pending_count(self) -> int:
@@ -194,6 +202,7 @@ class PostProcessor:
     def _close_chain(self, chain: list[dict], min_secs: float) -> str | None:
         target = Path(chain[0]["path"])
         total = sum(c["duration"] for c in chain)
+        out_dir = Path(self._paths.get("output_dir") or target.parent)
 
         if len(chain) > 1:
             merged = self._concat([Path(c["path"]) for c in chain], target)
@@ -204,10 +213,19 @@ class PostProcessor:
                     print(f"[!] No se pudieron unir {len(chain)} trozos de {target.name}; se dejan separados.")
                 return None
             total = merged
+            # Los trozos ya están dentro del primero: se quitan del índice de vídeos finales.
+            try:
+                filenames.remove_outputs(out_dir, [Path(c["path"]) for c in chain[1:]])
+            except OSError:
+                pass
             print(f"[+] Unidos {len(chain)} trozos -> {target.name} ({_fmt_dur(total)})")
 
         if total < min_secs:
             target.unlink(missing_ok=True)
+            try:
+                filenames.remove_output(out_dir, target)
+            except OSError:
+                pass
             print(f"[-] Descartado por corto ({_fmt_dur(total)} < {_fmt_dur(min_secs)}): {target.name}")
             return None
 
@@ -215,10 +233,14 @@ class PostProcessor:
         # la unión de los demás vídeos.
         try:
             from core import post_action
+            model_key = str(chain[0].get("model") or "")
+            plat_key, _, user_key = model_key.partition("::")
             post_action.run(
                 str(self._settings.get("post_action_command") or ""),
                 target, target.stem,
                 Path(self._paths.get("temp_dir") or ".") / "logs",
+                model=str(chain[0].get("username") or user_key),
+                platform=str(chain[0].get("platform") or plat_key),
             )
         except Exception as exc:  # un comando mal escrito nunca debe romper el postproceso
             print(f"[!] Acción al terminar: {exc}")

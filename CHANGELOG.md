@@ -22,6 +22,13 @@ offering an update).
   platform publishes them, wish list, full list of profile fields with English/Spanish labels,
   online results with attribution, and links to profiles found on other platforms.
 - Settings: `profile_online_search` toggle in the desktop app and the web panel.
+- Final video name: `filename_template` (Settings → Final video → Name of the final video) with
+  `{model_username}`, `{Platform}`, `{platform}`, `{DateTime}`, `{Date}` and `{Time}` placeholders
+  (issue #9). Everything else is kept literally, only characters Windows does not allow are
+  replaced and `.mp4` is added automatically. The settings show the placeholder list and a live
+  preview, and the default reproduces the classic name. Model, platform and start time are stored
+  in a hidden index next to the recordings, so custom names still work in the Library, search,
+  cleanup, compression, trimming and the action run when a video finishes.
 
 ### Fixed
 - The profile **Refresh** button now forces a real redownload even if the cached profile is only a

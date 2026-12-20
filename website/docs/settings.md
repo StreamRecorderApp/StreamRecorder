@@ -113,6 +113,7 @@ extension), `{model}` and `{platform}`. It runs in the background and its output
 | Merge clips less than | `merge_gap_minutes` | `10` min | Next render |
 | Discard final videos shorter than | `min_recording_seconds` | `60` s | Next render |
 | Watermark text | `watermark_text` | Empty (none) | Next render |
+| Final video name | `filename_template` | Classic name | Next render |
 
 ### Render mode
 
@@ -142,6 +143,38 @@ is merged, so the render is no longer the instant, lossless merge: the engine tr
 then the CPU (libx264), and if neither encoder is available it merges the fragments without the
 watermark rather than losing the recording. The font is taken from the system; the Docker image
 installs `fonts-dejavu-core` for it.
+
+### File name
+
+`filename_template` decides the name of the final video. The default reproduces the classic name:
+
+```text
+{model_username}-{platform}-{DateTime}   ->   example_model-Chaturbate-2026-12-07T21_14_08+01_00.mp4
+```
+
+Available placeholders:
+
+| Placeholder | Example | Meaning |
+| --- | --- | --- |
+| `{model_username}` | `model1294` | Model username. |
+| `{Platform}` | `STRIPCHAT` | Platform in uppercase. |
+| `{platform}` | `Stripchat` | Platform as written. |
+| `{DateTime}` | `2026-12-16T16_11_03+01_00` | Date, time and timezone label. |
+| `{Date}` | `2026-12-16` | Date only. |
+| `{Time}` | `16_11_03` | Time only. |
+
+Everything that is not a placeholder is kept literally, including `_`, `[`, `]`, `-` and spaces.
+Only characters Windows does not allow in a file name (`<>:"/\\|?*` and control characters) are
+replaced by `_`, and `.mp4` is added automatically (it is not duplicated if you write it yourself).
+An empty template means the classic name.
+
+For example, `{Platform}_[{model_username}]_[{DateTime}]` produces
+`STRIPCHAT_[model1294]_[2026-12-16T16_11_03+01_00].mp4`.
+
+The settings page shows the placeholder list and a live preview. The model, platform and start
+time are also stored in a hidden index next to the recordings, so a custom name never hides a
+video from the Library, search, cleanup, compression, trimming or the action run when a video
+finishes.
 
 ## Notifications and window
 
@@ -242,8 +275,9 @@ the engine after changing them.
 | Delete videos older than | `cleanup_max_age_days` | `0` (never) | Every 10 min |
 | Max per model | `cleanup_max_gb_per_model` | `0` (no limit) | Every 10 min |
 
-Cleanup only deletes final videos in the recordings folder that match the app's session naming
-pattern. Favorites are never deleted. The settings page shows a preview of what would be deleted.
+Cleanup only deletes final videos in the recordings folder that belong to the app: classic session
+names and custom-named videos listed in the hidden index. Favorites are never deleted. The settings
+page shows a preview of what would be deleted.
 
 See [Library and stats](/docs/library#automatic-cleanup).
 
@@ -282,5 +316,6 @@ These keys are available in `config.yaml` but are not exposed in the app:
 | `audio_bitrate` | `128k` | Audio bitrate for NVENC renders. |
 | `timezone_offset_hours` | `1` | Timezone used in session names. |
 | `timezone_label` | `+01_00` | Label appended to session names. |
+| `filename_template` | `{model_username}-{platform}-{DateTime}` | Name template of the final video (`.mp4` is added automatically). |
 
 See [Configuration](/docs/configuration) for the full file.

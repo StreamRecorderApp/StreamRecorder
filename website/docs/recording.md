@@ -106,6 +106,10 @@ Session names use the model, platform, start time and timezone label:
 example_model-Chaturbate-2026-12-07T21_14_08+01_00.mp4
 ```
 
+You can change the final video name with `filename_template` (Settings → Final video → Name of the
+final video). The internal session name keeps this classic shape, so temporary folders, the render
+queue and recovery are unaffected. See [Settings → File name](/docs/settings#file-name).
+
 With **Settings → Final video → One folder per model** enabled, the output is:
 
 ```text

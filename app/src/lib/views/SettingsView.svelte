@@ -64,6 +64,28 @@
     try { preview = await get(`/cleanup/preview?days=${d}&gb=${g}`); } catch { preview = null; }
   }
 
+  const DEFAULT_FILENAME_TEMPLATE = "{model_username}-{platform}-{DateTime}";
+  const FILENAME_PLACEHOLDERS = ["{model_username}", "{Platform}", "{platform}", "{DateTime}", "{Date}", "{Time}"];
+  function filenamePreview(template: string): string {
+    const d = new Date();
+    const p = (n: number) => String(n).padStart(2, "0");
+    const off = -d.getTimezoneOffset();
+    const tz = `${off >= 0 ? "+" : "-"}${p(Math.floor(Math.abs(off) / 60))}_${p(Math.abs(off) % 60)}`;
+    const date = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+    const hms = `${p(d.getHours())}_${p(d.getMinutes())}_${p(d.getSeconds())}`;
+    const values: Record<string, string> = {
+      "{model_username}": "model1294", "{Platform}": "STRIPCHAT", "{platform}": "Stripchat",
+      "{DateTime}": `${date}T${hms}${tz}`, "{Date}": date, "{Time}": hms,
+    };
+    let name = (template || "").trim();
+    for (const [k, v] of Object.entries(values)) name = name.split(k).join(v);
+    if (!name) name = `model1294-Stripchat-${date}T${hms}${tz}`;
+    const bad = (c: string) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127 || c.charCodeAt(0) === 92 || "<>:\"/|?*".includes(c);
+    name = name.split("").map((c) => (bad(c) ? "_" : c)).join("").replace(/[ .]+$/, "");
+    return name.toLowerCase().endsWith(".mp4") ? name : name + ".mp4";
+  }
+  const filenameExample = $derived(filenamePreview(s?.filename_template ?? ""));
+
   async function save(ev?: SubmitEvent) {
     ev?.preventDefault();
     if (!s) return;
@@ -226,6 +248,12 @@
           <div class="fld col">
             <div><b>{t("set.watermark")}</b><small>{t("set.watermarkHint")}</small></div>
             <input type="text" maxlength="64" bind:value={s.watermark_text} placeholder="StreamRecorder" />
+          </div>
+          <div class="fld col">
+            <div><b>{t("set.filename")}</b><small>{t("set.filenameHint")}</small></div>
+            <input type="text" maxlength="200" bind:value={s.filename_template} placeholder={DEFAULT_FILENAME_TEMPLATE} />
+            <small>{#each FILENAME_PLACEHOLDERS as ph (ph)}<code>{ph}</code> {/each}</small>
+            <div class="preview">{t("set.filenamePreview")} <code>{filenameExample}</code></div>
           </div>
           <div class="fld">
             <div><b>{t("set.mergeGap")}</b><small>{t("set.noMerge")}</small></div>

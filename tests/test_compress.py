@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from core import compress as compress_mod
+from core import filenames
 from core.compress import LibraryCompressor
 
 NAME = "Modelo-Chaturbate-2026-12-14T12_00_00+01_00.mp4"
@@ -48,6 +49,15 @@ def test_plan_filters(tmp_path):
     comp = LibraryCompressor(_mgr(tmp_path))
     plan = comp.plan(older_than_days=1, min_mb=50)
     assert plan == [big]
+
+
+def test_plan_accepts_custom_names_from_index(tmp_path):
+    custom = _old(tmp_path / "Modelo" / "STRIPCHAT_[Modelo]_[2026-12-14T12_00_00+01_00].mp4")
+    _old(tmp_path / "Modelo" / "sin indice.mp4")  # no es un video de la app
+    filenames.register_output(tmp_path, custom, model="stripchat::modelo", start=1.0,
+                              username="Modelo", platform="Stripchat")
+    comp = LibraryCompressor(_mgr(tmp_path))
+    assert comp.plan(older_than_days=1, min_mb=50) == [custom]
 
 
 def test_plan_with_explicit_paths(tmp_path):
