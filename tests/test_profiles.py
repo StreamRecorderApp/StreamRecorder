@@ -348,7 +348,8 @@ def test_expand_media_sources_uses_the_public_links():
         {"kind": "video", "title": "Vídeo gratis", "url": "https://cdn.example/vcover.jpg", "set_id": 8},
         {"kind": "photo", "title": "Sin id", "url": "https://cdn.example/c.jpg"},
     ]
-    out = asyncio.run(_expand_media_sources(Conn(), items))
+    out, failed = asyncio.run(_expand_media_sources(Conn(), items))
+    assert failed == 0
     assert [x["url"] for x in out] == [
         "https://cdn.example/a.jpg", "https://cdn.example/b.jpg",
         "https://cdn.example/vcover.jpg", "https://cdn.example/c.jpg",
@@ -356,6 +357,58 @@ def test_expand_media_sources_uses_the_public_links():
     assert out[0]["title"].endswith("(1/2)") and out[1]["title"].endswith("(2/2)")
     assert out[2]["video_url"] == "https://cdn.example/v.mp4"
     assert out[2]["kind"] == "video"
+
+
+def test_media_wanted_detects_missing_and_truncated(tmp_path, monkeypatch):
+    from core import profiles as pr
+
+    monkeypatch.setattr(pr, "CACHE_DIR", tmp_path / "profiles")
+    monkeypatch.setattr(pr, "MEDIA_DIR", tmp_path / "profiles" / "media")
+    assert pr.media_wanted("chaturbate", "Modelo", None)
+    old = {"ok": True, "schema": pr.PROFILE_SCHEMA - 1, "fetched_at": 1, "media": []}
+    assert pr.media_wanted("chaturbate", "Modelo", old)
+    cur = {"ok": True, "schema": pr.PROFILE_SCHEMA, "fetched_at": 1, "media": []}
+    assert not pr.media_wanted("chaturbate", "Modelo", cur)
+    mid = "a1b2c3d4e5f60718"
+    d = pr._media_dir("chaturbate", "Modelo")
+    d.mkdir(parents=True)
+    (d / f"{mid}.img").write_bytes(b"\xff\xd8\xff\xe0short")
+    cur["media"] = [{"id": mid, "kind": "photo"}]
+    assert pr.media_wanted("chaturbate", "Modelo", cur)
+    (d / f"{mid}.img").write_bytes(b"\xff\xd8\xff\xe0" + b"x" * 10 + b"\xff\xd9")
+    assert not pr.media_wanted("chaturbate", "Modelo", cur)
+    cur["media"][0]["video"] = True
+    assert pr.media_wanted("chaturbate", "Modelo", cur)
+    (d / f"{mid}.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42")
+    assert not pr.media_wanted("chaturbate", "Modelo", cur)
+
+
+def test_old_profile_schema_is_refreshed_once(tmp_path, monkeypatch):
+    import asyncio
+    import json
+    import time
+    from core import profiles as pr
+
+    monkeypatch.setattr(pr, "CACHE_DIR", tmp_path / "profiles")
+    monkeypatch.setattr(pr, "MEDIA_DIR", tmp_path / "profiles" / "media")
+    pr.CACHE_DIR.mkdir(parents=True)
+    jp, _ = pr._paths("chaturbate", "Modelo")
+    jp.write_text(json.dumps({
+        "ok": True, "schema": pr.PROFILE_SCHEMA - 1, "fetched_at": time.time(),
+        "media": [], "avatar_url": None,
+    }), encoding="utf-8")
+    calls = []
+
+    async def fake_fetch(conn, user):
+        calls.append(user)
+        return {"ok": True, "avatar_url": None, "extra": [], "links": []}
+
+    monkeypatch.setitem(pr.FETCHERS, "chaturbate", fake_fetch)
+    res = asyncio.run(pr.get_profile({"chaturbate": object()}, "chaturbate", "Modelo"))
+    assert res["cached"] is False and calls == ["Modelo"]
+    assert res["schema"] == pr.PROFILE_SCHEMA
+    res2 = asyncio.run(pr.get_profile({"chaturbate": object()}, "chaturbate", "Modelo"))
+    assert res2["cached"] is True and len(calls) == 1
 
 
 def test_without_online_hides_web_data():

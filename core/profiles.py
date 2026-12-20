@@ -29,7 +29,7 @@ from urllib.parse import urlparse
 CACHE_DIR = Path("profiles")  # relativa a la carpeta de datos (el motor trabaja allí)
 MEDIA_DIR = CACHE_DIR / "media"
 TTL_SECONDS = 3 * 86400
-PROFILE_SCHEMA = 2  # 2: incluye nombre real y fecha de nacimiento
+PROFILE_SCHEMA = 3  # 3: galería pública descargada (2: nombre real y fecha de nacimiento)
 VALID_USER = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
 VALID_MEDIA_ID = re.compile(r"^[a-f0-9]{8,40}$")
 _locks: dict[str, asyncio.Lock] = {}
@@ -779,20 +779,58 @@ def _image_complete(data: bytes) -> bool:
     return mime == "image/webp" and len(data) >= 16
 
 
+_MEDIA_CHECK: dict[str, tuple[int, int, bool]] = {}
+
+
 def _saved_image_ok(path: Path) -> bool:
     try:
-        return _image_complete(path.read_bytes())
+        st = path.stat()
+        key = str(path)
+        hit = _MEDIA_CHECK.get(key)
+        if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+            return hit[2]
+        ok = _image_complete(path.read_bytes())
+        _MEDIA_CHECK[key] = (st.st_mtime_ns, st.st_size, ok)
+        return ok
     except OSError:
         return False
 
 
 def _saved_video_ok(path: Path) -> bool:
     try:
+        st = path.stat()
+        key = str(path)
+        hit = _MEDIA_CHECK.get(key)
+        if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+            return hit[2]
         with path.open("rb") as fh:
             head = fh.read(32)
-        return path.stat().st_size > 0 and b"ftyp" in head
+        ok = st.st_size > 0 and b"ftyp" in head
+        _MEDIA_CHECK[key] = (st.st_mtime_ns, st.st_size, ok)
+        return ok
     except OSError:
         return False
+
+
+def media_wanted(platform: str, user: str, prof: dict | None) -> bool:
+    """True si a este perfil le falta por descargar algo de su galería pública."""
+    if not isinstance(prof, dict) or not prof.get("ok"):
+        return True
+    if int(prof.get("schema") or 0) < PROFILE_SCHEMA:
+        return True
+    if prof.get("media_pending"):
+        return True
+    for m in prof.get("media") or []:
+        if not isinstance(m, dict) or not m.get("id"):
+            continue
+        img = media_file(platform, user, str(m["id"]))
+        if img is None or not _saved_image_ok(img):
+            return True
+        if m.get("video"):
+            vid = media_file(platform, user, str(m["id"]), video=True)
+            if vid is None or not _saved_video_ok(vid):
+                return True
+    return False
 
 
 def image_mime(path: Path) -> str:
@@ -897,11 +935,15 @@ async def _download_video(conn, url: str, dest: Path, referer: str = "") -> bool
         return False
 
 
-async def _expand_media_sources(conn, items: list[dict]) -> list[dict]:
-    """Cambia un conjunto de la galería por sus URLs públicas completas (fotos o vídeo)."""
+async def _expand_media_sources(conn, items: list[dict]) -> tuple[list[dict], int]:
+    """Cambia un conjunto de la galería por sus URLs públicas completas (fotos o vídeo).
+
+    Devuelve (elementos, conjuntos que no se pudieron resolver).
+    """
     resolver = getattr(conn, "photo_video_links", None)
     out: list[dict] = []
     resolved = 0
+    failed = 0
     for item in items:
         if not isinstance(item, dict):
             continue
@@ -919,6 +961,8 @@ async def _expand_media_sources(conn, items: list[dict]) -> list[dict]:
                         await asyncio.sleep(20)
         if not links:
             out.append(item)
+            if set_id:
+                failed += 1
             continue
         cover = _http_url(item.get("url"))
         for i, link in enumerate(links[:30]):
@@ -931,7 +975,7 @@ async def _expand_media_sources(conn, items: list[dict]) -> list[dict]:
                 entry["title"] = f"{item.get('title') or 'Foto'} ({i + 1}/{len(links)})"
             out.append(entry)
         await asyncio.sleep(1.5)  # las galerías también cuentan para el límite de la plataforma
-    return out
+    return out, failed
 
 
 async def _store_media(conn, platform: str, user: str, raw_items: list[dict], *,
@@ -1078,7 +1122,7 @@ async def get_profile(connectors: dict, platform: str, user: str, refresh: bool 
             return ({**_without_online(old), "cached": True, "stale": True, "msg": prof.get("msg")}
                     if old else prof)
         raw_platform_media = prof.pop("_media_sources", []) or []
-        raw_platform_media = await _expand_media_sources(conn, raw_platform_media)
+        raw_platform_media, failed_sets = await _expand_media_sources(conn, raw_platform_media)
         has_video = any(isinstance(m, dict) and m.get("video_url") for m in raw_platform_media)
         try:
             media = await asyncio.wait_for(
@@ -1088,6 +1132,7 @@ async def get_profile(connectors: dict, platform: str, user: str, refresh: bool 
         except Exception:
             media = []
         prof["media"] = media
+        prof["media_pending"] = bool(failed_sets)
         prof["schema"] = PROFILE_SCHEMA
         prof["fetched_at"] = time.time()
         CACHE_DIR.mkdir(exist_ok=True)
