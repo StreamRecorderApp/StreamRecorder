@@ -269,48 +269,6 @@ def test_parse_amateur_from_meta_tags():
     assert full["is_live"] is True and full["followers"] == 70
 
 
-def test_parse_bing_images_and_clean_online_results():
-    import html as html_mod
-    import json
-    from core.profiles import _clean_online_results, _parse_bing_images
-
-    def iusc(t, murl, turl, purl, desc=""):
-        return ('<a class="iusc" m="%s" href="#">x</a>' % html_mod.escape(
-            json.dumps({"t": t, "desc": desc, "murl": murl, "turl": turl, "purl": purl})))
-
-    page = "".join([
-        iusc("modelo chaturbate", "https://cdn.example/1.jpg", "https://th.example/1.jpg", "https://cdn.example/page1"),
-        iusc("modelo chaturbate leak", "https://cdn.example/2.jpg", "https://th.example/2.jpg", "https://camwhores.tv/x"),
-        iusc("modelo chaturbate onlyfans", "https://cdn.example/3.jpg", "https://th.example/3.jpg", "https://cdn.example/of"),
-        iusc("otra modelo", "https://cdn.example/4.jpg", "https://th.example/4.jpg", "https://cdn.example/page4"),
-        iusc("modelo receta", "https://cdn.example/5.jpg", "https://th.example/5.jpg", "https://cooking.example/5"),
-        iusc("modelo chaturbate video", "https://cdn.example/6.jpg", "https://th.example/6.jpg", "https://pornhub.com/view_video.php?viewkey=abc"),
-    ])
-    parsed = _parse_bing_images(page)
-    assert len(parsed) == 6
-    assert parsed[0]["murl"] == "https://cdn.example/1.jpg"
-    res = _clean_online_results(parsed, "modelo", "Modelo", "chaturbate")
-    assert [x["source"] for x in res["photos"]] == ["https://cdn.example/page1"]
-    assert res["photos"][0]["image"] == "https://cdn.example/1.jpg"
-    assert [x["source"] for x in res["videos"]] == ["https://pornhub.com/view_video.php?viewkey=abc"]
-    assert len(res["sources"]) == 2
-
-
-def test_parse_bing_videos():
-    import html as html_mod
-    import json
-    from core.profiles import _parse_bing_videos
-
-    meta = html_mod.escape(json.dumps({
-        "murl": "https://www.youtube.com/watch?v=abc", "turl": "https://th.bing.com/t.jpg",
-        "pgurl": "https://www.youtube.com/watch?v=abc",
-    }))
-    page = f'<div mmeta="{meta}"><div class="mc_vtvc_title" title="Modelo chaturbate video"></div></div>'
-    out = _parse_bing_videos(page)
-    assert out == [{"t": "Modelo chaturbate video", "purl": "https://www.youtube.com/watch?v=abc",
-                    "turl": "https://th.bing.com/t.jpg", "murl": "", "desc": ""}]
-
-
 def test_media_file_validation_and_storage(tmp_path, monkeypatch):
     import asyncio
     from core import profiles as pr
@@ -343,69 +301,18 @@ def test_media_file_validation_and_storage(tmp_path, monkeypatch):
 
     monkeypatch.setattr(pr, "_download_media", fake_download)
     items = [
-        {"kind": "photo", "title": "Online", "source": "https://site.example/p", "image": "https://cdn.example/murl.jpg",
-         "thumb": "https://bing.example/turl.jpg", "referer": "https://bing.example/"},
-        {"kind": "video", "title": "Vídeo", "source": "https://site.example/v", "thumb": "https://bing.example/v.jpg",
-         "referer": "https://bing.example/"},
+        {"kind": "photo", "title": "Pública", "source": "https://site.example/p", "image": "https://cdn.example/murl.jpg",
+         "thumb": "https://cdn.example/turl.jpg", "referer": "https://site.example/"},
+        {"kind": "video", "title": "Vídeo", "source": "https://site.example/v", "thumb": "https://cdn.example/v.jpg",
+         "referer": "https://site.example/"},
     ]
-    stored = asyncio.run(pr._store_media(object(), "chaturbate", "Modelo", items, origin="online", limit_per_kind=(6, 4)))
+    stored = asyncio.run(pr._store_media(object(), "chaturbate", "Modelo", items, origin="platform", limit_per_kind=(6, 4)))
     assert [s["kind"] for s in stored] == ["photo", "video"]
-    assert all(s["origin"] == "online" for s in stored)
+    assert all(s["origin"] == "platform" for s in stored)
     assert calls[0][:2] == ("img", "https://cdn.example/murl.jpg")
-    assert any(c[1] == "https://bing.example/turl.jpg" for c in calls)
+    assert any(c[1] == "https://cdn.example/turl.jpg" for c in calls)
     for s in stored:
         assert pr.media_file("chaturbate", "Modelo", s["id"]) is not None
-
-
-def test_get_profile_keeps_previous_online_on_search_error(tmp_path, monkeypatch):
-    import asyncio
-    import json
-    from core import profiles as pr
-
-    monkeypatch.setattr(pr, "CACHE_DIR", tmp_path / "profiles")
-    monkeypatch.setattr(pr, "MEDIA_DIR", tmp_path / "profiles" / "media")
-    pr.CACHE_DIR.mkdir(parents=True)
-    mid = "0123456789abcdef"
-    md = pr._media_dir("chaturbate", "Modelo")
-    md.mkdir(parents=True)
-    (md / f"{mid}.img").write_bytes(b"\xff\xd8\xff\xe0x")
-    import time as _time
-    old = {
-        "ok": True, "fetched_at": _time.time(), "avatar_url": None,
-        "online": {"status": "ok", "queried_at": 1, "sources": [{"title": "t", "url": "https://x.example/", "host": "x.example"}]},
-        "other_profiles": [{"platform": "stripchat", "label": "Stripchat", "url": "https://stripchat.com/Modelo"}],
-        "media": [{"id": mid, "kind": "photo", "title": "Foto", "source": "https://x.example/", "origin": "online", "host": "x.example"}],
-        "extra": [],
-    }
-    jp, _ = pr._paths("chaturbate", "Modelo")
-    jp.write_text(json.dumps(old), encoding="utf-8")
-
-    async def fake_fetch(conn, user):
-        return {"ok": True, "avatar_url": None, "extra": [], "links": [], "_media_sources": []}
-
-    async def fake_online(*args, **kwargs):
-        raise RuntimeError("HTTP 429")
-
-    monkeypatch.setitem(pr.FETCHERS, "chaturbate", fake_fetch)
-    monkeypatch.setattr(pr, "_online_enrich", fake_online)
-    res = asyncio.run(pr.get_profile({"chaturbate": object()}, "chaturbate", "Modelo", refresh=True, online=True))
-    assert res["online"]["status"] == "ok" and res["online"]["stale"] is True
-    assert res["online"]["sources"][0]["host"] == "x.example"
-    assert res["other_profiles"][0]["platform"] == "stripchat"
-    assert any(m["id"] == mid and m["origin"] == "online" for m in res["media"])
-
-
-def test_profile_online_search_setting(data_dir):
-    from core.config_manager import ConfigManager, DEFAULT_CONFIG
-    from web_panel import apply_settings_mapping
-
-    assert DEFAULT_CONFIG["settings"]["profile_online_search"] is True
-    cm = ConfigManager(data_dir / "config.yaml")
-    # como en el formulario: la casilla ausente es desactivada
-    apply_settings_mapping(cm, {}, manage_autostart=False)
-    assert cm.data["settings"]["profile_online_search"] is False
-    apply_settings_mapping(cm, {"profile_online_search": True}, manage_autostart=False)
-    assert cm.data["settings"]["profile_online_search"] is True
 
 
 def test_without_online_hides_web_data():
@@ -416,10 +323,9 @@ def test_without_online_hides_web_data():
         "other_profiles": [{"platform": "stripchat"}],
         "media": [{"id": "a", "origin": "online"}, {"id": "b", "origin": "platform"}],
     }
-    off = _without_online(p, online=False)
+    off = _without_online(p)
     assert "online" not in off and "other_profiles" not in off
     assert [m["id"] for m in off["media"]] == ["b"]
-    assert _without_online(p, online=True) is p
 
 
 def test_auth_routes_for_profile_files_exist():

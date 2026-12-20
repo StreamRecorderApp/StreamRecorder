@@ -6,12 +6,6 @@ intereses/servicios, seguidores, edad (si no la oculta), zona que indica, enlace
 descripción o lista de deseos, datos físicos, foto/vídeos públicos del perfil y estado. Nunca se
 accede a contenido privado o de pago.
 
-Además, si está activado el ajuste `profile_online_search`, al abrir la ficha se busca en internet
-con el nombre de usuaria y la plataforma (Bing Images) para enseñar fotos/vídeos públicos y
-enlaces con su origen, y se comprueba si la misma usuaria tiene perfil público en las otras
-plataformas soportadas. Los resultados se guardan en la caché y se muestran con su fuente; si la
-búsqueda falla o está limitada, la ficha sigue funcionando con los datos de la plataforma.
-
 Si la modelo está en tu lista en otra plataforma con el mismo nombre y esta no tiene foto, se
 aprovecha la de la otra (se indica de dónde viene).
 
@@ -30,23 +24,18 @@ import shutil
 import time
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import quote_plus, urlparse
+from urllib.parse import urlparse
 
 CACHE_DIR = Path("profiles")  # relativa a la carpeta de datos (el motor trabaja allí)
 MEDIA_DIR = CACHE_DIR / "media"
 TTL_SECONDS = 3 * 86400
-PROFILE_SCHEMA = 2  # 2: incluye nombre real, fecha de nacimiento y búsqueda online
+PROFILE_SCHEMA = 2  # 2: incluye nombre real y fecha de nacimiento
 VALID_USER = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
 VALID_MEDIA_ID = re.compile(r"^[a-f0-9]{8,40}$")
 _locks: dict[str, asyncio.Lock] = {}
 
 PLATFORM_LABELS = {"chaturbate": "Chaturbate", "stripchat": "Stripchat", "amateurtv": "AmateurTV"}
 PLATFORM_ALIASES = {"amateur": "amateurtv", "es.amateur": "amateurtv"}
-OTHER_PLATFORMS = {
-    "chaturbate": ("stripchat", "amateurtv"),
-    "stripchat": ("chaturbate", "amateurtv"),
-    "amateurtv": ("chaturbate", "stripchat"),
-}
 
 LANG_NAMES = {
     "en": "inglés", "es": "español", "it": "italiano", "fr": "francés", "de": "alemán", "pt": "portugués",
@@ -61,40 +50,6 @@ SEARCH_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
-BING_IMAGES_ASYNC = "https://www.bing.com/images/async?q={query}&first=0&count=35&adlt=off&mmasync=1"
-BING_IMAGES_SEARCH = "https://www.bing.com/images/search?q={query}&first=1&count=35&adlt=off&form=HDRSC2"
-BING_VIDEOS_SEARCH = "https://www.bing.com/videos/search?q={query}&format=rss"
-_search_lock: asyncio.Lock | None = None
-_search_last = 0.0
-
-_BLOCKED_WORDS = (
-    "underage", "minor", "child", "preteen", "loli", "shota", "jailbait", "incest", "bestiality",
-    "rape", "leak", "onlyfans", "fansly", "patreon", "manyvids", "private show", "show privado",
-    "privados", "private video", "private recording", "clips4sale", "iwantclips", "extralunchmoney",
-    "camwhores", "reallifecam", "thothub", "fapello",
-)
-_BLOCKED_DOMAINS = (
-    "onlyfans.com", "fansly.com", "patreon.com", "manyvids.com", "mym.fans", "fanvue.com",
-    "clips4sale.com", "iwantclips.com", "extralunchmoney.com", "camwhores.tv", "camwhoresbay.com",
-    "reallifecam.com", "thothub.tv", "fapello.com",
-)
-_ADULT_TOKENS = (
-    "chaturbate", "stripchat", "amateur.tv", "amateurtv", "camsoda", "webcam", "camwh", "hotrecs",
-    "modelsonlive", "camsweb", "webcam-record", "porn", "sex", "xxx", "nude", "naked", "erotic",
-    "adult", "milf", "fetish",
-)
-_ADULT_HOST_WORDS = ("porn", "cam", "sex", "adult", "xxx", "tube")
-_VIDEO_HOSTS = (
-    "youtube.com", "youtu.be", "xvideos.com", "pornhub.com", "xhamster.com", "redtube.com",
-    "youporn.com", "spankbang.com", "eporner.com", "tnaflix.com", "dailymotion.com", "vimeo.com",
-    "redgifs.com", "vk.com", "ok.ru",
-)
-_VIDEO_PATH_RE = re.compile(r"(?:^|/)(?:videos?|watch|video)(?:/|$)|[?&]v=|youtu\.be/", re.I)
-
-_IMAGE_MAGIC = {
-    b"\xff\xd8\xff": "image/jpeg",
-    b"\x89PNG\r\n\x1a\n": "image/png",
-}
 
 
 def _key(platform: str, user: str) -> str:
@@ -893,7 +848,7 @@ async def _store_media(conn, platform: str, user: str, raw_items: list[dict], *,
             "id": mid, "kind": kind, "title": title, "source": source,
             "origin": origin, "host": urlparse(source).netloc.lower() if source else "",
             "url": url, "fallback": fallback,
-            "referer": item.get("referer") or ("https://www.bing.com/" if origin == "online" else source),
+            "referer": item.get("referer") or source,
         })
     if not selected:
         return []
@@ -946,293 +901,9 @@ def _other_avatar(platform: str, user: str) -> tuple[str, Path] | None:
     return None
 
 
-# --------------------------------------------------------------------------- búsqueda online
-def _parse_bing_images(text: str) -> list[dict]:
-    """Extrae los resultados de imagen incrustados por Bing en su HTML/async."""
-    if not text:
-        return []
-    patterns = (
-        re.compile(r'<a[^>]+class="iusc"[^>]+m="([^"]+)"', re.S),
-        re.compile(r'<a[^>]+m="([^"]+)"[^>]+class="iusc"', re.S),
-    )
-    out: list[dict] = []
-    for rx in patterns:
-        for raw in rx.findall(text):
-            try:
-                d = json.loads(html.unescape(raw))
-            except Exception:
-                continue
-            if not isinstance(d, dict):
-                continue
-            item = {k: _clean_text(d.get(k), 300) for k in ("t", "desc", "murl", "turl", "purl")}
-            if item["purl"] or item["murl"]:
-                out.append(item)
-        if out:
-            break
-    return out
-
-
-def _parse_bing_videos(text: str) -> list[dict]:
-    """Resultados de vídeo que Bing incrusta en la página cuando se pide en formato RSS."""
-    if not text:
-        return []
-    metas = list(re.finditer(r'\bmmeta="([^"]+)"', text))
-    out: list[dict] = []
-    seen: set[str] = set()
-    for i, m in enumerate(metas):
-        try:
-            d = json.loads(html.unescape(m.group(1)))
-        except Exception:
-            continue
-        if not isinstance(d, dict):
-            continue
-        purl = _clean_text(d.get("murl") or d.get("pgurl"), 300)
-        turl = _clean_text(d.get("turl"), 300)
-        if not purl or not turl or purl in seen:
-            continue
-        end = metas[i + 1].start() if i + 1 < len(metas) else min(len(text), m.end() + 6000)
-        chunk = text[m.end():min(end, m.end() + 6000)]
-        title = ""
-        tm = (re.search(r'class="[^"]*mc_vtvc_title[^"]*"[^>]*title="([^"]*)"', chunk)
-              or re.search(r'<div[^>]+class="[^"]*mc_vtvc_title[^"]*"[^>]*>(.*?)</div>', chunk, re.S))
-        if tm:
-            title = _clean_text(re.sub(r"<[^>]+>", " ", tm.group(1)), 140)
-        seen.add(purl)
-        out.append({"t": title, "purl": purl, "turl": turl, "murl": "", "desc": ""})
-    return out
-
-
-def _norm_handle(text: object) -> str:
-    return re.sub(r"[^a-z0-9]+", "", str(text or "").lower())
-
-
-def _looks_like_video(source: str, title: str, thumb: str) -> bool:
-    host = (urlparse(source).hostname or "").lower()
-    if any(host == h or host.endswith("." + h) for h in _VIDEO_HOSTS):
-        return True
-    if _VIDEO_PATH_RE.search(urlparse(source).path or ""):
-        return True
-    thumb_host = (urlparse(thumb).hostname or "").lower()
-    if "ytimg.com" in thumb_host or "yt3.ggpht.com" in thumb_host:
-        return True
-    low = (title or "").lower()
-    return " video" in f" {low}" or "vídeo" in low
-
-
-def _has_adult_context(text: str, host: str) -> bool:
-    if any(tok in text for tok in _ADULT_TOKENS):
-        return True
-    if any(word in host for word in _ADULT_HOST_WORDS):
-        return True
-    hostname = host.lower()
-    return hostname.endswith((".xxx", ".porn", ".sex", ".adult"))
-
-
-def _clean_online_results(items: list[dict], user: str, display_name: str | None, platform: str) -> dict:
-    handle_norm = _norm_handle(user)
-    name_norm = _norm_handle(display_name)
-    if len(handle_norm) < 3 and len(name_norm) < 3:
-        return {"photos": [], "videos": [], "sources": []}
-    seen: set[str] = set()
-    photos: list[dict] = []
-    videos: list[dict] = []
-    sources: list[dict] = []
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        title = _clean_text(item.get("t") or item.get("title") or "", 120)
-        desc = _clean_text(item.get("desc") or item.get("description") or "", 240)
-        purl = _http_url(item.get("purl") or item.get("source"))
-        murl = _http_url(item.get("murl"))
-        turl = _http_url(item.get("turl") or item.get("thumb")) or murl
-        if not (purl or murl) or not turl:
-            continue
-        source = purl or murl
-        host = (urlparse(source).hostname or "").lower()
-        text = " ".join((title, desc, purl, murl)).lower()
-        handle_norm_text = _norm_handle(text)
-        relevant = (len(handle_norm) >= 3 and handle_norm in handle_norm_text) or (
-            len(name_norm) >= 3 and name_norm in handle_norm_text
-        )
-        if not relevant:
-            continue
-        if any(word in text for word in _BLOCKED_WORDS):
-            continue
-        thumb_host = (urlparse(murl).hostname or "").lower()
-        if any(dom in host or dom in thumb_host for dom in _BLOCKED_DOMAINS):
-            continue
-        if not _has_adult_context(text, host):
-            continue
-        dedupe_key = source.rstrip("/").lower()
-        if dedupe_key in seen:
-            continue
-        seen.add(dedupe_key)
-        kind = "video" if _looks_like_video(source, title, turl) else "photo"
-        entry = {
-            "kind": kind, "title": title or host, "source": source,
-            "thumb": turl, "image": murl, "host": host,
-        }
-        if kind == "video":
-            if len(videos) < 5:
-                videos.append(entry)
-        else:
-            if len(photos) < 9:
-                photos.append(entry)
-        if len(sources) < 8:
-            sources.append({"title": title or host, "url": source, "host": host})
-    return {"photos": photos, "videos": videos, "sources": sources}
-
-
-async def _search_get(conn, url: str, referer: str) -> str:
-    global _search_lock, _search_last
-    if _search_lock is None:
-        _search_lock = asyncio.Lock()
-    async with _search_lock:
-        now = time.monotonic()
-        wait = _search_last + 1.2 - now
-        if wait > 0:
-            await asyncio.sleep(wait)
-        _search_last = time.monotonic()
-    headers = {
-        "User-Agent": SEARCH_UA,
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "en-US,en;q=0.9",
-        "Referer": referer,
-    }
-    async with conn.session.get(url, headers=headers, timeout=15) as resp:
-        if resp.status == 429:
-            raise RuntimeError("HTTP 429")
-        if resp.status != 200:
-            raise RuntimeError(f"HTTP {resp.status}")
-        return await resp.text(errors="ignore")
-
-
-async def _search_online(conn, platform: str, user: str, display_name: str | None) -> dict:
-    label = PLATFORM_LABELS.get(platform, platform)
-    queries = [f'"{user}" {label}']
-    dn = (display_name or "").strip()
-    if dn and dn.lower() != user.lower() and 2 < len(dn) <= 60:
-        queries.append(f'"{dn}" {label}')
-    queries.append(f'"{user}" {label} video')
-    raw: list[dict] = []
-    errors: list[Exception] = []
-    ok_queries = 0
-    for q in queries[:3]:
-        qe = quote_plus(q)
-        referer = "https://www.bing.com/images/search?q=" + qe
-        items: list[dict] = []
-        try:
-            text = await _search_get(conn, BING_IMAGES_ASYNC.format(query=qe), referer)
-            items = _parse_bing_images(text)
-            if not items:
-                text = await _search_get(conn, BING_IMAGES_SEARCH.format(query=qe), referer)
-                items = _parse_bing_images(text)
-            ok_queries += 1
-        except Exception as exc:
-            errors.append(exc)
-        raw.extend(items)
-    video_q = quote_plus(f'"{user}" {label}')
-    try:
-        text = await _search_get(conn, BING_VIDEOS_SEARCH.format(query=video_q),
-                                 "https://www.bing.com/videos/search?q=" + video_q)
-        raw.extend(_parse_bing_videos(text))
-        ok_queries += 1
-    except Exception as exc:
-        errors.append(exc)
-    if ok_queries == 0 and errors:
-        raise errors[-1]
-    return _clean_online_results(raw, user, display_name, platform)
-
-
-async def _safe_other_fetch(fetcher, conn, user: str) -> dict | None:
-    try:
-        res = await asyncio.wait_for(fetcher(conn, user), timeout=15)
-    except Exception:
-        return None
-    return res if isinstance(res, dict) and res.get("ok") else None
-
-
-async def _other_profiles(connectors: dict, platform: str, user: str) -> list[dict]:
-    tasks = []
-    for plat in OTHER_PLATFORMS.get(platform, ()):
-        conn = connectors.get(plat)
-        fetcher = FETCHERS.get(plat)
-        if conn is None or fetcher is None:
-            continue
-        tasks.append((plat, asyncio.create_task(_safe_other_fetch(fetcher, conn, user))))
-    out = []
-    for plat, task in tasks:
-        try:
-            res = await task
-        except Exception:
-            res = None
-        if not res:
-            continue
-        out.append({
-            "platform": plat,
-            "label": PLATFORM_LABELS.get(plat, plat),
-            "url": res.get("room_url") or "",
-            "display_name": res.get("display_name"),
-            "followers": res.get("followers"),
-            "age": res.get("age"),
-            "location": res.get("location"),
-            "languages": res.get("languages") or [],
-            "about": (res.get("about") or "")[:280],
-            "extra": (res.get("extra") or [])[:8],
-            "is_live": bool(res.get("is_live")),
-            "avatar_url": res.get("avatar_url"),
-        })
-    return out
-
-
-def _online_error_msg(exc: BaseException) -> str:
-    text = str(exc)
-    if "429" in text:
-        return "El buscador está limitando las peticiones; se reintentará al actualizar."
-    if "Timeout" in type(exc).__name__ or "timed out" in text.lower():
-        return "La búsqueda en internet tardó demasiado; se reintentará al actualizar."
-    return f"No se pudo buscar en internet ({type(exc).__name__})."
-
-
-async def _online_enrich(connectors: dict, conn, platform: str, user: str,
-                         display_name: str | None) -> tuple[dict, list[dict], list[dict]]:
-    search_res, other_res = await asyncio.gather(
-        _search_online(conn, platform, user, display_name),
-        _other_profiles(connectors, platform, user),
-        return_exceptions=True,
-    )
-    now = int(time.time())
-    online: dict = {"status": "ok", "queried_at": now, "sources": []}
-    media_items: list[dict] = []
-    if isinstance(search_res, Exception):
-        online["status"] = "error"
-        online["msg"] = _online_error_msg(search_res)
-    elif isinstance(search_res, dict):
-        sources = search_res.get("sources") or []
-        online["sources"] = sources[:8]
-        for item in (search_res.get("photos") or [])[:6]:
-            media_items.append({
-                "kind": "photo", "title": item.get("title", ""),
-                "source": item.get("source", ""), "thumb": item.get("thumb", ""),
-                "image": item.get("image", ""), "referer": item.get("source") or "https://www.bing.com/",
-            })
-        for item in (search_res.get("videos") or [])[:4]:
-            media_items.append({
-                "kind": "video", "title": item.get("title", ""),
-                "source": item.get("source", ""), "thumb": item.get("thumb", ""),
-                "referer": "https://www.bing.com/",
-            })
-        if not sources and not media_items:
-            online["status"] = "empty"
-        elif not search_res.get("photos") and not search_res.get("videos"):
-            online["status"] = "ok"
-    other_profiles = other_res if isinstance(other_res, list) else []
-    return online, other_profiles, media_items
-
-
-def _without_online(prof: dict, online: bool) -> dict:
-    """Con la búsqueda en internet desactivada, la ficha solo muestra datos de la plataforma."""
-    if online or not isinstance(prof, dict):
+def _without_online(prof: dict) -> dict:
+    """Quita restos de la antigua búsqueda en internet: la ficha solo muestra la plataforma."""
+    if not isinstance(prof, dict):
         return prof
     out = {k: v for k, v in prof.items() if k not in ("online", "other_profiles")}
     if isinstance(out.get("media"), list):
@@ -1240,14 +911,8 @@ def _without_online(prof: dict, online: bool) -> dict:
     return out
 
 
-async def get_profile(connectors: dict, platform: str, user: str, refresh: bool = False,
-                      online: bool = False) -> dict:
-    """Perfil de la caché si es reciente; si no (o si se pide), lo descarga de la plataforma.
-
-    Con `online=True` (lo activa la API si el ajuste `profile_online_search` está activo) también
-    busca fotos/vídeos públicos en internet y perfiles públicos con el mismo nombre en las otras
-    plataformas soportadas.
-    """
+async def get_profile(connectors: dict, platform: str, user: str, refresh: bool = False) -> dict:
+    """Perfil de la caché si es reciente; si no (o si se pide), lo descarga de la plataforma."""
     platform = str(platform or "").lower()
     platform = PLATFORM_ALIASES.get(platform, platform)
     if not VALID_USER.match(user or ""):
@@ -1257,11 +922,11 @@ async def get_profile(connectors: dict, platform: str, user: str, refresh: bool 
     old = cached(platform, user)
     old_fresh = bool(old and old.get("schema") == PROFILE_SCHEMA
                      and time.time() - old.get("fetched_at", 0) < TTL_SECONDS)
-    if old_fresh and not refresh and (not online or "online" in old):
-        return {**_without_online(old, online), "cached": True}
+    if old_fresh and not refresh:
+        return {**_without_online(old), "cached": True}
     conn = connectors.get(platform)
     if conn is None:
-        return {**_without_online(old, online), "cached": True, "stale": True} if old else {"ok": False, "msg": "El motor aún está arrancando."}
+        return {**_without_online(old), "cached": True, "stale": True} if old else {"ok": False, "msg": "El motor aún está arrancando."}
     lock = _locks.setdefault(_key(platform, user), asyncio.Lock())
     started = time.time()
     async with lock:
@@ -1269,16 +934,15 @@ async def get_profile(connectors: dict, platform: str, user: str, refresh: bool 
         # Solo se reutiliza si otra petición en paralelo acaba de escribir la caché mientras esperábamos
         # (con «Actualizar» se fuerza una descarga nueva aunque la caché tenga segundos).
         if (isinstance(again, dict) and again.get("schema") == PROFILE_SCHEMA
-                and again.get("fetched_at", 0) >= started
-                and (not online or "online" in again)):
-            return {**_without_online(again, online), "cached": True}
+                and again.get("fetched_at", 0) >= started):
+            return {**_without_online(again), "cached": True}
         try:
             prof = await asyncio.wait_for(FETCHERS[platform](conn, user), timeout=60)
         except Exception as e:  # incluye RateLimited (429) y cortes de red
             msg = "La plataforma está limitando las peticiones; se reintentará más tarde." if "429" in str(e) else f"No se pudo descargar el perfil ({type(e).__name__})."
             prof = {"ok": False, "msg": msg}
         if not prof.get("ok"):
-            return ({**_without_online(old, online), "cached": True, "stale": True, "msg": prof.get("msg")}
+            return ({**_without_online(old), "cached": True, "stale": True, "msg": prof.get("msg")}
                     if old else prof)
         raw_platform_media = prof.pop("_media_sources", []) or []
         try:
@@ -1288,41 +952,6 @@ async def get_profile(connectors: dict, platform: str, user: str, refresh: bool 
             )
         except Exception:
             media = []
-        other_profiles: list[dict] = []
-        stale_online_media: list[dict] = []
-        if online:
-            try:
-                online_info, other_profiles, online_media_items = await asyncio.wait_for(
-                    _online_enrich(connectors, conn, platform, user, prof.get("display_name")),
-                    timeout=35,
-                )
-            except Exception as e:
-                online_info = {"status": "error", "queried_at": int(time.time()),
-                               "msg": _online_error_msg(e), "sources": []}
-                other_profiles, online_media_items = [], []
-            if online_info.get("status") == "error" and isinstance(old, dict):
-                # Si el buscador falla (429, corte...), se conserva lo último que sí se encontró.
-                prev = old.get("online")
-                if isinstance(prev, dict) and prev.get("status") in ("ok", "empty"):
-                    online_info = {**prev, "stale": True, "msg": online_info.get("msg")}
-                    if isinstance(old.get("other_profiles"), list):
-                        other_profiles = old["other_profiles"]
-                    for m in old.get("media") or []:
-                        if (isinstance(m, dict) and m.get("origin") == "online" and m.get("id")
-                                and media_file(platform, user, str(m["id"]))):
-                            stale_online_media.append(m)
-            if online_media_items:
-                try:
-                    online_media = await asyncio.wait_for(
-                        _store_media(conn, platform, user, online_media_items, origin="online", limit_per_kind=(6, 4)),
-                        timeout=25,
-                    )
-                except Exception:
-                    online_media = []
-                media.extend(online_media)
-            media.extend(stale_online_media)
-            prof["online"] = online_info
-            prof["other_profiles"] = other_profiles
         prof["media"] = media
         prof["schema"] = PROFILE_SCHEMA
         prof["fetched_at"] = time.time()
@@ -1331,26 +960,15 @@ async def get_profile(connectors: dict, platform: str, user: str, refresh: bool 
         if prof.get("avatar_url"):
             await _download_avatar(conn, prof["avatar_url"], ip)
         if not avatar_file(platform, user):
-            for op in other_profiles:
-                au = op.get("avatar_url")
-                conn2 = connectors.get(op.get("platform", ""))
-                if au and conn2:
-                    await _download_avatar(conn2, au, ip)
-                    if avatar_file(platform, user):
-                        prof["avatar_from"] = op.get("platform")
-                        break
-            if not avatar_file(platform, user):
-                # Sin foto en esta plataforma: se usa la de otra donde la sigas con el mismo nombre
-                other = _other_avatar(platform, user)
-                if other:
-                    other_platform, other_file = other
-                    try:
-                        shutil.copyfile(other_file, ip)
-                        prof["avatar_from"] = other_platform
-                    except OSError:
-                        pass
-        for op in other_profiles:
-            op.pop("avatar_url", None)
+            # Sin foto en esta plataforma: se usa la de otra donde la sigas con el mismo nombre
+            other = _other_avatar(platform, user)
+            if other:
+                other_platform, other_file = other
+                try:
+                    shutil.copyfile(other_file, ip)
+                    prof["avatar_from"] = other_platform
+                except OSError:
+                    pass
         _cleanup_media(platform, user, {m["id"] for m in media if isinstance(m, dict) and m.get("id")})
         tmp = jp.with_suffix(".jsonpart")
         tmp.write_text(json.dumps(prof, ensure_ascii=False), encoding="utf-8")
@@ -1367,7 +985,7 @@ async def ensure_avatar(connectors: dict, platform: str, user: str) -> bool:
         return True
     # Se fuerza la descarga: si no, una ficha guardada hace días (sin foto) no se reintenta
     # hasta que caduque la caché, aunque la modelo ya esté en directo.
-    prof = await get_profile(connectors, platform, user, online=False, refresh=True)
+    prof = await get_profile(connectors, platform, user, refresh=True)
     if avatar_file(platform, user) and not avatar_is_generic(platform, user):
         return True
     url = prof.get("avatar_url") if isinstance(prof, dict) else None

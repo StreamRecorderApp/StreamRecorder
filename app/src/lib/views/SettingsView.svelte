@@ -293,10 +293,6 @@
         <section id="set-net">
           <h2>{t("set.network")}</h2>
           <p class="lead">{t("set.networkLead")}</p>
-          <div class="fld">
-            <div><b>{t("set.profileOnline")}</b><small>{t("set.profileOnlineHint")}</small></div>
-            <div class="in"><button type="button" class="sw" class:on={s.profile_online_search} role="switch" aria-checked={!!s.profile_online_search} aria-label={t("set.profileOnline")} onclick={() => (s!.profile_online_search = !s!.profile_online_search)}></button></div>
-          </div>
           <div class="fld col">
             <div><b>{t("set.proxy")}</b><small>{t("set.proxyHint")}</small></div>
             <input type="text" bind:value={s.proxy_url} placeholder="http://usuario:clave@proxy:8080" />
