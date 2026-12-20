@@ -13,7 +13,7 @@ StreamRecorder runs entirely on your machine:
 - No account, no cloud service and no telemetry. The app does not send usage data anywhere.
 - Models, settings, recordings, logs and the public profile cache stay in your local data folder.
   The profile cache includes the public profile fields (real name and birth date too when the
-  platform publishes them).
+  platform publishes them) and the public photos and video covers from the platform profiles.
 - Network connections go only to the streaming platforms you add (to check if a model is live and
   fetch the stream), the hosts of public profile photos you view, and, optionally, a webhook URL
   or proxy that you configure yourself.
