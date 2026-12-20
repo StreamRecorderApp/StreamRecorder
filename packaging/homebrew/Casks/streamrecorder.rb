@@ -1,6 +1,6 @@
 cask "streamrecorder" do
-  version "0.11.3"
-  sha256 "feb979a0384bd66536b0adf2e254cf445dcb9e6be07db51d35223d0eccb4c1ad"
+  version "0.11.4"
+  sha256 "6fbdfcecfa17613079b895517d25322a767a8be75c0c016d1b6d552ce615be3b"
 
   url "https://github.com/StreamRecorderApp/StreamRecorder/releases/download/#{version}/StreamRecorder-#{version}-macos-arm64.zip",
       verified: "github.com/StreamRecorderApp/StreamRecorder/"
