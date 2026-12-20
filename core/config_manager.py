@@ -7,6 +7,7 @@ import sys
 import tempfile
 import yaml
 
+from core.filenames import DEFAULT_FILENAME_TEMPLATE, format_filename as _format_filename
 from core.names import safe_component
 
 
@@ -96,6 +97,7 @@ DEFAULT_CONFIG = {
         "stall_seconds": 90,              # reiniciar una grabación si no llegan segmentos en X s
         "video_codec": "h264",            # h264 | hevc | av1 (NVENC)
         "watermark_text": "",             # marca de agua en el vídeo final (vacío = sin marca)
+        "filename_template": DEFAULT_FILENAME_TEMPLATE,  # nombre del vídeo final; vacío = plantilla por defecto
         "folder_per_model": True,         # guardar cada modelo en su subcarpeta
         "cleanup_max_age_days": 0,        # borrar vídeos de más de X días (0 = nunca)
         "cleanup_max_gb_per_model": 0,    # máximo de GB por modelo, borra los más antiguos (0 = sin límite)
@@ -209,4 +211,11 @@ class ConfigManager:
         clean_user = safe_component(username, "modelo")
         clean_platform = safe_component(platform, "plataforma")
         return f"{clean_user}-{clean_platform}-{dt.strftime('%Y-%m-%dT%H_%M_%S')}{tz_label}"
+
+    def format_filename(self, username: str, platform: str, start_dt: datetime | None = None,
+                        template: str | None = None) -> str:
+        """Nombre final del vídeo según `filename_template` (incluye `.mp4`)."""
+        st = self.data["settings"]
+        chosen = st.get("filename_template", DEFAULT_FILENAME_TEMPLATE) if template is None else template
+        return _format_filename(chosen, username, platform, start_dt, st)
 

@@ -18,5 +18,9 @@ settings:
   nvenc_cq: 23
   timezone_offset_hours: 1
   timezone_label: "+01_00"
+  # Final video file name. Placeholders: {model_username}, {Platform}, {platform},
+  # {DateTime}, {Date}, {Time}. Everything else is kept literally; only characters
+  # Windows does not allow are replaced. ".mp4" is added automatically.
+  filename_template: "{model_username}-{platform}-{DateTime}"
 
 # The model list no longer lives here: it is in models.yaml (see models.example.yaml).
