@@ -53,16 +53,25 @@ class NvencWorker:
         self.temp_dir.mkdir(parents=True, exist_ok=True)
         self._remove_stale_intermediates()
 
-    def apply_settings(self, config: dict) -> None:
-        """Relee ajustes (se llama antes de cada render para aplicar cambios del panel)."""
+    def apply_settings(self, config: dict, overrides: dict | None = None) -> None:
+        """Relee ajustes (se llama antes de cada render para aplicar cambios del panel).
+
+        `overrides` son los ajustes propios de una modelo (models.yaml) y pisan a los globales.
+        """
         st = config["settings"]
+        ov = overrides if isinstance(overrides, dict) else {}
+
+        def get(key: str, default):
+            return ov[key] if key in ov else st.get(key, default)
+
         self.ffmpeg_path = config["paths"]["ffmpeg_path"]
         self.output_dir = Path(config["paths"]["output_dir"])
         self.temp_dir = Path(config["paths"]["temp_dir"])
-        template = str(st.get("filename_template", filenames.DEFAULT_FILENAME_TEMPLATE) or "").strip()
+        template = str(get("filename_template", filenames.DEFAULT_FILENAME_TEMPLATE) or "").strip()
         self.filename_template = template or filenames.DEFAULT_FILENAME_TEMPLATE
+        self.folder_per_model = bool(get("folder_per_model", True))
         with self._alloc_lock:
-            alloc_key = (str(self.output_dir), self.filename_template, bool(st.get("folder_per_model", True)))
+            alloc_key = (str(self.output_dir), self.filename_template, self.folder_per_model)
             if self._allocation_key != alloc_key:
                 self._allocated_paths.clear()
                 self._allocation_key = alloc_key
@@ -73,12 +82,11 @@ class NvencWorker:
         self.preset = st.get("nvenc_preset", "p4")
         self.cq = str(st.get("nvenc_cq", 23))
         self.audio_bitrate = str(st.get("audio_bitrate", "128k"))
-        codec = str(st.get("video_codec", "h264")).lower()
+        codec = str(get("video_codec", "h264")).lower()
         self.codec = codec if codec in CODECS else "h264"
-        self.watermark_text = str(st.get("watermark_text", "") or "").strip()
-        self.folder_per_model = bool(st.get("folder_per_model", True))
+        self.watermark_text = str(get("watermark_text", "") or "").strip()
         # "copy": une los trozos sin recodificar (rápido, sin pérdida). "nvenc": recodifica con la gráfica
-        mode = str(st.get("render_mode", "copy")).lower()
+        mode = str(get("render_mode", "copy")).lower()
         self.render_mode = mode if mode in ("copy", "nvenc") else "copy"
         # Decodificación por GPU al recodificar (auto = la mejor que ofrezca el ffmpeg)
         self.hwaccel = str(st.get("hwaccel", "auto") or "auto").lower()

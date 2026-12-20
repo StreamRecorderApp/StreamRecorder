@@ -3,6 +3,10 @@
 #
 # enabled: false = paused (not watched)
 # priority: high | normal | low (who gets recorded first when there is a limit)
+# settings (optional): overrides for this model only. Allowed keys:
+#   recording_quality, render_mode, video_codec, watermark_text,
+#   folder_per_model, filename_template
+#   Empty or absent = use the global setting.
 models:
   - platform: chaturbate
     username: example_model
@@ -11,6 +15,9 @@ models:
     priority: normal
     tags: [favorites]
     notes: ""
+    settings:
+      recording_quality: 720p
+      folder_per_model: false
   - platform: amateurtv
     username: another_example
     enabled: false

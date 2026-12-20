@@ -81,3 +81,32 @@ def test_photo_video_links_uses_the_public_api(monkeypatch):
     # Un id que no es un número no llega a pedir nada
     assert asyncio.run(plat.photo_video_links("no-es-un-id")) == []
     assert len(calls) == 1
+
+def test_quality_override_is_temporary():
+    from platforms.base import quality_override, recording_quality
+    base = {"recording_quality": "best"}
+    assert recording_quality(base) == "best"
+    with quality_override("720p"):
+        assert recording_quality(base) == "720p"
+    assert recording_quality(base) == "best"
+
+
+def test_nvenc_worker_applies_model_overrides(tmp_path):
+    from core.nvenc_worker import NvencWorker
+    config = {
+        "settings": {"filename_template": "{model_username}-{platform}-{DateTime}",
+                     "folder_per_model": True, "render_mode": "copy", "video_codec": "h264",
+                     "watermark_text": ""},
+        "paths": {"output_dir": str(tmp_path / "out"), "temp_dir": str(tmp_path / "tmp"),
+                  "ffmpeg_path": "ffmpeg"},
+    }
+    worker = NvencWorker(config)
+    worker.apply_settings(config, {
+        "filename_template": "{Platform}_[{model_username}]", "folder_per_model": False,
+        "render_mode": "nvenc", "video_codec": "hevc", "watermark_text": "Marca",
+    })
+    assert worker.filename_template == "{Platform}_[{model_username}]"
+    assert worker.folder_per_model is False
+    assert worker.render_mode == "nvenc"
+    assert worker.codec == "hevc"
+    assert worker.watermark_text == "Marca"

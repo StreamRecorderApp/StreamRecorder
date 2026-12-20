@@ -25,7 +25,7 @@ from aiohttp import web
 import yaml
 
 import web_panel as wp
-from core import auth, hwaccel, library, log_buffer, models_store, profiles, system_utils
+from core import auth, auto_tags, hwaccel, library, log_buffer, models_store, profiles, system_utils
 from core.config_manager import ConfigManager, bundled_ffmpeg, ffmpeg_proxy_args, proxy_url
 from core.nvenc_worker import CODECS
 from core.session_manager import SessionManager
@@ -328,6 +328,7 @@ def register_api(
         # Modelos
         store = models_store.get_store()
         store.reload_if_changed()
+        auto = auto_tags.load()
         models = []
         for m in store.all():
             key = m.key
@@ -341,6 +342,8 @@ def register_api(
                 "state": state, "paused": not m.enabled, "notify": m.notify,
                 "focus": key in session_mgr.state.focus_models,
                 "priority": m.priority,
+                "auto_tags": auto.get(key.lower(), []),
+                "settings": m.settings,
                 "reason": session_mgr.unrecordable.get(key), "thumb": thumb,
             })
 
@@ -537,6 +540,14 @@ def register_api(
         if action == "notify":
             on = models_store.get_store().toggle_notify(key)
             return ok(f"Te avisaré cuando {user} ({plat}) se conecte." if on else f"Aviso desactivado para {user}.", notify=on)
+        if action == "settings":
+            raw = d.get("settings")
+            if not isinstance(raw, dict):
+                return fail("Ajustes no válidos.")
+            model = models_store.get_store().set_settings(key, raw)
+            if model is None:
+                return fail(f"No se encontró {user} ({plat}) en la lista.")
+            return ok(f"Ajustes de {user} guardados.", settings=model.settings)
         if action == "remove":
             removed = wp._remove_model_everywhere(plat, user)
             session_mgr.state.forget(key)

@@ -19,7 +19,7 @@ from core.postprocess import PostProcessor, clean_model_key, parse_session_name
 from core.schedule import schedule_state
 from core.telegram import telegram_loop
 from core.system_utils import drive_label, free_gb, lower_process_priority
-from core import library, log_buffer, webhooks
+from core import library, log_buffer, webhooks, auto_tags
 import time
 from platforms import (
     AmateurTVPlatform,
@@ -27,7 +27,7 @@ from platforms import (
     ChaturbatePlatform,
     StripchatPlatform,
 )
-from platforms.base import RateLimited
+from platforms.base import RateLimited, quality_override
 from web_panel import (
     cleanup_partial_renders,
     forget_orphan_dir,
@@ -295,7 +295,9 @@ async def nvenc_consumer(
             if session_mgr:
                 session_mgr.mark_rendering(session_dir, formatted_name)
             if config_mgr:
-                worker.apply_settings(config_mgr.data)
+                parsed = parse_session_name(formatted_name)
+                overrides = models_store.get_store().get_settings(parsed[0]) if parsed else {}
+                worker.apply_settings(config_mgr.data, overrides)
             def on_progress(info: dict, name: str = formatted_name) -> None:
                 if session_mgr and name in session_mgr.render_progress:
                     session_mgr.render_progress[name].update(info)
@@ -499,6 +501,11 @@ async def media_loop(connectors: dict, stop_event: asyncio.Event, interval_sec: 
                 tries = retry.get(m.key, (0, 0.0))[0] + 1
                 delay = min(6 * 3600.0, 300.0 * (2 ** min(tries - 1, 6)))
                 retry[m.key] = (tries, time.time() + delay)
+            if res.get("ok") and not res.get("stale"):
+                try:
+                    auto_tags.set_tags(m.key, profiles.suggest_tags(res))
+                except OSError as exc:
+                    print(f"[!] No se pudieron guardar las etiquetas de {m.username}: {exc}")
             try:
                 await asyncio.wait_for(stop_event.wait(), timeout=5.0)
             except asyncio.TimeoutError:
@@ -748,8 +755,10 @@ async def poll_loop(
             if await session_mgr.is_recording(username, platform_name):
                 continue
 
+            quality = store.get_settings(m_key).get("recording_quality")
             try:
-                stream_url = await connector.get_stream_url(username)
+                with quality_override(quality):
+                    stream_url = await connector.get_stream_url(username)
             except RateLimited as exc:
                 session_mgr.platform_cooldown[platform_name.lower()] = time.time() + 90
                 print(f"[!] {describe_error(exc)}. Se deja de comprobar {platform_name} un rato.")
@@ -787,18 +796,19 @@ async def poll_loop(
             ):
                 session_mgr.notify("En directo", f"{username} ({platform_name}) está emitiendo. Grabando.", f"model:{platform_name}::{username}")
 
-            await session_mgr.register_session(
-                username=username,
-                platform=platform_name,
-                coro=record_worker(
-                    platform_connector=connector,
-                    model=model,
-                    stream_url=stream_url,
-                    config_mgr=config_mgr,
-                    session_mgr=session_mgr,
-                    stop_event=session_mgr.record_stop_event,
-                ),
-            )
+            with quality_override(quality):
+                await session_mgr.register_session(
+                    username=username,
+                    platform=platform_name,
+                    coro=record_worker(
+                        platform_connector=connector,
+                        model=model,
+                        stream_url=stream_url,
+                        config_mgr=config_mgr,
+                        session_mgr=session_mgr,
+                        stop_event=session_mgr.record_stop_event,
+                    ),
+                )
 
         if session_mgr.recording_enabled and not stop_event.is_set():
             session_mgr.waiting_limit = waiting

@@ -69,6 +69,7 @@
   let tOut = $state<number | null>(null);
   let total = $state(0);
   let now = $state(0);
+  let resumedAt = $state(0);
   let saving = $state(false);
   const clock = (t: number | null) => {
     if (t == null || !isFinite(t)) return "--:--";
@@ -239,6 +240,7 @@
       resetTrim();
       now = 0;
       total = 0;
+      resumedAt = 0;
       const resume = Number(localStorage.getItem(posKey(item.p)) ?? 0);
       if (saveTimer) clearInterval(saveTimer);
       saveTimer = setInterval(savePos, 5000);
@@ -246,7 +248,12 @@
         video.src = url("/library/video?p=" + encodeURIComponent(item.p));
         video.playbackRate = speed;
         video.volume = savedVolume();
-        video.onloadedmetadata = () => { if (resume > 0 && video && resume < video.duration - 10) video.currentTime = resume; };
+        video.onloadedmetadata = () => {
+          if (resume > 0 && video && resume < video.duration - 10) {
+            video.currentTime = resume;
+            resumedAt = resume;
+          }
+        };
         video.play().catch(() => {});
       }
     });
@@ -336,6 +343,10 @@
         <button class="ghost back" onclick={close} title={t("player.backTitle")}><Icon name="back" size={16} />{t("player.back")}</button>
         <span class="faint">·</span>
         <span class="muted small">{t("player.of", { i: app.player.idx + 1, n: app.player.list.length })}</span>
+        {#if resumedAt > 0}
+          <span class="faint">·</span>
+          <button class="ghost sm" onclick={() => { seekTo(0); resumedAt = 0; }}>{t("player.resumedAt", { time: clock(resumedAt) })}</button>
+        {/if}
       </div>
 
       <div class="stage" role="presentation" ondblclick={() => setFull(!full)}>

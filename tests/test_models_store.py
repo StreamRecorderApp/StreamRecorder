@@ -78,3 +78,16 @@ def test_import_accepts_a_plain_list(tmp_path):
     ]
     assert target.import_models(entries) == (1, 0)  # el duplicado de entrada se ignora
     assert target.import_models(entries) == (0, 1)  # y al repetir ya existe
+
+def test_per_model_settings_are_filtered_and_saved(tmp_path):
+    store = _store(tmp_path, "models:\n  - platform: chaturbate\n    username: Modelo\n")
+    m = store.set_settings("chaturbate::modelo", {
+        "recording_quality": "720p", "folder_per_model": "0", "no_permitido": "x",
+        "watermark_text": "  ",
+    })
+    assert m is not None
+    assert m.settings == {"recording_quality": "720p", "folder_per_model": False}
+    assert store.get_settings("chaturbate::modelo") == m.settings
+    again = ModelsStore(store.path)
+    assert again.get_settings("chaturbate::modelo") == m.settings
+    assert again.set_settings("chaturbate::modelo", {}).settings == {}

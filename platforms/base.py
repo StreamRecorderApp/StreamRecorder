@@ -1,6 +1,8 @@
 from abc import ABC, abstractmethod
 import asyncio
 import base64
+from contextlib import contextmanager
+from contextvars import ContextVar
 import hashlib
 from pathlib import Path
 import re
@@ -24,6 +26,25 @@ KNOWN_MOUFLON_KEYS: dict[str, str] = {
     "NTK9aqcLmNFMWrpQ": "tOcYOap4Ty1l9Jzb",
     "test": "secret",
 }
+
+# Calidad propia de una modelo durante una llamada (no se mezcla entre tareas).
+_QUALITY_OVERRIDE: ContextVar[str | None] = ContextVar("sr_quality_override", default=None)
+
+
+@contextmanager
+def quality_override(quality: str | None):
+    """Fija la calidad de grabación solo durante esta llamada (y las tareas que cree)."""
+    text = str(quality or "").strip().lower()
+    token = _QUALITY_OVERRIDE.set(text or None)
+    try:
+        yield
+    finally:
+        _QUALITY_OVERRIDE.reset(token)
+
+
+def recording_quality(settings: dict) -> str:
+    """Calidad efectiva: la de la modelo si la tiene, si no la global."""
+    return _QUALITY_OVERRIDE.get() or str((settings or {}).get("recording_quality", "best"))
 
 
 class _HostThrottle:
@@ -357,7 +378,7 @@ class BasePlatform(ABC):
         self.last_master_variants = variants
         if out_variants is not None:
             out_variants.extend(variants)
-        ordered = self._quality_order(variants, str(self.settings.get("recording_quality", "best")))
+        ordered = self._quality_order(variants, recording_quality(self.settings))
         best = ordered[0] if ordered else {"url": master_url, "audio_group": None}
         best_video_url = best["url"]
         best_audio_group = best.get("audio_group")
@@ -621,7 +642,7 @@ class BasePlatform(ABC):
             # URL. El motor dará un respiro al modelo y lo reintentará más tarde.
             print(f"[!] {session_name}: no se pudo leer la lista de emisión; se reintentará más tarde")
             return session_dir
-        quality_setting = str(self.settings.get("recording_quality", "best"))
+        quality_setting = recording_quality(self.settings)
         if variants:
             self.media_variants[session_name] = variants
             best = next((v for v in variants if v["url"] == video_playlist_url), variants[0])

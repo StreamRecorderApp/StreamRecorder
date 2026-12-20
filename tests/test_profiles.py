@@ -383,6 +383,18 @@ def test_media_wanted_detects_missing_and_truncated(tmp_path, monkeypatch):
     assert not pr.media_wanted("chaturbate", "Modelo", cur)
 
 
+def test_suggest_tags_from_public_profile():
+    from core.profiles import suggest_tags
+    prof = {
+        "languages": ["español", "inglés"],
+        "location": "Provincia de La Rioja, España",
+        "interests": ["cute", "tattoos"],
+        "extra": [{"key": "gender", "value": "Mujer"}, {"key": "rating", "value": "5"}],
+    }
+    assert suggest_tags(prof) == ["español", "inglés", "España", "cute", "tattoos", "Mujer"]
+    assert suggest_tags(None) == []
+
+
 def test_old_profile_schema_is_refreshed_once(tmp_path, monkeypatch):
     import asyncio
     import json

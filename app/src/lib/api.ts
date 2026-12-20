@@ -5,6 +5,8 @@ export type ActiveRec = { name: string; media: string; mb: number; age: number; 
 export type Model = {
   key: string; platform: string; user: string; source: string; state: string;
   paused: boolean; notify: boolean; focus: boolean; priority: number; reason: string | null; thumb: string | null;
+  auto_tags?: string[];
+  settings?: Record<string, string | boolean>;
 };
 export type RenderItem = {
   name: string; pct: number | null; label: string; elapsed_str: string; duration_str: string; is_working: boolean;

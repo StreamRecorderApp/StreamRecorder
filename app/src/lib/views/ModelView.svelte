@@ -91,6 +91,49 @@
     return isNaN(d.getTime()) ? null : d.toLocaleString(i18n.lang === "es" ? "es-ES" : "en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   });
 
+  // ---------- ajustes solo para esta modelo
+  type ModelSettingsForm = {
+    recording_quality: string; render_mode: string; video_codec: string;
+    watermark_text: string; folder_per_model: string; filename_template: string;
+  };
+  const emptyModelSettings = (): ModelSettingsForm => ({
+    recording_quality: "", render_mode: "", video_codec: "",
+    watermark_text: "", folder_per_model: "", filename_template: "",
+  });
+  let modelSettings = $state<ModelSettingsForm>(emptyModelSettings());
+  let settingsFor = "";
+  let savingSettings = $state(false);
+  $effect(() => {
+    const k = key;
+    if (k === settingsFor) return;
+    settingsFor = k;
+    untrack(() => {
+      const raw = (m?.settings ?? {}) as Record<string, unknown>;
+      modelSettings = {
+        recording_quality: String(raw.recording_quality ?? ""),
+        render_mode: String(raw.render_mode ?? ""),
+        video_codec: String(raw.video_codec ?? ""),
+        watermark_text: String(raw.watermark_text ?? ""),
+        folder_per_model: raw.folder_per_model === undefined ? "" : raw.folder_per_model ? "1" : "0",
+        filename_template: String(raw.filename_template ?? ""),
+      };
+    });
+  });
+  async function saveModelSettings() {
+    if (!m) return;
+    savingSettings = true;
+    const settings: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(modelSettings)) {
+      if (v !== "") settings[k] = v;
+    }
+    if (modelSettings.folder_per_model !== "") settings.folder_per_model = modelSettings.folder_per_model === "1";
+    const res = await post<{ ok: boolean; msg: string }>("/api/model", {
+      action: "settings", platform: m.platform, username: m.user, settings,
+    }).catch(() => ({ ok: false, msg: t("common.engineDown") }));
+    savingSettings = false;
+    report(res);
+  }
+
   const user = $derived(m?.user ?? data?.user ?? userKey ?? "");
   const plat = $derived(platformName(m?.platform ?? data?.platform ?? platKey ?? ""));
   const DAYS = $derived(t("stats.weekdays").split(","));
@@ -175,6 +218,9 @@
       {#if prof.interests?.length}
         <div class="tags"><small>{interestsLabel}</small>{#each prof.interests as tag}<span>{tag}</span>{/each}</div>
       {/if}
+      {#if m?.auto_tags?.length}
+        <div class="tags"><small>{t("model.autoTags")}</small>{#each m.auto_tags as tag (tag)}<span class="auto">{tag}</span>{/each}</div>
+      {/if}
       {#if prof.wishlist}
         <div class="wish"><small>{t("model.wishlist")}</small><p>{prof.wishlist}</p></div>
       {/if}
@@ -200,6 +246,52 @@
   {:else if prof && !prof.ok}
     <div class="faint small pload">{t("model.profile", { msg: prof.msg ?? "" })} <button class="ghost sm" onclick={() => loadProfile(true)}>{t("shell.retry")}</button></div>
   {/if}
+
+  <details class="mset">
+    <summary>{t("model.perModelSettings")}</summary>
+    <p class="lead">{t("model.perModelSettingsHint")}</p>
+    <div class="mset-grid">
+      <label><span>{t("set.quality")}</span>
+        <select bind:value={modelSettings.recording_quality}>
+          <option value="">{t("model.useGlobal")}</option>
+          <option value="best">{t("set.qualityBest")}</option>
+          <option value="bitrate">{t("set.qualityBitrate")}</option>
+          <option value="1080p">{t("set.quality1080")}</option>
+          <option value="720p">{t("set.quality720")}</option>
+          <option value="480p">{t("set.quality480")}</option>
+        </select>
+      </label>
+      <label><span>{t("set.renderMode")}</span>
+        <select bind:value={modelSettings.render_mode}>
+          <option value="">{t("model.useGlobal")}</option>
+          <option value="copy">{t("set.copy")}</option>
+          <option value="nvenc">{t("set.nvenc")}</option>
+        </select>
+      </label>
+      <label><span>{t("set.codec")}</span>
+        <select bind:value={modelSettings.video_codec}>
+          <option value="">{t("model.useGlobal")}</option>
+          <option value="h264">H.264</option>
+          <option value="hevc">H.265 / HEVC</option>
+          <option value="av1">AV1</option>
+        </select>
+      </label>
+      <label><span>{t("set.folderPerModel")}</span>
+        <select bind:value={modelSettings.folder_per_model}>
+          <option value="">{t("model.useGlobal")}</option>
+          <option value="1">{t("common.yes")}</option>
+          <option value="0">{t("common.no")}</option>
+        </select>
+      </label>
+      <label class="wide"><span>{t("set.watermark")}</span>
+        <input type="text" maxlength="64" bind:value={modelSettings.watermark_text} placeholder={t("model.useGlobal")} />
+      </label>
+      <label class="wide"><span>{t("set.filename")}</span>
+        <input type="text" maxlength="200" bind:value={modelSettings.filename_template} placeholder={t("model.useGlobal")} />
+      </label>
+    </div>
+    <button class="primary sm" disabled={savingSettings} onclick={saveModelSettings}>{savingSettings ? t("set.saving") : t("set.save")}</button>
+  </details>
 
   {#if loading}
     <div class="empty">{t("set.loading")}</div>
@@ -309,6 +401,13 @@
   .fav { color: #fbbf24; }
   .dname { color: var(--muted); font-size: 14px; margin-top: 2px; }
   .profile { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px 10px; margin-bottom: 16px; }
+  .mset { margin: 0 0 18px; padding: 10px 14px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); }
+  .mset summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+  .mset .lead { margin: 6px 0 10px; }
+  .mset-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 16px; margin-bottom: 12px; }
+  .mset-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
+  .mset-grid label.wide { grid-column: 1 / -1; }
+  .mset-grid select, .mset-grid input { width: 100%; }
   .pgrid { display: flex; flex-wrap: wrap; gap: 10px 32px; }
   .pgrid small { display: block; color: var(--faint); font-size: 12.5px; }
   .pgrid b { font-weight: 600; }
@@ -318,6 +417,7 @@
   .tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
   .tags small { color: var(--faint); font-size: 12.5px; margin-right: 4px; }
   .tags span { font-size: 12.5px; padding: 1px 9px; border-radius: 99px; background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); }
+  .tags span.auto { border-style: dashed; color: var(--faint); }
   .links a { font-size: 12.5px; padding: 1px 9px; border-radius: 99px; background: var(--panel-2); border: 1px solid var(--border); color: var(--accent); text-decoration: none; }
   .links a:hover { border-color: var(--accent); }
   .wish { margin-top: 12px; } .wish small { display: block; color: var(--faint); font-size: 12.5px; margin-bottom: 4px; }

@@ -58,9 +58,27 @@ JSON, since YAML is a superset of JSON.
 | `priority` | string or number | `normal` | `alta`/`high`, `normal`, `baja`/`low`, or `2`, `1`, `0`. |
 | `tags` | list | `[]` | Free-form labels. They do not change recording behaviour. |
 | `notes` | string | `""` | Free-form notes shown with the model. |
+| `settings` | mapping | `{}` | Overrides for this model only (see below). |
 
 `username` is case-insensitive for matching, but the original spelling is kept in the file and in
 the output name.
+
+### Per-model settings
+
+The model page has a **Settings for this model** section. These keys can differ from the global
+settings for one model:
+
+| Key | Values |
+| --- | --- |
+| `recording_quality` | `best`, `bitrate`, `1080p`, `720p`, `480p`... |
+| `render_mode` | `copy` or `nvenc`. |
+| `video_codec` | `h264`, `hevc` or `av1`. |
+| `watermark_text` | Text, or empty to use the global one. |
+| `folder_per_model` | `true` or `false`. |
+| `filename_template` | Final video name template. |
+
+Empty or absent means "use the global setting". They are stored in `models.yaml` under the
+model's `settings:`. Other keys are ignored.
 
 ## URLs the app understands
 
@@ -174,6 +192,10 @@ saved photo from the other platform is used instead.
 The profile photo is also downloaded in the background for every model in the list, one at a
 time, so the Live view shows real avatars instead of initials. It can take a while with a long
 list because the engine spaces the requests to avoid platform rate limits.
+
+The model page also shows automatic tags derived from the public profile (languages, country,
+interests, gender). They are kept in `auto_tags.json` in the data folder and never overwrite the
+tags you write yourself.
 
 Profile data is optional. Recording works without it; profiles always stay limited to the
 platform's own public data.
