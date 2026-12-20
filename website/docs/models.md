@@ -163,6 +163,11 @@ refreshed on demand. If the platform does not answer, the cached copy is shown w
 AmateurTV rooms are included: their show API already publishes the photo, the topic and the
 services offered.
 
+Free public photo and video sets from the platform gallery are downloaded too. Chaturbate sets
+marked as free (no tokens, not fan-club) are resolved through its public gallery API: photos are
+stored in the local media cache and public videos play inside the app. Paid or fan-club sets are
+never downloaded.
+
 If a model is in your list on another platform with the same name and this one has no photo, the
 saved photo from the other platform is used instead.
 
