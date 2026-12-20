@@ -456,6 +456,60 @@ async def avatar_loop(connectors: dict, stop_event: asyncio.Event, interval_sec:
             continue
 
 
+async def media_loop(connectors: dict, stop_event: asyncio.Event, interval_sec: float = 30.0) -> None:
+    """Descarga la galería pública de cada modelo que aún no la tenga, de una en una.
+
+    Va en segundo plano: los modelos nuevos (sin ficha guardada) van primero y los fallos
+    se reintentan cada vez más tarde para no castigar a las plataformas.
+    """
+    retry: dict[str, tuple[int, float]] = {}
+    try:
+        await asyncio.wait_for(stop_event.wait(), timeout=30.0)
+        return
+    except asyncio.TimeoutError:
+        pass
+    while not stop_event.is_set():
+        store = models_store.get_store()
+        store.reload_if_changed()
+        models = store.all()
+        known = {m.key for m in models}
+        retry = {k: v for k, v in retry.items() if k in known}
+        now = time.time()
+        pending = []
+        for m in models:
+            if str(m.platform).lower() not in profiles.FETCHERS:
+                continue
+            if retry.get(m.key, (0, 0.0))[1] > now:
+                continue
+            cached = profiles.cached(m.platform, m.username)
+            if not profiles.media_wanted(m.platform, m.username, cached):
+                continue
+            # Primero los que no tienen ficha, luego los más antiguos
+            pending.append((0 if not cached else 1, float((cached or {}).get("fetched_at") or 0.0), m))
+        pending.sort(key=lambda x: (x[0], x[1]))
+        if pending:
+            m = pending[0][2]
+            try:
+                res = await profiles.get_profile(connectors, m.platform, m.username, refresh=True)
+            except Exception as exc:
+                res = {"ok": False, "msg": str(exc)}
+            if res.get("ok") and not res.get("stale") and not res.get("media_pending"):
+                retry.pop(m.key, None)
+            else:
+                tries = retry.get(m.key, (0, 0.0))[0] + 1
+                delay = min(6 * 3600.0, 300.0 * (2 ** min(tries - 1, 6)))
+                retry[m.key] = (tries, time.time() + delay)
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=5.0)
+            except asyncio.TimeoutError:
+                pass
+            continue  # vuelve a mirar la lista: un modelo nuevo entra el primero
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=interval_sec)
+        except asyncio.TimeoutError:
+            continue
+
+
 def _status_lines(temp_root: Path, current_dirs: list[Path], active_keys: list[str]) -> list[str]:
     lines = []
     if not active_keys:
@@ -904,6 +958,7 @@ async def main(start_recording: bool = False, port: int = 8085, host: str = "127
         session_mgr.notify_listeners.append(webhook_listener)
 
         avatar_task = asyncio.create_task(avatar_loop(connectors, stop_event))
+        media_task = asyncio.create_task(media_loop(connectors, stop_event))
         telegram_task = asyncio.create_task(
             telegram_loop(config_mgr, session_mgr, http_session, stop_event))
 
@@ -923,9 +978,10 @@ async def main(start_recording: bool = False, port: int = 8085, host: str = "127
             recovery_task.cancel()
             watchdog_task.cancel()
             avatar_task.cancel()
+            media_task.cancel()
             telegram_task.cancel()
             await asyncio.gather(reporter_task, recovery_task, watchdog_task, avatar_task,
-                                 telegram_task, return_exceptions=True)
+                                 media_task, telegram_task, return_exceptions=True)
             await session_mgr.wait_all_sessions()
             if RUNTIME.get("fast_exit"):
                 # Cierre de la app: no esperar a la cola de render; lo pendiente se rehace al abrir
