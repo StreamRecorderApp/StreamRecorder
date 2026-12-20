@@ -3,6 +3,29 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## Unreleased
+
+### Added
+- Model page: complete public profile extraction. Chaturbate adds body type, decorations, smoker
+  and drinker fields, fan club, room status and public photo/video sets. Stripchat adds topic,
+  tags, physical details, subculture, activities, ratings, rates and camera info. AmateurTV reads
+  the public page metadata alongside its show API. Real names and exact birth dates are never
+  stored, and private or paid content is never accessed.
+- Model page: online profile search (`profile_online_search`, on by default, switch it off in
+  Network and alerts). Opening a profile searches Bing Images and Videos for public photos and
+  video thumbnails with the username and platform, caches them locally and lists the source
+  pages. The same username is also checked on the other supported platforms. Piracy/leak sites,
+  private or paid sites and unrelated results are filtered out; search failures keep the previous
+  results and never break the platform profile.
+- Model page: photo and video gallery (`/api/profile/media`), wish list, full list of profile
+  fields with English/Spanish labels, online results with attribution, and links to profiles
+  found on other platforms.
+- Settings: `profile_online_search` toggle in the desktop app and the web panel.
+
+### Fixed
+- The profile **Refresh** button now forces a real redownload even if the cached profile is only a
+  few seconds old; parallel requests still share a single download.
+
 ## 0.11.4 - 2026-12-17
 
 ### Fixed
