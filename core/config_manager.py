@@ -111,6 +111,7 @@ DEFAULT_CONFIG = {
         "telegram_bot_token": "",         # bot de Telegram para controlar la app desde el móvil
         "telegram_chat_id": "",           # chat autorizado (vacío = cualquiera que escriba al bot)
         "low_priority": True,             # motor y ffmpeg con prioridad baja (no quitan fps a juegos)
+        "profile_online_search": True,    # buscar fotos/vídeos públicos y perfiles con el mismo nombre en internet
     },
     "models": [],
 }

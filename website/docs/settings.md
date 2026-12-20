@@ -166,16 +166,27 @@ a notification daemon.
 
 | Setting | Config key | Default | Applies |
 | --- | --- | --- | --- |
+| Search photos, videos and public profiles online | `profile_online_search` | `true` | Next profile open or refresh |
 | Proxy | `proxy_url` | Empty (direct) | After the engine restarts |
 | DNS servers for downloads | `dns_servers` | Empty (system) | After the engine restarts |
 | Webhook | `webhook_url` | Empty (off) | Immediately |
 | Webhook JSON body | `webhook_template` | Discord format | Immediately |
 
+### Online profile search
+
+With `profile_online_search` on, opening a model page queries Bing Images and Bing Videos with the
+username and platform, stores public photos and video thumbnails in the local data folder and
+lists the source pages. It also checks whether the same username has a public profile on the other
+supported platforms. Piracy/leak sites, private or paid sites and results without the username
+are filtered out; real names and exact birth dates are never stored. Turn it off to keep profiles
+limited to the platform's own public data. See [Models and platforms](/docs/models#public-profile-data).
+
 ### Proxy
 
 `proxy_url` sends every outgoing connection through an HTTP or HTTPS proxy
-(`http://user:pass@host:port`): platform requests, the live viewer, the downloads and ffmpeg
-recording. Useful when your IP is blocked or you want to route traffic through another country.
+(`http://user:pass@host:port`): platform requests, the live viewer, the profile and media
+downloads, the online profile search and ffmpeg recording. Useful when your IP is blocked or you
+want to route traffic through another country.
 
 ### DNS servers
 

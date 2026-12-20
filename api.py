@@ -1158,18 +1158,33 @@ def register_api(
     async def get_profile(request: web.Request) -> web.Response:
         import main as _main
         plat, user = _split_model(request)
+        config_mgr.reload()
+        online = bool(config_mgr.data["settings"].get("profile_online_search", True))
         res = await profiles.get_profile(_main.RUNTIME.get("connectors") or {}, plat, user,
-                                         refresh=request.query.get("refresh") == "1")
+                                         refresh=request.query.get("refresh") == "1", online=online)
         return web.json_response(res)
+
+    def _valid_avatar_platform(plat: str) -> str:
+        plat = profiles.PLATFORM_ALIASES.get(plat, plat)
+        return plat if plat in profiles.PLATFORM_LABELS else ""
 
     async def get_avatar(request: web.Request) -> web.StreamResponse:
         plat, user = _split_model(request)
-        if not profiles.VALID_USER.match(user or ""):
+        plat = _valid_avatar_platform(plat)
+        if not plat or not profiles.VALID_USER.match(user or ""):
             raise web.HTTPNotFound()
         f = profiles.avatar_file(plat, user)
         if not f:
             raise web.HTTPNotFound()
         return web.FileResponse(f, headers={"Cache-Control": "max-age=3600",
+                                           "Content-Type": profiles.image_mime(f)})
+
+    async def get_profile_media(request: web.Request) -> web.StreamResponse:
+        plat, user = _split_model(request)
+        f = profiles.media_file(plat, user, request.query.get("id", ""))
+        if not f:
+            raise web.HTTPNotFound()
+        return web.FileResponse(f, headers={"Cache-Control": "max-age=86400",
                                            "Content-Type": profiles.image_mime(f)})
 
     async def get_avatars(request: web.Request) -> web.Response:
@@ -1218,6 +1233,7 @@ def register_api(
     app.router.add_get("/api/updates/latest.json", update_manifest)
     app.router.add_get("/api/profile", get_profile)
     app.router.add_get("/api/profile/avatar", get_avatar)
+    app.router.add_get("/api/profile/media", get_profile_media)
     app.router.add_get("/api/profile/avatars", get_avatars)
     app.router.add_get("/api/live", live)
     app.router.add_get("/api/live/hls/{tok}.m3u8", live_hls)

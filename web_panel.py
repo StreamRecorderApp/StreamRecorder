@@ -2150,10 +2150,12 @@ def _settings_form_html(config_mgr: ConfigManager) -> str:
 
         <div class="card">
           <h2>Red y avisos</h2>
+          <label class="check"><input type="checkbox" name="profile_online_search"{chk("profile_online_search", True)} /> Buscar fotos, vídeos y perfiles públicos en internet al abrir una ficha</label>
+          <small class="muted">Consulta Bing con el nombre de usuaria y la plataforma, y comprueba si el mismo nombre existe en las otras plataformas. No busca contenido privado ni de pago. Desactivado, la ficha solo usa los datos de la plataforma.</small>
           <label class="field">
             <span>Proxy para las conexiones salientes</span>
             <input type="text" name="proxy_url" placeholder="http://usuario:clave@proxy:8080" value="{escape(str(st.get('proxy_url', '')))}" />
-            <small>Vacío = conexión directa. Proxy HTTP o HTTPS para las plataformas y las descargas. Se aplica al reiniciar el motor.</small>
+            <small>Vacío = conexión directa. Proxy HTTP o HTTPS para las plataformas, la búsqueda de perfiles y las descargas. Se aplica al reiniciar el motor.</small>
           </label>
           <label class="field">
             <span>Servidores DNS para las descargas</span>
@@ -2326,7 +2328,8 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
     st["recording_on_launch"] = launch if launch in ("off", "on", "last") else "off"
     channel = str(form.get("update_channel", st.get("update_channel", "stable")) or "stable").lower()
     st["update_channel"] = channel if channel in ("stable", "beta") else "stable"
-    for flag in ("notify_on_live", "notify_on_render", "close_to_tray", "focus_new_models"):
+    for flag in ("notify_on_live", "notify_on_render", "close_to_tray", "focus_new_models",
+                 "profile_online_search"):
         st[flag] = form.get(flag) is not None
     st["low_priority"] = form.get("low_priority") is not None
     st["record_schedule_enabled"] = form.get("record_schedule_enabled") is not None
