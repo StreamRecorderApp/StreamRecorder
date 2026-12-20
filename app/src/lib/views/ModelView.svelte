@@ -64,6 +64,13 @@
     const text = t(`model.extra.${key}`);
     return text === `model.extra.${key}` ? key : text;
   };
+  const interestsLabel = $derived(
+    prof?.interests_label_key ? t(prof.interests_label_key)
+      : (prof?.interests_label ?? t("model.interests"))
+  );
+  const photos = $derived((prof?.media ?? []).filter((x) => x.kind === "photo"));
+  const videos = $derived((prof?.media ?? []).filter((x) => x.kind === "video"));
+  const mediaSrc = (id: string) => url(`/api/profile/media?model=${encodeURIComponent(key)}&user=${encodeURIComponent(userKey)}&id=${encodeURIComponent(id)}`);
   const ago = (epoch?: number) => {
     if (!epoch) return "";
     const s = Date.now() / 1000 - epoch;
@@ -156,7 +163,45 @@
         <div class="tags links"><small>{t("model.links")}</small>{#each prof.links as link}<a href={link} onclick={(e) => { e.preventDefault(); openUrl(link); }}>{link.replace(/^https?:\/\/(www\.)?/, "").slice(0, 40)}</a>{/each}</div>
       {/if}
       {#if prof.interests?.length}
-        <div class="tags"><small>{prof.interests_label ?? t("model.interests")}</small>{#each prof.interests as t}<span>{t}</span>{/each}</div>
+        <div class="tags"><small>{interestsLabel}</small>{#each prof.interests as tag}<span>{tag}</span>{/each}</div>
+      {/if}
+      {#if prof.wishlist}
+        <div class="wish"><small>{t("model.wishlist")}</small><p>{prof.wishlist}</p></div>
+      {/if}
+      {#if photos.length || videos.length}
+        <div class="medias">
+          {#each [...photos, ...videos] as item (item.id)}
+            <button class="mt" class:vid={item.kind === "video"} title={`${item.title}${item.host ? ` · ${item.host}` : ""}`} onclick={() => item.source && openUrl(item.source)}>
+              <img loading="lazy" src={mediaSrc(item.id)} alt={item.title} />
+              {#if item.kind === "video"}<span class="mplay"><Icon name="play" size={16} /></span>{/if}
+              {#if item.origin === "online"}<span class="mtag">{t("model.onlineTag")}</span>{/if}
+            </button>
+          {/each}
+        </div>
+      {/if}
+      {#if prof.online}
+        <div class="online">
+          {#if prof.online.sources?.length}
+            <small>{t("model.onlineFound", { n: prof.online.sources.length })}{#if prof.online.stale} · {t("model.onlineStale")}{/if}</small>
+            <div class="links">
+              {#each prof.online.sources as src}<a href={src.url} onclick={(e) => { e.preventDefault(); openUrl(src.url); }} title={src.title}>{src.host || src.title}</a>{/each}
+            </div>
+          {:else if prof.online.status === "error"}
+            <small>{prof.online.msg ?? t("model.onlineError")}</small>
+          {:else if prof.online.status === "empty"}
+            <small>{t("model.onlineEmpty")}</small>
+          {/if}
+        </div>
+      {/if}
+      {#if prof.other_profiles?.length}
+        <div class="others">
+          <small>{t("model.otherProfiles")}</small>
+          {#each prof.other_profiles as op (op.platform)}
+            <button class="ghost sm" disabled={!op.url} onclick={() => op.url && openUrl(op.url)}>
+              <Icon name="external" size={13} />{op.label}{#if op.display_name} · {op.display_name}{/if}{#if op.followers != null} · {fmtNum(op.followers)} {t("model.followers").toLowerCase()}{/if}{#if op.is_live} · {t("model.liveNow")}{/if}
+            </button>
+          {/each}
+        </div>
       {/if}
       <div class="pfoot">
         <span class="faint small">{t("model.profileData", { platform: plat, cached: prof.cached ? t("model.savedAgo", { ago: ago(prof.fetched_at) }) : t("model.justFetched") })}{prof.stale ? t("model.stale") : ""}</span>
@@ -257,6 +302,18 @@
   .tags span { font-size: 12.5px; padding: 1px 9px; border-radius: 99px; background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); }
   .links a { font-size: 12.5px; padding: 1px 9px; border-radius: 99px; background: var(--panel-2); border: 1px solid var(--border); color: var(--accent); text-decoration: none; }
   .links a:hover { border-color: var(--accent); }
+  .wish { margin-top: 12px; } .wish small, .online small, .others small { display: block; color: var(--faint); font-size: 12.5px; margin-bottom: 4px; }
+  .wish p { margin: 0; white-space: pre-wrap; line-height: 1.5; color: #cfd5df; font-size: 13.5px; max-width: 80ch; display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+  .medias { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; margin-top: 14px; max-width: 720px; }
+  .mt { position: relative; aspect-ratio: 1/1; padding: 0; border-radius: 9px; overflow: hidden; background: #07090d; border: 1px solid var(--border); }
+  .mt:hover, .mt:focus-visible { border-color: var(--accent); }
+  .mt img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .mplay { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; background: rgba(0,0,0,.32); }
+  .mplay :global(svg) { width: 34px; height: 34px; padding: 8px; border-radius: 50%; background: rgba(255,255,255,.92); color: #111; }
+  .mtag { position: absolute; left: 5px; bottom: 5px; font-size: 10.5px; font-weight: 600; padding: 0 5px; border-radius: 4px; background: rgba(0,0,0,.72); color: #e7ecf5; }
+  .online, .others { margin-top: 12px; }
+  .online .links { display: flex; flex-wrap: wrap; gap: 6px; }
+  .others { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .others small { width: 100%; margin-bottom: 0; }
   .pfoot { display: flex; align-items: center; gap: 6px; margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); flex-wrap: wrap; }
   .pload { margin: -6px 0 16px; display: flex; align-items: center; gap: 8px; }
   @media (max-width: 1000px) { .charts { grid-template-columns: 1fr; } }

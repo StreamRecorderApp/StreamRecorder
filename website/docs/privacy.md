@@ -13,7 +13,15 @@ StreamRecorder runs entirely on your machine:
 - No account, no cloud service and no telemetry. The app does not send usage data anywhere.
 - Models, settings, recordings and logs stay in your local data folder.
 - Network connections go only to the streaming platforms you add (to check if a model is live and
-  fetch the stream) and, optionally, to a webhook URL or proxy that you configure yourself.
+  fetch the stream), the hosts of public profile photos you view, and, optionally, a webhook URL
+  or proxy that you configure yourself.
+- When you open a model page, if **Search photos, videos and public profiles online**
+  (`profile_online_search`, on by default) is active, the app searches Bing Images and Bing Videos
+  with the model's username and platform, and checks the other supported platforms for a public
+  profile with the same username. That request goes to `bing.com` (plus the result page you later
+  open, if any); those services receive your IP address and the search query like any normal
+  request. Public photos and video thumbnails from the results are cached locally in
+  `profiles/media/`. You can turn the search off in **Settings → Network and alerts**.
 - Update checks download `latest.json` and a signature from GitHub Releases; they send no personal
   data beyond a normal HTTPS request.
 

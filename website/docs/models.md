@@ -152,14 +152,32 @@ The migration is one-way. After it, `models.yaml` is the only source of truth.
 
 ## Public profile data
 
-The model page can show public profile information from the platform: display name, followers,
-age, location, languages, interests and last stream. It also lists what the model publishes
-about herself: gender, hair, eyes, body, fan club, and the links she writes in her description or
-wish list (Twitter, Instagram, OnlyFans...). This data is cached and refreshed on demand. If the
-platform does not answer, the cached copy is shown with a warning.
+The model page shows the public profile information the platform publishes: display name,
+followers, age (only if the model does not hide it), location, languages, interests/services,
+status, last stream, wish list and the links written in the description. It also lists the fields
+in her public profile: gender, hair, eyes, body, ethnicity, subculture, tags, height and weight
+when available, private and group rates on Stripchat, fan club and activity lists. Real names and
+exact birth dates are never stored, even if the platform returns them. This data is cached and
+refreshed on demand. If the platform does not answer, the cached copy is shown with a warning.
 
 AmateurTV rooms are included: their show API already publishes the photo, the topic and the
 services offered.
+
+### Photos, videos and profiles found online
+
+With **Network and alerts → Search photos, videos and public profiles online**
+(`profile_online_search`, on by default) active, opening a model page also searches Bing Images
+and Bing Videos for the username together with the platform. Public photos and video thumbnails
+found are stored in the local data folder (`profiles/media/`) and shown in a gallery; each item
+and each source link keeps the page it came from and opens in your browser. The same username is
+also checked on the other supported platforms (Chaturbate, Stripchat and AmateurTV), and any
+public profile found is listed with a link to it.
+
+The search only respects public data: results from piracy/leak sites and private or paid sites
+(OnlyFans, Fansly, ManyVids, Clips4Sale and similar) are dropped, as are results without the
+username and adult context. No private show, fan-club content or credential is ever accessed.
+Search requests are spaced out and cached for 3 days; if Bing rate-limits or fails, the previous
+saved results are kept and the platform profile keeps working.
 
 If a model is in your list on another platform with the same name and this one has no photo, the
 saved photo from the other platform is used instead.
@@ -168,5 +186,5 @@ The profile photo is also downloaded in the background for every model in the li
 time, so the Live view shows real avatars instead of initials. It can take a while with a long
 list because the engine spaces the requests to avoid platform rate limits.
 
-Profile data is optional. Recording works without it. Nothing is searched outside the platforms:
-a link only appears if the model published it herself.
+Profile data is optional. Recording works without it. Turn `profile_online_search` off to keep the
+profile limited to the platform's own public data.
