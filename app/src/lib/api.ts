@@ -48,7 +48,8 @@ export type ProfileOther = {
 };
 export type Profile = {
   ok: boolean; msg?: string; cached?: boolean; stale?: boolean; fetched_at?: number;
-  display_name?: string | null; about?: string; languages?: string[]; interests?: string[]; interests_label?: string;
+  display_name?: string | null; real_name?: string | null; birth_date?: string | null;
+  about?: string; languages?: string[]; interests?: string[]; interests_label?: string;
   interests_label_key?: string;
   followers?: number | null; age?: number | null; location?: string | null; status_text?: string | null;
   last_broadcast?: string | null; room_url?: string; avatar_url?: string | null;

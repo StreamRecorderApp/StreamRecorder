@@ -84,14 +84,14 @@ def test_parse_chaturbate_public_fields_and_safe_media():
     assert extra["gender"] == "female"
     assert extra["fanclub"] == "Sí (99 tokens)"
     assert extra["room_status"] == "En público"
-    assert "real_name" not in str(p) and "Nombre Real" not in str(p)
-    assert "1998-01-01" not in str(p)
+    assert p["real_name"] == "Nombre Real"
+    assert p["birth_date"] == "1998-01-01"
     media = p["_media_sources"]
     assert [m["title"] for m in media] == ["Gratis (3)", "Vídeo (2)"]
     assert media[0]["kind"] == "photo" and media[1]["kind"] == "video"
 
 
-def test_parse_stripchat_public_fields_and_no_birth_date():
+def test_parse_stripchat_public_fields_and_birth_date():
     from core.profiles import _parse_stripchat
 
     state = {"viewCam": {
@@ -134,7 +134,8 @@ def test_parse_stripchat_public_fields_and_no_birth_date():
     assert extra["camera"] == "HD, Studio"
     assert extra["gender"] == "Female" and "broadcast_type" not in extra
     assert extra["pornstar"] == "Sí"
-    assert "birthDate" not in str(p) and "2001-02-03" not in str(p) and "Nombre" not in str(p)
+    assert p["real_name"] == "Nombre"
+    assert p["birth_date"] == "2001-02-03"
     assert p["_media_sources"][0]["url"] == "https://img.example/preview.jpg"
     # edad oculta
     state["viewCam"]["model"]["isAgeHidden"] = True
@@ -158,10 +159,12 @@ def test_parse_amateur_from_meta_tags():
     assert "AmateurTV no encuentra" in _parse_amateur({}, "modelo", "")["msg"]
     full = _parse_amateur({
         "status": "online", "isPublic": True, "name": "Modelo", "age": 30,
+        "realName": "Nombre Amateur", "birthDate": "1995-06-15",
         "aboutMe": "Hola <b>a todos</b>", "languages": ["es", "fr"],
         "normalPrivateSkills": [{"name": "Masaje"}], "country": "ES", "city": "Sevilla",
         "height": 165, "weight": 55, "followers": 70, "lastBroadcast": "2026-12-18",
     }, "modelo")
+    assert full["real_name"] == "Nombre Amateur" and full["birth_date"] == "1995-06-15"
     assert full["about"] == "Hola a todos"
     assert full["languages"] == ["español", "francés"]
     assert full["interests"] == ["Masaje"]
