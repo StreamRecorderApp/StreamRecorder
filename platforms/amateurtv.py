@@ -61,23 +61,34 @@ class AmateurTVPlatform(BasePlatform):
         try:
             async with self.session.get(API_URL.format(user=clean_user), headers=headers, timeout=15) as resp:
                 if resp.status != 200:
+                    self.unrecordable.pop(clean_user.lower(), None)
+                    self._diag(clean_user, f"[!] AmateurTV respondió HTTP {resp.status} al comprobar {clean_user}; "
+                                           "no se puede saber si está en directo")
                     return None
                 data = await resp.json(content_type=None)
-        except Exception:
+        except Exception as exc:
+            self.unrecordable.pop(clean_user.lower(), None)
+            self._diag(clean_user, f"[!] No se pudo consultar AmateurTV para {clean_user}: "
+                                   f"{type(exc).__name__}: {exc}".rstrip(": "))
             return None
 
         if not isinstance(data, dict) or str(data.get("status", "")).lower() != "online":
             self.unrecordable.pop(clean_user.lower(), None)
+            self._diag(clean_user, "")
             return None
-        if data.get("isPublic") is False:
-            return None  # en privado: no hay emisión pública que grabar
-
         key = clean_user.lower()
+        if data.get("isPublic") is False:
+            # En privado no hay emisión pública: se explica en la ficha en vez de parecer desconectada
+            self.unrecordable[key] = "En directo, pero está en privado: no hay emisión pública que grabar"
+            self._diag(clean_user, "")
+            return None
+
         sub = str((data.get("easystream") or {}).get("sub") or "").strip()
         if str(data.get("piece") or "").lower() == "easystream":
             if sub:
                 # Su HLS no es grabable: la emisión real va por WebSocket
                 self.unrecordable.pop(key, None)
+                self._diag(clean_user, "")
                 return f"{EASY_SCHEME}{sub}/{clean_user}"
             self.unrecordable[key] = "En directo por EasyStream, pero la API no da el identificador de la emisión"
             return None
@@ -95,20 +106,43 @@ class AmateurTVPlatform(BasePlatform):
 
         seen: set[str] = set()
         encrypted = False
+        unreachable = False
         # Se prueban todas las variantes: alguna puede ir sin cifrar aunque otra lo esté
         for url in candidates:
             if ".m3u8" not in url or "dummy" in url or url in seen:
                 continue
             seen.add(url)
-            if await self._is_encrypted(url):
+            state = await self._is_encrypted(url)
+            if state is None:
+                unreachable = True
+                continue
+            if state:
                 encrypted = True
                 continue
             self.unrecordable.pop(key, None)
+            self._diag(clean_user, "")
             return url
         if encrypted:
             # Todas las variantes llevan cifrado sin clave pública: no se graba
             self.unrecordable[key] = "En directo, pero AmateurTV cifra la emisión sin clave pública: no se puede grabar"
+        elif unreachable:
+            self.unrecordable[key] = "En directo, pero no se pudo leer la lista de emisión de AmateurTV (red o bloqueo)"
+        else:
+            self.unrecordable[key] = "En directo, pero AmateurTV no publicó un enlace de emisión grabable"
         return None
+
+    def _diag(self, username: str, message: str) -> None:
+        """Anota en el log, una sola vez por cambio, por qué no se pudo comprobar la sala."""
+        if not hasattr(self, "_diag_state"):
+            self._diag_state: dict[str, str] = {}
+        key = username.lower()
+        if self._diag_state.get(key) == message:
+            return
+        if message:
+            self._diag_state[key] = message
+            print(message)
+        else:
+            self._diag_state.pop(key, None)
 
     async def record_stream(self, stream_url: str, session_dir: Path,
                             stop_event: asyncio.Event | None = None) -> Path:
@@ -323,13 +357,13 @@ class AmateurTVPlatform(BasePlatform):
         except Exception:
             return None
 
-    async def _is_encrypted(self, playlist_url: str) -> bool:
+    async def _is_encrypted(self, playlist_url: str) -> bool | None:
         """True si la emisión lleva cifrado. Si es una playlist maestra, la clave suele ir en la
-        variante, así que se mira también la primera. Si no se puede leer, se toma por cifrada
-        (mejor no grabar que guardar un vídeo inservible)."""
+        variante, así que se mira también la primera. None si no se pudo leer la lista (red o
+        bloqueo); False solo si se leyó y se puede descargar sin cifrado."""
         text = await self._fetch_text(playlist_url)
         if text is None:
-            return True
+            return None
 
         def has_key(t: str) -> bool:
             # SAMPLE-AES con URI de clave es grabable: la clave es pública y ffmpeg descifra
@@ -355,5 +389,7 @@ class AmateurTVPlatform(BasePlatform):
             )
             if variant:
                 sub = await self._fetch_text(urljoin(playlist_url, variant))
-                return sub is None or has_key(sub)
+                if sub is None:
+                    return None
+                return has_key(sub)
         return False
