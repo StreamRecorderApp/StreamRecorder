@@ -3,6 +3,38 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.12.0 - 2026-12-22
+
+### Added
+- Per-model settings on the model page: recording quality, render mode, video codec, watermark
+  text, folder per model and filename template. They are stored in `models.yaml` under the model's
+  `settings:`; empty fields keep the global setting, and the engine applies them when recording,
+  rendering and naming.
+- Automatic tags from the public profile (languages, country, interests, gender). They are stored
+  in `auto_tags.json` and shown next to the profile without touching the tags you write yourself.
+- Public profile galleries: free Chaturbate photo and video sets are downloaded for every model
+  in the background, one model at a time, and can be browsed inside the app with previous/next
+  buttons, arrow keys and video playback. Paid and fan-club sets are still skipped.
+- The library player now marks where playback resumed and offers to start over.
+- AmateurTV profiles are read from the public cached profile too, so offline rooms get their
+  avatar, bio, languages, followers and tags. Private rooms, HTTP or network errors, missing stream
+  links and unreadable playlists now show a reason on the model card and are logged once per change
+  instead of appearing offline with no log entry.
+
+### Changed
+- Profiles use only data published by the platform. The online profile search (Bing queries,
+  cross-platform name check) and the `profile_online_search` setting were removed; old cached
+  online results are hidden.
+- Profile caches are refreshed once to fill galleries and read offline AmateurTV profiles.
+- Avatars are revalidated instead of cached for an hour, and missing or generic photos are retried
+  with backoff.
+
+### Fixed
+- Gallery photos that were saved truncated are detected and downloaded again.
+- Old or generic avatars are replaced as soon as the real photo is available.
+- AmateurTV playlist fetch failures are no longer mistaken for encryption.
+- Per-model settings stay in sync when the model page loads.
+
 ## 0.11.4 - 2026-12-20
 
 ### Added
