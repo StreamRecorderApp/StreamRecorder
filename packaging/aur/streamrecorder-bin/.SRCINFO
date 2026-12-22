@@ -1,6 +1,6 @@
 pkgbase = streamrecorder-bin
 	pkgdesc = Record Chaturbate, Stripchat, AmateurTV and CamSoda live streams with a desktop app and a local engine.
-	pkgver = 0.11.4
+	pkgver = 0.12.0
 	pkgrel = 1
 	url = https://streamrecorderapp.github.io/StreamRecorder/
 	install = streamrecorder-bin.install
@@ -12,7 +12,7 @@ pkgbase = streamrecorder-bin
 	depends = libayatana-appindicator
 	options = !strip
 	options = !debug
-	source_x86_64 = StreamRecorder_0.11.4_amd64.deb::https://github.com/StreamRecorderApp/StreamRecorder/releases/download/0.11.4/StreamRecorder_0.11.4_amd64.deb
-	sha256sums_x86_64 = b688cc326400257da985c1415467996df90aa0473afbd4f898ef4a10889edb8a
+	source_x86_64 = StreamRecorder_0.12.0_amd64.deb::https://github.com/StreamRecorderApp/StreamRecorder/releases/download/0.12.0/StreamRecorder_0.12.0_amd64.deb
+	sha256sums_x86_64 = a8bd066bf9941fdc37e25edaf171d79736724e913e5837a7b1490afa0600910e
 
 pkgname = streamrecorder-bin
