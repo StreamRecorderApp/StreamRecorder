@@ -54,6 +54,9 @@ class PostProcessor:
         self._lock = threading.Lock()
         self._procs: set = set()
         self.closing = False
+        # Cierres/uniones en marcha o esperando turno: la pestaña de Renderizado los muestra.
+        self._jobs: dict[str, dict] = {}
+        self._jobs_lock = threading.Lock()
 
     def kill_all(self) -> None:
         """Corta las uniones en marcha (cierre de la app). Sus trozos vuelven a la lista y se unen al abrir."""
@@ -139,6 +142,40 @@ class PostProcessor:
     def pending_count(self) -> int:
         return len(self._load())
 
+    def active_jobs(self) -> list[dict]:
+        """Trabajos de posproceso en curso o en cola para mostrarlos en Renderizado."""
+        now = time.time()
+        with self._jobs_lock:
+            items = []
+            for job in self._jobs.values():
+                started = job.get("started_at") or job.get("queued_at") or now
+                items.append({
+                    **job,
+                    "elapsed": max(0.0, now - float(started)),
+                    "waiting": max(0.0, now - float(job.get("queued_at") or now)),
+                })
+        items.sort(key=lambda j: (float(j.get("queued_at") or 0.0), str(j.get("name") or "")))
+        return items
+
+    def _start_job(self, chain: list[dict]) -> dict:
+        target = Path(chain[0]["path"])
+        job = {
+            "id": str(target),
+            "name": str(chain[0].get("session") or target.stem),
+            "pieces": len(chain),
+            "total_seconds": sum(float(c.get("duration") or 0.0) for c in chain),
+            "queued_at": time.time(),
+            "started_at": None,
+            "stage": "queued",
+        }
+        with self._jobs_lock:
+            self._jobs[job["id"]] = job
+        return job
+
+    def _drop_job(self, job: dict) -> None:
+        with self._jobs_lock:
+            self._jobs.pop(job["id"], None)
+
     def finalize(self, busy_models: set[str], force: bool = False) -> list[str]:
         """Cierra las cadenas listas. `busy_models`: claves (normalizadas) con algo pendiente.
         Devuelve mensajes de vídeos finales (para avisos)."""
@@ -181,15 +218,31 @@ class PostProcessor:
             self._save(keep)
 
         # Unir puede tardar minutos (disco mecánico): se hace sin bloquear el registro de vídeos nuevos
-        for chain in ready:
+        if self.closing:
+            for chain in ready:
+                self._requeue(chain)
+            return messages
+        # Se registran todas las cadenas listas (la actual y las que esperan turno) para que
+        # la pestaña de Renderizado muestre el trabajo en segundo plano mientras se une.
+        pending = [(self._start_job(chain), chain) for chain in ready]
+        for job, chain in pending:
             if self.closing:
+                self._drop_job(job)
                 self._requeue(chain)
                 continue
-            msg = self._close_chain(chain, min_secs)
-            if msg:
-                messages.append(msg)
-            elif self.closing:
-                self._requeue(chain)  # se cortó al cerrar la app: se une la próxima vez
+            job["started_at"] = time.time()
+            job["stage"] = "finishing" if len(chain) == 1 else "merging"
+            try:
+                msg = self._close_chain(chain, min_secs, job)
+                if msg:
+                    messages.append(msg)
+                elif self.closing:
+                    self._requeue(chain)  # se cortó al cerrar la app: se une la próxima vez
+            except Exception as exc:
+                print(f"[!] Error al cerrar {job['name']}: {exc}")
+                self._requeue(chain)
+            finally:
+                self._drop_job(job)
         return messages
 
     def _requeue(self, chain: list[dict]) -> None:
@@ -199,13 +252,13 @@ class PostProcessor:
             items.extend(c for c in chain if c["path"] not in known and Path(c["path"]).exists())
             self._save(items)
 
-    def _close_chain(self, chain: list[dict], min_secs: float) -> str | None:
+    def _close_chain(self, chain: list[dict], min_secs: float, job: dict | None = None) -> str | None:
         target = Path(chain[0]["path"])
         total = sum(c["duration"] for c in chain)
         out_dir = Path(self._paths.get("output_dir") or target.parent)
 
         if len(chain) > 1:
-            merged = self._concat([Path(c["path"]) for c in chain], target)
+            merged = self._concat([Path(c["path"]) for c in chain], target, job)
             if merged is None:
                 if self.closing:
                     print(f"[i] Unión de {target.name} interrumpida al cerrar; se repetirá al abrir.")
@@ -220,6 +273,8 @@ class PostProcessor:
                 pass
             print(f"[+] Unidos {len(chain)} trozos -> {target.name} ({_fmt_dur(total)})")
 
+        if job is not None:
+            job["stage"] = "finishing"
         if total < min_secs:
             target.unlink(missing_ok=True)
             try:
@@ -248,7 +303,7 @@ class PostProcessor:
         extra = f" · {len(chain)} trozos unidos" if len(chain) > 1 else ""
         return f"{target.name} ({_fmt_dur(total)}{extra})"
 
-    def _concat(self, files: list[Path], target: Path) -> float | None:
+    def _concat(self, files: list[Path], target: Path, job: dict | None = None) -> float | None:
         list_file = target.with_name(f".{target.stem}.concat.txt")
         tmp_out = target.with_name(f"{target.stem}.merging.tmp.mp4")
         lines = []
@@ -272,6 +327,8 @@ class PostProcessor:
                 self._procs.discard(proc)
             if self.closing:
                 return None
+            if job is not None:
+                job["stage"] = "probing"
             info = self.probe(tmp_out) if proc.returncode == 0 and tmp_out.exists() else None
             expected = sum((self.probe(f) or {}).get("duration", 0.0) for f in files)
             if not info or info["duration"] < expected * 0.9:

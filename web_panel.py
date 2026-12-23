@@ -1838,6 +1838,7 @@ async def _extract_nvenc_progress(
     render_queue: asyncio.Queue,
     temp_root: Path,
     ffprobe_bin: str,
+    post: Any | None = None,
 ) -> tuple[int, list[dict[str, Any]]]:
     items = []
     seen_names = set()
@@ -1937,6 +1938,50 @@ async def _extract_nvenc_progress(
             "duration_str": f"Vídeo final: {_format_duration(video_dur)}",
             "is_working": False,
         })
+
+    # Uniones/cierres del posproceso en segundo plano: también son trabajo de render
+    # aunque NVENC ya haya terminado la sesión. Se muestran en la misma lista.
+    if post is not None:
+        try:
+            merge_jobs = post.active_jobs()
+        except Exception:
+            merge_jobs = []
+        for job in merge_jobs:
+            name = str(job.get("name") or "")
+            if not name or name in seen_names:
+                continue
+            seen_names.add(name)
+            pieces = max(1, int(job.get("pieces") or 1))
+            stage = str(job.get("stage") or "merging")
+            total_str = _format_duration(float(job.get("total_seconds") or 0.0))
+            verb = "Uniendo" if pieces > 1 else "Finalizando"
+            if stage == "queued":
+                label = f"En cola para unir {pieces} trozos" if pieces > 1 else "En cola para finalizar"
+                items.append({
+                    "name": name,
+                    "pct": None,
+                    "label": label,
+                    "elapsed_str": "En espera de turno",
+                    "duration_str": f"Vídeo final: {total_str}",
+                    "is_working": False,
+                })
+            else:
+                if stage == "probing":
+                    label = "Comprobando unión..."
+                elif stage == "finishing":
+                    label = "Cerrando vídeo..."
+                else:
+                    label = f"Uniendo {pieces} trozos..." if pieces > 1 else "Uniendo vídeo..."
+                duration_str = (f"{pieces} trozos · {total_str}" if pieces > 1
+                                else f"Vídeo final: {total_str}")
+                items.append({
+                    "name": name,
+                    "pct": None,
+                    "label": label,
+                    "elapsed_str": f"{verb}: {_format_duration(float(job.get('elapsed') or 0.0))}",
+                    "duration_str": duration_str,
+                    "is_working": True,
+                })
 
     active_nvenc_names = {it["name"] for it in items if it["is_working"]}
     for stale in list(_NVENC_WORKING_SINCE.keys()):
@@ -2402,6 +2447,7 @@ def create_web_app(
     config_mgr: ConfigManager,
     session_mgr: SessionManager,
     render_queue: asyncio.Queue,
+    post: Any | None = None,
 ) -> web.Application:
     parse_stream_url = _parse_url_fn()
 
@@ -2483,7 +2529,8 @@ def create_web_app(
             or '<tr><td colspan="5" class="muted">Sin grabaciones activas ahora mismo</td></tr>'
         )
 
-        total_nvenc, nvenc_data = await _extract_nvenc_progress(session_mgr, render_queue, temp_root, ffprobe_bin)
+        total_nvenc, nvenc_data = await _extract_nvenc_progress(
+            session_mgr, render_queue, temp_root, ffprobe_bin, post=post)
         if nvenc_data:
             nvenc_parts = []
             for item in nvenc_data:
@@ -3360,7 +3407,7 @@ def create_web_app(
     app.router.add_post("/recording/start", recording_start)
     app.router.add_post("/recording/stop", recording_stop)
     from api import register_api  # API JSON + eventos para la app nueva (Tauri)
-    register_api(app, config_mgr, session_mgr, render_queue)
+    register_api(app, config_mgr, session_mgr, render_queue, post=post)
     return app
 
 
@@ -3413,8 +3460,9 @@ async def start_web_server(
     render_queue: asyncio.Queue,
     host: str = "127.0.0.1",
     port: int = 8080,
+    post: Any | None = None,
 ) -> web.AppRunner:
-    app = create_web_app(config_mgr, session_mgr, render_queue)
+    app = create_web_app(config_mgr, session_mgr, render_queue, post=post)
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, host=host, port=port)

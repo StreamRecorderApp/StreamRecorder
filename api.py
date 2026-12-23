@@ -243,6 +243,7 @@ def register_api(
     config_mgr: ConfigManager,
     session_mgr: SessionManager,
     render_queue: asyncio.Queue,
+    post: Any | None = None,
 ) -> None:
     auth.load_or_create(config_mgr)
     app.middlewares.append(auth_guard)
@@ -348,7 +349,8 @@ def register_api(
             })
 
         # Render
-        total_q, items = await wp._extract_nvenc_progress(session_mgr, render_queue, temp_root, ffprobe_bin)
+        total_q, items = await wp._extract_nvenc_progress(
+            session_mgr, render_queue, temp_root, ffprobe_bin, post=post)
         # Ruta de cada vídeo del historial: se calcula una vez y en otro hilo (el disco de
         # grabaciones puede ser mecánico y tardar segundos en responder mientras escribe)
         hist = list(session_mgr.render_history)
