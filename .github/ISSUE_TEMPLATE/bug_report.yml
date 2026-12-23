@@ -1,5 +1,5 @@
 name: Bug report
-description: Something does not work: a recording, a render, the app or the live viewer.
+description: "Something does not work: a recording, a render, the app or the live viewer."
 title: "[Bug] "
 labels: ["bug"]
 body:
