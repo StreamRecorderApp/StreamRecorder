@@ -4,7 +4,7 @@
   import { app, go, openPlayer, openSheet, parseSession, report, watchLive, type PlayItem, type Section } from "./store.svelte";
   import { get, post } from "./api";
   import { platformName } from "./format";
-  import { t } from "./i18n.svelte";
+  import { t, stateLabel } from "./i18n.svelte";
   import Icon from "./Icon.svelte";
 
   type Entry = { group: string; icon: string; label: string; hint?: string; run: () => void };
@@ -46,7 +46,7 @@
       for (const m of models) {
         const live = recording.get(m.user.toLowerCase());
         if (live) out.push({ group: t("palette.models"), icon: "eye", label: t("palette.watchLive", { user: m.user }), hint: platformName(m.platform), run: () => watchLive(live) });
-        out.push({ group: t("palette.models"), icon: "user", label: m.user, hint: `${platformName(m.platform)} · ${m.state.toLowerCase()}`, run: () => openSheet(m.key) });
+        out.push({ group: t("palette.models"), icon: "user", label: m.user, hint: `${platformName(m.platform)} · ${stateLabel(m.state).toLowerCase()}`, run: () => openSheet(m.key) });
       }
     }
     for (const v of vids)

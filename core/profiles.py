@@ -26,6 +26,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlparse
 
+from core.i18n import tr
+
 CACHE_DIR = Path("profiles")  # relativa a la carpeta de datos (el motor trabaja allí)
 MEDIA_DIR = CACHE_DIR / "media"
 TTL_SECONDS = 3 * 86400
@@ -1153,7 +1155,7 @@ def suggest_tags(prof: dict) -> list[str]:
     return out[:8]
 
 
-async def get_profile(connectors: dict, platform: str, user: str, refresh: bool = False) -> dict:
+async def _get_profile(connectors: dict, platform: str, user: str, refresh: bool = False) -> dict:
     """Perfil de la caché si es reciente; si no (o si se pide), lo descarga de la plataforma."""
     platform = str(platform or "").lower()
     platform = PLATFORM_ALIASES.get(platform, platform)
@@ -1219,6 +1221,35 @@ async def get_profile(connectors: dict, platform: str, user: str, refresh: bool 
         tmp.write_text(json.dumps(prof, ensure_ascii=False), encoding="utf-8")
         tmp.replace(jp)
         return {**prof, "cached": False}
+
+
+def _localize_profile(p: dict) -> dict:
+    """Traduce al mostrarlo los textos fijos del perfil; la caché sigue guardando el original."""
+    if not isinstance(p, dict):
+        return p
+    out = dict(p)
+    if out.get("msg"):
+        out["msg"] = tr(out["msg"])
+    if out.get("interests_label"):
+        out["interests_label"] = tr(out["interests_label"])
+    if isinstance(out.get("languages"), list):
+        out["languages"] = [tr(x) for x in out["languages"]]
+    if isinstance(out.get("media"), list):
+        out["media"] = [
+            {**m, "title": tr(m["title"])} if isinstance(m, dict) and m.get("title") else m
+            for m in out["media"]
+        ]
+    if isinstance(out.get("extra"), list):
+        out["extra"] = [
+            {**e, "value": tr(e["value"])} if isinstance(e, dict) and e.get("value") else e
+            for e in out["extra"]
+        ]
+    return out
+
+
+async def get_profile(connectors: dict, platform: str, user: str, refresh: bool = False) -> dict:
+    """Perfil ya localizado al idioma en curso (la caché guarda el original)."""
+    return _localize_profile(await _get_profile(connectors, platform, user, refresh))
 
 
 async def ensure_avatar(connectors: dict, platform: str, user: str) -> bool:

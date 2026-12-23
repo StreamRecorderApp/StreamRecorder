@@ -9,16 +9,24 @@ import asyncio
 
 import aiohttp
 
+from core.i18n import tr
+
 API = "https://api.telegram.org/bot{token}/{method}"
-HELP = (
-    "StreamRecorder\n"
-    "/estado — vigilancia, grabaciones y cola\n"
-    "/grabar — inicia la vigilancia\n"
-    "/parar — pausa la vigilancia\n"
-    "/cola — renders en cola\n"
-    "/modelos — cuántos canales se vigilan\n"
-    "/ayuda — esta lista"
-)
+
+
+def help_text() -> str:
+    """Lista de órdenes, en el idioma en curso."""
+    return "StreamRecorder\n" + "\n".join((
+        tr("/estado — vigilancia, grabaciones y cola"),
+        tr("/grabar — inicia la vigilancia"),
+        tr("/parar — pausa la vigilancia"),
+        tr("/cola — renders en cola"),
+        tr("/modelos — cuántos canales se vigilan"),
+        tr("/ayuda — esta lista"),
+    ))
+
+
+HELP = help_text()
 
 
 def handle_command(text: str, session_mgr) -> str:
@@ -27,25 +35,25 @@ def handle_command(text: str, session_mgr) -> str:
     cmd = cmd.split("@")[0]
     active = session_mgr.active_count()
     if cmd in ("estado", "status"):
-        state = "en marcha" if session_mgr.recording_enabled else "parada"
-        note = f"\n{getattr(session_mgr, 'schedule_paused', None)}" if getattr(session_mgr, "schedule_paused", None) else ""
-        return f"Vigilancia {state} · {active} grabación(es) activa(s){note}"
+        state = tr("en marcha") if session_mgr.recording_enabled else tr("parada")
+        note = f"\n{tr(getattr(session_mgr, 'schedule_paused', None))}" if getattr(session_mgr, "schedule_paused", None) else ""
+        return tr("Vigilancia {state} · {active} grabación(es) activa(s){note}", state=state, active=active, note=note)
     if cmd in ("grabar", "start", "record"):
         if session_mgr.recording_enabled:
-            return "La vigilancia ya está en marcha."
+            return tr("La vigilancia ya está en marcha.")
         session_mgr.start_recording()
-        return "Vigilancia y grabación iniciadas."
+        return tr("Vigilancia y grabación iniciadas.")
     if cmd in ("parar", "stop", "pausa", "pause"):
         if not session_mgr.recording_enabled:
-            return "La vigilancia ya estaba parada."
+            return tr("La vigilancia ya estaba parada.")
         session_mgr.stop_recording()
-        return "Vigilancia parada: las grabaciones en curso se cierran y se encolan."
+        return tr("Vigilancia parada: las grabaciones en curso se cierran y se encolan.")
     if cmd in ("cola", "queue"):
         q = session_mgr.render_queue
-        return f"Cola de render: {q.qsize() if q is not None else 0} vídeo(s)."
+        return tr("Cola de render: {n} vídeo(s).", n=q.qsize() if q is not None else 0)
     if cmd in ("modelos", "models"):
-        return f"{int(getattr(session_mgr, 'watching_count', 0) or 0)} canal(es) en vigilancia."
-    return HELP
+        return tr("{n} canal(es) en vigilancia.", n=int(getattr(session_mgr, "watching_count", 0) or 0))
+    return help_text()
 
 
 async def _call(session: aiohttp.ClientSession, token: str, method: str, **params) -> dict:
@@ -98,7 +106,7 @@ async def telegram_loop(config_mgr, session_mgr, http_session: aiohttp.ClientSes
             if not text or not chat_id:
                 continue
             if allowed and chat_id != allowed:
-                reply = f"No autorizado en este chat (id: {chat_id})."
+                reply = tr("No autorizado en este chat (id: {chat_id}).", chat_id=chat_id)
             else:
                 reply = handle_command(text, session_mgr)
             await _call(http_session, token, "sendMessage", chat_id=chat_id, text=reply)

@@ -3,6 +3,22 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.12.2 - 2026-12-23
+
+### Added
+- English interface: the desktop app, engine messages and notifications, tray menu and the legacy
+  web panel now follow the language selected in Settings (Spanish or English, saved as `sr_lang`,
+  defaulting to the system language). The engine keeps Spanish as its default when no language is
+  sent.
+- System log: a "Copy log" button copies the whole log in chronological order.
+
+### Fixed
+- Render history is kept across engine restarts (`.render_history.json` in the data folder) and
+  extra outputs from a session split by resolution changes are listed too, so the Rendering tab
+  matches the files on disk (issue #11).
+- The gallery media check no longer blocks the engine event loop while it reads cached images.
+- The live-viewer remux cache (`.live`) is removed when the engine shuts down.
+
 ## 0.12.1 - 2026-12-23
 
 ### Fixed

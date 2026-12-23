@@ -25,7 +25,7 @@ from aiohttp import web
 import yaml
 
 import web_panel as wp
-from core import auth, auto_tags, hwaccel, library, log_buffer, models_store, profiles, system_utils
+from core import auth, auto_tags, hwaccel, i18n, library, log_buffer, models_store, profiles, system_utils
 from core.config_manager import ConfigManager, bundled_ffmpeg, ffmpeg_proxy_args, proxy_url
 from core.nvenc_worker import CODECS
 from core.session_manager import SessionManager
@@ -47,39 +47,42 @@ _PROTECTED_PREFIXES = ("/api/", "/library/", "/thumb/", "/cleanup/")
 _PUBLIC_PATHS = {"/", "/login", "/api/ping", "/api/updates/latest.json"}
 _PUBLIC_PREFIXES = ("/api/live/hls/", "/api/live/remux/", "/api/live/seg/")
 
-_LOGIN_PAGE = """<!doctype html>
-<html lang="es">
+def _login_page(error: str = "") -> str:
+    """Formulario de acceso, en el idioma de la petición."""
+    lang = i18n.get_language()
+    return f"""<!doctype html>
+<html lang="{lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>StreamRecorder</title>
 <style>
-  :root { color-scheme: dark; }
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #14161a;
-         color: #e7e9ee; font: 15px/1.5 system-ui, sans-serif; }
-  form { background: #1d2026; padding: 28px; border-radius: 14px; width: min(380px, 88vw);
-         border: 1px solid #2c3038; }
-  h1 { font-size: 18px; margin: 0 0 4px; }
-  p { margin: 0 0 18px; color: #9aa1ad; font-size: 13px; }
-  code { color: #c9ced8; }
-  input { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 8px;
-          border: 1px solid #333944; background: #14161a; color: inherit; font: inherit; }
-  button { margin-top: 14px; width: 100%; padding: 10px; border: 0; border-radius: 8px;
-           background: #e0555a; color: white; font: inherit; font-weight: 600; cursor: pointer; }
-  .error { color: #ff8a8f; font-size: 13px; margin-top: 10px; }
+  :root {{ color-scheme: dark; }}
+  body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; background: #14161a;
+         color: #e7e9ee; font: 15px/1.5 system-ui, sans-serif; }}
+  form {{ background: #1d2026; padding: 28px; border-radius: 14px; width: min(380px, 88vw);
+         border: 1px solid #2c3038; }}
+  h1 {{ font-size: 18px; margin: 0 0 4px; }}
+  p {{ margin: 0 0 18px; color: #9aa1ad; font-size: 13px; }}
+  code {{ color: #c9ced8; }}
+  input {{ width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 8px;
+          border: 1px solid #333944; background: #14161a; color: inherit; font: inherit; }}
+  button {{ margin-top: 14px; width: 100%; padding: 10px; border: 0; border-radius: 8px;
+           background: #e0555a; color: white; font: inherit; font-weight: 600; cursor: pointer; }}
+  .error {{ color: #ff8a8f; font-size: 13px; margin-top: 10px; }}
 </style>
 </head>
 <body>
 <form method="post" action="/login">
   <h1>StreamRecorder</h1>
-  <p>Escribe el token del motor para abrir el panel. Está en <code>.engine_token</code> dentro de
-     la carpeta de datos (o es el <code>SR_ENGINE_TOKEN</code> que hayas configurado).</p>
-  <input type="password" name="token" autofocus autocomplete="current-password" placeholder="Token del motor">
-  <button type="submit">Abrir</button>
-  {{error}}
+  <p>{i18n.tr('Escribe el token del motor para abrir el panel. Está en <code>.engine_token</code> dentro de la carpeta de datos (o es el <code>SR_ENGINE_TOKEN</code> que hayas configurado).')}</p>
+  <input type="password" name="token" autofocus autocomplete="current-password" placeholder="{i18n.tr('Token del motor')}">
+  <button type="submit">{i18n.tr('Abrir')}</button>
+  {error}
 </form>
 </body>
 </html>"""
+
 
 _IP_CACHE: dict[str, tuple[bool, float]] = {}
 _IP_CACHE_TTL = 300.0
@@ -102,7 +105,7 @@ def _cors_headers(request: web.Request) -> dict[str, str]:
     return {
         "Access-Control-Allow-Origin": origin,
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type, Range, X-SR-Token",
+        "Access-Control-Allow-Headers": "Content-Type, Range, X-SR-Token, X-SR-Lang",
         "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
         "Vary": "Origin",
     }
@@ -170,7 +173,7 @@ async def _open_remote(conn, url: str, headers: dict, timeout):
     """
     for _ in range(6):
         if not await _safe_remote_url(url):
-            raise web.HTTPForbidden(text="Destino no permitido")
+            raise web.HTTPForbidden(text=i18n.tr("Destino no permitido"))
         async with conn.session.get(
             url, headers=headers, timeout=timeout, allow_redirects=False
         ) as resp:
@@ -196,6 +199,21 @@ def _client_is_local(request: web.Request) -> bool:
 
 
 @web.middleware
+async def lang_guard(request: web.Request, handler):
+    """Idioma de la petición: cabecera X-SR-Lang (la app) o ?lang= (eventos SSE).
+
+    Sin ninguno se usa el idioma general del motor, que la app fija con /api/lang.
+    """
+    token = i18n.set_request_language(
+        request.headers.get("X-SR-Lang") or request.query.get("lang")
+    )
+    try:
+        return await handler(request)
+    finally:
+        i18n.reset_request_language(token)
+
+
+@web.middleware
 async def auth_guard(request: web.Request, handler):
     """Token de proceso: ninguna ruta salvo las públicas responde sin él."""
     if request.method == "OPTIONS":
@@ -215,7 +233,7 @@ async def auth_guard(request: web.Request, handler):
         return await handler(request)
     if auth.matches(auth.from_request(request)):
         return await handler(request)
-    raise web.HTTPUnauthorized(text="Token del motor requerido")
+    raise web.HTTPUnauthorized(text=i18n.tr("Token del motor requerido"))
 
 
 @web.middleware
@@ -225,7 +243,7 @@ async def origin_guard(request: web.Request, handler):
     foreign = bool(origin) and origin not in ALLOWED_ORIGINS and not _same_origin(request, origin)
     if protected and foreign:
         if request.method != "GET" or request.path.startswith("/api/"):
-            raise web.HTTPForbidden(text="Origen no permitido")
+            raise web.HTTPForbidden(text=i18n.tr("Origen no permitido"))
     if request.method == "OPTIONS" and protected:
         resp = web.Response(status=204)
     else:
@@ -246,6 +264,7 @@ def register_api(
     post: Any | None = None,
 ) -> None:
     auth.load_or_create(config_mgr)
+    app.middlewares.append(lang_guard)
     app.middlewares.append(auth_guard)
     app.middlewares.append(origin_guard)
     listeners: set[asyncio.Queue] = set()
@@ -345,7 +364,8 @@ def register_api(
                 "priority": m.priority,
                 "auto_tags": auto.get(key.lower(), []),
                 "settings": m.settings,
-                "reason": session_mgr.unrecordable.get(key), "thumb": thumb,
+                "reason": i18n.tr(reason) if (reason := session_mgr.unrecordable.get(key)) else None,
+                "thumb": thumb,
             })
 
         # Render
@@ -375,7 +395,7 @@ def register_api(
             seen_drives.add(drive)
             gb = await asyncio.to_thread(system_utils.free_gb, path)  # el disco puede tardar si está ocupado
             level = "ok" if gb is None else ("low" if min_free > 0 and gb < min_free else ("warn" if gb < min_free * 2 else "ok"))
-            disks.append({"drive": drive, "label": label, "free_gb": gb, "level": level})
+            disks.append({"drive": drive, "label": i18n.tr(label), "free_gb": gb, "level": level})
 
         return {
             "recording": {
@@ -385,8 +405,8 @@ def register_api(
                 "focus": sorted(session_mgr.state.focus_models),
                 "limit": int(float(st.get("max_concurrent_recordings", 0) or 0)),
                 "waiting": len(getattr(session_mgr, "waiting_limit", ())),
-                "disk_warning": session_mgr.disk_warning,
-                "schedule_paused": getattr(session_mgr, "schedule_paused", None),
+                "disk_warning": i18n.tr(session_mgr.disk_warning) if session_mgr.disk_warning else None,
+                "schedule_paused": i18n.tr(schedule) if (schedule := getattr(session_mgr, "schedule_paused", None)) else None,
             },
             "active": active,
             "models": models,
@@ -473,8 +493,8 @@ def register_api(
                                 samesite="Strict", path="/")
                 raise resp
             await asyncio.sleep(0.5)  # frena los intentos a ciegas
-            error = '<div class="error">Token incorrecto.</div>'
-        return web.Response(text=_LOGIN_PAGE.replace("{{error}}", error), content_type="text/html")
+            error = f'<div class="error">{i18n.tr("Token incorrecto.")}</div>'
+        return web.Response(text=_login_page(error), content_type="text/html")
 
     async def body(request: web.Request) -> dict:
         try:
@@ -494,13 +514,14 @@ def register_api(
         if action == "start":
             session_mgr.start_recording()
             print("[~] Vigilancia y grabación INICIADAS desde la app.")
-            return ok("Vigilancia y grabación iniciadas.")
+            return ok(i18n.tr("Vigilancia y grabación iniciadas."))
         if action == "stop":
             n = session_mgr.active_count()
             session_mgr.stop_recording()
             print(f"[~] Vigilancia y grabación DETENIDAS desde la app ({n} grabación(es) cortadas).")
-            return ok("Vigilancia detenida." + (f" {n} grabación(es) cerrándose; pasarán a la cola de render." if n else ""))
-        return fail("Acción desconocida.")
+            return ok(i18n.tr("Vigilancia detenida.")
+                       + (i18n.tr(" {n} grabación(es) cerrándose; pasarán a la cola de render.", n=n) if n else ""))
+        return fail(i18n.tr("Acción desconocida."))
 
     async def model_action(request: web.Request) -> web.Response:
         d = await body(request)
@@ -509,9 +530,9 @@ def register_api(
             session_mgr.state.clear_focus()
             if getattr(session_mgr, "wake_event", None) is not None:
                 session_mgr.wake_event.set()
-            return ok("Modo solo desactivado: se vuelven a vigilar todos.")
+            return ok(i18n.tr("Modo solo desactivado: se vuelven a vigilar todos."))
         if not plat or not user:
-            return fail("Falta la plataforma o el usuario.")
+            return fail(i18n.tr("Falta la plataforma o el usuario."))
         key = f"{plat.lower()}::{user.lower()}"
         if action == "pause":
             paused = not models_store.get_store().toggle_enabled(key)
@@ -519,58 +540,61 @@ def register_api(
             # Al reanudar: que se compruebe ya, sin esperar al intervalo de vigilancia
             session_mgr.wake_event.set()
             if paused:
-                tail = " Se detuvo su grabación y se está renderizando." if stopped else ""
-                return ok(f"{user} ({plat}) pausado.{tail}", paused=True, stopped=stopped)
-            return ok(f"{user} ({plat}) se vuelve a vigilar.", paused=False)
+                tail = i18n.tr(" Se detuvo su grabación y se está renderizando.") if stopped else ""
+                return ok(i18n.tr("{user} ({plat}) pausado.{tail}", user=user, plat=plat, tail=tail), paused=True, stopped=stopped)
+            return ok(i18n.tr("{user} ({plat}) se vuelve a vigilar.", user=user, plat=plat), paused=False)
         if action == "focus":
             on = session_mgr.state.toggle_focus(key)
             if getattr(session_mgr, "wake_event", None) is not None:
                 session_mgr.wake_event.set()
             n = len(session_mgr.state.focus_models)
             if on:
-                return ok(f"Modo solo: se vigila únicamente a {user}" + (f" y {n - 1} más." if n > 1 else "."), focus=on)
-            return ok(f"{user} sale del modo solo." + ("" if n else " Se vuelven a vigilar todos."), focus=on)
+                return ok(i18n.tr("Modo solo: se vigila únicamente a {user}", user=user)
+                          + (i18n.tr(" y {n} más.", n=n - 1) if n > 1 else "."), focus=on)
+            return ok(i18n.tr("{user} sale del modo solo.", user=user)
+                      + ("" if n else i18n.tr(" Se vuelven a vigilar todos.")), focus=on)
         if action == "priority":
             try:
                 v = models_store.get_store().set_priority(key, int(d.get("value", 1)))
             except (TypeError, ValueError):
-                return fail("Prioridad no válida.")
+                return fail(i18n.tr("Prioridad no válida."))
             if getattr(session_mgr, "wake_event", None) is not None:
                 session_mgr.wake_event.set()
-            label = {2: "alta", 1: "normal", 0: "baja"}[v]
-            return ok(f"{user}: prioridad {label}.", priority=v)
+            label = i18n.tr({2: "alta", 1: "normal", 0: "baja"}[v])
+            return ok(i18n.tr("{user}: prioridad {label}.", user=user, label=label), priority=v)
         if action == "notify":
             on = models_store.get_store().toggle_notify(key)
-            return ok(f"Te avisaré cuando {user} ({plat}) se conecte." if on else f"Aviso desactivado para {user}.", notify=on)
+            return ok(i18n.tr("Te avisaré cuando {user} ({plat}) se conecte.", user=user, plat=plat) if on
+                      else i18n.tr("Aviso desactivado para {user}.", user=user), notify=on)
         if action == "settings":
             raw = d.get("settings")
             if not isinstance(raw, dict):
-                return fail("Ajustes no válidos.")
+                return fail(i18n.tr("Ajustes no válidos."))
             model = models_store.get_store().set_settings(key, raw)
             if model is None:
-                return fail(f"No se encontró {user} ({plat}) en la lista.")
-            return ok(f"Ajustes de {user} guardados.", settings=model.settings)
+                return fail(i18n.tr("No se encontró {user} ({plat}) en la lista.", user=user, plat=plat))
+            return ok(i18n.tr("Ajustes de {user} guardados.", user=user), settings=model.settings)
         if action == "remove":
             removed = wp._remove_model_everywhere(plat, user)
             session_mgr.state.forget(key)
             if not removed:
-                return fail(f"No se encontró {user} ({plat}) en la lista.")
-            return ok(f"Quitado {user} ({plat}) de {' y '.join(removed)}.")
-        return fail("Acción desconocida.")
+                return fail(i18n.tr("No se encontró {user} ({plat}) en la lista.", user=user, plat=plat))
+            return ok(i18n.tr("Quitado {user} ({plat}) de {where}.", user=user, plat=plat, where=" y ".join(removed)))
+        return fail(i18n.tr("Acción desconocida."))
 
     async def model_add(request: web.Request) -> web.Response:
         d = await body(request)
         raw = str(d.get("raw", "")).strip()
         fallback = str(d.get("platform", "Chaturbate")).strip() or "Chaturbate"
         if not raw:
-            return fail("Introduce un enlace o nombre de usuario.")
+            return fail(i18n.tr("Introduce un enlace o nombre de usuario."))
         parsed = wp._parse_url_fn()(raw) if ("." in raw or "/" in raw) else (fallback, raw.lstrip("@"))
         if not parsed or not parsed[1]:
-            return fail("No se pudo interpretar la plataforma o el usuario.")
+            return fail(i18n.tr("No se pudo interpretar la plataforma o el usuario."))
         plat, user = parsed[0].strip(), parsed[1].strip()
         existing = wp._find_existing_entry(plat, user)
         if existing:
-            return fail(f"{user} ({plat}) ya está en {existing}.")
+            return fail(i18n.tr("{user} ({plat}) ya está en {existing}.", user=user, plat=plat, existing=existing))
         try:
             models_store.get_store().add(plat, user)
         except ValueError as exc:
@@ -581,7 +605,8 @@ def register_api(
         if bool(config_mgr.data["settings"].get("focus_new_models")) and session_mgr.state.focus_models:
             focused = session_mgr.state.add_focus(f"{plat.lower()}::{user.lower()}")
         session_mgr.wake_event.set()  # comprobarlo ya, sin esperar al intervalo
-        return ok(f"Añadido {user} ({plat})." + (" En modo solo." if focused else ""))
+        return ok(i18n.tr("Añadido {user} ({plat}).", user=user, plat=plat)
+                  + (i18n.tr(" En modo solo.") if focused else ""))
 
     async def models_export(request: web.Request) -> web.Response:
         return web.json_response({"ok": True, "yaml": models_store.get_store().export_yaml()})
@@ -590,24 +615,26 @@ def register_api(
         d = await body(request)
         text = str(d.get("yaml", "")).strip()
         if not text:
-            return fail("Pega una lista de modelos.")
+            return fail(i18n.tr("Pega una lista de modelos."))
         try:
             data = yaml.safe_load(text)
         except yaml.YAMLError as exc:
-            return fail(f"No se pudo leer el YAML: {exc}")
+            return fail(i18n.tr("No se pudo leer el YAML: {exc}", exc=exc))
         if not isinstance(data, (dict, list)):
-            return fail("El texto no parece una lista de modelos.")
+            return fail(i18n.tr("El texto no parece una lista de modelos."))
         added, skipped = models_store.get_store().import_models(data)
         if added:
             session_mgr.wake_event.set()
         return ok(
-            f"Añadidos {added} modelo(s)." + (f" {skipped} ya estaban y no se tocaron." if skipped else ""),
+            i18n.tr("Añadidos {added} modelo(s).", added=added)
+            + (i18n.tr(" {skipped} ya estaban y no se tocaron.", skipped=skipped) if skipped else ""),
             added=added, skipped=skipped,
         )
 
     async def recover_temp(request: web.Request) -> web.Response:
         added = await wp.recover_orphan_temp_sessions(config_mgr, session_mgr, render_queue, idle_seconds=5.0)
-        return ok(f"Encoladas {len(added)} sesiones para renderizar." if added else "No hay sesiones temporales pendientes.")
+        return ok(i18n.tr("Encoladas {n} sesiones para renderizar.", n=len(added)) if added
+                  else i18n.tr("No hay sesiones temporales pendientes."))
 
     async def get_settings(request: web.Request) -> web.Response:
         config_mgr.reload()
@@ -627,8 +654,8 @@ def register_api(
         return web.json_response({"ok": not warnings, "msg": msg, "warnings": warnings})
 
     async def notify_test(request: web.Request) -> web.Response:
-        session_mgr.notify("StreamRecorder", "Así se verán los avisos.")
-        return ok("Aviso de prueba enviado.")
+        session_mgr.notify("StreamRecorder", i18n.tr("Así se verán los avisos."))
+        return ok(i18n.tr("Aviso de prueba enviado."))
 
     async def get_log(request: web.Request) -> web.Response:
         try:
@@ -648,11 +675,11 @@ def register_api(
             body = {}
         url = str(body.get("url") or "").strip()
         if not url:
-            return web.json_response({"ok": False, "msg": "Pega una URL."}, status=400)
+            return web.json_response({"ok": False, "msg": i18n.tr("Pega una URL.")}, status=400)
         import main as _main
         fn = _main.RUNTIME.get("record_url")
         if not callable(fn):
-            return web.json_response({"ok": False, "msg": "El motor todavía no está listo."},
+            return web.json_response({"ok": False, "msg": i18n.tr("El motor todavía no está listo.")},
                                      status=503)
         return web.json_response(await fn(url, bool(body.get("wait"))))
 
@@ -664,6 +691,9 @@ def register_api(
         for r in list(remuxes.values()):
             with contextlib.suppress(Exception):
                 r["proc"].kill()
+            # La carpeta .live es solo una caché del visor: al cerrar no se deja basura.
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(shutil.rmtree, r["dir"], True)
         # Programar el cierre ANTES de avisar a los clientes: si una cola está llena, el aviso
         # falla y el motor debe apagarse igualmente.
         fn = _main.RUNTIME.get("request_shutdown")
@@ -672,7 +702,7 @@ def register_api(
         for q in list(listeners):
             with contextlib.suppress(asyncio.QueueFull):
                 q.put_nowait(("bye", {}))  # despierta las conexiones de eventos para que terminen
-        return ok("Cerrando el motor.")
+        return ok(i18n.tr("Cerrando el motor."))
 
     live_proxies: dict[str, dict] = {}  # token -> {connector, url, key, urls, audio, easy, resolved}
     remuxes: dict[str, dict] = {}       # clave de sesión -> ffmpeg que descifra para el visor
@@ -1129,7 +1159,7 @@ def register_api(
                 except Exception as exc:
                     print(f"[i] Ver en directo: no se pudo pedir un enlace nuevo para {user} ({exc}); se usa el de la grabación")
                 if not url:
-                    return web.json_response({"ok": False, "msg": "No se pudo obtener el enlace del directo."})
+                    return web.json_response({"ok": False, "msg": i18n.tr("No se pudo obtener el enlace del directo.")})
                 # AmateurTV: el visor no puede descifrar la emisión (SAMPLE-AES/cbcs en fMP4),
                 # así que el motor la convierte con ffmpeg en un HLS en claro.
                 easy = url.startswith("easystream://")
@@ -1158,7 +1188,7 @@ def register_api(
                     "headers": [f"{k}: {v}" for k, v in headers.items() if k.lower() not in ("user-agent", "referer")],
                     "variants": _variant_payload(variants), "quality": quality,
                 })
-        return web.json_response({"ok": False, "msg": "Esa grabación ya no está en directo."})
+        return web.json_response({"ok": False, "msg": i18n.tr("Esa grabación ya no está en directo.")})
 
     # ------------------------------------------------------------------ perfil público de la modelo
     def _split_model(request: web.Request) -> tuple[str, str]:
@@ -1208,6 +1238,14 @@ def register_api(
     async def ping(request: web.Request) -> web.Response:
         return web.json_response({"ok": True, "app": "StreamRecorder", "time": time.time()})
 
+    async def lang(request: web.Request) -> web.Response:
+        """Idioma general del motor: la app lo fija al arrancar y al cambiarlo en Ajustes."""
+        if request.method == "POST":
+            code = i18n.set_language((await body(request)).get("lang"))
+        else:
+            code = i18n.get_language()
+        return web.json_response({"ok": True, "lang": code})
+
     # ------------------------------------------------------------------ actualizaciones
     # El actualizador de la app pide el manifiesto al motor: según el canal configurado
     # (Ajustes → General) devuelve el último release estable o la última beta publicada.
@@ -1245,6 +1283,8 @@ def register_api(
         return web.json_response(manifest)
 
     app.router.add_get("/api/ping", ping)
+    app.router.add_get("/api/lang", lang)
+    app.router.add_post("/api/lang", lang)
     app.router.add_get("/api/updates/latest.json", update_manifest)
     app.router.add_get("/api/profile", get_profile)
     app.router.add_get("/api/profile/avatar", get_avatar)

@@ -16,6 +16,7 @@ from pathlib import Path
 import yaml
 
 from core.names import valid_platform, valid_username
+from core.i18n import tr
 
 PRIORITIES = {0: "baja", 1: "normal", 2: "alta"}
 PRIORITY_VALUES = {
@@ -215,7 +216,7 @@ class ModelsStore:
     def add(self, platform: str, username: str) -> Model:
         platform, username = platform.strip(), username.strip()
         if not valid_platform(platform) or not valid_username(username):
-            raise ValueError("Nombre de usuario o plataforma no válido.")
+            raise ValueError(tr("Nombre de usuario o plataforma no válido."))
         with self._lock:
             existing = self.find(platform, username)
             if existing is not None:

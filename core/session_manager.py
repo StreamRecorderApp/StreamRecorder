@@ -1,8 +1,11 @@
 import asyncio
+import json
 from pathlib import Path
 import time
 
 from core.app_state import AppState
+
+HISTORY_FILE = Path(".render_history.json")
 
 
 class SessionManager:
@@ -36,6 +39,29 @@ class SessionManager:
         self.paused_keys: set[str] = set()            # cortadas a mano al pausar la modelo
         from collections import deque
         self.render_history = deque(maxlen=25)        # renders terminados (para el panel)
+
+    def load_render_history(self, path: Path = HISTORY_FILE) -> None:
+        """Recupera los renders terminados de la última vez (el panel no empieza vacío)."""
+        try:
+            items = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if not isinstance(items, list):
+            return
+        self.render_history.clear()
+        for item in items[: self.render_history.maxlen or 25]:
+            if isinstance(item, dict):
+                self.render_history.append(item)
+
+    def save_render_history(self, path: Path = HISTORY_FILE) -> None:
+        """Guarda el historial para el siguiente arranque (best effort: nunca corta un render)."""
+        p = Path(path)
+        tmp = p.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps(list(self.render_history), ensure_ascii=False), encoding="utf-8")
+            tmp.replace(p)
+        except (OSError, TypeError, ValueError):
+            pass
 
     def notify(self, title: str, message: str, target: str | None = None) -> None:
         """Aviso al sistema y a la app. `target` dice qué abrir al pulsarlo:
