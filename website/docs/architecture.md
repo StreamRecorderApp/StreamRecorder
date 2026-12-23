@@ -77,7 +77,7 @@ consume it.
 - **NVENC mode** decodes and encodes with `h264_nvenc`, `hevc_nvenc` or `av1_nvenc`.
 - Output writes are serialized so several renders do not copy to disk at the same time.
 - The post-processor merges sessions of the same model that are less than `merge_gap_minutes`
-  apart, then discards videos shorter than `min_recording_seconds`.
+  apart, then moves videos shorter than `min_recording_seconds` to `Descartados`.
 - Interrupted intermediate files are removed at startup.
 
 ## Live proxy

@@ -2,7 +2,7 @@
 
 - Une en un solo vídeo los cortes de un mismo modelo separados por menos de `merge_gap_minutes`
   (concat sin recodificar, solo si resolución/códec coinciden).
-- Descarta el resultado si dura menos de `min_recording_seconds`.
+- Aparta (sin borrar) el resultado si dura menos de `min_recording_seconds` (0 = no).
 
 Solo actúa sobre vídeos renderizados por esta app (registrados como candidatos), nunca sobre
 el archivo histórico. Una cadena se cierra cuando el modelo no tiene nada pendiente (grabando,
@@ -182,7 +182,7 @@ class PostProcessor:
         """Cierra las cadenas listas. `busy_models`: claves (normalizadas) con algo pendiente.
         Devuelve mensajes de vídeos finales (para avisos)."""
         gap = max(0.0, float(self._settings.get("merge_gap_minutes", 10))) * 60
-        min_secs = max(0.0, float(self._settings.get("min_recording_seconds", 60)))
+        min_secs = max(0.0, float(self._settings.get("min_recording_seconds", 0)))
         now = time.time()
         messages: list[str] = []
         ready: list[list[dict]] = []

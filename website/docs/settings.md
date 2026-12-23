@@ -111,7 +111,7 @@ extension), `{model}` and `{platform}`. It runs in the background and its output
 | Codec (NVENC) | `video_codec` | `h264` | Next render |
 | One folder per model | `folder_per_model` | `true` | Next render |
 | Merge clips less than | `merge_gap_minutes` | `10` min | Next render |
-| Discard final videos shorter than | `min_recording_seconds` | `60` s | Next render |
+| Discard final videos shorter than | `min_recording_seconds` | `0` s (off) | Next render |
 | Watermark text | `watermark_text` | Empty (none) | Next render |
 | Final video name | `filename_template` | Classic name | Next render |
 

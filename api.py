@@ -416,7 +416,7 @@ def register_api(
                 "history": history,
                 "pending_merge": pending_merge,
                 "merge_gap_minutes": float(st.get("merge_gap_minutes", 10)),
-                "min_recording_seconds": float(st.get("min_recording_seconds", 60)),
+                "min_recording_seconds": float(st.get("min_recording_seconds", 0)),
             },
             "disks": disks,
             "log_errors": log_buffer.error_count(),
