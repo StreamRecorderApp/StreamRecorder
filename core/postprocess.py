@@ -19,6 +19,7 @@ import threading
 import time
 
 from core import filenames
+from core import i18n
 
 SESSION_RE = re.compile(r"^(?P<user>.+)-(?P<plat>[A-Za-z]+)-(?P<ts>\d{4}-\d{2}-\d{2}T\d{2}_\d{2}_\d{2})")
 
@@ -57,6 +58,7 @@ class PostProcessor:
         # Cierres/uniones en marcha o esperando turno: la pestaña de Renderizado los muestra.
         self._jobs: dict[str, dict] = {}
         self._jobs_lock = threading.Lock()
+        self.notifier = None  # callable(title, message): avisa de un vídeo descartado
 
     def kill_all(self) -> None:
         """Corta las uniones en marcha (cierre de la app). Sus trozos vuelven a la lista y se unen al abrir."""
@@ -276,12 +278,38 @@ class PostProcessor:
         if job is not None:
             job["stage"] = "finishing"
         if total < min_secs:
-            target.unlink(missing_ok=True)
+            # No se borra: se aparta para que se pueda recuperar (el ajuste puede estar
+            # en 60 s por defecto y un vídeo corto sigue siendo del usuario).
+            dest_dir = Path(self._paths.get("temp_dir") or ".") / "Descartados"
+            moved: Path | None = None
+            try:
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                dest = dest_dir / target.name
+                n = 2
+                while dest.exists():
+                    dest = dest_dir / f"{target.stem}-{n}{target.suffix}"
+                    n += 1
+                target.replace(dest)
+                moved = dest
+            except OSError as exc:
+                print(f"[!] No se pudo apartar el descartado {target.name}: {exc}")
+                target.unlink(missing_ok=True)
             try:
                 filenames.remove_output(out_dir, target)
             except OSError:
                 pass
-            print(f"[-] Descartado por corto ({_fmt_dur(total)} < {_fmt_dur(min_secs)}): {target.name}")
+            print(f"[-] Descartado por corto ({_fmt_dur(total)} < {_fmt_dur(min_secs)}): {target.name}"
+                  + (f" -> {moved}" if moved else ""))
+            if callable(self.notifier):
+                note = i18n.tr(" Se guardó en {dest}.", dest=moved.parent) if moved else ""
+                try:
+                    self.notifier(
+                        i18n.tr("Vídeo descartado"),
+                        i18n.tr("{name} ({total} < {min}).", name=target.name,
+                                total=_fmt_dur(total), min=_fmt_dur(min_secs)) + note,
+                    )
+                except Exception:
+                    pass
             return None
 
         # Acción propia del usuario (mover, subir, avisar...): en segundo plano, sin frenar
