@@ -3,6 +3,18 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.12.1 - 2026-12-23
+
+### Fixed
+- Rendering tab: background merges and queued merges are now shown as active work
+  (`Merging N parts...`, `Queued to merge N parts`) instead of the tab appearing empty or
+  finished while ffmpeg is still combining recordings in the background. Failed merges are queued
+  again and stay visible (issue #11).
+- AmateurTV: when `aiohttp` receives `403`, `429`, `503` or a network error, checks, viewer
+  tokens, playlists and public profiles are retried with a Chrome TLS/HTTP2 fingerprint. This
+  avoids false "HTTP 403" check results on networks where Cloudflare rejects script clients
+  (issue #10).
+
 ## 0.12.0 - 2026-12-22
 
 ### Added
