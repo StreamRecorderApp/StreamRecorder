@@ -16,6 +16,7 @@ from core.config_manager import ConfigManager
 from core.compress import LibraryCompressor
 from core.session_manager import SessionManager
 from core import models_store
+from core import i18n
 from core import system_utils, library, log_buffer, favorites, playlists, watched, tags, filenames
 from core.nvenc_worker import CODECS, output_candidates
 
@@ -1861,14 +1862,14 @@ async def _extract_nvenc_progress(
         for name, info in list(raw_progress.items()):
             s_name = str(name)
             pct = None
-            label = "Trabajando NVENC"
-            elapsed_str = "Trabajando: --:--"
+            label = i18n.tr("Trabajando NVENC")
+            elapsed_str = i18n.tr("Trabajando: --:--")
             s_dir = queued_map.get(s_name)
             is_working = True
 
             if isinstance(info, (int, float)):
                 pct = max(0.0, min(100.0, float(info)))
-                label = f"Trabajando • {pct:.0f}%"
+                label = i18n.tr(f"Trabajando • {pct:.0f}%")
             elif isinstance(info, dict):
                 if info.get("session_dir"):
                     s_dir = Path(info["session_dir"])
@@ -1876,20 +1877,20 @@ async def _extract_nvenc_progress(
                     pct = max(0.0, min(100.0, float(info["progress"])))
                 if info.get("queued"):
                     is_working = False
-                    label = "En cola"
+                    label = i18n.tr("En cola")
                 else:
-                    label = str(info.get("status") or "Trabajando NVENC") + (
+                    label = i18n.tr(str(info.get("status") or "Trabajando NVENC")) + (
                         f" • {pct:.0f}%" if pct is not None else ""
                     )
                 started = info.get("started_at") or info.get("start_time")
                 if isinstance(started, (int, float)) and started > 0:
-                    elapsed_str = f"Trabajando: {_format_duration(now - float(started))}"
+                    elapsed_str = i18n.tr("Trabajando: {elapsed}", elapsed=_format_duration(now - float(started)))
                 elif info.get("elapsed"):
-                    elapsed_str = f"Trabajando: {info['elapsed']}"
+                    elapsed_str = i18n.tr("Trabajando: {elapsed}", elapsed=info["elapsed"])
 
             if is_working and "Trabajando:" not in elapsed_str:
                 since = _NVENC_WORKING_SINCE.setdefault(s_name, now)
-                elapsed_str = f"Trabajando: {_format_duration(now - since)}"
+                elapsed_str = i18n.tr("Trabajando: {elapsed}", elapsed=_format_duration(now - since))
 
             done = info.get("done") if isinstance(info, dict) else None
             total = info.get("total") if isinstance(info, dict) else None
@@ -1899,21 +1900,22 @@ async def _extract_nvenc_progress(
                 # Progreso real de ffmpeg: "03:00 renderizado de 10:00"
                 if isinstance(total, (int, float)) and total > 0:
                     pct = max(0.0, min(100.0, done / total * 100))
-                    duration_str = f"{_format_duration(done)} renderizado de {_format_duration(total)}"
+                    duration_str = i18n.tr("{done} renderizado de {total}", done=_format_duration(done), total=_format_duration(total))
                     if speed and speed > 0 and done < total:
-                        elapsed_str += f" · quedan ~{_format_duration((total - done) / speed)}"
+                        elapsed_str += i18n.tr(" · quedan ~{left}", left=_format_duration((total - done) / speed))
                 else:
-                    duration_str = f"{_format_duration(done)} renderizado"
-                label = f"{stage or 'Renderizando'} • {pct:.0f}%" if pct is not None else (stage or "Renderizando")
+                    duration_str = i18n.tr("{done} renderizado", done=_format_duration(done))
+                stage_text = i18n.tr(stage) if stage else i18n.tr("Renderizando")
+                label = f"{stage_text} • {pct:.0f}%" if pct is not None else stage_text
                 if speed:
                     label += f" • x{speed:.1f}"
             elif is_working and stage:
-                label = str(stage)
-                duration_str = "Preparando…"
+                label = i18n.tr(str(stage))
+                duration_str = i18n.tr("Preparando…")
             else:
                 resolved_dir = _locate_session_dir(temp_root, s_name, s_dir)
                 video_dur = await _session_duration_cached(ffprobe_bin, resolved_dir, budget)
-                duration_str = f"Vídeo final: {_format_duration(video_dur)}"
+                duration_str = i18n.tr("Vídeo final: {dur}", dur=_format_duration(video_dur))
             items.append({
                 "name": s_name,
                 "pct": pct,
@@ -1933,9 +1935,9 @@ async def _extract_nvenc_progress(
         items.append({
             "name": name,
             "pct": None,
-            "label": "En cola",
-            "elapsed_str": "En espera de turno",
-            "duration_str": f"Vídeo final: {_format_duration(video_dur)}",
+            "label": i18n.tr("En cola"),
+            "elapsed_str": i18n.tr("En espera de turno"),
+            "duration_str": i18n.tr("Vídeo final: {dur}", dur=_format_duration(video_dur)),
             "is_working": False,
         })
 
@@ -1954,31 +1956,31 @@ async def _extract_nvenc_progress(
             pieces = max(1, int(job.get("pieces") or 1))
             stage = str(job.get("stage") or "merging")
             total_str = _format_duration(float(job.get("total_seconds") or 0.0))
-            verb = "Uniendo" if pieces > 1 else "Finalizando"
+            verb = i18n.tr("Uniendo") if pieces > 1 else i18n.tr("Finalizando")
             if stage == "queued":
-                label = f"En cola para unir {pieces} trozos" if pieces > 1 else "En cola para finalizar"
+                label = i18n.tr("En cola para unir {pieces} trozos", pieces=pieces) if pieces > 1 else i18n.tr("En cola para finalizar")
                 items.append({
                     "name": name,
                     "pct": None,
                     "label": label,
-                    "elapsed_str": "En espera de turno",
-                    "duration_str": f"Vídeo final: {total_str}",
+                    "elapsed_str": i18n.tr("En espera de turno"),
+                    "duration_str": i18n.tr("Vídeo final: {dur}", dur=total_str),
                     "is_working": False,
                 })
             else:
                 if stage == "probing":
-                    label = "Comprobando unión..."
+                    label = i18n.tr("Comprobando unión...")
                 elif stage == "finishing":
-                    label = "Cerrando vídeo..."
+                    label = i18n.tr("Cerrando vídeo...")
                 else:
-                    label = f"Uniendo {pieces} trozos..." if pieces > 1 else "Uniendo vídeo..."
-                duration_str = (f"{pieces} trozos · {total_str}" if pieces > 1
-                                else f"Vídeo final: {total_str}")
+                    label = i18n.tr("Uniendo {pieces} trozos...", pieces=pieces) if pieces > 1 else i18n.tr("Uniendo vídeo...")
+                duration_str = (i18n.tr("{pieces} trozos · {total}", pieces=pieces, total=total_str) if pieces > 1
+                                else i18n.tr("Vídeo final: {dur}", dur=total_str))
                 items.append({
                     "name": name,
                     "pct": None,
                     "label": label,
-                    "elapsed_str": f"{verb}: {_format_duration(float(job.get('elapsed') or 0.0))}",
+                    "elapsed_str": i18n.tr("{verb}: {elapsed}", verb=verb, elapsed=_format_duration(float(job.get("elapsed") or 0.0))),
                     "duration_str": duration_str,
                     "is_working": True,
                 })
@@ -1991,11 +1993,11 @@ async def _extract_nvenc_progress(
     missing = max(0, render_queue.qsize() - len([it for it in items if not it["is_working"]]))
     for idx in range(missing):
         items.append({
-            "name": f"Sesión en cola #{idx + 1}",
+            "name": i18n.tr("Sesión en cola #{n}", n=idx + 1),
             "pct": None,
-            "label": "En cola",
-            "elapsed_str": "En espera de turno",
-            "duration_str": "Vídeo final: --:--",
+            "label": i18n.tr("En cola"),
+            "elapsed_str": i18n.tr("En espera de turno"),
+            "duration_str": i18n.tr("Vídeo final: {dur}", dur="--:--"),
             "is_working": False,
         })
 
@@ -2371,7 +2373,7 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
                         paths_cfg["previous_temp_dirs"] = prev
                 paths_cfg[key] = val
             except OSError:
-                path_warnings.append(f"no se pudo usar la carpeta de {label} «{val}»")
+                path_warnings.append(i18n.tr("no se pudo usar la carpeta de {label} «{val}»", label=i18n.tr(label), val=val))
     ff = str(form.get("ffmpeg_path", "") or "").strip().strip('"')
     from core.config_manager import bundled_ffmpeg
     if "ffmpeg_path" in form and not ff and bundled_ffmpeg():
@@ -2380,13 +2382,13 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
         if Path(ff).is_file():
             paths_cfg["ffmpeg_path"] = ff
         else:
-            path_warnings.append(f"no existe ffmpeg en «{ff}»")
+            path_warnings.append(i18n.tr("no existe ffmpeg en «{ff}»", ff=ff))
     st["cleanup_max_age_days"] = num("cleanup_max_age_days", 0, 3650, 0)
     st["cleanup_max_gb_per_model"] = num("cleanup_max_gb_per_model", 0, 100000, 0)
     for key, label in (("proxy_url", "proxy"), ("webhook_url", "webhook")):
         val = str(form.get(key, st.get(key, "")) or "").strip()
         if val and not val.lower().startswith(("http://", "https://")):
-            path_warnings.append(f"la dirección del {label} debe empezar por http:// o https://")
+            path_warnings.append(i18n.tr("la dirección del {label} debe empezar por http:// o https://", label=label))
         elif val:
             st[key] = val
         else:
@@ -2401,7 +2403,7 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
             except ValueError:
                 bad.append(server)
         if bad:
-            path_warnings.append(f"no son direcciones IP de DNS válidas: {', '.join(bad)}")
+            path_warnings.append(i18n.tr("no son direcciones IP de DNS válidas: {bad}", bad=", ".join(bad)))
         else:
             st["dns_servers"] = " ".join(servers)
     from core.webhooks import DEFAULT_TEMPLATE
@@ -2426,20 +2428,20 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
         st[key] = raw if parse_hhmm(raw) else str(st.get(key, default))
     if st["record_schedule_enabled"] and parse_hhmm(st["record_schedule_from"]) == parse_hhmm(st["record_schedule_to"]):
         st["record_schedule_enabled"] = False
-        path_warnings.append("el horario de grabación tenía la misma hora de inicio y fin; se desactivó")
+        path_warnings.append(i18n.tr("el horario de grabación tenía la misma hora de inicio y fin; se desactivó"))
     st["post_action_command"] = str(form.get("post_action_command", st.get("post_action_command", "")) or "").strip()[:500]
     for key in ("telegram_bot_token", "telegram_chat_id"):
         st[key] = str(form.get(key, st.get(key, "")) or "").strip()[:200]
     config_mgr.save()
 
-    msg = "Ajustes guardados."
+    msg = i18n.tr("Ajustes guardados.")
     if manage_autostart and system_utils.autostart_supported():
         want = form.get("start_with_windows") is not None
         if want != system_utils.is_autostart_enabled():
             now_on = system_utils.set_autostart(want)
-            msg += " Arranque con Windows " + ("activado." if now_on else "desactivado.")
+            msg += i18n.tr(" Arranque con Windows activado." if now_on else " Arranque con Windows desactivado.")
     if path_warnings:
-        msg += " Ojo: " + "; ".join(path_warnings) + " (se mantiene la ruta anterior)."
+        msg += i18n.tr(" Ojo: {warnings} (se mantiene la ruta anterior).", warnings="; ".join(path_warnings))
     return msg, path_warnings
 
 
@@ -2463,7 +2465,7 @@ def create_web_app(
                 text=(
                     '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="3">'
                     '<body style="background:#0f1115;color:#e6e8ef;font-family:system-ui;padding:24px">'
-                    "Actualizando panel… (error temporal, se reintenta solo)</body>"
+                    + i18n.tr("Actualizando panel… (error temporal, se reintenta solo)") + "</body>"
                 ),
                 content_type="text/html",
             )
@@ -2480,9 +2482,9 @@ def create_web_app(
             cls = "msg-warn" if banner_type == "warn" else "msg-ok"
             banner_html = f'<div class="{cls}">{escape(banner_text)}</div>'
         if getattr(session_mgr, "disk_warning", None):
-            banner_html += f'<div class="msg-warn">{escape(session_mgr.disk_warning)}</div>'
+            banner_html += f'<div class="msg-warn">{escape(i18n.tr(session_mgr.disk_warning))}</div>'
         if getattr(session_mgr, "schedule_paused", None):
-            banner_html += f'<div class="msg-warn">Grabación en pausa: {escape(session_mgr.schedule_paused)}</div>'
+            banner_html += f'<div class="msg-warn">{escape(i18n.tr("Grabación en pausa: {schedule_paused}", schedule_paused=i18n.tr(session_mgr.schedule_paused)))}</div>'
 
         config_mgr.reload()
         temp_root = Path(config_mgr.data["paths"]["temp_dir"])
@@ -2608,7 +2610,7 @@ def create_web_app(
                     is_paused = not models_store.get_store().is_enabled(m_key)
                     wants_bell = models_store.get_store().wants_notify(m_key)
                     badge_cls = {"Grabando": "badge-live", "Pausado": "badge-paused", "No grabable": "badge-blocked"}.get(st, "badge-idle")
-                    badge_title = session_mgr.unrecordable.get(m_key, "") if st == "No grabable" else ""
+                    badge_title = i18n.tr(session_mgr.unrecordable.get(m_key, "")) if st == "No grabable" else ""
                     hidden = (
                         f'<input type="hidden" name="platform" value="{escape(p)}" />'
                         f'<input type="hidden" name="username" value="{escape(u)}" />'
@@ -2671,14 +2673,14 @@ def create_web_app(
             .replace("__LOG_LINES__", _log_lines_html())
             .replace("__RENDER_HISTORY__", _render_history_html(session_mgr))
         )
-        return web.Response(text=html_out, content_type="text/html")
+        return web.Response(text=i18n.tr_html(html_out), content_type="text/html")
 
     async def recover_temp_handler(request: web.Request) -> web.Response:
         added = await recover_orphan_temp_sessions(config_mgr, session_mgr, render_queue, idle_seconds=5.0)
         if added:
-            msg = quote(f"Encoladas {len(added)} sesiones temporales para renderizar.")
+            msg = quote(i18n.tr("Encoladas {n} sesiones temporales para renderizar.", n=len(added)))
             raise web.HTTPFound(f"/?msg_type=ok&msg={msg}")
-        raise web.HTTPFound("/?msg_type=warn&msg=No+hay+sesiones+temporales+pendientes+por+encolar.")
+        raise web.HTTPFound("/?msg_type=warn&msg=" + quote(i18n.tr("No hay sesiones temporales pendientes por encolar.")))
 
     async def get_thumb(request: web.Request) -> web.Response:
         session_name = request.match_info.get("session_name", "")
@@ -2719,7 +2721,7 @@ def create_web_app(
         fallback_platform = str(form.get("platform", "Chaturbate")).strip()
 
         if not raw_input:
-            raise web.HTTPFound("/?msg_type=warn&msg=Introduce+un+enlace+o+nombre+de+usuario")
+            raise web.HTTPFound("/?msg_type=warn&msg=" + quote(i18n.tr("Introduce un enlace o nombre de usuario")))
 
         if "." in raw_input or "/" in raw_input:
             parsed = parse_stream_url(raw_input)
@@ -2727,34 +2729,34 @@ def create_web_app(
             parsed = (fallback_platform, raw_input.lstrip("@"))
 
         if not parsed or not parsed[1]:
-            raise web.HTTPFound("/?msg_type=warn&msg=No+se+pudo+interpretar+la+plataforma+o+el+usuario")
+            raise web.HTTPFound("/?msg_type=warn&msg=" + quote(i18n.tr("No se pudo interpretar la plataforma o el usuario")))
 
         platform, username = parsed[0].strip(), parsed[1].strip()
         existing_source = _find_existing_entry(platform, username)
         if existing_source:
-            msg = f"Aviso: {username} ({platform}) ya está registrado en {existing_source}."
+            msg = i18n.tr("Aviso: {username} ({platform}) ya está registrado en {existing}.", username=username, platform=platform, existing=existing_source)
             raise web.HTTPFound(f"/?msg_type=warn&msg={quote(msg)}")
 
         try:
             models_store.get_store().add(platform, username)
         except ValueError:
-            raise web.HTTPFound("/?msg_type=warn&msg=Nombre+de+usuario+o+plataforma+no+v%C3%A1lido")
+            raise web.HTTPFound("/?msg_type=warn&msg=" + quote(i18n.tr("Nombre de usuario o plataforma no válido")))
 
-        msg = f"Añadido {username} ({platform}) a models.yaml."
+        msg = i18n.tr("Añadido {username} ({platform}) a models.yaml.", username=username, platform=platform)
         raise web.HTTPFound(f"/?msg_type=ok&msg={quote(msg)}")
 
     async def recording_start(request: web.Request) -> web.Response:
         session_mgr.start_recording()
         print("[~] Vigilancia y grabación INICIADAS desde el panel.")
-        raise web.HTTPFound("/?msg_type=ok&msg=" + quote("Vigilancia y grabación iniciadas."))
+        raise web.HTTPFound("/?msg_type=ok&msg=" + quote(i18n.tr("Vigilancia y grabación iniciadas.")))
 
     async def recording_stop(request: web.Request) -> web.Response:
         n = session_mgr.active_count()
         session_mgr.stop_recording()
         print(f"[~] Vigilancia y grabación DETENIDAS desde el panel ({n} grabación(es) cortadas).")
-        msg = "Vigilancia detenida."
+        msg = i18n.tr("Vigilancia detenida.")
         if n:
-            msg += f" {n} grabación(es) cerrándose; pasarán a la cola de render."
+            msg += i18n.tr(" {n} grabación(es) cerrándose; pasarán a la cola de render.", n=n)
         raise web.HTTPFound("/?msg_type=ok&msg=" + quote(msg))
 
     async def _model_from_form(request: web.Request) -> tuple[str, str, str]:
@@ -2766,15 +2768,15 @@ def create_web_app(
     async def model_pause(request: web.Request) -> web.Response:
         plat, user, key = await _model_from_form(request)
         paused = not models_store.get_store().toggle_enabled(key)
-        msg = f"{user} ({plat}) pausado: no se vigilará." if paused else f"{user} ({plat}) se vuelve a vigilar."
+        msg = i18n.tr("{user} ({plat}) pausado: no se vigilará.", user=user, plat=plat) if paused else i18n.tr("{user} ({plat}) se vuelve a vigilar.", user=user, plat=plat)
         raise web.HTTPFound("/?msg_type=ok&msg=" + quote(msg))
 
     async def model_notify(request: web.Request) -> web.Response:
         plat, user, key = await _model_from_form(request)
         on = models_store.get_store().toggle_notify(key)
-        msg = f"Te avisaré cuando {user} ({plat}) se conecte." if on else f"Aviso desactivado para {user} ({plat})."
+        msg = i18n.tr("Te avisaré cuando {user} ({plat}) se conecte.", user=user, plat=plat) if on else i18n.tr("Aviso desactivado para {user} ({plat}).", user=user, plat=plat)
         if on and not config_mgr.data["settings"].get("notify_on_live", True):
-            msg += " (Ojo: los avisos de directo están desactivados en Ajustes.)"
+            msg += i18n.tr(" (Ojo: los avisos de directo están desactivados en Ajustes.)")
         raise web.HTTPFound("/?msg_type=ok&msg=" + quote(msg))
 
     async def model_remove(request: web.Request) -> web.Response:
@@ -2782,18 +2784,18 @@ def create_web_app(
         removed = _remove_model_everywhere(plat, user)
         session_mgr.state.forget(key)
         if not removed:
-            raise web.HTTPFound("/?msg_type=warn&msg=" + quote(f"No se encontró {user} ({plat}) en la lista."))
-        msg = f"Quitado {user} ({plat}) de {' y '.join(removed)}."
+            raise web.HTTPFound("/?msg_type=warn&msg=" + quote(i18n.tr("No se encontró {user} ({plat}) en la lista.", user=user, plat=plat)))
+        msg = i18n.tr("Quitado {user} ({plat}) de {where}.", user=user, plat=plat, where=" y ".join(removed))
         if key in {k for k, t in session_mgr.active_sessions.items() if not t.done()}:
-            msg += " La grabación en curso terminará cuando acabe el directo."
+            msg += i18n.tr(" La grabación en curso terminará cuando acabe el directo.")
         raise web.HTTPFound("/?msg_type=ok&msg=" + quote(msg))
 
     async def notify_test(request: web.Request) -> web.Response:
         if callable(getattr(session_mgr, "notifier", None)):
-            session_mgr.notify("StreamRecorder", "Así se verán los avisos.")
-            msg = "Aviso de prueba enviado: debería aparecer en la esquina de la pantalla."
+            session_mgr.notify("StreamRecorder", i18n.tr("Así se verán los avisos."))
+            msg = i18n.tr("Aviso de prueba enviado: debería aparecer en la esquina de la pantalla.")
         else:
-            msg = "Los avisos de Windows solo funcionan en StreamRecorderStudio.exe."
+            msg = i18n.tr("Los avisos de Windows solo funcionan en StreamRecorderStudio.exe.")
         raise web.HTTPFound("/?tab=settings&msg_type=ok&msg=" + quote(msg))
 
     def _lib_dirs() -> tuple[Path, Path, str]:
@@ -2862,7 +2864,7 @@ def create_web_app(
             body = {}
         p = await asyncio.to_thread(library.resolve_library_path, out, str(body.get("p", "")))
         if p is None:
-            return web.json_response({"ok": False, "msg": "Ese vídeo ya no existe."})
+            return web.json_response({"ok": False, "msg": i18n.tr("Ese vídeo ya no existe.")})
         rel = p.relative_to(out.resolve()).as_posix()
         result = await asyncio.to_thread(tags.set_tags, rel, body.get("tags") or [])
         return web.json_response({"ok": True, "tags": result})
@@ -2904,7 +2906,7 @@ def create_web_app(
             lists = await asyncio.to_thread(playlists.load)
             pl = next((x for x in lists if x["name"].lower() == name.lower()), None)
             if pl is None:
-                return web.json_response({"ok": False, "msg": "Esa lista ya no existe."})
+                return web.json_response({"ok": False, "msg": i18n.tr("Esa lista ya no existe.")})
             out, _, _ = _lib_dirs()
             safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", pl["name"]).strip(" .") or "playlist"
             dest = out / f"{safe}.m3u8"
@@ -2916,8 +2918,8 @@ def create_web_app(
             try:
                 await asyncio.to_thread(dest.write_text, "\n".join(lines) + "\n", encoding="utf-8")
             except OSError as exc:
-                return web.json_response({"ok": False, "msg": f"No se pudo escribir la lista: {exc}"})
-            return web.json_response({"ok": True, "msg": f"Lista exportada a {dest}", "path": str(dest)})
+                return web.json_response({"ok": False, "msg": i18n.tr("No se pudo escribir la lista: {exc}", exc=exc)})
+            return web.json_response({"ok": True, "msg": i18n.tr("Lista exportada a {dest}", dest=dest), "path": str(dest)})
         try:
             index, delta = int(body.get("index", 0)), int(body.get("delta", 0))
         except (TypeError, ValueError):
@@ -2973,6 +2975,7 @@ def create_web_app(
             out, _, _ = _lib_dirs()
             found = await asyncio.to_thread(lambda: [it for it in found if (out / it["p"]).exists()])
             junk_state["found"] = found
+        found = [{**it, "reasons": [i18n.tr(r) for r in it.get("reasons") or []]} for it in found]
         return web.json_response({**junk_state, "found": found})
 
     async def library_favorite(request: web.Request) -> web.Response:
@@ -2983,7 +2986,7 @@ def create_web_app(
             body = {}
         p = await asyncio.to_thread(library.resolve_library_path, out, str(body.get("p", "")))
         if p is None:
-            return web.json_response({"ok": False, "msg": "Ese vídeo ya no existe."})
+            return web.json_response({"ok": False, "msg": i18n.tr("Ese vídeo ya no existe.")})
         rel = p.relative_to(out.resolve()).as_posix() if p.is_absolute() else str(body.get("p"))
         on = await asyncio.to_thread(favorites.set_fav, rel, bool(body.get("on", True)))
         return web.json_response({"ok": True, "fav": on})
@@ -3142,7 +3145,7 @@ def create_web_app(
         p = library.resolve_library_path(out, str(body.get("p", "")))
         action = str(body.get("action", ""))
         if p is None:
-            return web.json_response({"ok": False, "msg": "Ese vídeo ya no existe o no es de la app."})
+            return web.json_response({"ok": False, "msg": i18n.tr("Ese vídeo ya no existe o no es de la app.")})
         try:
             if action == "play":
                 os.startfile(str(p))  # reproductor predeterminado de Windows
@@ -3150,7 +3153,7 @@ def create_web_app(
                 subprocess.Popen(["explorer", "/select,", str(p)])
             elif action == "delete":
                 if str(p.resolve()).lower() in library.protected_paths(tmp):
-                    return web.json_response({"ok": False, "msg": "Ese vídeo está pendiente de unirse con otro trozo; espera a que termine."})
+                    return web.json_response({"ok": False, "msg": i18n.tr("Ese vídeo está pendiente de unirse con otro trozo; espera a que termine.")})
                 p.unlink()
                 try:
                     filenames.remove_output(out, p)
@@ -3159,9 +3162,9 @@ def create_web_app(
                 favorites.set_fav(p.relative_to(out.resolve()).as_posix(), False)
                 print(f"[-] Borrado desde la Biblioteca: {p.name}")
             else:
-                return web.json_response({"ok": False, "msg": "Acción desconocida."})
+                return web.json_response({"ok": False, "msg": i18n.tr("Acción desconocida.")})
         except OSError as exc:
-            return web.json_response({"ok": False, "msg": f"No se pudo: {exc}"})
+            return web.json_response({"ok": False, "msg": i18n.tr("No se pudo: {exc}", exc=exc)})
         return web.json_response({"ok": True})
 
     _PLAT_TAG = {"chaturbate": "Chaturbate", "stripchat": "Stripchat", "amateurtv": "AmateurTV", "camsoda": "CamSoda"}
@@ -3244,14 +3247,14 @@ def create_web_app(
             body = await request.json()
             start, end = float(body.get("start")), float(body.get("end"))
         except Exception:
-            return web.json_response({"ok": False, "msg": "Faltan el inicio y el fin del recorte."})
+            return web.json_response({"ok": False, "msg": i18n.tr("Faltan el inicio y el fin del recorte.")})
         v = library.resolve_library_video(out, str(body.get("p", "")))
         if v is None:
-            return web.json_response({"ok": False, "msg": "Ese vídeo ya no existe o no es de la app."})
+            return web.json_response({"ok": False, "msg": i18n.tr("Ese vídeo ya no existe o no es de la app.")})
         p = v.path
         start = max(0.0, start)
         if end - start < 1:
-            return web.json_response({"ok": False, "msg": "El recorte tiene que durar al menos 1 segundo."})
+            return web.json_response({"ok": False, "msg": i18n.tr("El recorte tiene que durar al menos 1 segundo.")})
         m = SESSION_RE.match(p.stem)
         new_start = v.start + start
         if m:
@@ -3286,7 +3289,7 @@ def create_web_app(
             if res.returncode != 0 or not part.exists() or part.stat().st_size == 0:
                 part.unlink(missing_ok=True)
                 err = (res.stderr or "").strip().splitlines()
-                return web.json_response({"ok": False, "msg": "ffmpeg no pudo recortar: " + (err[-1] if err else "error desconocido")})
+                return web.json_response({"ok": False, "msg": i18n.tr("ffmpeg no pudo recortar: {err}", err=err[-1] if err else i18n.tr("error desconocido"))})
             part.replace(dest)
             try:
                 filenames.register_output(
@@ -3297,9 +3300,9 @@ def create_web_app(
                 pass
         except Exception as exc:
             part.unlink(missing_ok=True)
-            return web.json_response({"ok": False, "msg": f"No se pudo recortar: {exc}"})
+            return web.json_response({"ok": False, "msg": i18n.tr("No se pudo recortar: {exc}", exc=exc)})
         print(f"[+] Recorte guardado: {dest.name} ({_format_duration(end - start)})")
-        return web.json_response({"ok": True, "msg": f"Recorte guardado ({_format_duration(end - start)}).",
+        return web.json_response({"ok": True, "msg": i18n.tr("Recorte guardado ({dur}).", dur=_format_duration(end - start)),
                                   "p": dest.relative_to(out).as_posix(), "name": dest.name})
 
     async def cleanup_preview(request: web.Request) -> web.Response:

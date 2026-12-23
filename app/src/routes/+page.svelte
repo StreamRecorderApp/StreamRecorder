@@ -6,7 +6,7 @@
   import { app, confirmDialog, go, report, toast, type Section } from "$lib/store.svelte";
   import { loadEngineInfo, ping, post, subscribe, get } from "$lib/api";
   import { checkUpdates, loadVersion, updates } from "$lib/updates.svelte";
-  import { t } from "$lib/i18n.svelte";
+  import { t, initLang } from "$lib/i18n.svelte";
   import { gb } from "$lib/format";
   import Icon from "$lib/Icon.svelte";
   import Dialogs from "$lib/Dialogs.svelte";
@@ -38,16 +38,26 @@
 
   let booting = $state(true);
 
+  /** El lanzador manda códigos («engine.exit|1|texto»): aquí se traducen. */
+  function engineErrorText(msg: string): string {
+    const [code, a, ...rest] = msg.split("|");
+    if (!code.startsWith("engine.")) return msg;
+    // El detalle puede traer «|» (líneas de consola unidas): se vuelve a juntar.
+    const detail = rest.join("|");
+    const b = detail ? t("engine.says", { detail }) : "";
+    return t(code, { a: a ?? "", b });
+  }
+
   // Estado en la bandeja del sistema: vigilando o grabando N
   $effect(() => {
     const st = app.engine;
     if (!st) return;
     const rec = st.recording.active_count ?? 0;
     const text = !st.recording.enabled
-      ? "StreamRecorder · vigilancia parada"
+      ? t("shell.trayStopped")
       : rec
-        ? `StreamRecorder · ${rec} grabando`
-        : "StreamRecorder · vigilando";
+        ? t("shell.trayRecording", { n: rec })
+        : t("shell.trayWatching");
     invoke("set_tray_status", { text }).catch(() => {});
   });
 
@@ -90,9 +100,9 @@
     if (e.recording.enabled && ask) {
       const n = e.recording.active_count;
       const ok = await confirmDialog(
-        "¿Detener la vigilancia?",
-        n ? `Se cerrarán ${n} grabación(es) en curso; lo grabado pasará a renderizarse.` : "Dejarán de comprobarse los canales.",
-        { ok: "Detener", danger: true },
+        t("shell.stopWatchingTitle"),
+        n ? t("shell.stopWatchingText", { n }) : t("shell.stopWatchingIdle"),
+        { ok: t("shell.stopWatchingOk"), danger: true },
       );
       if (!ok) return;
     }
@@ -111,11 +121,12 @@
     const unlisten: Promise<() => void>[] = [];
     (async () => {
       await waitEngine();
+      initLang();
       // Aviso de versión nueva (en segundo plano, sin molestar si no hay red)
       loadVersion();
       checkUpdates(false).then((found) => {
         if (found && updates.available) {
-          toast(`Nueva versión ${updates.available.version}: se actualiza desde Sistema.`, "ok", 9000);
+          toast(t("upd.newVersionToast", { version: updates.available.version }), "ok", 9000);
         }
       });
       // La X minimiza a la bandeja según el ajuste
@@ -190,7 +201,7 @@
       <div class="blocker">
         <div class="card blocker-card">
           <h2><Icon name="alert" /> {t("shell.engineUnavailable")}</h2>
-          <p class="muted">{app.engineError}</p>
+          <p class="muted">{engineErrorText(app.engineError)}</p>
           <button class="primary" onclick={retryEngine}><Icon name="refresh" />{t("shell.retry")}</button>
         </div>
       </div>

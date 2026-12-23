@@ -289,9 +289,9 @@
     const list = selItems;
     if (!list.length) return;
     const ok = await confirmDialog(
-      `¿Borrar ${list.length} vídeo${list.length === 1 ? "" : "s"}?`,
-      `Se liberarán ${fmtBytes(selBytes)}. No se puede deshacer.`,
-      { ok: "Borrar", danger: true },
+      t(list.length === 1 ? "lib.deleteManyTitle.one" : "lib.deleteManyTitle.other", { n: list.length }),
+      t("lib.deleteManyText", { size: fmtBytes(selBytes) }),
+      { ok: t("common.delete"), danger: true },
     );
     if (!ok) return;
     let done = 0;
@@ -301,7 +301,7 @@
       if (res.ok) { done++; selected.delete(it.p); } else failed++;
     }
     toast(
-      failed ? `Borrados ${done}; ${failed} no se pudieron (pendientes de unir o en uso).` : `Borrados ${done} vídeos.`,
+      failed ? t("lib.deletedSome", { done, failed }) : t("lib.deletedMany", { n: done }),
       failed ? "warn" : "ok",
     );
     load();
@@ -410,7 +410,7 @@
     const res = await post("/library/watched", { ps, on }).catch(() => ({ ok: false }));
     if (!res.ok) { toast(t("lib.cannotChange"), "warn"); return; }
     for (const it of selItems) it.seen = on;
-    toast(on ? `Marcados ${ps.length} como vistos.` : `Marcados ${ps.length} como sin ver.`);
+    toast(on ? t("lib.markedSeen", { n: ps.length }) : t("lib.markedUnseen", { n: ps.length }));
     if (f.seen) load();
   }
 
@@ -643,7 +643,7 @@
         <h2 class="sec">Seguir viendo<span class="line"></span></h2>
         <div class="crow">
           {#each cont.slice(0, 4) as c, i (c.p)}
-            <button class="cc" onclick={() => openPlayer(cont, i, load)} title="Seguir desde donde lo dejaste">
+            <button class="cc" onclick={() => openPlayer(cont, i, load)} title={t("lib.continueHint")}>
               <span class="im"><img loading="lazy" src={thumbUrl(c.p)} alt="" /><span class="play"><span><Icon name="play" size={18} /></span></span><span class="pb"><span style:width="{c.dur_s ? Math.min(100, (c.pos / c.dur_s) * 100) : 0}%"></span></span></span>
               <span class="ct"><b class="ellipsis">{c.user}</b><small>quedan {mins(c.left)}</small></span>
             </button>
@@ -682,7 +682,7 @@
                     {#if it.seen === false && mode !== "junk"}<span class="new">{t("lib.new")}</span>{/if}
                     <span class="dur num">{it.duration}</span>
                   </button>
-                  <button class="check" class:on={sel} title={sel ? "Quitar de la selección" : "Seleccionar (Mayús: rango)"} onclick={(e) => toggleSel(i, e.shiftKey)}>
+                  <button class="check" class:on={sel} title={sel ? t("lib.selectRemove") : t("lib.selectRange")} onclick={(e) => toggleSel(i, e.shiftKey)}>
                     {#if sel}<Icon name="check" size={14} />{/if}
                   </button>
                   <div class="info">
@@ -699,7 +699,7 @@
                     {/if}
                   </div>
                   <div class="acts">
-                    <button class="ghost" class:fav-on={it.fav} title={it.fav ? "Quitar de favoritos" : "Favorito (no se borra en la limpieza automática)"} onclick={() => toggleFav(it)}><Icon name={it.fav ? "star-fill" : "star"} size={15} /></button>
+                    <button class="ghost" class:fav-on={it.fav} title={it.fav ? t("lib.favRemove") : t("lib.favAdd")} onclick={() => toggleFav(it)}><Icon name={it.fav ? "star-fill" : "star"} size={15} /></button>
                     {#if mode === "list"}
                       <button class="ghost" title={t("lib.up")} disabled={i === 0} onclick={() => moveInList(i, -1)}><Icon name="up" size={15} /></button>
                       <button class="ghost" title={t("lib.down")} disabled={i === items.length - 1} onclick={() => moveInList(i, 1)}><Icon name="down" size={15} /></button>

@@ -2,6 +2,8 @@
 // Por defecto, el del sistema: castellano si el SO está en español; si no, inglés.
 import { en } from "./locales/en";
 import { es } from "./locales/es";
+import { post, syncLang } from "./api";
+import { invoke } from "@tauri-apps/api/core";
 
 export type Lang = "es" | "en";
 export const LANGS: { id: Lang; label: string }[] = [
@@ -39,6 +41,18 @@ export function setLang(lang: Lang): void {
   } catch {
     /* fuera del navegador */
   }
+  syncLang(lang);
+  // El motor también lo necesita (avisos, motivos de plataforma, panel web)
+  post("/api/lang", { lang }).catch(() => {});
+  // Y la bandeja del sistema, que dibuja Rust
+  invoke("set_language", { lang }).catch(() => {});
+}
+
+/** Al arrancar (ya con el motor en marcha): que el motor use el mismo idioma. */
+export function initLang(): void {
+  syncLang(i18n.lang);
+  post("/api/lang", { lang: i18n.lang }).catch(() => {});
+  invoke("set_language", { lang: i18n.lang }).catch(() => {});
 }
 
 /** Texto traducido. `vars` sustituye los marcadores {nombre} del texto. */
@@ -54,4 +68,20 @@ export function t(key: string, vars?: Record<string, string | number>): string {
 /** Plural: usa key.one o key.other según `n`. */
 export function tp(key: string, n: number, vars: Record<string, string | number> = {}): string {
   return t(`${key}.${n === 1 ? "one" : "other"}`, { n, ...vars });
+}
+
+// El motor manda el estado en castellano (es su identificador interno): aquí se muestra traducido.
+const STATE_KEYS: Record<string, string> = {
+  "Grabando": "state.recording",
+  "En espera (límite)": "state.waiting",
+  "No grabable": "state.unrecordable",
+  "Pausado": "state.paused",
+  "En pausa": "state.stopped",
+  "Fuera del modo solo": "state.outFocus",
+  "Vigilando": "state.watching",
+};
+
+export function stateLabel(state: string): string {
+  const key = STATE_KEYS[state];
+  return key ? t(key) : state;
 }

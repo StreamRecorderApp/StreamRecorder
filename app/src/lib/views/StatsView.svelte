@@ -16,7 +16,7 @@
   async function load() {
     loading = true;
     try { data = await get<StatsResponse>("/library/stats"); }
-    catch { toast("No se pudieron cargar las estadísticas.", "warn"); }
+    catch { toast(t("stats.loadError"), "warn"); }
     loading = false;
   }
   onMount(load);

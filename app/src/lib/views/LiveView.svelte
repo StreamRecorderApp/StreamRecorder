@@ -182,7 +182,7 @@
   async function bulkRemove() {
     const n = picked.size;
     if (!n) return;
-    if (!(await confirmDialog(`¿Quitar ${n} modelo(s)?`, "Se quitan de la lista; sus vídeos no se borran.", { ok: "Quitar", danger: true }))) return;
+    if (!(await confirmDialog(t("live.removeManyTitle", { n }), t("live.removeManyText"), { ok: t("common.remove"), danger: true }))) return;
     await bulk("remove");
   }
 

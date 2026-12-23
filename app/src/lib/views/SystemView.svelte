@@ -36,8 +36,18 @@
     try { await invoke("restart_engine"); toast(t("system.restartDone")); } catch (err) { toast(t("system.restartError", { error: String(err) }), "warn"); }
     restarting = false;
   }
-  const lvName = { info: "Info", warn: "Aviso", error: "Error" };
   const lvIcon = { info: "log", warn: "alert", error: "close" };
+
+  async function copyLog() {
+    // Cronológico (como se lee) y con nivel: sirve para pegarlo en un aviso.
+    const text = [...lines].reverse().map((l) => `${l.t} [${l.level}] ${l.text}`).join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(t("system.copyLogDone"));
+    } catch {
+      toast(t("system.copyLogError"), "warn");
+    }
+  }
 </script>
 
 <div class="page">
@@ -114,6 +124,7 @@
         <button class:on={level === "warn"} onclick={() => (level = "warn")}>{t("system.logWarn", { n: nWarn + nErr })}</button>
         <button class:on={level === "error"} onclick={() => (level = "error")}>{t("system.logError", { n: nErr })}</button>
       </div>
+      <button class="ghost sm" onclick={copyLog} title={t("system.copyLog")}>{t("system.copyLog")}</button>
     </div>
   </div>
   <div class="log">

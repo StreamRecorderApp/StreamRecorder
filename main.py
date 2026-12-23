@@ -13,6 +13,7 @@ from core.nvenc_worker import NvencWorker
 from core.session_manager import SessionManager
 from core.app_state import model_key
 from core import models_store
+from core import i18n
 from core.names import valid_username
 from core import profiles
 from core.postprocess import PostProcessor, clean_model_key, parse_session_name
@@ -43,9 +44,10 @@ RUNTIME: dict = {}
 def describe_error(exc: BaseException) -> str:
     """Texto útil para el registro aunque la excepción no traiga mensaje."""
     if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
-        return "la plataforma tardó demasiado en responder (se reintenta en la siguiente vuelta)"
+        return i18n.tr("la plataforma tardó demasiado en responder (se reintenta en la siguiente vuelta)")
     if isinstance(exc, aiohttp.ClientConnectionError):
-        return f"sin conexión con la plataforma ({type(exc).__name__}); se reintenta en la siguiente vuelta"
+        return i18n.tr("sin conexión con la plataforma ({kind}); se reintenta en la siguiente vuelta",
+                       kind=type(exc).__name__)
     text = str(exc).strip()
     return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
 
@@ -262,7 +264,7 @@ async def _run_postprocess(post: PostProcessor, session_mgr: SessionManager, ren
         finished = await asyncio.to_thread(post.finalize, busy)
         if finished and config_mgr.data["settings"].get("notify_on_render", False):
             for msg in finished:
-                session_mgr.notify("Vídeo listo", msg, "view:render")
+                session_mgr.notify(i18n.tr("Vídeo listo"), msg, "view:render")
     except Exception as exc:
         print(f"[!] Error en postproceso (unir/descartar): {exc}")
 
@@ -322,6 +324,7 @@ async def nvenc_consumer(
                     "size_mb": size_mb,
                     "path": str(out_path) if ok else None,
                 })
+                session_mgr.save_render_history()
             out_file = await asyncio.to_thread(worker.output_path_for, formatted_name)
             if ok and post and await asyncio.to_thread(out_file.exists):
                 await asyncio.to_thread(post.register, out_file, formatted_name)
@@ -329,6 +332,21 @@ async def nvenc_consumer(
             for extra_path, extra_name in getattr(worker, "extra_outputs", {}).pop(formatted_name, []):
                 if ok and post and await asyncio.to_thread(extra_path.exists):
                     await asyncio.to_thread(post.register, extra_path, extra_name)
+                if ok and session_mgr:
+                    try:
+                        extra_mb = await asyncio.to_thread(
+                            lambda: extra_path.stat().st_size / 1048576)
+                    except OSError:
+                        extra_mb = None
+                    # También salen en «Terminados recientemente»: no basta con el vídeo principal.
+                    session_mgr.render_history.appendleft({
+                        "name": extra_name, "ok": True, "video_secs": None,
+                        "render_secs": 0.0, "finished": time.strftime("%H:%M"),
+                        "codec": getattr(worker, "codec", "h264"), "size_mb": extra_mb,
+                        "path": str(extra_path),
+                    })
+            if ok and session_mgr:
+                session_mgr.save_render_history()
         except Exception as exc:
             # Un archivo bloqueado o desaparecido no debe matar el puesto de render:
             # la sesión queda en temporal y la recuperación de huérfanos la reintenta.
@@ -484,7 +502,9 @@ async def media_loop(connectors: dict, stop_event: asyncio.Event, interval_sec: 
             if retry.get(m.key, (0, 0.0))[1] > now:
                 continue
             cached = profiles.cached(m.platform, m.username)
-            if not profiles.media_wanted(m.platform, m.username, cached):
+            # Comprueba fotos guardadas en disco: fuera del bucle para no bloquearlo.
+            wanted = await asyncio.to_thread(profiles.media_wanted, m.platform, m.username, cached)
+            if not wanted:
                 continue
             # Primero los que no tienen ficha, luego los más antiguos
             pending.append((0 if not cached else 1, float((cached or {}).get("fetched_at") or 0.0), m))
@@ -670,7 +690,8 @@ async def poll_loop(
                 session_mgr.disk_warning = (
                     f"Grabación pausada por poco espacio (mínimo {min_free:.0f} GB): " + "; ".join(low)
                 )
-                session_mgr.notify("Poco espacio en disco", session_mgr.disk_warning, "view:settings")
+                session_mgr.notify(i18n.tr("Poco espacio en disco"),
+                                   i18n.tr(session_mgr.disk_warning), "view:settings")
 
         if not session_mgr.recording_enabled:
             session_mgr.waiting_limit = set()
@@ -794,7 +815,10 @@ async def poll_loop(
                 config_mgr.data["settings"].get("notify_on_live", True)
                 and store.wants_notify(model_key(platform_name, username))
             ):
-                session_mgr.notify("En directo", f"{username} ({platform_name}) está emitiendo. Grabando.", f"model:{platform_name}::{username}")
+                session_mgr.notify(i18n.tr("En directo"),
+                                   i18n.tr("{username} ({platform_name}) está emitiendo. Grabando.",
+                                           username=username, platform_name=platform_name),
+                                   f"model:{platform_name}::{username}")
 
             with quality_override(quality):
                 await session_mgr.register_session(
@@ -848,6 +872,7 @@ async def main(start_recording: bool = False, port: int = 8085, host: str = "127
     nvenc_worker = NvencWorker(config_mgr.data)
     render_queue = asyncio.Queue()
     session_mgr = SessionManager(render_queue)
+    session_mgr.load_render_history()
     post = PostProcessor(config_mgr)
     on_launch = str(config_mgr.data["settings"].get("recording_on_launch", "off")).lower()
     if start_recording or on_launch == "on" or (on_launch == "last" and session_mgr.state.recording_was_on):
@@ -923,13 +948,14 @@ async def main(start_recording: bool = False, port: int = 8085, host: str = "127
             else:
                 parsed = parse_stream_url(raw_url)
                 if not parsed:
-                    return {"ok": False, "msg": "No se pudo interpretar la URL."}
+                    return {"ok": False, "msg": i18n.tr("No se pudo interpretar la URL.")}
                 platform_name, username = parsed
                 connector = connectors.get(platform_name.lower())
                 if connector is None:
-                    return {"ok": False, "msg": f"Plataforma no soportada: {platform_name}."}
+                    return {"ok": False, "msg": i18n.tr("Plataforma no soportada: {platform_name}.",
+                                                       platform_name=platform_name)}
             if await session_mgr.is_recording(username, platform_name):
-                return {"ok": False, "msg": f"{username} ya se está grabando."}
+                return {"ok": False, "msg": i18n.tr("{username} ya se está grabando.", username=username)}
 
             async def capture() -> None:
                 model = {"username": username, "platform": platform_name}
@@ -948,9 +974,10 @@ async def main(start_recording: bool = False, port: int = 8085, host: str = "127
                     await asyncio.sleep(float(config_mgr.data["settings"].get("check_interval_seconds", 30)))
 
             if not await session_mgr.register_session(username, platform_name, capture()):
-                return {"ok": False, "msg": "Esa sesión ya está abierta."}
-            return {"ok": True, "msg": (f"Esperando a que {username} esté en directo..."
-                                        if wait else f"Grabando {username} ({platform_name})...")}
+                return {"ok": False, "msg": i18n.tr("Esa sesión ya está abierta.")}
+            return {"ok": True, "msg": (i18n.tr("Esperando a que {username} esté en directo...", username=username)
+                                        if wait else i18n.tr("Grabando {username} ({platform_name})...",
+                                                            username=username, platform_name=platform_name))}
 
         RUNTIME["record_url"] = record_from_url
 

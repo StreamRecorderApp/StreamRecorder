@@ -283,16 +283,16 @@
     if (!current) return;
     if (a === "play") setPaused(true);
     const res = await post("/library/action", { p: current.p, action: a });
-    if (!res.ok) toast(res.msg || "No se pudo.", "warn");
+    if (!res.ok) toast(res.msg || t("common.couldNot"), "warn");
   }
 
   async function remove() {
     if (!current || !app.player) return;
-    if (!(await confirmDialog("¿Borrar este vídeo?", current.name, { ok: "Borrar", danger: true }))) return;
+    if (!(await confirmDialog(t("player.deleteConfirmTitle"), current.name, { ok: t("common.delete"), danger: true }))) return;
     await release(); // soltar el archivo antes de borrarlo
     const res = await post("/library/action", { p: current.p, action: "delete" });
-    if (!res.ok) { toast(res.msg || "No se pudo borrar.", "warn"); return; }
-    toast("Vídeo borrado.");
+    if (!res.ok) { toast(res.msg || t("player.deleteFailed"), "warn"); return; }
+    toast(t("player.deleted"));
     app.player.onChange?.();
     app.player.list.splice(app.player.idx, 1);
     if (!app.player.list.length) close();

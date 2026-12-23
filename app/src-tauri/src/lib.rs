@@ -144,9 +144,7 @@ fn start_engine(app: &AppHandle) {
     if port_in_use() {
         set_engine_error(
             app,
-            Some(format!(
-                "El puerto {} está ocupado por otro programa (¿la versión antigua de StreamRecorder abierta?). Ciérrala y pulsa Reintentar.", engine_port()
-            )),
+            Some(format!("engine.portBusy|{}", engine_port())),
         );
         return;
     }
@@ -186,7 +184,7 @@ fn start_engine(app: &AppHandle) {
     let command = match command {
         Ok(c) => c,
         Err(e) => {
-            set_engine_error(app, Some(format!("No se encontró el motor: {e}")));
+            set_engine_error(app, Some(format!("engine.notFound|{e}")));
             return;
         }
     };
@@ -229,20 +227,14 @@ fn start_engine(app: &AppHandle) {
                             st.engine_running.store(false, Ordering::SeqCst);
                             *st.child.lock().unwrap() = None;
                             if !st.quitting.load(Ordering::SeqCst) {
-                                let detail = if recent.is_empty() {
-                                    String::new()
-                                } else {
-                                    format!(" Dice: {}", recent.join(" | "))
-                                };
+                                let detail = recent.join(" | ");
                                 let code = payload
                                     .code
                                     .map(|c| c.to_string())
-                                    .unwrap_or_else(|| "desconocido".to_string());
+                                    .unwrap_or_else(|| "?".to_string());
                                 set_engine_error(
                                     &handle,
-                                    Some(format!(
-                                        "El motor se ha detenido inesperadamente (código {code}).{detail} Revisa logs/engine.log y pulsa Reintentar."
-                                    )),
+                                    Some(format!("engine.exit|{code}|{detail}")),
                                 );
                             }
                             break;
@@ -252,7 +244,7 @@ fn start_engine(app: &AppHandle) {
                 }
             });
         }
-        Err(e) => set_engine_error(app, Some(format!("No se pudo arrancar el motor: {e}"))),
+        Err(e) => set_engine_error(app, Some(format!("engine.spawnFailed|{e}"))),
     }
 }
 
@@ -371,6 +363,37 @@ fn quit(app: AppHandle) {
     quit_app(&app);
 }
 
+// ------------------------------------------------------------------ bandeja
+
+/// Textos del menú de la bandeja en el idioma pedido.
+fn tray_labels(lang: &str) -> [&'static str; 3] {
+    if lang == "en" {
+        ["Open StreamRecorder", "Start / stop watching", "Quit (stops recordings)"]
+    } else {
+        ["Abrir StreamRecorder", "Iniciar / detener vigilancia", "Salir (detiene grabaciones)"]
+    }
+}
+
+fn build_tray_menu(app: &AppHandle, lang: &str) -> tauri::Result<Menu<tauri::Wry>> {
+    let [open_text, toggle_text, quit_text] = tray_labels(lang);
+    let open = MenuItem::with_id(app, "open", open_text, true, None::<&str>)?;
+    let toggle = MenuItem::with_id(app, "toggle", toggle_text, true, None::<&str>)?;
+    let sep = PredefinedMenuItem::separator(app)?;
+    let quit_item = MenuItem::with_id(app, "quit", quit_text, true, None::<&str>)?;
+    Menu::with_items(app, &[&open, &toggle, &sep, &quit_item])
+}
+
+/// Cambia el idioma de la bandeja del sistema (lo llama la interfaz al cambiar Ajustes).
+#[tauri::command]
+fn set_language(app: AppHandle, lang: String) {
+    let code = if lang == "en" { "en" } else { "es" };
+    if let Ok(menu) = build_tray_menu(&app, code) {
+        if let Some(tray) = app.tray_by_id("main") {
+            let _ = tray.set_menu(Some(menu));
+        }
+    }
+}
+
 // ------------------------------------------------------------------ arranque
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -395,11 +418,7 @@ pub fn run() {
             let handle = app.handle().clone();
 
             // Bandeja del sistema
-            let open = MenuItem::with_id(app, "open", "Abrir StreamRecorder", true, None::<&str>)?;
-            let toggle = MenuItem::with_id(app, "toggle", "Iniciar / detener vigilancia", true, None::<&str>)?;
-            let sep = PredefinedMenuItem::separator(app)?;
-            let quit_item = MenuItem::with_id(app, "quit", "Salir (detiene grabaciones)", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &toggle, &sep, &quit_item])?;
+            let menu = build_tray_menu(app.handle(), "es")?;
             TrayIconBuilder::with_id("main")
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("StreamRecorder")
@@ -447,6 +466,7 @@ pub fn run() {
             stop_engine,
             set_close_to_tray,
             set_tray_status,
+            set_language,
             quit
         ])
         .run(tauri::generate_context!())

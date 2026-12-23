@@ -10,6 +10,8 @@ import json
 import threading
 from pathlib import Path
 
+from core.i18n import tr
+
 FILE = Path("playlists.json")
 _lock = threading.Lock()
 MAX_NAME = 60
@@ -54,47 +56,47 @@ def apply(action: str, name: str, items: list[str] | None = None, new_name: str 
 
     if action == "create":
         if not name:
-            return False, "Escribe un nombre para la lista."
+            return False, tr("Escribe un nombre para la lista.")
         if pl:
-            return False, f"Ya hay una lista «{pl['name']}»."
+            return False, tr("Ya hay una lista «{name}».", name=pl["name"])
         lists.append({"name": name, "items": list(dict.fromkeys(items))})
         _save(lists)
-        return True, f"Lista «{name}» creada" + (f" con {len(items)} vídeo(s)." if items else ".")
+        return True, tr("Lista «{name}» creada", name=name) + (tr(" con {n} vídeo(s).", n=len(items)) if items else ".")
     if pl is None:
-        return False, "Esa lista ya no existe."
+        return False, tr("Esa lista ya no existe.")
     if action == "delete":
         lists.remove(pl)
         _save(lists)
-        return True, f"Lista «{pl['name']}» borrada (los vídeos no se tocan)."
+        return True, tr("Lista «{name}» borrada (los vídeos no se tocan).", name=pl["name"])
     if action == "rename":
         new_name = new_name.strip()[:MAX_NAME]
         if not new_name:
-            return False, "Escribe el nuevo nombre."
+            return False, tr("Escribe el nuevo nombre.")
         other = _find(lists, new_name)
         if other and other is not pl:
-            return False, f"Ya hay una lista «{other['name']}»."
+            return False, tr("Ya hay una lista «{name}».", name=other["name"])
         pl["name"] = new_name
         _save(lists)
-        return True, f"Lista renombrada a «{new_name}»."
+        return True, tr("Lista renombrada a «{new_name}».", new_name=new_name)
     if action == "add":
         have = {p.lower() for p in pl["items"]}
         new = [p for p in dict.fromkeys(items) if p.lower() not in have]
         pl["items"] += new
         _save(lists)
         skipped = len(items) - len(new)
-        return True, f"Añadido(s) {len(new)} a «{pl['name']}»" + (f" ({skipped} ya estaban)." if skipped else ".")
+        return True, tr("Añadido(s) {n} a «{name}»", n=len(new), name=pl["name"]) + (tr(" ({skipped} ya estaban).", skipped=skipped) if skipped else ".")
     if action == "remove":
         drop = {p.lower() for p in items}
         before = len(pl["items"])
         pl["items"] = [p for p in pl["items"] if p.lower() not in drop]
         _save(lists)
-        return True, f"Quitado(s) {before - len(pl['items'])} de «{pl['name']}»."
+        return True, tr("Quitado(s) {n} de «{name}».", n=before - len(pl["items"]), name=pl["name"])
     if action == "move":
         it = pl["items"]
         if not (0 <= index < len(it)):
-            return False, "Posición no válida."
+            return False, tr("Posición no válida.")
         j = max(0, min(len(it) - 1, index + delta))
         it.insert(j, it.pop(index))
         _save(lists)
         return True, ""
-    return False, "Acción desconocida."
+    return False, tr("Acción desconocida.")

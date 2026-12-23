@@ -12,6 +12,7 @@ from pathlib import Path
 import time
 
 from core import filenames, hwaccel, library
+from core.i18n import tr
 from core.nvenc_worker import CODECS
 
 
@@ -106,10 +107,10 @@ class LibraryCompressor:
                     older_than_days: float = 0, min_mb: float = 50,
                     cq: int = 0) -> dict:
         if self.task is not None and not self.task.done():
-            return {"ok": False, "msg": "Ya hay una compresión en marcha."}
+            return {"ok": False, "msg": tr("Ya hay una compresión en marcha.")}
         files = await asyncio.to_thread(self.plan, ps, older_than_days, min_mb)
         if not files:
-            return {"ok": False, "msg": "No hay vídeos que comprimir con esos criterios."}
+            return {"ok": False, "msg": tr("No hay vídeos que comprimir con esos criterios.")}
         codec = codec if codec in CODECS else str(
             self.config_mgr.data["settings"].get("video_codec", "h264"))
         self.cancel_requested = False
@@ -118,18 +119,18 @@ class LibraryCompressor:
             "current": None, "codec": codec, "errors": [], "finished": None, "started": time.time(),
         })
         self.task = asyncio.create_task(self._run(files, codec, cq))
-        return {"ok": True, "msg": f"Comprimiendo {len(files)} vídeo(s) con {codec.upper()}.", "total": len(files)}
+        return {"ok": True, "msg": tr("Comprimiendo {n} vídeo(s) con {codec}.", n=len(files), codec=codec.upper()), "total": len(files)}
 
     def stop(self) -> dict:
         if self.task is None or self.task.done():
-            return {"ok": False, "msg": "No hay nada que parar."}
+            return {"ok": False, "msg": tr("No hay nada que parar.")}
         self.cancel_requested = True
         if self.proc is not None and self.proc.returncode is None:
             try:
                 self.proc.kill()
             except OSError:
                 pass
-        return {"ok": True, "msg": "Compresión detenida: se conserva lo ya hecho."}
+        return {"ok": True, "msg": tr("Compresión detenida: se conserva lo ya hecho.")}
 
     async def close(self) -> None:
         """Al cerrar el motor: corta ffmpeg y la tarea (los originales quedan intactos)."""
@@ -201,7 +202,7 @@ class LibraryCompressor:
             old_dur = await self._duration(src)
             new_dur = await self._duration(tmp)
             if old_dur and new_dur and abs(old_dur - new_dur) > max(2.0, old_dur * 0.02):
-                self.state["errors"].append(f"{src.name}: la duración no cuadra ({_round(new_dur)} ≠ {_round(old_dur)} s)")
+                self.state["errors"].append(tr("{src}: la duración no cuadra ({new} ≠ {old} s)", src=src.name, new=_round(new_dur), old=_round(old_dur)))
                 return 0
             os.replace(tmp, src)
             os.utime(src, (old_stat.st_atime, old_stat.st_mtime))  # conserva la fecha en la biblioteca

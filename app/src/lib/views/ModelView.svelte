@@ -5,7 +5,7 @@
   import { get, post, url, type ModelStats, type Profile, type ProfileMedia, type StatsResponse } from "../api";
   import { age, ageLevel, hm, platformName, since } from "../format";
   import BarChart from "../BarChart.svelte";
-  import { i18n, t } from "../i18n.svelte";
+  import { i18n, stateLabel, t } from "../i18n.svelte";
   import Icon from "../Icon.svelte";
   import ModelMenu from "../ModelMenu.svelte";
 
@@ -161,7 +161,6 @@
     report(await post("/api/model", { action, platform: m.platform, username: m.user, ...extra }));
   }
   const backLabel = $derived(({ live: t("nav.live"), library: t("nav.library"), render: t("nav.render"), stats: t("nav.stats"), system: t("nav.system"), settings: t("nav.settings"), model: t("nav.live") } as Record<string, string>)[app.back]);
-  const stateLabel = (s: string) => ({ "Grabando": t("state.recording"), "En espera (límite)": t("state.waiting"), "No grabable": t("state.unrecordable"), "Pausado": t("state.paused"), "En pausa": t("state.unwatched"), "Fuera del modo solo": t("state.outFocus"), "Vigilando": t("state.watching") } as Record<string, string>)[s] ?? s;
 </script>
 
 <div class="page">
