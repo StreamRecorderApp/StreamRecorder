@@ -133,7 +133,7 @@ class BasePlatform(ABC):
                 raise RateLimited(f"{self.name} devolvió una respuesta ilegible ({exc})") from exc
         return 429, None
 
-    def _browser(self):
+    def _browser(self, required: bool = False):
         """Sesión con huella de Chrome, creada solo si la plataforma la necesita.
 
         Chaturbate responde `403 w3: Forbidden` a aiohttp, requests, curl y ffmpeg, y `200`
@@ -145,7 +145,7 @@ class BasePlatform(ABC):
         espera y el registro mostraba «Error HTTP 0». Se deja holgado para el número normal
         de canales grabando a la vez.
         """
-        if not self.media_needs_browser_tls or BrowserSession is None:
+        if not (self.media_needs_browser_tls or required) or BrowserSession is None:
             return None
         if self._browser_session is None:
             options = {"impersonate": "chrome", "timeout": 25, "max_clients": 64}
@@ -159,6 +159,25 @@ class BasePlatform(ABC):
                 options["dns"] = dns
             self._browser_session = BrowserSession(**options)
         return self._browser_session
+
+    async def _browser_fetch(self, url: str, headers: dict | None = None, timeout: int = 20):
+        """GET con huella TLS de navegador. Devuelve (status, content_type, bytes) o None.
+
+        Sirve de reintento cuando Cloudflare responde 403 a un cliente de script (aiohttp),
+        aunque la plataforma no use normalmente la huella de navegador para sus medios.
+        """
+        browser = self._browser(required=True)
+        if browser is None:
+            return None
+        try:
+            resp = await browser.get(url, headers=headers or self.headers, timeout=timeout)
+            return (
+                int(resp.status_code),
+                str(resp.headers.get("content-type") or ""),
+                bytes(resp.content),
+            )
+        except Exception:
+            return None
 
     async def _media_fetch(self, url: str, headers: dict | None = None, timeout: int = 20):
         """GET de una lista o un segmento. Devuelve (status, content_type, bytes).

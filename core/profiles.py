@@ -689,6 +689,17 @@ def _parse_amateur(d: dict, user: str, page_html: str = "") -> dict:
     }
 
 
+async def _browser_fallback(conn, url: str, headers: dict, timeout: int = 20):
+    """GET con huella de navegador si el conector la ofrece (Cloudflare puede dar 403)."""
+    fetch = getattr(conn, "_browser_fetch", None)
+    if not callable(fetch):
+        return None
+    try:
+        return await fetch(url, headers=headers, timeout=timeout)
+    except Exception:
+        return None
+
+
 async def _amateur(conn, user: str) -> dict:
     """Perfil público de AmateurTV: ficha cacheada, API del show y metadatos de su página."""
     page_url = f"https://www.amateur.tv/{user}"
@@ -709,19 +720,46 @@ async def _amateur(conn, user: str) -> dict:
     }
 
     async def fetch_page():
-        async with conn.session.get(page_url, headers=page_headers, timeout=20) as resp:
-            text = await resp.text(errors="ignore") if resp.status == 200 else ""
-            return resp.status, text
+        status: int | None = None
+        try:
+            async with conn.session.get(page_url, headers=page_headers, timeout=20) as resp:
+                status = resp.status
+                if status == 200:
+                    return status, await resp.text(errors="ignore")
+        except Exception:
+            status = None
+        if status is None or status in (403, 429, 503):
+            fetched = await _browser_fallback(conn, page_url, page_headers, 20)
+            if fetched is not None:
+                b_status, _, raw = fetched
+                return b_status, raw.decode("utf-8", "ignore") if b_status == 200 else ""
+        return status, ""
 
     async def fetch_json(url: str):
-        async with conn.session.get(url, headers=api_headers, timeout=20) as resp:
-            if resp.status != 200:
-                return resp.status, {}
-            try:
-                d = await resp.json(content_type=None)
-            except Exception:
-                d = {}
-            return 200, d if isinstance(d, dict) else {}
+        status: int | None = None
+        try:
+            async with conn.session.get(url, headers=api_headers, timeout=20) as resp:
+                status = resp.status
+                if status == 200:
+                    try:
+                        d = await resp.json(content_type=None)
+                        return 200, d if isinstance(d, dict) else {}
+                    except Exception:
+                        pass
+        except Exception:
+            status = None
+        if status is None or status in (403, 429, 503) or status == 200:
+            fetched = await _browser_fallback(conn, url, api_headers, 20)
+            if fetched is not None:
+                b_status, _, raw = fetched
+                if b_status == 200:
+                    try:
+                        d = json.loads(raw.decode("utf-8", "replace"))
+                        return 200, d if isinstance(d, dict) else {}
+                    except Exception:
+                        return 200, {}
+                return b_status, {}
+        return status, {}
 
     page_res, api_res, cache_res = await asyncio.gather(
         fetch_page(), fetch_json(api_url), fetch_json(cache_url), return_exceptions=True)
@@ -729,6 +767,8 @@ async def _amateur(conn, user: str) -> dict:
     api_status, api_data = api_res if isinstance(api_res, tuple) else (None, {})
     cache_status, cache_data = cache_res if isinstance(cache_res, tuple) else (None, {})
     statuses = [s for s in (page_status, api_status, cache_status) if s is not None]
+    if not statuses:
+        return {"ok": False, "msg": "AmateurTV no respondió (red o bloqueo)."}
     if statuses and all(s == 404 for s in statuses):
         return {"ok": False, "msg": "AmateurTV no encuentra esa sala."}
     if (not isinstance(page_res, tuple) and not isinstance(api_res, tuple)

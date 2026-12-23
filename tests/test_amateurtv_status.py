@@ -1,6 +1,10 @@
 """Estado de AmateurTV: en privado, errores HTTP y listas que no se pueden leer."""
 import asyncio
+import json
 
+import pytest
+
+import platforms.base as base_module
 from platforms.amateurtv import AmateurTVPlatform
 
 
@@ -28,6 +32,36 @@ class _Session:
         if self.error is not None:
             raise self.error
         return self.resp
+
+
+class _BrowserResp:
+    def __init__(self, status: int, data: dict):
+        self.status_code = status
+        self.headers = {"content-type": "application/json"}
+        self.content = json.dumps(data).encode("utf-8")
+
+
+class _BrowserSession:
+    instances: list["_BrowserSession"] = []
+
+    def __init__(self, **options):
+        self.options = options
+        self.calls: list[tuple] = []
+        _BrowserSession.instances.append(self)
+
+    async def get(self, url, headers=None, timeout=None):
+        self.calls.append((url, headers, timeout))
+        return _BrowserResp(200, {
+            "status": "online", "isPublic": True, "piece": "easystream",
+            "easystream": {"sub": "atvprod_5247726"},
+        })
+
+
+@pytest.fixture(autouse=True)
+def _no_real_browser(monkeypatch):
+    """Por defecto los tests no deben abrir una sesión curl_cffi real."""
+    _BrowserSession.instances.clear()
+    monkeypatch.setattr(base_module, "BrowserSession", None)
 
 
 def _platform(resp=None, error=None) -> AmateurTVPlatform:
@@ -91,3 +125,28 @@ def test_recordable_playlist_clears_previous_reason():
     p._fetch_text = playlist
     assert asyncio.run(p.get_stream_url("Redheaddoll22")) == "https://edge.example/live.m3u8"
     assert "redheaddoll22" not in p.unrecordable
+
+
+def test_403_retries_with_browser_tls(monkeypatch):
+    monkeypatch.setattr(base_module, "BrowserSession", _BrowserSession)
+    p = _platform(_Resp(403))
+    assert asyncio.run(p.get_stream_url("Redheaddoll22")) == "easystream://atvprod_5247726/Redheaddoll22"
+    assert "redheaddoll22" not in p.unrecordable
+    # se reutiliza una sola sesión de navegador (no se repite el saludo TLS en cada modelo)
+    assert len(_BrowserSession.instances) == 1
+    call_url, call_headers, _ = _BrowserSession.instances[0].calls[0]
+    assert "Redheaddoll22" in call_url
+    assert call_headers["Referer"] == "https://www.amateur.tv/Redheaddoll22"
+
+
+def test_playlist_403_retries_with_browser_tls(monkeypatch):
+    calls = []
+
+    async def fake_browser(url, headers=None, timeout=20):
+        calls.append(url)
+        return 200, "application/vnd.apple.mpegurl", b"#EXTM3U\n#EXTINF:2,\nseg.ts\n"
+
+    p = _platform(_Resp(403))
+    monkeypatch.setattr(p, "_browser_fetch", fake_browser)
+    assert asyncio.run(p._fetch_text("https://cdn.example/live.m3u8")).startswith("#EXTM3U")
+    assert calls == ["https://cdn.example/live.m3u8"]

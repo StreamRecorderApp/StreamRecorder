@@ -51,6 +51,50 @@ def _write_parts_manifest(video: Path, parts: list[dict]) -> None:
 class AmateurTVPlatform(BasePlatform):
     name = "AmateurTV"
 
+    async def _get_json(self, url: str, headers: dict) -> tuple[int | None, dict | None, Exception | None]:
+        """GET JSON con aiohttp; ante 403/429/503 o error de red reintenta con huella de navegador.
+
+        Algunas redes/Cloudflare rechazan clientes de script con 403 aunque las cabeceras sean
+        las de Chrome; la sesión curl_cffi (la misma que se usa para Chaturbate) sí pasa.
+        """
+        status: int | None = None
+        data: dict | None = None
+        error: Exception | None = None
+        try:
+            async with self.session.get(url, headers=headers, timeout=15) as resp:
+                status = resp.status
+                if status == 200:
+                    try:
+                        parsed = await resp.json(content_type=None)
+                        if isinstance(parsed, dict):
+                            data = parsed
+                    except Exception as exc:
+                        error = exc
+        except Exception as exc:
+            error = exc
+        if data is not None:
+            return status, data, None
+        if status is None or status in (403, 429, 503) or (status == 200 and error is not None):
+            fallback = await self._browser_fetch(url, headers=headers, timeout=15)
+            if fallback is not None:
+                b_status, _, raw = fallback
+                status = b_status
+                if b_status == 200:
+                    try:
+                        parsed = json.loads(raw.decode("utf-8", "replace"))
+                        if isinstance(parsed, dict):
+                            return 200, parsed, None
+                    except Exception as exc:
+                        error = exc
+        return status, None, error
+
+    @staticmethod
+    def _error_text(error: Exception | None) -> str:
+        if error is None:
+            return "respuesta no válida"
+        text = str(error).strip()
+        return f"{type(error).__name__}: {text}" if text else type(error).__name__
+
     async def get_stream_url(self, username: str) -> str | None:
         clean_user = username.strip().strip("/")
         headers = {
@@ -58,18 +102,15 @@ class AmateurTVPlatform(BasePlatform):
             "Accept": "application/json, */*",
             "Referer": f"https://www.amateur.tv/{clean_user}",
         }
-        try:
-            async with self.session.get(API_URL.format(user=clean_user), headers=headers, timeout=15) as resp:
-                if resp.status != 200:
-                    self.unrecordable.pop(clean_user.lower(), None)
-                    self._diag(clean_user, f"[!] AmateurTV respondió HTTP {resp.status} al comprobar {clean_user}; "
-                                           "no se puede saber si está en directo")
-                    return None
-                data = await resp.json(content_type=None)
-        except Exception as exc:
+        status, data, error = await self._get_json(API_URL.format(user=clean_user), headers)
+        if status != 200 or not isinstance(data, dict):
             self.unrecordable.pop(clean_user.lower(), None)
-            self._diag(clean_user, f"[!] No se pudo consultar AmateurTV para {clean_user}: "
-                                   f"{type(exc).__name__}: {exc}".rstrip(": "))
+            if status is not None and status != 200 and status != 0:
+                self._diag(clean_user, f"[!] AmateurTV respondió HTTP {status} al comprobar {clean_user}; "
+                                       "no se puede saber si está en directo")
+            else:
+                self._diag(clean_user, f"[!] No se pudo consultar AmateurTV para {clean_user}: "
+                                       f"{self._error_text(error)}")
             return None
 
         if not isinstance(data, dict) or str(data.get("status", "")).lower() != "online":
@@ -200,10 +241,10 @@ class AmateurTVPlatform(BasePlatform):
             "Referer": f"https://www.amateur.tv/{username}",
             "Origin": ORIGIN,
         }
-        async with self.session.get(VIEWER_TOKEN_URL, headers=headers, timeout=15) as resp:
-            if resp.status != 200:
-                raise EasyStreamError(f"viewer-token devolvió HTTP {resp.status}")
-            data = await resp.json(content_type=None)
+        status, data, error = await self._get_json(VIEWER_TOKEN_URL, headers)
+        if status != 200 or not isinstance(data, dict):
+            detail = f"HTTP {status}" if status not in (None, 0, 200) else self._error_text(error)
+            raise EasyStreamError(f"viewer-token devolvió {detail}")
         body = (data or {}).get("body") or {}
         token = str(body.get("token") or "")
         edges = [e for e in body.get("edges") or [] if isinstance(e, dict) and e.get("url")]
@@ -349,13 +390,19 @@ class AmateurTVPlatform(BasePlatform):
             await asyncio.sleep(_retry_delay(idle_rounds))
 
     async def _fetch_text(self, url: str) -> str | None:
+        status: int | None = None
         try:
             async with self.session.get(url, headers=self.headers, timeout=15) as resp:
-                if resp.status != 200:
-                    return None
-                return await resp.text()
+                status = resp.status
+                if status == 200:
+                    return await resp.text()
         except Exception:
-            return None
+            status = None
+        if status is None or status in (403, 429, 503):
+            fetched = await self._browser_fetch(url, headers=self.headers, timeout=15)
+            if fetched is not None and fetched[0] == 200:
+                return fetched[2].decode("utf-8", "replace")
+        return None
 
     async def _is_encrypted(self, playlist_url: str) -> bool | None:
         """True si la emisión lleva cifrado. Si es una playlist maestra, la clave suele ir en la
