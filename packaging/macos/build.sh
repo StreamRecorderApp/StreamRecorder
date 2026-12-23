@@ -11,11 +11,10 @@
 # Antes de compilar comprueba todo lo que puede salir mal y lo arregla si puede:
 #   - sistema, arquitectura, herramientas y versión de Python;
 #   - que el código sea de la versión publicada (etiqueta y cambios sin confirmar);
-#   - la clave del actualizador: acepta la variable o un archivo, descarta la pública,
-#     detecta claves cifradas sin contraseña y, si no hay ninguna, busca
-#     ~/.tauri/streamrecorder.key;
-#   - al terminar, que existan el zip y (si se firmó) el .app.tar.gz con su .sig, y que
-#     la firma sea de la MISMA clave que lleva la app.
+#   - la clave del actualizador: la busca en la variable o en ~/.tauri, descarta la
+#     pública, saca la contraseña del llavero/archivo o la pide, y firma un archivo de
+#     prueba para comprobar que la clave es la misma que lleva la app;
+#   - al terminar, que existan el zip y (si se firmó) el .app.tar.gz con su .sig.
 #
 # El .dmg usa hdiutil, que en macOS nuevos está obsoleto y puede fallar; el .zip
 # del .app funciona igual para instalar a mano (se descomprime y se arrastra a
@@ -103,6 +102,41 @@ print(kind or "bad")
 '
 }
 
+find_password() {
+  [ -n "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" ] && return 0
+  # Archivo junto a la clave (opcional): ~/.tauri/streamrecorder.key.password
+  if [ -f "$HOME/.tauri/streamrecorder.key.password" ]; then
+    TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$(cat "$HOME/.tauri/streamrecorder.key.password")
+    export TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+    return 0
+  fi
+  # Llavero de macOS, si se guardó una vez:
+  #   security add-generic-password -s streamrecorder-updater -w
+  if have security; then
+    local pw
+    pw=$(security find-generic-password -s streamrecorder-updater -w 2>/dev/null || true)
+    if [ -n "$pw" ]; then
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$pw"
+      export TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+      return 0
+    fi
+  fi
+  return 1
+}
+
+ask_password() {
+  [ -t 0 ] || return 1
+  local pw
+  printf "   Contraseña de la clave del actualizador: " >&2
+  stty -echo 2>/dev/null || true
+  IFS= read -r pw || true
+  stty echo 2>/dev/null || true
+  printf "\n" >&2
+  [ -n "$pw" ] || return 1
+  TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$pw"
+  export TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+}
+
 try_key() {  # $1 = texto de la clave, $2 = de dónde salió
   local kind
   kind=$(key_kind "$1")
@@ -114,13 +148,13 @@ try_key() {  # $1 = texto de la clave, $2 = de dónde salió
       return 0
       ;;
     encrypted)
-      if [ -n "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" ]; then
+      if find_password || ask_password; then
         export TAURI_SIGNING_PRIVATE_KEY="$1"
         echo "   firma del actualizador: sí, con contraseña ($2)"
         KEY_USED="$2"
         return 0
       fi
-      warn "$2 tiene la clave cifrada y falta TAURI_SIGNING_PRIVATE_KEY_PASSWORD."
+      warn "$2 tiene la clave cifrada y no hay contraseña (llavero, archivo o teclado)."
       return 1
       ;;
     public)
@@ -153,12 +187,16 @@ else
   if [ -n "$KEY_TEXT" ] && ! try_key "$KEY_TEXT" "$KEY_ORIGIN"; then
     KEY_TEXT=""
   fi
-  # Si la indicada no vale, se prueba la clave habitual sin que haya que hacer nada.
-  if [ -z "$KEY_TEXT" ] && [ -f "$HOME/.tauri/streamrecorder.key" ]; then
-    FALLBACK=$(cat "$HOME/.tauri/streamrecorder.key")
-    if try_key "$FALLBACK" "$HOME/.tauri/streamrecorder.key"; then
-      KEY_TEXT="$FALLBACK"
-    fi
+  # Si la indicada no vale, se prueba cualquiera de ~/.tauri sin que haya que hacer nada.
+  if [ -z "$KEY_TEXT" ]; then
+    for candidate in "$HOME"/.tauri/*.key; do
+      [ -f "$candidate" ] || continue
+      FALLBACK=$(cat "$candidate")
+      if try_key "$FALLBACK" "$candidate"; then
+        KEY_TEXT="$FALLBACK"
+        break
+      fi
+    done
   fi
   if [ -z "$KEY_TEXT" ]; then
     warn "Sin clave del actualizador: se compila sin firma (el zip vale para instalar a mano, no para actualizarse solo)."
@@ -167,25 +205,86 @@ else
   fi
 fi
 
+# La firma lleva dentro el id de la clave: tiene que ser la misma que la pública de la app.
+sig_matches_app() {  # $1 = archivo .sig
+  python3 - "$EXPECTED_PUB" "$1" <<'PY'
+import base64, sys
+
+def raw_lines(text):
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    if len(lines) >= 2 and lines[0].lower().startswith("untrusted comment"):
+        return lines
+    # Archivo minisign entero cifrado en base64 (formato de Tauri)
+    inner = base64.b64decode(text.strip(), validate=True).decode("utf-8", "replace")
+    return [l.strip() for l in inner.splitlines() if l.strip()]
+
+pub_lines = raw_lines(base64.b64decode(sys.argv[1]).decode("utf-8", "replace"))
+sig_lines = raw_lines(open(sys.argv[2], encoding="utf-8").read())
+try:
+    pub = base64.b64decode(pub_lines[1], validate=True)
+    sig = base64.b64decode(sig_lines[1], validate=True)
+except Exception as exc:
+    print(f"no se pudo leer la firma: {exc}")
+    raise SystemExit(1)
+if pub[2:10] != sig[2:10]:
+    print("la firma es de otra clave distinta a la de la app")
+    raise SystemExit(1)
+PY
+}
+
+# Firma un archivo de prueba: comprueba clave y contraseña antes de la compilación larga.
+signer_check() {
+  local tmp
+  tmp=$(mktemp "${TMPDIR:-/tmp}/sr-sign.XXXXXX")
+  printf 'StreamRecorder' > "$tmp"
+  if ! (cd app && npm run tauri -- signer sign --app-version "$VERSION" "$tmp" >/dev/null 2>&1) || [ ! -f "$tmp.sig" ]; then
+    rm -f "$tmp" "$tmp.sig"
+    return 1
+  fi
+  sig_matches_app "$tmp.sig"
+  local ok=$?
+  rm -f "$tmp" "$tmp.sig"
+  return $ok
+}
+
 # ------------------------------------------------------------------ compilación
-echo "== 1/5: dependencias de Python"
+echo "== 1/6: dependencias de la app"
+(cd app && npm ci)
+
+if [ "$UNSIGNED" = "0" ]; then
+  tries=0
+  while ! signer_check; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 3 ] || [ ! -t 0 ]; then
+      warn "La clave no firma con la de la app: se compila sin firma (el zip sigue valiendo para instalar a mano)."
+      UNSIGNED=1
+      unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+      break
+    fi
+    warn "La clave o la contraseña no son las de la app. Otra oportunidad:"
+    unset TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+    ask_password || { UNSIGNED=1; unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; break; }
+  done
+  if [ "$UNSIGNED" = "0" ]; then echo "   clave del actualizador verificada (firma de prueba)"; fi
+fi
+
+echo "== 2/6: dependencias de Python"
 python3 -m venv .venv-mac
 # shellcheck disable=SC1091
 source .venv-mac/bin/activate
 python -m pip install --upgrade pip >/dev/null
 python -m pip install -r requirements.txt pyinstaller
 
-echo "== 2/5: motor (PyInstaller)"
+echo "== 3/6: motor (PyInstaller)"
 python -m PyInstaller --noconfirm --distpath dist StreamRecorderEngine.spec
 [ -f "dist/StreamRecorderEngine" ] || fail "PyInstaller no generó dist/StreamRecorderEngine."
 
-echo "== 3/5: motor junto a la app"
+echo "== 4/6: motor junto a la app"
 mkdir -p app/src-tauri/binaries
 cp "dist/StreamRecorderEngine" "app/src-tauri/binaries/StreamRecorderEngine-$TRIPLE"
 
-echo "== 4/5: app (Tauri)"
+echo "== 5/6: app (Tauri)"
 cd app
-npm ci
 BUNDLES="app"
 [ "$WITH_DMG" = "1" ] && BUNDLES="app,dmg"
 if [ "$UNSIGNED" = "0" ]; then
@@ -195,7 +294,7 @@ else
 fi
 cd "$ROOT"
 
-echo "== 5/5: empaquetado y comprobación"
+echo "== 6/6: empaquetado y comprobación"
 APP="app/src-tauri/target/release/bundle/macos/StreamRecorder.app"
 [ -d "$APP" ] || fail "No se generó $APP"
 
@@ -245,7 +344,7 @@ PY
     else
       warn "El .sig no corresponde a la clave pública de la app: se aparta para no subirlo por error."
       mv "$SIG" "$OUT/.rechazado-$(basename "$SIG")"
-      [ -n "$TARBALL" ] && mv "$TARBALL" "$OUT/.rechazado-$(basename "$TARBALL")"
+      if [ -n "$TARBALL" ]; then mv "$TARBALL" "$OUT/.rechazado-$(basename "$TARBALL")"; fi
     fi
   fi
 fi
