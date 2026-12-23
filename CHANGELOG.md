@@ -3,6 +3,14 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.12.3 - 2026-12-23
+
+### Fixed
+- Short final videos are no longer deleted. When `min_recording_seconds` is set, they are moved to
+  the `Descartados` folder (inside the temporary folder) and a notification says where they are, so
+  nothing is lost. The default is now `0` (never discard): the library's junk scan already flags
+  short videos for manual cleanup (issue #11).
+
 ## 0.12.2 - 2026-12-23
 
 ### Added
