@@ -67,6 +67,7 @@ echo "   versión $VERSION"
 EXPECTED_PUB=$(python3 -c 'import json;print(json.load(open("app/src-tauri/tauri.conf.json"))["plugins"]["updater"]["pubkey"])')
 UNSIGNED=0
 KEY_USED=""
+KEY_ENCRYPTED=0
 
 # Tipo de clave: "ok", "encrypted", "public" o "bad".
 key_kind() {
@@ -148,6 +149,7 @@ try_key() {  # $1 = texto de la clave, $2 = de dónde salió
       return 0
       ;;
     encrypted)
+      KEY_ENCRYPTED=1
       if find_password || ask_password; then
         export TAURI_SIGNING_PRIVATE_KEY="$1"
         echo "   firma del actualizador: sí, con contraseña ($2)"
@@ -187,9 +189,10 @@ else
   if [ -n "$KEY_TEXT" ] && ! try_key "$KEY_TEXT" "$KEY_ORIGIN"; then
     KEY_TEXT=""
   fi
-  # Si la indicada no vale, se prueba cualquiera de ~/.tauri sin que haya que hacer nada.
+  # Si la indicada no vale, se prueba la clave habitual de ~/.tauri. No se cogen
+  # otras claves del llavero: podrían ser de otro programa y firmar con la equivocada.
   if [ -z "$KEY_TEXT" ]; then
-    for candidate in "$HOME"/.tauri/*.key; do
+    for candidate in "$HOME"/.tauri/streamrecorder*.key; do
       [ -f "$candidate" ] || continue
       FALLBACK=$(cat "$candidate")
       if try_key "$FALLBACK" "$candidate"; then
@@ -237,7 +240,9 @@ signer_check() {
   local tmp
   tmp=$(mktemp "${TMPDIR:-/tmp}/sr-sign.XXXXXX")
   printf 'StreamRecorder' > "$tmp"
-  if ! (cd app && npm run tauri -- signer sign --app-version "$VERSION" "$tmp" >/dev/null 2>&1) || [ ! -f "$tmp.sig" ]; then
+  local err
+  if ! err=$(cd app && npm run tauri -- signer sign --app-version "$VERSION" "$tmp" 2>&1) || [ ! -f "$tmp.sig" ]; then
+    printf '%s\n' "$err" | tail -n 2 | sed 's/^/   /' >&2
     rm -f "$tmp" "$tmp.sig"
     return 1
   fi
@@ -255,8 +260,9 @@ if [ "$UNSIGNED" = "0" ]; then
   tries=0
   while ! signer_check; do
     tries=$((tries + 1))
-    if [ "$tries" -ge 3 ] || [ ! -t 0 ]; then
+    if [ "$KEY_ENCRYPTED" != "1" ] || [ "$tries" -ge 3 ] || [ ! -t 0 ]; then
       warn "La clave no firma con la de la app: se compila sin firma (el zip sigue valiendo para instalar a mano)."
+      warn "Revisa que la clave privada sea la pareja de la pública de la app (no la .pub de otro programa)."
       UNSIGNED=1
       unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
       break
