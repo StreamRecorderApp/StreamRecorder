@@ -874,6 +874,7 @@ async def main(start_recording: bool = False, port: int = 8085, host: str = "127
     session_mgr = SessionManager(render_queue)
     session_mgr.load_render_history()
     post = PostProcessor(config_mgr)
+    post.notifier = session_mgr.notify
     on_launch = str(config_mgr.data["settings"].get("recording_on_launch", "off")).lower()
     if start_recording or on_launch == "on" or (on_launch == "last" and session_mgr.state.recording_was_on):
         session_mgr.start_recording()

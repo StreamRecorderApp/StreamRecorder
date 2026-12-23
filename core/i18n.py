@@ -150,6 +150,8 @@ EN: dict[str, str] = {
     "Los avisos de Windows solo funcionan en StreamRecorderStudio.exe.":
         "Windows notifications only work in StreamRecorderStudio.exe.",
     "error desconocido": "unknown error",
+    'Vídeo descartado': 'Video discarded',
+    ' Se guardó en {dest}.': ' Saved in {dest}.',
     "Vídeo ({n})": "Video ({n})",
     "Fotos públicas ({n})": "Public photos ({n})",
     "Mujer": "Woman", "Hombre": "Man", "Pareja": "Couple", "Trans": "Trans",

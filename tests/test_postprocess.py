@@ -108,3 +108,26 @@ def test_extract_nvenc_progress_shows_queued_merge(tmp_path):
     assert total == 1
     assert items[0]["is_working"] is False
     assert "En cola" in items[0]["label"]
+
+def test_short_final_video_is_moved_aside_not_deleted(tmp_path):
+    """El ajuste de duración mínima no puede borrar sin rastro un vídeo final."""
+    cfg = SimpleNamespace(data={
+        "paths": {"temp_dir": str(tmp_path), "output_dir": str(tmp_path), "ffmpeg_path": "ffmpeg"},
+        "settings": {"merge_gap_minutes": 10, "min_recording_seconds": 60},
+    })
+    post = PostProcessor(cfg)
+    alerts = []
+    post.notifier = lambda title, msg: alerts.append((title, msg))
+    video = tmp_path / "UserA-Stripchat-2026-12-22T10_00_00+01_00.mp4"
+    video.write_bytes(b"x")
+    (tmp_path / ".render_candidates.json").write_text(json.dumps([{
+        "path": str(video), "model": "stripchat::usera", "start": 1000, "duration": 10.0,
+        "w": 1280, "h": 720, "codec": "h264", "session": video.stem,
+    }]), encoding="utf-8")
+
+    post.finalize(set(), force=True)
+
+    assert not video.exists()
+    saved = list((tmp_path / "Descartados").glob("*.mp4"))
+    assert len(saved) == 1 and saved[0].read_bytes() == b"x"
+    assert alerts and "Descartados" in alerts[0][1]
