@@ -890,6 +890,7 @@ async def main(start_recording: bool = False, port: int = 8085, host: str = "127
         render_queue=render_queue,
         host=host,
         port=port,
+        post=post,
     )
 
     async with aiohttp.ClientSession(proxy=proxy_url(config_mgr.data["settings"]) or None) as http_session:
