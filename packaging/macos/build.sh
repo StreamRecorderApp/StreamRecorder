@@ -42,10 +42,12 @@ have() { command -v "$1" >/dev/null 2>&1; }
 
 echo "== 0/5: comprobaciones"
 [ "$(uname -s)" = "Darwin" ] || fail "Esto hay que ejecutarlo en macOS."
-[ "$(uname -m)" = "arm64" ] || warn "No parece un Mac Apple Silicon ($(uname -m)); el paquete es para arm64."
+[ "$(uname -m)" = "arm64" ] || fail "El paquete es para Mac Apple Silicon (arm64) y este Mac es $(uname -m)."
 
 xcode-select -p >/dev/null 2>&1 || fail "Faltan las herramientas de Xcode: xcode-select --install"
 have node    || fail "Falta Node 20+: brew install node"
+node -e 'const v=Number(process.versions.node.split(".")[0]);process.exit(v>=20?0:1)' \
+  || fail "Node 20+ es necesario (tienes $(node -v 2>&1)): brew install node"
 have cargo   || fail "Falta Rust: curl https://sh.rustup.rs -sSf | sh"
 have python3 || fail "Falta Python 3.12+: brew install python"
 python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)' \
@@ -246,8 +248,8 @@ signer_check() {
     rm -f "$tmp" "$tmp.sig"
     return 1
   fi
-  sig_matches_app "$tmp.sig"
-  local ok=$?
+  local ok=1
+  if sig_matches_app "$tmp.sig"; then ok=0; fi
   rm -f "$tmp" "$tmp.sig"
   return $ok
 }
