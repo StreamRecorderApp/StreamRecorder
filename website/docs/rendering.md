@@ -101,7 +101,7 @@ Merging is done without re-encoding.
 
 ## Discard short videos
 
-`min_recording_seconds` (default `60`) discards final videos shorter than that after merging.
+`min_recording_seconds` (default `0`) moves final videos shorter than that after merging to the `Descartados` folder (it notifies and never deletes them).
 
 - `0` disables discarding.
 - The check happens after the merge, so a short clip that is merged into a longer one is kept.

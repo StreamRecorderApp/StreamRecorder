@@ -2109,7 +2109,7 @@ def _settings_form_html(config_mgr: ConfigManager) -> str:
           </label>
           <label class="field">
             <span>Descartar vídeos finales de menos de</span>
-            <span class="inline"><input type="number" name="min_recording_seconds" min="0" max="3600" step="5" value="{float(st.get('min_recording_seconds', 60)):g}" /> segundos</span>
+            <span class="inline"><input type="number" name="min_recording_seconds" min="0" max="3600" step="5" value="{float(st.get('min_recording_seconds', 0)):g}" /> segundos</span>
             <small>Se comprueba después de unir los cortes. 0 = no descartar nunca.</small>
           </label>
         </div>
@@ -2334,7 +2334,7 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
             return float(st.get(name, default))
 
     st["merge_gap_minutes"] = num("merge_gap_minutes", 0, 240, 10)
-    st["min_recording_seconds"] = num("min_recording_seconds", 0, 3600, 60)
+    st["min_recording_seconds"] = num("min_recording_seconds", 0, 3600, 0)
     st["min_free_gb"] = num("min_free_gb", 0, 10000, 20)
     st["max_concurrent_renders"] = int(num("max_concurrent_renders", 1, 4, 2))
     st["max_concurrent_recordings"] = int(num("max_concurrent_recordings", 0, 500, 0))
@@ -3417,7 +3417,7 @@ def create_web_app(
 def _merge_info_html(config_mgr: ConfigManager) -> str:
     st = config_mgr.data["settings"]
     gap = float(st.get("merge_gap_minutes", 10))
-    min_s = float(st.get("min_recording_seconds", 60))
+    min_s = float(st.get("min_recording_seconds", 0))
     cand = Path(config_mgr.data["paths"]["temp_dir"]) / ".render_candidates.json"
     try:
         import json as _json

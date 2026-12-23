@@ -87,7 +87,7 @@ DEFAULT_CONFIG = {
         "timezone_label": "+01_00",
         # Nuevas opciones (editables desde la pestaña Ajustes)
         "merge_gap_minutes": 10,          # unir cortes del mismo modelo separados por menos de X min (0 = no unir)
-        "min_recording_seconds": 60,      # descartar vídeos finales más cortos que esto (0 = no descartar)
+        "min_recording_seconds": 0,       # descartar vídeos finales más cortos que esto (0 = no descartar)
         "min_free_gb": 20,                # pausar la grabación si queda menos espacio libre
         "recording_on_launch": "off",     # off | on | last
         "notify_on_live": True,           # avisar cuando un modelo marcado con campana empieza a emitir

@@ -31,7 +31,7 @@ settings:
   timezone_label: "+01_00"
   filename_template: "{model_username}-{platform}-{DateTime}"
   merge_gap_minutes: 10
-  min_recording_seconds: 60
+  min_recording_seconds: 0
   min_free_gb: 20
   recording_on_launch: "off"
   notify_on_live: true
@@ -103,7 +103,7 @@ executable.
 | `timezone_label` | string | `+01_00` | Label appended to session names. |
 | `filename_template` | string | `{model_username}-{platform}-{DateTime}` | Name template of the final video. Placeholders: `{model_username}`, `{Platform}`, `{platform}`, `{DateTime}`, `{Date}`, `{Time}`. `.mp4` is added automatically. |
 | `merge_gap_minutes` | number | `10` | Merge clips of the same model less than this apart. `0` = never. |
-| `min_recording_seconds` | number | `60` | Discard final videos shorter than this after merging. `0` = never. |
+| `min_recording_seconds` | number | `0` | Move final videos shorter than this (after merging) to the `Descartados` folder. `0` = never. |
 | `min_free_gb` | number | `20` | Pause new recordings below this free space. `0` = disabled. |
 | `recording_on_launch` | string | `off` | `off`, `on` or `last`. |
 | `notify_on_live` | boolean | `true` | Notify when a model with a bell goes live. |
