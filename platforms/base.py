@@ -2,10 +2,12 @@ from abc import ABC, abstractmethod
 import asyncio
 import base64
 from contextlib import contextmanager
+import os
 from contextvars import ContextVar
 import hashlib
 from pathlib import Path
 import re
+import struct
 import time
 from urllib.parse import parse_qs, urlencode, urljoin, urlparse, urlunparse
 import zlib
@@ -26,6 +28,59 @@ KNOWN_MOUFLON_KEYS: dict[str, str] = {
     "NTK9aqcLmNFMWrpQ": "tOcYOap4Ty1l9Jzb",
     "test": "secret",
 }
+
+
+def _ts_validation_error(data: bytes) -> str | None:
+    """None si `data` parece un MPEG-TS completo; si no, el motivo.
+
+    Se comprueba que todos los paquetes midan 188 bytes y empiecen por 0x47: así un
+    fragmento cortado a mitad de descarga no se guarda como si estuviera entero.
+    """
+    if len(data) < 188:
+        return "fragmento MPEG-TS demasiado corto"
+    for start in range(min(188, len(data))):
+        if data[start] != 0x47:
+            continue
+        remaining = len(data) - start
+        if remaining < 188 or remaining % 188:
+            continue
+        if all(data[start + off] == 0x47 for off in range(0, remaining, 188)):
+            return None
+    return "no parece un fragmento MPEG-TS válido o está incompleto"
+
+
+def _mp4_validation_error(data: bytes) -> str | None:
+    """None si las cajas fMP4 de nivel superior están completas; si no, el motivo.
+
+    Un fMP4 siempre se compone de cajas con tamaño declarado. Si una caja se pasa del
+    final (o sobran bytes), el fragmento llegó truncado y no debe entrar en el montaje.
+    """
+    size_total = len(data)
+    if size_total < 8:
+        return "fragmento fMP4 demasiado corto"
+    off = 0
+    seen: set[bytes] = set()
+    while off + 8 <= size_total:
+        size, typ = struct.unpack_from(">I4s", data, off)
+        header = 8
+        if size == 1:
+            if off + 16 > size_total:
+                return "fragmento fMP4 truncado en la cabecera de una caja"
+            size = struct.unpack_from(">Q", data, off + 8)[0]
+            header = 16
+        elif size == 0:
+            size = size_total - off
+        if size < header or off + size > size_total:
+            name = typ.decode("latin-1", "replace")
+            return f"fragmento fMP4 truncado (caja {name})"
+        seen.add(typ)
+        off += size
+    if off != size_total:
+        return "fragmento fMP4 truncado (bytes sueltos al final)"
+    known = {b"ftyp", b"styp", b"moov", b"moof", b"sidx", b"mdat", b"free", b"skip", b"prft", b"emsg"}
+    if not seen & known:
+        return "no parece un fragmento fMP4 válido"
+    return None
 
 # Calidad propia de una modelo durante una llamada (no se mezcla entre tareas).
 _QUALITY_OVERRIDE: ContextVar[str | None] = ContextVar("sr_quality_override", default=None)
@@ -452,52 +507,67 @@ class BasePlatform(ABC):
         la plataforma no la necesita y el reproductor puede abrir la dirección tal cual."""
         return None
 
-    async def _download_bytes(self, url: str, dest_file: Path) -> bool:
-        """Descarga un fragmento multimedia verificando que no sea HTML ni respuesta errónea."""
+    async def _download_bytes_result(self, url: str, dest_file: Path) -> tuple[bool, str]:
+        """Descarga un fragmento y devuelve (ok, motivo del fallo).
+
+        Se valida antes de escribir y el archivo se publica con un rename atómico: un corte a
+        mitad (red, disco, cierre de la app) no puede dejar un .mp4/.ts truncado que luego se
+        una al vídeo final como si estuviera completo.
+        """
         parsed = urlparse(url)
         headers = {
             **self.headers,
             "Referer": f"{parsed.scheme}://{parsed.netloc}/",
             "Origin": f"{parsed.scheme}://{parsed.netloc}",
         }
-
+        tmp_file = dest_file.with_name(dest_file.name + ".part")
         try:
             status, content_type, data = await self._media_fetch(url, headers, timeout=20)
             if status != 200:
-                return False
-            content_type = content_type.lower()
+                return False, (f"HTTP {status}" if status else "sin respuesta (red o tiempo de espera)")
+            content_type = (content_type or "").lower()
             if "html" in content_type or "text" in content_type:
-                return False
-
+                return False, f"tipo de contenido no multimedia ({content_type})"
             if not data or len(data) < 100:
-                return False
+                return False, f"fragmento vacío o demasiado corto ({len(data) if data else 0} bytes)"
 
             # Descartar respuestas de error HTML disfrazadas
             head_sample = data[:64].lower()
             if b"<!doctype" in head_sample or b"<html" in head_sample or b"<error" in head_sample:
-                return False
+                return False, "la respuesta es HTML, no vídeo"
             # Una playlist (p. ej. el anuncio previo de Stripchat) no es vídeo
             if data.lstrip()[:7] == b"#EXTM3U":
-                return False
+                return False, "la respuesta es una lista HLS, no un fragmento"
 
             # Verificación de integridad elemental para contenedores multimedia
             dest_suffix = dest_file.suffix.lower()
             if dest_suffix == ".ts":
-                # MPEG-TS: paquetes de 188 bytes que empiezan por el byte de sincronización 0x47
-                sync = data.find(b"G")
-                if sync < 0 or sync >= 188 or (len(data) > sync + 188 and data[sync + 188] != 0x47):
-                    return False
+                why = _ts_validation_error(data)
+                if why:
+                    return False, why
             elif dest_suffix in (".mp4", ".m4s"):
-                # fMP4 debe contener cajas reconocidas (ftyp, moof, sidx, styp, free)
-                atom_type = data[4:8]
-                if atom_type not in (b"ftyp", b"moof", b"sidx", b"styp", b"free", b"skip"):
-                    return False
+                why = _mp4_validation_error(data)
+                if why:
+                    return False, why
 
             # En otro hilo: con muchas grabaciones a la vez, escribir aquí paraba el motor segundos
-            await asyncio.to_thread(dest_file.write_bytes, data)
-            return True
-        except Exception:
-            return False
+            await asyncio.to_thread(dest_file.parent.mkdir, parents=True, exist_ok=True)
+            await asyncio.to_thread(tmp_file.write_bytes, data)
+            await asyncio.to_thread(os.replace, tmp_file, dest_file)
+            return True, ""
+        except Exception as exc:
+            try:
+                await asyncio.to_thread(tmp_file.unlink, missing_ok=True)
+            except Exception:
+                pass
+            text = str(exc).strip()
+            detail = f"{type(exc).__name__}: {text[:120]}" if text else type(exc).__name__
+            return False, detail
+
+    async def _download_bytes(self, url: str, dest_file: Path) -> bool:
+        """Descarga un fragmento verificando que no sea HTML ni respuesta errónea."""
+        ok, _ = await self._download_bytes_result(url, dest_file)
+        return ok
 
     async def _poll_playlist(
         self,
@@ -510,16 +580,20 @@ class BasePlatform(ABC):
     ) -> int:
         """Descarga los segmentos de una lista. Devuelve cuántos segmentos reales bajó.
 
-        Si la lista no responde varias veces seguidas (403, 404, caída del CDN), termina
-        enseguida en vez de esperar el periodo de gracia entero: el llamador puede probar
-        otra variante. Con `expected_resolution` avisa si la emisión real va a otra resolución."""
+        Cada segmento se identifica por su número de secuencia HLS (no por la URL: el CDN puede
+        cambiar el token de la misma secuencia entre refrescos). Las descargas van en paralelo y
+        acotadas para no bloquear el refresco de la lista: si una falla, se reintenta mientras
+        siga en la ventana del HLS sin retrasar a los demás segmentos.
+
+        Cuando una secuencia sale de la ventana sin haberse descargado, se registra un aviso con
+        el nombre de la sesión, la pista, la secuencia y el motivo: es un hueco real en la
+        grabación (y en el MP4 final) y no debe quedar solo en el silencio.
+        """
         target_dir.mkdir(parents=True, exist_ok=True)
-        seen_segments: set[str] = set()
-        init_downloaded = False
-        segment_counter = 0
-        real_segments_count = 0
-        http_errors = 0
-        last_new_segment_time = asyncio.get_running_loop().time()
+        loop = asyncio.get_running_loop()
+        session_name = target_dir.parent.name if target_dir.name in ("video", "audio") else target_dir.name
+        track = target_dir.name if target_dir.name in ("video", "audio") else "medios"
+        track_label = "vídeo" if track == "video" else ("audio" if track == "audio" else "medios")
 
         parsed_pl = urlparse(playlist_url)
         headers = {
@@ -528,34 +602,196 @@ class BasePlatform(ABC):
             "Origin": f"{parsed_pl.scheme}://{parsed_pl.netloc}",
         }
 
+        states: dict[int, dict] = {}
+        active: dict[int, asyncio.Task] = {}
+        next_expected_seq: int | None = None
+        max_seq_seen: int | None = None
+        next_file_index = 1
+        anon_seq: dict[str, int] = {}
+        next_anon = 0
+        last_raw_seq: int | None = None
+        seq_offset = 0
+        real_segments_count = 0
+        missing_count = 0
+        recovered_count = 0
+        last_new_segment_time = loop.time()
+        max_parallel = 4
+
+        def ensure_state(seq: int, url: str, dur: float | None, fmp4: bool) -> dict:
+            nonlocal next_file_index, max_seq_seen
+            st = states.get(seq)
+            if st is None:
+                st = {"state": "pending", "url": url, "dur": dur, "attempts": 0,
+                      "next_try": 0.0, "last_error": "", "fail_logged": False,
+                      "fmp4": fmp4, "file": next_file_index}
+                next_file_index += 1
+                states[seq] = st
+                if max_seq_seen is None or seq > max_seq_seen:
+                    max_seq_seen = seq
+            return st
+
+        def declare_missing(seq: int, reason: str) -> None:
+            nonlocal missing_count
+            st = ensure_state(seq, "", None, False)
+            if st["state"] in ("done", "missing"):
+                return
+            st["state"] = "missing"
+            missing_count += 1
+            dur = f", ~{st['dur']:.1f}s" if st.get("dur") else ""
+            why = reason or st.get("last_error") or "no disponible"
+            print(f"[!] {session_name}: hueco de continuidad en {track_label}: "
+                  f"falta el segmento {seq}{dur} ({why})")
+
+        def schedule_segment(seq: int) -> None:
+            nonlocal last_new_segment_time, real_segments_count, recovered_count
+            st = states[seq]
+            fmp4 = bool(st.get("fmp4")) or ".mp4" in st["url"].lower() or ".m4s" in st["url"].lower()
+            ext = ".mp4" if fmp4 else ".ts"
+            dest = target_dir / f"{st['file']:06d}{ext}"
+            url = st["url"]
+
+            async def run() -> tuple[bool, str]:
+                return await self._download_bytes_result(url, dest)
+
+            task = asyncio.create_task(run())
+            active[seq] = task
+
+            def done(t: asyncio.Task) -> None:
+                nonlocal last_new_segment_time, real_segments_count, recovered_count
+                active.pop(seq, None)
+                current = states.get(seq)
+                if current is None or current["state"] == "missing":
+                    return
+                try:
+                    ok, reason = t.result()
+                except asyncio.CancelledError:
+                    return
+                except Exception as exc:
+                    ok, reason = False, (str(exc).strip() or type(exc).__name__)
+                now = loop.time()
+                if ok:
+                    current["state"] = "done"
+                    real_segments_count += 1
+                    last_new_segment_time = now
+                    if current["attempts"]:
+                        recovered_count += 1
+                        print(f"[i] {session_name}: segmento de {track_label} {seq} recuperado "
+                              f"tras {current['attempts']} intento(s)")
+                else:
+                    current["attempts"] += 1
+                    current["last_error"] = reason
+                    delay = min(8.0, max(0.02, poll_interval) * (2 ** min(current["attempts"] - 1, 5)))
+                    current["next_try"] = now + delay
+                    if not current.get("fail_logged"):
+                        current["fail_logged"] = True
+                        print(f"[aviso] {session_name}: fallo al bajar el segmento de {track_label} "
+                              f"{seq} ({reason}); se reintenta mientras siga en la lista")
+
+            task.add_done_callback(done)
+
+        init_url: str | None = None
+        init_dest: Path | None = None
+        init_done = False
+        init_task: asyncio.Task | None = None
+        init_attempts = 0
+        init_next_try = 0.0
+        init_last_error = ""
+        init_logged = False
+        resolution_checked = False
+
+        def schedule_init(url: str) -> None:
+            nonlocal init_task, init_done, init_attempts, init_next_try, init_last_error, init_logged, resolution_checked
+            low = url.lower()
+            ext = ".ts" if (".ts" in low and not any(x in low for x in (".mp4", ".m4s", "fmp4"))) else ".mp4"
+            dest = target_dir / f"000000_init{ext}"
+
+            async def run() -> tuple[bool, str]:
+                return await self._download_bytes_result(url, dest)
+
+            task = asyncio.create_task(run())
+            init_task = task
+
+            def done(t: asyncio.Task) -> None:
+                nonlocal init_task, init_done, init_attempts, init_next_try, init_last_error, init_logged, resolution_checked
+                if init_task is t:
+                    init_task = None
+                try:
+                    ok, reason = t.result()
+                except asyncio.CancelledError:
+                    return
+                except Exception as exc:
+                    ok, reason = False, (str(exc).strip() or type(exc).__name__)
+                if ok:
+                    init_done = True
+                    if init_logged:
+                        print(f"[i] {session_name}: segmento de inicio de {track_label} descargado")
+                    if expected_resolution and not resolution_checked:
+                        resolution_checked = True
+                        try:
+                            real = init_resolution(dest.read_bytes())
+                        except OSError:
+                            real = None
+                        if real and tuple(real) != tuple(expected_resolution):
+                            print(
+                                f"[!] {session_name}: la lista anuncia "
+                                f"{expected_resolution[0]}x{expected_resolution[1]} pero la emisión "
+                                f"real es {real[0]}x{real[1]}: se graba la calidad real"
+                            )
+                else:
+                    init_attempts += 1
+                    init_last_error = reason
+                    init_next_try = loop.time() + min(8.0, max(0.05, poll_interval) * (2 ** min(init_attempts - 1, 4)))
+                    if not init_logged:
+                        init_logged = True
+                        print(f"[aviso] {session_name}: fallo al bajar el inicio de {track_label} "
+                              f"({reason}); se reintenta")
+
+            task.add_done_callback(done)
+
+        http_errors = 0
+        playlist_fail_logged = False
         while True:
             if stop_event and stop_event.is_set():
                 break
-
-            now = asyncio.get_running_loop().time()
+            now = loop.time()
             if (now - last_new_segment_time) > grace_period:
                 break
 
             try:
                 status, _, body = await self._media_fetch(playlist_url, headers, timeout=15)
-                if status != 200:
-                    http_errors += 1
-                    if http_errors >= 5 and real_segments_count == 0:
-                        print(f"[!] La lista responde HTTP {status}: se deja de intentar ({playlist_url[:90]})")
-                        break
-                    await asyncio.sleep(poll_interval)
-                    continue
-                playlist_text = body.decode("utf-8", "replace")
-                http_errors = 0
             except Exception:
+                status, body = 0, b""
+            if status != 200:
                 http_errors += 1
-                if http_errors >= 5 and real_segments_count == 0:
+                if not playlist_fail_logged:
+                    playlist_fail_logged = True
+                    why = f"HTTP {status}" if status else "sin respuesta (red o tiempo de espera)"
+                    print(f"[aviso] {session_name}: la lista de {track_label} devolvió {why}; se reintenta")
+                if http_errors >= 5 and real_segments_count == 0 and not active:
+                    print(f"[!] La lista de {track_label} responde HTTP {status}: se deja de intentar ({playlist_url[:90]})")
                     break
-                await asyncio.sleep(poll_interval)
+                if stop_event is not None:
+                    try:
+                        await asyncio.wait_for(stop_event.wait(), timeout=poll_interval)
+                    except asyncio.TimeoutError:
+                        pass
+                else:
+                    await asyncio.sleep(poll_interval)
                 continue
+            http_errors = 0
+            if playlist_fail_logged:
+                playlist_fail_logged = False
+                print(f"[i] {session_name}: la lista de {track_label} vuelve a responder")
 
+            playlist_text = body.decode("utf-8", "replace")
             if not playlist_text or "#EXTM3U" not in playlist_text:
-                await asyncio.sleep(poll_interval)
+                if stop_event is not None:
+                    try:
+                        await asyncio.wait_for(stop_event.wait(), timeout=poll_interval)
+                    except asyncio.TimeoutError:
+                        pass
+                else:
+                    await asyncio.sleep(poll_interval)
                 continue
 
             # Si nos dan una master playlist (lista de calidades), pasar a la mejor variante
@@ -563,6 +799,12 @@ class BasePlatform(ABC):
                 resolved, _ = await self._resolve_playlists(playlist_url, playlist_text)
                 if resolved and resolved != playlist_url:
                     playlist_url = resolved
+                    parsed_pl = urlparse(playlist_url)
+                    headers = {
+                        **self.headers,
+                        "Referer": f"{parsed_pl.scheme}://{parsed_pl.netloc}/",
+                        "Origin": f"{parsed_pl.scheme}://{parsed_pl.netloc}",
+                    }
                 await asyncio.sleep(poll_interval)
                 continue
 
@@ -572,72 +814,176 @@ class BasePlatform(ABC):
                 continue
 
             lines = [line.strip() for line in playlist_text.splitlines() if line.strip()]
-            new_in_this_tick = False
-
-            # 1. Init segment (#EXT-X-MAP)
+            media_seq: int | None = None
+            has_map = False
+            new_init: str | None = None
             for line in lines:
-                if line.startswith("#EXT-X-MAP:") and not init_downloaded:
+                if line.startswith("#EXT-X-MEDIA-SEQUENCE:"):
+                    try:
+                        media_seq = int(line.split(":", 1)[1].strip())
+                    except ValueError:
+                        media_seq = None
+                elif line.startswith("#EXT-X-MAP:"):
+                    has_map = True
                     init_uri = self._extract_attr(line, "URI")
                     if init_uri:
-                        init_url = urljoin(playlist_url, init_uri)
-                        low = init_url.lower()
-                        # Chaturbate LL-HLS usa init_*.m4s; Stripchat init*.mp4
-                        ext = ".mp4" if (".mp4" in low or ".m4s" in low or "fmp4" in low) else ".ts"
-                        init_dest = target_dir / f"000000_init{ext}"
-                        if await self._download_bytes(init_url, init_dest):
-                            init_downloaded = True
-                            # Nota: no reiniciamos el grace period aquí para no enmascarar sesiones sin segmentos reales
-                            if expected_resolution:
-                                try:
-                                    real = init_resolution(init_dest.read_bytes())
-                                except OSError:
-                                    real = None
-                                if real and tuple(real) != tuple(expected_resolution):
-                                    print(
-                                        f"[!] La lista anuncia {expected_resolution[0]}x{expected_resolution[1]}"
-                                        f" pero la emisión real es {real[0]}x{real[1]}: se graba la calidad real"
-                                    )
-                            break
+                        new_init = urljoin(playlist_url, init_uri)
+            if new_init and not init_done and new_init != init_url:
+                if init_url:
+                    print(f"[i] {session_name}: cambia la dirección del segmento de inicio de "
+                          f"{track_label}; se reintenta con la nueva")
+                init_url = new_init
+                init_attempts = 0
+                init_next_try = 0.0
 
-            # 2. Segmentos multimedia reales
-            candidate_uris: list[str] = []
+            raw_entries: list[tuple[str, float | None]] = []
             has_mouflon_uris = any(l.startswith("#EXT-X-MOUFLON:URI:") for l in lines)
-
+            pending_dur: float | None = None
             if has_mouflon_uris:
                 for line in lines:
+                    if line.startswith("#EXTINF:"):
+                        try:
+                            pending_dur = float(line.split(":", 1)[1].split(",", 1)[0])
+                        except ValueError:
+                            pending_dur = None
                     if line.startswith("#EXT-X-MOUFLON:URI:"):
-                        cand = line.replace("#EXT-X-MOUFLON:URI:", "").strip()
+                        cand = line.replace("#EXT-X-MOUFLON:URI:", "", 1).strip()
                         if cand and not cand.endswith("media.mp4"):
-                            candidate_uris.append(cand)
+                            processed = cand
+                            if self._mouflon_secret and ".mp4" in cand:
+                                processed = self._decrypt_mouflon_v2_url(cand, self._mouflon_secret)
+                            raw_entries.append((urljoin(playlist_url, processed), pending_dur))
+                            pending_dur = None
             else:
                 for line in lines:
-                    if not line.startswith("#"):
+                    if line.startswith("#EXTINF:"):
+                        try:
+                            pending_dur = float(line.split(":", 1)[1].split(",", 1)[0])
+                        except ValueError:
+                            pending_dur = None
+                    elif not line.startswith("#"):
                         cand = line.strip()
                         # ignorar sub-playlists (.m3u8) y el placeholder media.mp4
                         if cand and not cand.endswith("media.mp4") and ".m3u8" not in cand.lower():
-                            candidate_uris.append(cand)
+                            processed = cand
+                            if self._mouflon_secret and ".mp4" in cand:
+                                processed = self._decrypt_mouflon_v2_url(cand, self._mouflon_secret)
+                            raw_entries.append((urljoin(playlist_url, processed), pending_dur))
+                            pending_dur = None
 
-            for cand in candidate_uris:
-                # Desencriptar URI si aplica
-                processed_uri = cand
-                if self._mouflon_secret and ".mp4" in cand:
-                    processed_uri = self._decrypt_mouflon_v2_url(cand, self._mouflon_secret)
+            entries: list[tuple[int, str, float | None]] = []
+            if media_seq is not None:
+                if last_raw_seq is not None and media_seq < last_raw_seq and max_seq_seen is not None:
+                    # La lista retrocede (el directo se reinició o el CDN reempezó a contar):
+                    # se sigue numerando por encima de lo ya visto para no pisar archivos.
+                    seq_offset = (max_seq_seen + 1) - media_seq
+                    print(f"[aviso] {session_name}: la lista de {track_label} retrocede a la secuencia "
+                          f"{media_seq} (posible reinicio de la emisión); se continúa la numeración")
+                last_raw_seq = media_seq
+                for i, (url, dur) in enumerate(raw_entries):
+                    entries.append((media_seq + i + seq_offset, url, dur))
+            else:
+                for url, dur in raw_entries:
+                    seq = anon_seq.get(url)
+                    if seq is None:
+                        seq = next_anon
+                        next_anon += 1
+                        anon_seq[url] = seq
+                    entries.append((seq, url, dur))
 
-                seg_url = urljoin(playlist_url, processed_uri)
-                if seg_url not in seen_segments:
-                    ext = ".mp4" if ".mp4" in seg_url.lower() or ".m4s" in seg_url.lower() else ".ts"
-                    segment_counter += 1
-                    seg_dest = target_dir / f"{segment_counter:06d}{ext}"
-                    if await self._download_bytes(seg_url, seg_dest):
-                        seen_segments.add(seg_url)
-                        real_segments_count += 1
-                        new_in_this_tick = True
+            if not entries:
+                if stop_event is not None:
+                    try:
+                        await asyncio.wait_for(stop_event.wait(), timeout=poll_interval)
+                    except asyncio.TimeoutError:
+                        pass
+                else:
+                    await asyncio.sleep(poll_interval)
+                continue
 
-            if new_in_this_tick:
-                last_new_segment_time = asyncio.get_running_loop().time()
+            min_seq = min(e[0] for e in entries)
+            if next_expected_seq is None:
+                next_expected_seq = min_seq
+            # La ventana de la lista ya pasó por secuencias sin descargar: huecos reales.
+            elif min_seq > next_expected_seq:
+                for skipped in range(next_expected_seq, min_seq):
+                    st = states.get(skipped)
+                    if st is None:
+                        declare_missing(skipped, "la secuencia nunca llegó a estar disponible")
+                    elif st["state"] == "pending" and skipped not in active:
+                        declare_missing(skipped, "la lista ya no lo incluye")
+                next_expected_seq = min_seq
 
-            await asyncio.sleep(poll_interval)
+            for seq, url, dur in entries:
+                had = seq in states
+                st = ensure_state(
+                    seq, url, dur,
+                    has_map or ".mp4" in url.lower() or ".m4s" in url.lower(),
+                )
+                if had and st["state"] == "pending":
+                    if url != st["url"]:
+                        # Token nuevo para la misma secuencia: se puede reintentar ya.
+                        st["url"] = url
+                        st["next_try"] = 0.0
+                    if dur:
+                        st["dur"] = dur
+                    if has_map:
+                        st["fmp4"] = True
 
+            # Secuencias antiguas que siguen pendientes cuando la ventana ya avanzó.
+            for seq, st in list(states.items()):
+                if seq < min_seq and st["state"] == "pending" and seq not in active:
+                    declare_missing(seq, "la lista ya no lo incluye")
+
+            now = loop.time()
+            if init_url and not init_done and init_task is None and now >= init_next_try:
+                schedule_init(init_url)
+
+            ready = sorted(
+                seq for seq, st in states.items()
+                if st["state"] == "pending" and seq not in active and loop.time() >= st["next_try"]
+            )
+            for seq in ready:
+                if len(active) >= max_parallel:
+                    break
+                schedule_segment(seq)
+
+            if stop_event is not None:
+                try:
+                    await asyncio.wait_for(stop_event.wait(), timeout=poll_interval)
+                except asyncio.TimeoutError:
+                    pass
+            else:
+                await asyncio.sleep(poll_interval)
+
+        # Dejar terminar las descargas ya en marcha antes de cerrar la sesión: no se tira un
+        # segmento que estaba a punto de completarse (unos segundos como máximo).
+        if active:
+            await asyncio.wait(list(active.values()), timeout=3.0)
+        for task in list(active.values()):
+            if not task.done():
+                task.cancel()
+        if active:
+            await asyncio.gather(*active.values(), return_exceptions=True)
+        if init_task is not None:
+            await asyncio.wait([init_task], timeout=2.0)
+            if not init_task.done():
+                init_task.cancel()
+                await asyncio.gather(init_task, return_exceptions=True)
+
+        if not (stop_event and stop_event.is_set()):
+            for seq, st in list(states.items()):
+                if st["state"] == "pending":
+                    why = st.get("last_error") or (
+                        "no se llegó a intentar" if not st.get("attempts") else "desconocido"
+                    )
+                    declare_missing(seq, f"sin descargar al cerrar la sesión: {why}")
+            if init_url and not init_done:
+                print(f"[!] {session_name}: no se pudo descargar el segmento de inicio de "
+                      f"{track_label} ({init_last_error or 'sin respuesta'}): el vídeo no se podrá unir")
+        if recovered_count or missing_count:
+            print(f"[i] {session_name} ({track_label}): {real_segments_count} segmento(s) descargado(s), "
+                  f"{recovered_count} recuperado(s) tras fallo, {missing_count} perdido(s)")
         return real_segments_count
 
     async def record_stream(

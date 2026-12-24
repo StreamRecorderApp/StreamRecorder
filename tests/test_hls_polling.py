@@ -1,0 +1,295 @@
+import asyncio
+import struct
+
+from platforms.base import BasePlatform
+
+
+def _box(typ: bytes, payload: bytes = b"") -> bytes:
+    return struct.pack(">I4s", 8 + len(payload), typ) + payload
+
+
+def _fmp4(tag: bytes = b"") -> bytes:
+    """Fragmento fMP4 mínimo pero completo: styp + moof + mdat (>100 bytes)."""
+    moof = _box(b"moof", _box(b"mfhd", b"\x00\x00\x00\x00" + struct.pack(">I", 1)))
+    return _box(b"styp", b"msdh" + b"\x00" * 8) + moof + _box(b"mdat", (tag or b"x") * 120)
+
+
+def _init() -> bytes:
+    return _box(b"ftyp", b"iso6" + b"x" * 100) + _box(b"moov", b"y" * 100)
+
+
+def _playlist(seqs: list[int], token: int = 0, with_init: bool = True,
+              init_uri: str = "init.mp4") -> bytes:
+    lines = [
+        "#EXTM3U",
+        "#EXT-X-VERSION:7",
+        "#EXT-X-TARGETDURATION:2",
+        f"#EXT-X-MEDIA-SEQUENCE:{seqs[0]}",
+    ]
+    if with_init:
+        lines.append(f'#EXT-X-MAP:URI="{init_uri}"')
+    for seq in seqs:
+        lines.append("#EXTINF:2.0,")
+        lines.append(f"seg{seq}.mp4?tok={token}")
+    return ("\n".join(lines) + "\n").encode()
+
+
+class _PollPlatform(BasePlatform):
+    def __init__(self, handler):
+        self.handler = handler
+        self.headers = {}
+        self._mouflon_secret = None
+        self.calls: list[str] = []
+        self.in_flight = 0
+        self.max_in_flight = 0
+        self.gate: asyncio.Event | None = None
+
+    async def get_stream_url(self, username: str) -> str | None:
+        return None
+
+    async def _media_fetch(self, url: str, headers=None, timeout=20):
+        self.calls.append(url)
+        return await self.handler(url)
+
+
+def test_descarga_en_paralelo_identifica_secuencia_y_no_repite(tmp_path, capsys):
+    gate = asyncio.Event()
+
+    async def handler(url: str):
+        if url.endswith(".m3u8"):
+            return 200, "application/vnd.apple.mpegurl", _playlist([1, 2, 3, 4, 5, 6])
+        if "init.mp4" in url:
+            return 200, "video/mp4", _init()
+        plat.in_flight += 1
+        plat.max_in_flight = max(plat.max_in_flight, plat.in_flight)
+        if plat.in_flight >= 4:
+            gate.set()
+        try:
+            await asyncio.wait_for(gate.wait(), timeout=1.0)
+        except asyncio.TimeoutError:
+            pass
+        plat.in_flight -= 1
+        seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
+        return 200, "video/mp4", _fmp4(bytes([seq]))
+
+    plat = _PollPlatform(handler)
+    plat.gate = gate
+    video = tmp_path / "Modelo-Stripchat-2026-12-24T10_00_00" / "video"
+    count = asyncio.run(plat._poll_playlist(
+        "https://cdn.example/live.m3u8", video, grace_period=0.12, poll_interval=0.01))
+
+    assert count == 6
+    assert plat.max_in_flight >= 4  # no espera de una en una a que baje cada segmento
+    assert (video / "000000_init.mp4").exists()
+    assert [f.name for f in sorted(video.glob("*.mp4"))] == [
+        "000000_init.mp4", "000001.mp4", "000002.mp4", "000003.mp4",
+        "000004.mp4", "000005.mp4", "000006.mp4",
+    ]
+    out = capsys.readouterr().out
+    assert "hueco de continuidad" not in out
+    assert "perdido" not in out
+
+
+def test_reintenta_token_nuevo_de_la_misma_secuencia(tmp_path, capsys):
+    playlist_calls = 0
+
+    async def handler(url: str):
+        nonlocal playlist_calls
+        if url.endswith(".m3u8"):
+            playlist_calls += 1
+            return 200, "application/vnd.apple.mpegurl", _playlist([20, 21], token=playlist_calls - 1)
+        if "init.mp4" in url:
+            return 200, "video/mp4", _init()
+        if "seg21" in url and "tok=0" in url:
+            return 503, "text/plain", b""
+        return 200, "video/mp4", _fmp4(b"ok")
+
+    plat = _PollPlatform(handler)
+    video = tmp_path / "Modelo-Stripchat-session" / "video"
+    count = asyncio.run(plat._poll_playlist(
+        "https://cdn.example/live.m3u8", video, grace_period=0.15, poll_interval=0.08))
+
+    assert count == 2
+    assert any("seg21.mp4?tok=0" in u for u in plat.calls)
+    assert any("seg21.mp4?tok=1" in u for u in plat.calls)
+    assert (video / "000002.mp4").read_bytes() == _fmp4(b"ok")
+    out = capsys.readouterr().out
+    assert "recuperado tras 1 intento" in out
+    assert "0 perdido(s)" in out
+
+
+def test_secuencia_que_sale_de_la_lista_se_registra_como_hueco(tmp_path, capsys):
+    playlist_calls = 0
+
+    async def handler(url: str):
+        nonlocal playlist_calls
+        if url.endswith(".m3u8"):
+            playlist_calls += 1
+            start = 30 + min(playlist_calls - 1, 3)
+            return 200, "application/vnd.apple.mpegurl", _playlist([start, start + 1, start + 2],
+                                                                   token=playlist_calls)
+        if "init.mp4" in url:
+            return 200, "video/mp4", _init()
+        seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
+        if seq == 31:
+            return 503, "text/plain", b""
+        return 200, "video/mp4", _fmp4(str(seq).encode())
+
+    plat = _PollPlatform(handler)
+    video = tmp_path / "Modelo-Stripchat-session" / "video"
+    count = asyncio.run(plat._poll_playlist(
+        "https://cdn.example/live.m3u8", video, grace_period=0.2, poll_interval=0.02))
+
+    assert count == 5
+    assert not (video / "000002.mp4").exists()  # secuencia 31, hueco
+    assert [f.name for f in sorted(video.glob("*.mp4")) if "_init" not in f.name] == [
+        "000001.mp4", "000003.mp4", "000004.mp4", "000005.mp4", "000006.mp4",
+    ]
+    out = capsys.readouterr().out
+    assert "[!] Modelo-Stripchat-session: hueco de continuidad en vídeo: falta el segmento 31" in out
+    assert "5 segmento(s) descargado(s)" in out
+    assert "1 perdido(s)" in out
+
+
+def test_fragmento_truncado_se_rechaza_y_se_reintenta(tmp_path, capsys):
+    playlist_calls = 0
+    valid = _fmp4(b"completo")
+
+    async def handler(url: str):
+        nonlocal playlist_calls
+        if url.endswith(".m3u8"):
+            playlist_calls += 1
+            return 200, "application/vnd.apple.mpegurl", _playlist([40], token=playlist_calls - 1)
+        if "init.mp4" in url:
+            return 200, "video/mp4", _init()
+        if "tok=0" in url:
+            # Cabecera de caja que declara más bytes de los recibidos
+            return 200, "video/mp4", struct.pack(">I4s", 5000, b"moof") + b"x" * 120
+        return 200, "video/mp4", valid
+
+    plat = _PollPlatform(handler)
+    video = tmp_path / "Modelo-Truncado" / "video"
+    count = asyncio.run(plat._poll_playlist(
+        "https://cdn.example/live.m3u8", video, grace_period=0.15, poll_interval=0.08))
+
+    assert count == 1
+    assert (video / "000001.mp4").read_bytes() == valid
+    assert not list(video.glob("*.part"))
+    out = capsys.readouterr().out
+    assert "truncado" in out
+    assert "recuperado tras 1 intento" in out
+
+
+def test_init_reintenta_con_el_token_nuevo_de_la_lista(tmp_path, capsys):
+    playlist_calls = 0
+
+    async def handler(url: str):
+        nonlocal playlist_calls
+        if url.endswith(".m3u8"):
+            playlist_calls += 1
+            tok = 0 if playlist_calls == 1 else 1
+            return 200, "application/vnd.apple.mpegurl", _playlist(
+                [70, 71], token=tok, init_uri=f"init.mp4?tok={tok}")
+        if "init.mp4" in url:
+            if "tok=0" in url:
+                return 503, "text/plain", b""
+            return 200, "video/mp4", _init()
+        seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
+        return 200, "video/mp4", _fmp4(str(seq).encode())
+
+    plat = _PollPlatform(handler)
+    video = tmp_path / "Modelo-Init" / "video"
+    count = asyncio.run(plat._poll_playlist(
+        "https://cdn.example/live.m3u8", video, grace_period=0.2, poll_interval=0.05))
+
+    assert count == 2
+    assert any("init.mp4?tok=0" in u for u in plat.calls)
+    assert any("init.mp4?tok=1" in u for u in plat.calls)
+    assert (video / "000000_init.mp4").read_bytes() == _init()
+    out = capsys.readouterr().out
+    assert "cambia la dirección del segmento de inicio" in out
+    assert "no se pudo descargar el segmento de inicio" not in out
+
+
+def test_playlist_que_retrocede_sigue_numerando_sin_pisar_archivos(tmp_path, capsys):
+    playlist_calls = 0
+
+    async def handler(url: str):
+        nonlocal playlist_calls
+        if url.endswith(".m3u8"):
+            playlist_calls += 1
+            seqs = [100, 101] if playlist_calls == 1 else [5, 6]
+            return 200, "application/vnd.apple.mpegurl", _playlist(seqs, token=playlist_calls)
+        if "init.mp4" in url:
+            return 200, "video/mp4", _init()
+        seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
+        return 200, "video/mp4", _fmp4(f"seq{seq}".encode())
+
+    plat = _PollPlatform(handler)
+    video = tmp_path / "Modelo-Reinicio" / "video"
+    count = asyncio.run(plat._poll_playlist(
+        "https://cdn.example/live.m3u8", video, grace_period=0.15, poll_interval=0.03))
+
+    assert count == 4
+    assert [f.name for f in sorted(video.glob("*.mp4")) if "_init" not in f.name] == [
+        "000001.mp4", "000002.mp4", "000003.mp4", "000004.mp4",
+    ]
+    assert (video / "000001.mp4").read_bytes() == _fmp4(b"seq100")
+    assert (video / "000003.mp4").read_bytes() == _fmp4(b"seq5")
+    assert "retrocede a la secuencia 5" in capsys.readouterr().out
+
+
+def test_al_cerrar_avisa_tambien_de_secuencias_que_no_se_llegaron_a_intentar(tmp_path, capsys):
+    async def handler(url: str):
+        if url.endswith(".m3u8"):
+            return 200, "application/vnd.apple.mpegurl", _playlist(list(range(50, 58)))
+        if "init.mp4" in url:
+            return 200, "video/mp4", _init()
+        await asyncio.sleep(0.45)
+        seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
+        return 200, "video/mp4", _fmp4(str(seq).encode())
+
+    plat = _PollPlatform(handler)
+    video = tmp_path / "Modelo-Lento" / "video"
+    count = asyncio.run(plat._poll_playlist(
+        "https://cdn.example/live.m3u8", video, grace_period=0.12, poll_interval=0.05))
+
+    out = capsys.readouterr().out
+    assert count == 4  # solo caben 4 descargas a la vez
+    assert "falta el segmento 54" in out
+    assert "no se llegó a intentar" in out
+    assert "4 perdido(s)" in out
+
+
+def test_validacion_de_fragmentos(tmp_path):
+    async def handler(url: str):
+        if "truncado" in url:
+            return 200, "video/mp4", struct.pack(">I4s", 4000, b"moof") + b"x" * 300
+        if "html" in url:
+            return 200, "video/mp4", b"<!DOCTYPE html><html>" + b"x" * 200
+        if "tsmalo" in url:
+            return 200, "video/mp2t", b"\x47" + b"x" * 400
+        if "tsbueno" in url:
+            return 200, "video/mp2t", (b"\x47" + b"x" * 187) * 3
+        if "mp4bueno" in url:
+            return 200, "video/mp4", _fmp4(b"z")
+        return 404, "text/plain", b""
+
+    plat = _PollPlatform(handler)
+
+    def check(name: str, ext: str):
+        return asyncio.run(plat._download_bytes_result(
+            f"https://cdn.example/{name}", tmp_path / f"{name}{ext}"))
+
+    ok, why = check("truncado", ".mp4")
+    assert not ok and "truncado" in why
+    assert not (tmp_path / "truncado.mp4").exists()
+    assert not list(tmp_path.glob("*.part"))
+
+    ok, why = check("html", ".mp4")
+    assert not ok and "HTML" in why
+
+    ok, why = check("tsmalo", ".ts")
+    assert not ok and "MPEG-TS" in why
+    assert check("tsbueno", ".ts")[0] is True
+    assert check("mp4bueno", ".mp4")[0] is True
