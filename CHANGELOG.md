@@ -3,7 +3,7 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
-## Unreleased
+## 0.13.0 - 2026-12-24
 
 ### Added
 - Cross-vendor GPU encoding: the render pipeline and Library **Compress** now use NVIDIA NVENC,
