@@ -1,14 +1,14 @@
 {
-    "version": "0.12.3",
+    "version": "0.13.0",
     "description": "Record live streams from Chaturbate, Stripchat, AmateurTV and CamSoda",
     "homepage": "https://streamrecorderapp.github.io/StreamRecorder/",
     "license": "GPL-3.0-only",
-    "url": "https://github.com/StreamRecorderApp/StreamRecorder/releases/download/0.12.3/StreamRecorder_0.12.3_x64-setup.exe",
-    "hash": "6680feedc72bbafdd3ba55827dfefb00fd9db67e89562b2ef6117ff48a172923",
+    "url": "https://github.com/StreamRecorderApp/StreamRecorder/releases/download/0.13.0/StreamRecorder_0.13.0_x64-setup.exe",
+    "hash": "03b92b73c9e7b47ffb16e2dad24f563f6a973c2ace91bdde29bff9c67d8bb2bf",
     "installer": {
         "script": [
-            "Start-Process -Wait -FilePath \"$dir\\StreamRecorder_0.12.3_x64-setup.exe\" -ArgumentList '/S', \"/D=$dir\"",
-            "Remove-Item \"$dir\\StreamRecorder_0.12.3_x64-setup.exe\" -Force"
+            "Start-Process -Wait -FilePath \"$dir\\StreamRecorder_0.13.0_x64-setup.exe\" -ArgumentList '/S', \"/D=$dir\"",
+            "Remove-Item \"$dir\\StreamRecorder_0.13.0_x64-setup.exe\" -Force"
         ]
     },
     "bin": "StreamRecorder.exe",
