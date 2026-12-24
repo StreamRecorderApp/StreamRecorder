@@ -13,7 +13,7 @@ class SessionManager:
         self.render_queue = render_queue
         self.active_sessions: dict[str, asyncio.Task] = {}
         self._lock = asyncio.Lock()
-        # Control de vigilancia/grabación (el render NVENC funciona siempre)
+        # Control de vigilancia/grabación (el render funciona siempre)
         self.recording_enabled = False
         self.record_stop_event = asyncio.Event()
         self.wake_event = asyncio.Event()
@@ -82,7 +82,7 @@ class SessionManager:
     def mark_rendering(self, session_dir, name: str) -> None:
         self.render_progress[name] = {
             "session_dir": str(session_dir),
-            "status": "Renderizando NVENC",
+            "status": "Renderizando",
             "started_at": time.time(),
         }
 

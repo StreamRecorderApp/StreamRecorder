@@ -153,6 +153,51 @@ def test_compress_keeps_original_when_bigger_or_other_duration(tmp_path, monkeyp
     assert src.read_bytes() == b"x" * 1000  # la duración no cuadra: se queda el original
 
 
+def test_compress_never_replaces_with_an_empty_output(tmp_path, monkeypatch):
+    comp = LibraryCompressor(_mgr(tmp_path))
+    src = tmp_path / NAME
+    src.write_bytes(b"x" * 1000)
+
+    async def empty_exec(*args, **kwargs):
+        Path(args[-1]).write_bytes(b"")
+        return FakeProc()
+
+    monkeypatch.setattr(compress_mod.asyncio, "create_subprocess_exec", empty_exec)
+    assert asyncio.run(comp._compress(src, "hevc_nvenc", [], "p4", 23)) == 0
+    assert src.read_bytes() == b"x" * 1000
+
+
+def test_compress_prueba_el_siguiente_codificador_si_el_primero_falla(tmp_path, monkeypatch):
+    comp = LibraryCompressor(_mgr(tmp_path))
+    src = tmp_path / NAME
+    src.write_bytes(b"x" * 1000)
+    llamadas = []
+
+    async def fake_exec(*args, **kwargs):
+        llamadas.append(list(args))
+        if "h264_qsv" in args:
+            Path(args[-1]).write_bytes(b"")
+            return FakeProc(1)
+        Path(args[-1]).write_bytes(b"y" * 400)
+        return FakeProc(0)
+
+    async def same_duration(self, path):
+        return 10.0
+
+    monkeypatch.setattr(compress_mod.asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(LibraryCompressor, "_duration", same_duration)
+    monkeypatch.setattr(compress_mod.encoders, "fallbacks",
+                        lambda ffmpeg, encoder: [("libx264", [])])
+    monkeypatch.setattr(compress_mod.hwaccel, "decode_args", lambda *a, **k: [])
+
+    saved = asyncio.run(comp._compress(src, "h264_qsv", [], "p4", 23))
+    assert saved == 600
+    assert len(llamadas) == 2
+    assert "h264_qsv" in llamadas[0]
+    assert "libx264" in llamadas[1]
+    assert "-crf" in llamadas[1]
+
+
 def test_start_refuses_when_nothing_to_do(tmp_path):
     comp = LibraryCompressor(_mgr(tmp_path))
     res = asyncio.run(comp.start(min_mb=1))

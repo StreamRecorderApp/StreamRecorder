@@ -93,12 +93,12 @@ executable.
 | `max_concurrent_renders` | number | `2` | Renders running at the same time. |
 | `max_concurrent_recordings` | number | `0` | Recordings at the same time. `0` = no limit. |
 | `recording_quality` | string | `best` | `best` (highest resolution), `bitrate` (highest advertised), or a height cap such as `720p`. |
-| `render_mode` | string | `copy` | `copy` (remux) or `nvenc` (re-encode). |
+| `render_mode` | string | `copy` | `copy` (remux) or `nvenc` (re-encode with the GPU, falling back to the CPU). |
 | `grace_period_seconds` | number | `40` | Seconds without new segments before the stream is considered finished. |
 | `segment_poll_seconds` | number | `2.0` | How often the recorder checks for new segments. |
-| `nvenc_preset` | string | `p4` | NVENC preset (`p1` fastest to `p7` slowest/best quality). |
-| `nvenc_cq` | number | `23` | NVENC constant quality. Lower = better and larger. |
-| `audio_bitrate` | string | `128k` | Audio bitrate for NVENC renders. |
+| `nvenc_preset` | string | `p4` | GPU encoder preset (`p1` fastest to `p7` slowest/best quality; mapped to each GPU family). |
+| `nvenc_cq` | number | `23` | GPU encoder quality. Lower = better and larger. |
+| `audio_bitrate` | string | `128k` | Audio bitrate for re-encoded renders. |
 | `timezone_offset_hours` | number | `1` | Offset used in session names. |
 | `timezone_label` | string | `+01_00` | Label appended to session names. |
 | `filename_template` | string | `{model_username}-{platform}-{DateTime}` | Name template of the final video. Placeholders: `{model_username}`, `{Platform}`, `{platform}`, `{DateTime}`, `{Date}`, `{Time}`. `.mp4` is added automatically. |
@@ -111,7 +111,7 @@ executable.
 | `notify_on_render` | boolean | `false` | Notify when a render finishes. |
 | `close_to_tray` | boolean | `true` | The window's X minimizes to the tray. |
 | `stall_seconds` | number | `90` | Restart a recording after this many seconds without new segments. `0` = disabled. |
-| `video_codec` | string | `h264` | `h264`, `hevc` or `av1` for NVENC. |
+| `video_codec` | string | `h264` | `h264`, `hevc` or `av1` for GPU/CPU re-encoding. |
 | `folder_per_model` | boolean | `true` | Save each model's videos in its own folder. |
 | `cleanup_max_age_days` | number | `0` | Delete videos older than this. `0` = never. |
 | `cleanup_max_gb_per_model` | number | `0` | Max GB per model. `0` = no limit. |

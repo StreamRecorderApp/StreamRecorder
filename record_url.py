@@ -109,7 +109,7 @@ async def run_for_url(raw_url: str, config_mgr: ConfigManager, nvenc_worker: Nve
         ] if session_dir.exists() else []
 
         if valid_segs:
-            print(f"[>] Renderizando con NVENC ({len(valid_segs)} segs): {formatted_name}")
+            print(f"[>] Renderizando ({len(valid_segs)} segs): {formatted_name}")
             await nvenc_worker.process_session(session_dir, formatted_name)
         else:
             print(f"[i] No se descargaron segmentos reales en {formatted_name}, limpiando carpeta temporal.")

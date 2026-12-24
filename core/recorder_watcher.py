@@ -89,7 +89,7 @@ class RecorderWatcher:
 
         if out_file.exists() and out_file.stat().st_size > 0:
             self.state.recorded_count += 1
-            self.state.push_log(f"Grabación lista para NVENC: {out_file.name}")
+            self.state.push_log(f"Grabación lista para renderizar: {out_file.name}")
             if callable(self.on_recording_finished):
                 await self.on_recording_finished(out_file)
             return out_file

@@ -83,15 +83,17 @@ access:
 ## Hardware acceleration (optional)
 
 By default videos are merged without re-encoding (`render_mode: copy`), which works on any CPU.
-If your server has an NVIDIA GPU and you want NVENC rendering, install the NVIDIA container
-toolkit on the host and give the container access to the GPU:
+If your server has a compatible GPU and you want GPU re-encoding, install the matching container
+toolkit on the host (NVIDIA Container Toolkit for NVENC; for Intel/AMD use VA-API or Quick Sync)
+and give the container access to the GPU, for example:
 
 ```yaml
     gpus: all
 ```
 
-You also need the matching NVIDIA driver inside the container; see the
+You also need the matching driver inside the container; see the
 [NVIDIA Container Toolkit documentation](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/).
+If no GPU encoder is usable, the engine falls back to the CPU.
 
 ## Updating
 

@@ -27,7 +27,8 @@ law in your country.
 
 - Watches the models in `models.yaml` and records when they are live and public.
 - Saves the stream in segments, so a stall, crash or power cut does not lose everything.
-- Merges the fragments into MP4, either remuxing without re-encoding or re-encoding with NVENC
+- Merges the fragments into MP4, either remuxing without re-encoding or re-encoding with the GPU
+  when available (NVENC, AMD AMF, Intel Quick Sync, VA-API or VideoToolbox) and CPU fallback
   (H.264, HEVC or AV1).
 - Keeps a library with thumbnails, a built-in player, resume points, favorites, playlists, stats
   and automatic cleanup.

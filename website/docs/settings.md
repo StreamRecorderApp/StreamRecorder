@@ -108,7 +108,7 @@ extension), `{model}` and `{platform}`. It runs in the background and its output
 | --- | --- | --- | --- |
 | How the final video is made | `render_mode` | `copy` | Next render |
 | Simultaneous renders | `max_concurrent_renders` | `2` | Immediately |
-| Codec (NVENC) | `video_codec` | `h264` | Next render |
+| Codec (GPU) | `video_codec` | `h264` | Next render |
 | One folder per model | `folder_per_model` | `true` | Next render |
 | Merge clips less than | `merge_gap_minutes` | `10` min | Next render |
 | Discard final videos shorter than | `min_recording_seconds` | `0` s (off) | Next render |
@@ -118,13 +118,14 @@ extension), `{model}` and `{platform}`. It runs in the background and its output
 ### Render mode
 
 - **Merge without re-encoding** (`copy`) — fast, lossless, no GPU required.
-- **Re-encode with the GPU (NVENC)** (`nvenc`) — smaller files, needs an NVIDIA GPU.
+- **Re-encode with the GPU** (`nvenc`) — smaller files; uses NVENC, AMF, Quick Sync, VA-API or
+  VideoToolbox when available and falls back to the CPU.
 
 See [Rendering](/docs/rendering).
 
 ### Codec
 
-`h264`, `hevc` or `av1`. Only used in NVENC mode. Chunks with a different codec are not merged.
+`h264`, `hevc` or `av1`. Only used when re-encoding. Chunks with a different codec are not merged.
 
 ### Merge gap
 
@@ -139,10 +140,10 @@ Final videos shorter than this are deleted after merging. `0` disables the check
 
 Set `watermark_text` to burn a small text into the bottom-right corner of the final video, for
 example `StreamRecorder`. Empty means no watermark. A watermarked video has to be re-encoded when it
-is merged, so the render is no longer the instant, lossless merge: the engine tries NVENC first,
-then the CPU (libx264), and if neither encoder is available it merges the fragments without the
-watermark rather than losing the recording. The font is taken from the system; the Docker image
-installs `fonts-dejavu-core` for it.
+is merged, so the render is no longer the instant, lossless merge: the engine tries the available
+GPU encoders first, then the CPU (for example `libx264`), and if none is available it merges the
+fragments without the watermark rather than losing the recording. The font is taken from the
+system; the Docker image installs `fonts-dejavu-core` for it.
 
 ### File name
 
@@ -300,9 +301,9 @@ These keys are available in `config.yaml` but are not exposed in the app:
 | --- | --- | --- |
 | `grace_period_seconds` | `40` | Seconds without new segments before a stream is considered finished. |
 | `segment_poll_seconds` | `2.0` | How often the recorder checks for new segments. |
-| `nvenc_preset` | `p4` | NVENC preset. |
-| `nvenc_cq` | `23` | NVENC constant quality. Lower is better quality and larger files. |
-| `audio_bitrate` | `128k` | Audio bitrate for NVENC renders. |
+| `nvenc_preset` | `p4` | GPU encoder preset. The `p1`–`p7` scale is mapped to the equivalent speed/quality preset of the chosen GPU family. |
+| `nvenc_cq` | `23` | Quality level for GPU re-encoding. Lower is better quality and larger files. |
+| `audio_bitrate` | `128k` | Audio bitrate for re-encoded renders. |
 | `timezone_offset_hours` | `1` | Timezone used in session names. |
 | `timezone_label` | `+01_00` | Label appended to session names. |
 | `filename_template` | `{model_username}-{platform}-{DateTime}` | Name template of the final video (`.mp4` is added automatically). |

@@ -193,6 +193,7 @@ EN: dict[str, str] = {
     "Actualizando panel… (error temporal, se reintenta solo)":
         "Refreshing panel… (temporary error, retrying automatically)",
     # ---- render
+    "Trabajando": "Working",
     "Trabajando NVENC": "Working NVENC",
     "Trabajando • {pct}%": "Working • {pct}%",
     "Trabajando: --:--": "Working: --:--",
@@ -374,6 +375,8 @@ EN: dict[str, str] = {
     'Carpeta de grabaciones (vídeos finales)': 'Recordings folder (final videos)',
     'Carpeta de temporales (segmentos mientras graba)': 'Temporary folder (segments while recording)',
     'Chat autorizado de Telegram': 'Authorized Telegram chat',
+    'Cola de render': 'Render queue',
+    'Cola de render vacía': 'Render queue empty',
     'Cola NVENC': 'NVENC queue',
     'Cola NVENC vacía': 'NVENC queue empty',
     'Comando propio que se ejecuta cuando un vídeo final está listo (vacío = nada). Marcadores: {path}, {dir}, {name}, {model}, {platform}. Su salida se guarda en': 'Custom command run when a final video is ready (empty = nothing). Placeholders: {path}, {dir}, {name}, {model}, {platform}. Its output is saved in',
@@ -384,6 +387,7 @@ EN: dict[str, str] = {
     'Comprobar los canales cada': 'Check channels every',
     'Crea un bot con @BotFather y pega aquí su token para controlar la app desde el móvil (/estado, /grabar, /parar, /cola). Vacío = desactivado. Se aplica al reiniciar el motor.': 'Create a bot with @BotFather and paste its token here to control the app from your phone (/estado, /grabar, /parar, /cola). Empty = off. Applied when the engine restarts.',
     'Cuerpo JSON del webhook': 'Webhook JSON body',
+    'Códec (GPU)': 'Codec (GPU)',
     'Códec (NVENC)': 'Codec (NVENC)',
     'Decodificación al recodificar': 'Decoding when re-encoding',
     'Descartar vídeos finales de menos de': 'Discard final videos shorter than',
@@ -432,6 +436,7 @@ EN: dict[str, str] = {
     'Procesador (CPU)': 'Processor (CPU)',
     'Proxy para las conexiones salientes': 'Proxy for outgoing connections',
     'Puede cruzar la medianoche (23:00–08:00). Fuera del horario no se empiezan grabaciones nuevas; las que ya están en marcha siguen hasta que la emisión termina.': 'It can cross midnight (23:00–08:00). Outside the schedule no new recordings start; the ones already running continue until the stream ends.',
+    'Recodificar (cola de render y «comprimir» de la biblioteca) decodifica en la GPU y deja el procesador libre: un minuto de vídeo pasa de ~63 s de CPU a ~0,4 s. Unir sin recodificar no usa ni una cosa ni la otra.': 'Re-encoding (render queue and library «compress») decodes on the GPU and leaves the CPU free: one minute of video goes from ~63 s of CPU to ~0.4 s. Merging without re-encoding uses neither one nor the other.',
     'Recodificar (cola NVENC y «comprimir» de la biblioteca) decodifica en la GPU y deja el procesador libre: un minuto de vídeo pasa de ~63 s de CPU a ~0,4 s. Unir sin recodificar no usa ni una cosa ni la otra.': 'Re-encoding (NVENC queue and library «compress») decodes on the GPU and leaves the CPU free: one minute of video goes from ~63 s of CPU to ~0.4 s. Merging without re-encoding uses neither one nor the other.',
     'Red y avisos': 'Network and notifications',
     'Registro': 'Log',

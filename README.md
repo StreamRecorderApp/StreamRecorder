@@ -45,7 +45,7 @@ It is a desktop app, so there is nothing to script to get started.
 
 - **Automatic recording**: watches the models in `models.yaml` and starts recording when they are live and public.
 - **Nothing lost to a stall**: saves the stream in segments, so a stall, crash or power cut does not lose everything.
-- **One MP4 per session**: merges the fragments and renders to MP4, either remuxing or re-encoding with NVENC (H.264, HEVC or AV1).
+- **One MP4 per session**: merges the fragments and renders to MP4, either remuxing or re-encoding with the GPU when available (NVENC, AMD AMF, Intel Quick Sync, VA-API or VideoToolbox) and CPU fallback (H.264, HEVC or AV1).
 - **A library, not a folder**: built-in player, thumbnails, clips, tags, favorites and playlists.
 - **Live viewer**: watch up to four streams at once, with audio on Chaturbate.
 - **Encrypted public streams**: decrypts AmateurTV HLS SAMPLE-AES and EasyStream ClearKey.

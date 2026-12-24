@@ -166,7 +166,7 @@ async def record_worker(
     ] if session_dir.exists() else []
 
     if valid_segs:
-        print(f"[>] Captura finalizada ({len(valid_segs)} segs) -> Cola NVENC: {formatted_name}")
+        print(f"[>] Captura finalizada ({len(valid_segs)} segs) -> Cola de render: {formatted_name}")
         await session_mgr.enqueue_render(session_dir, formatted_name)
     else:
         # Nada grabado: no reintentar en bucle (enlace caducado, CDN que rechaza...); se da
@@ -391,7 +391,7 @@ async def orphan_recovery_loop(
     interval_sec: float = 45.0,
     post: PostProcessor | None = None,
 ):
-    """Revisa periódicamente temporales huérfanos (p. ej. tras parar de golpe) y los encola a NVENC."""
+    """Revisa periódicamente temporales huérfanos (p. ej. tras parar de golpe) y los encola a render."""
     try:
         await asyncio.wait_for(stop_event.wait(), timeout=5.0)
         return
@@ -407,9 +407,9 @@ async def orphan_recovery_loop(
                 idle_seconds=25.0,
             )
             if added:
-                print(f"[NVENC] Recuperadas {len(added)} sesión(es) de temporales: {', '.join(added)}")
+                print(f"[Render] Recuperadas {len(added)} sesión(es) de temporales: {', '.join(added)}")
         except Exception as exc:
-            print(f"[NVENC] Error al revisar temporales: {exc}")
+            print(f"[Render] Error al revisar temporales: {exc}")
 
         if post is not None:
             await run_postprocess(post, session_mgr, render_queue, config_mgr)
@@ -571,7 +571,7 @@ async def status_reporter(
     stop_event: asyncio.Event,
     interval: float = 30.0,
 ):
-    """Imprime periódicamente el progreso de segmentos descargados y el estado de la cola NVENC."""
+    """Imprime periódicamente el progreso de segmentos descargados y el estado de la cola de render."""
     while not stop_event.is_set():
         try:
             await asyncio.wait_for(stop_event.wait(), timeout=interval)
@@ -592,7 +592,7 @@ async def status_reporter(
         # contar sus trozos se hace en otro hilo para no frenar el motor.
         current_dirs = [Path(p) for p in getattr(session_mgr, "session_dirs", {}).values()]
         lines = await asyncio.to_thread(_status_lines, temp_root, current_dirs, active_keys)
-        print(f"\n--- Estado [{now_str}] | Grabando: {len(active_keys)} | Cola NVENC: {queued_renders} ---")
+        print(f"\n--- Estado [{now_str}] | Grabando: {len(active_keys)} | Cola de render: {queued_renders} ---")
         for line in lines:
             print(line)
         print("--------------------------------------------------------------")

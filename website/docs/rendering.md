@@ -1,7 +1,7 @@
 ---
 title: Rendering
 sidebar_position: 6
-description: Turn recorded segments into MP4 files with copy mode or NVENC.
+description: Turn recorded segments into MP4 files with copy mode or GPU re-encoding.
 ---
 
 # Rendering
@@ -19,47 +19,60 @@ view and the **Library**.
 - Joins the segments without decoding or re-encoding.
 - Almost instant and lossless.
 - Keeps the codec and quality of the original stream.
-- Works on any machine, with or without an NVIDIA GPU.
+- Works on any machine, with or without a GPU.
 - Can only join chunks with the same codec and compatible parameters.
 
 This is the best choice for most people. The output is the stream as it arrived.
 
-### Re-encode with the GPU (NVENC)
+### Re-encode with the GPU
 
-`render_mode: nvenc`
+`render_mode: nvenc` (kept for backward compatibility)
 
-- Decodes the segments and encodes a new H.264, HEVC or AV1 video with the NVIDIA GPU.
+- Decodes the segments and encodes a new H.264, HEVC or AV1 video with the GPU.
 - Can produce much smaller files, especially with HEVC or AV1.
-- Requires an NVIDIA GPU with NVENC support and a recent driver.
+- Uses NVIDIA NVENC, AMD AMF, Intel Quick Sync (QSV), Linux VA-API or macOS
+  VideoToolbox, depending on the platform and available hardware.
 - Takes longer than copy mode and uses GPU resources.
 - Chunks with a different codec are not merged.
 
-With `hwaccel: auto` (the default) the *decoding* also runs on the GPU, so re-encoding barely
-touches the processor. Measured on a real 1080p stream, one minute of video:
+The engine detects the usable GPU encoders the first time they are needed (cached for the rest
+of the process) and tries them in order of preference. On Windows that is NVENC, then AMF, then
+Quick Sync; on Linux NVENC, VA-API, Quick Sync and AMF; on macOS VideoToolbox. If the selected
+GPU encoder is missing or fails, the next hardware encoder is tried and, as a last resort, the
+CPU encoder for the chosen codec (`libx264`, `libx265`, `libsvtav1`/`libaom-av1`). The log shows
+which encoder was used.
+
+With `hwaccel: auto` (the default) the *decoding* also runs on the GPU when possible, so
+re-encoding barely touches the processor. Measured on a real 1080p stream with NVENC, one minute
+of video:
 
 | Decoding | Encoding | ffmpeg CPU time |
 | --- | --- | --- |
-| CPU | `libx264` (fallback) | 63 s |
-| GPU (CUDA) | `libx264` (fallback) | 53 s |
+| CPU | `libx264` (CPU) | 63 s |
+| GPU (CUDA) | `libx264` (CPU) | 53 s |
 | GPU (CUDA) | `h264_nvenc` | 0.4 s |
 
-Use it when you want to save space or standardize the codec. If NVENC is unavailable, use copy
-mode; the engine does not fall back to CPU encoding.
+Use it when you want to save space or standardize the codec. On a machine with no usable GPU
+encoder, the render still finishes with the CPU, but it is much slower.
 
 If the GPU cannot decode a particular file, the engine logs it, retries that video on the
 processor and keeps using the CPU-only path until it restarts.
 
 Copy mode has one safety net: if a remux fails because the fragments are incompatible, the engine
-retries that session with NVENC. On a machine without a usable NVENC encoder, that retry also
-fails; the log then shows the original remux error. Keep the temporary folder in that case.
+retries that session with the re-encode pipeline (GPU first, CPU fallback). If every encoder
+fails, the log shows the original remux error. Keep the temporary folder in that case.
 
-## Codecs
+## Codecs and GPU encoders
 
-| Setting | Encoder | Notes |
+| Setting | GPU encoders | Notes |
 | --- | --- | --- |
-| `h264` | `h264_nvenc` | Best compatibility. |
-| `hevc` | `hevc_nvenc` | 30–50 % smaller than H.264. Tagged `hvc1` for Windows and Apple players. |
-| `av1` | `av1_nvenc` | Smallest files. Requires a GPU with AV1 encoding. |
+| `h264` | `h264_nvenc`, `h264_amf`, `h264_qsv`, `h264_vaapi`, `h264_videotoolbox` | Best compatibility. |
+| `hevc` | `hevc_nvenc`, `hevc_amf`, `hevc_qsv`, `hevc_vaapi`, `hevc_videotoolbox` | 30–50 % smaller than H.264. Tagged `hvc1` for Windows and Apple players. |
+| `av1` | `av1_nvenc`, `av1_amf`, `av1_qsv`, `av1_vaapi`, `av1_videotoolbox` | Smallest files. Requires a GPU/driver with AV1 encoding. |
+
+AV1 encoding is not available on every GPU generation; when it is missing, the engine tries the
+next hardware encoder and then the CPU AV1 encoders. CPU fallback encoders are `libx264`
+(H.264), `libx265` (HEVC) and `libsvtav1`/`libaom-av1` (AV1).
 
 The codec applies to the next renders. Changing it does not re-encode videos that are already
 finished.
@@ -71,9 +84,10 @@ semi-transparent white with a soft shadow, for example `StreamRecorder`. The siz
 with the video height, so it looks the same on 720p and 1080p.
 
 A watermark forces a re-encode, so a render with it is no longer the instant, lossless merge even in
-copy mode. The engine tries the selected NVENC encoder first and falls back to the CPU (`libx264`)
-if NVENC is missing or fails; if both fail it merges without the watermark rather than losing the
-recording, and the log says so.
+copy mode. The engine tries the detected hardware encoders for the selected codec first and falls
+back to the CPU encoder (`libx264` or the selected codec's CPU encoder) if the GPU is missing or
+fails; if all encoders fail it merges without the watermark rather than losing the recording, and
+the log says so.
 
 The font comes from the system: Arial/Segoe UI on Windows, Arial/Helvetica on macOS, DejaVu Sans or
 Liberation Sans on Linux. The Docker image installs `fonts-dejavu-core`.
@@ -163,11 +177,12 @@ Common causes:
 
 - the output disk is full or read-only;
 - ffmpeg is missing or the path is wrong;
-- the GPU does not support the selected codec;
+- the GPU does not support the selected codec (the engine then tries another GPU encoder or the CPU);
 - the session contains incompatible chunks and copy mode cannot join them.
 
-If copy mode fails because the chunks are incompatible, try NVENC with a supported codec. If
-NVENC is not available, keep the temporary folder and ask for help with the log.
+If copy mode fails because the chunks are incompatible, try re-encoding with a supported codec.
+If the GPU encoder you expected is not available, keep the temporary folder and ask for help with
+the log.
 
 ## Performance tips
 

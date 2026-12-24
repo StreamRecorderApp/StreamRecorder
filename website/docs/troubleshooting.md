@@ -126,25 +126,29 @@ The log says which one happened.
 2. Check free space on the output disk.
 3. Confirm ffmpeg can read the temporary session.
 4. Press **Look for temporary files** to retry.
-5. If copy mode fails, try NVENC with a supported codec.
+5. If copy mode fails, try re-encoding with a supported codec.
 
-### NVENC is not available
+### GPU encoding is not available
 
-Symptoms: `Cannot load nvcuda.dll`, `No capable devices found`, or an encoder error.
+StreamRecorder detects and tries NVENC (NVIDIA), AMF (AMD), Quick Sync (Intel), VA-API (Linux)
+and VideoToolbox (macOS), and falls back to the next GPU encoder or the CPU. The log shows which
+one was used and why a candidate failed.
 
-- You need an NVIDIA GPU with NVENC support and a recent driver.
 - Check the encoder list:
 
 ```powershell
-ffmpeg -hide_banner -encoders | Select-String nvenc
+ffmpeg -hide_banner -encoders | Select-String "nvenc|amf|qsv|vaapi"
 ```
 
 ```bash
-ffmpeg -hide_banner -encoders | grep nvenc
+ffmpeg -hide_banner -encoders | grep -E "nvenc|amf|qsv|vaapi"
 ```
 
-- If there is no NVENC, use **Merge without re-encoding**. It does not need a GPU.
-- Laptop GPUs may disable NVENC on battery or when the discrete GPU is not in use.
+- On Windows, update the GPU driver (NVIDIA, AMD or Intel). Laptop GPUs may disable hardware
+  encoding on battery or when the discrete GPU is not in use.
+- On Linux with VA-API, check that `/dev/dri/renderD*` exists and the user can access it.
+- If no GPU encoder is usable, **Merge without re-encoding** does not need a GPU at all; when
+  re-encoding, the CPU fallback still produces the chosen codec, but it is much slower.
 
 ### The output file is empty or tiny
 

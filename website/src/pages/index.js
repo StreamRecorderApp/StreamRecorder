@@ -20,7 +20,7 @@ const STRUCTURED_DATA = {
   applicationCategory: 'MultimediaApplication',
   operatingSystem: 'Windows, macOS, Linux',
   description:
-    'Open-source desktop app that records live streams from Chaturbate, Stripchat, AmateurTV and CamSoda, with a multi-camera live viewer, a local library and NVENC rendering.',
+    'Open-source desktop app that records live streams from Chaturbate, Stripchat, AmateurTV and CamSoda, with a multi-camera live viewer, a local library and GPU rendering.',
   license: 'https://www.gnu.org/licenses/gpl-3.0.html',
   offers: {
     '@type': 'Offer',
@@ -108,8 +108,8 @@ const features = [
   },
   {
     icon: 'chip',
-    title: 'Renders with NVENC',
-    body: 'Join the fragments without re-encoding for a lossless, instant MP4, or use the GPU for H.264, HEVC and AV1.',
+    title: 'Renders with your GPU',
+    body: 'Join the fragments without re-encoding for a lossless, instant MP4, or re-encode with H.264, HEVC and AV1 using NVENC, AMF, Quick Sync, VA-API or VideoToolbox, with CPU fallback.',
   },
   {
     icon: 'grid',
