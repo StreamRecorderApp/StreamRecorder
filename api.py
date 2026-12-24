@@ -25,9 +25,9 @@ from aiohttp import web
 import yaml
 
 import web_panel as wp
-from core import auth, auto_tags, hwaccel, i18n, library, log_buffer, models_store, profiles, system_utils
+from core import auth, auto_tags, encoders, hwaccel, i18n, library, log_buffer, models_store, profiles, system_utils
 from core.config_manager import ConfigManager, bundled_ffmpeg, ffmpeg_proxy_args, proxy_url
-from core.nvenc_worker import CODECS
+from core.encoders import CODECS
 from core.session_manager import SessionManager
 
 # Orígenes permitidos: WebView de Tauri en Windows y el servidor de desarrollo de Vite
@@ -638,12 +638,23 @@ def register_api(
 
     async def get_settings(request: web.Request) -> web.Response:
         config_mgr.reload()
+        ffmpeg = wp._resolve_ffmpeg_bin(config_mgr)
+        gpu = dict(await asyncio.to_thread(hwaccel.describe, ffmpeg))
+        try:
+            codec = str(config_mgr.data["settings"].get("video_codec", "h264")).lower()
+            options = await asyncio.to_thread(encoders.candidates, ffmpeg, codec)
+            primary = options[0][0] if options else ""
+            gpu["encoder"] = (
+                encoders.label(primary) if primary and encoders.family(primary) != "cpu" else ""
+            )
+        except Exception:
+            gpu["encoder"] = ""
         return web.json_response({
             "settings": config_mgr.data["settings"],
             "paths": config_mgr.data["paths"],
             "codecs": list(CODECS.keys()),
             "ffmpeg_bundled": bundled_ffmpeg(),
-            "gpu": hwaccel.describe(wp._resolve_ffmpeg_bin(config_mgr)),
+            "gpu": gpu,
         })
 
     async def post_settings(request: web.Request) -> web.Response:

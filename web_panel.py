@@ -722,7 +722,7 @@ HTML_TEMPLATE = """<!doctype html>
     <section class="tab-panel" id="tab-render">
       <div class="card">
         <div class="section-header">
-          <h2>Cola NVENC</h2>
+          <h2>Cola de render</h2>
           <div class="header-actions">
             <form method="post" action="/recover-temp" style="margin:0;">
               <button type="submit" class="secondary">Buscar temporales</button>
@@ -1862,7 +1862,7 @@ async def _extract_nvenc_progress(
         for name, info in list(raw_progress.items()):
             s_name = str(name)
             pct = None
-            label = i18n.tr("Trabajando NVENC")
+            label = i18n.tr("Trabajando")
             elapsed_str = i18n.tr("Trabajando: --:--")
             s_dir = queued_map.get(s_name)
             is_working = True
@@ -1879,7 +1879,7 @@ async def _extract_nvenc_progress(
                     is_working = False
                     label = i18n.tr("En cola")
                 else:
-                    label = i18n.tr(str(info.get("status") or "Trabajando NVENC")) + (
+                    label = i18n.tr(str(info.get("status") or "Trabajando")) + (
                         f" • {pct:.0f}%" if pct is not None else ""
                     )
                 started = info.get("started_at") or info.get("start_time")
@@ -2192,7 +2192,7 @@ def _settings_form_html(config_mgr: ConfigManager) -> str:
         <div class="card">
           <h2>Vídeo final</h2>
           <label class="field">
-            <span>Códec (NVENC)</span>
+            <span>Códec (GPU)</span>
             <select name="video_codec">
               {codec_opt("h264", "H.264 — máxima compatibilidad")}
               {codec_opt("hevc", "H.265 / HEVC — ~30-50% menos espacio")}
@@ -2206,7 +2206,7 @@ def _settings_form_html(config_mgr: ConfigManager) -> str:
               <option value="auto"{" selected" if str(st.get('hwaccel', 'auto')).lower() != 'off' else ""}>GPU (automático)</option>
               <option value="off"{" selected" if str(st.get('hwaccel', 'auto')).lower() == 'off' else ""}>Procesador (CPU)</option>
             </select>
-            <small>Recodificar (cola NVENC y «comprimir» de la biblioteca) decodifica en la GPU y deja el procesador libre: un minuto de vídeo pasa de ~63 s de CPU a ~0,4 s. Unir sin recodificar no usa ni una cosa ni la otra.</small>
+            <small>Recodificar (cola de render y «comprimir» de la biblioteca) decodifica en la GPU y deja el procesador libre: un minuto de vídeo pasa de ~63 s de CPU a ~0,4 s. Unir sin recodificar no usa ni una cosa ni la otra.</small>
           </label>
           <label class="field">
             <span>Marca de agua en el vídeo final</span>
@@ -2564,7 +2564,7 @@ def create_web_app(
                 )
             nvenc_items_html = "".join(nvenc_parts)
         else:
-            nvenc_items_html = '<div class="muted">Cola NVENC vacía</div>'
+            nvenc_items_html = '<div class="muted">Cola de render vacía</div>'
 
         combined = []
         for m in models_store.get_store().all():

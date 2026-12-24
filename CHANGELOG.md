@@ -3,6 +3,16 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## Unreleased
+
+### Added
+- Cross-vendor GPU encoding: the render pipeline and Library **Compress** now use NVIDIA NVENC,
+  AMD AMF, Intel Quick Sync (QSV), Linux VA-API or macOS VideoToolbox, depending on the platform
+  and available hardware. The engine detects usable encoders, falls back to the next hardware
+  encoder and finally to CPU encoders (`libx264`, `libx265`, `libsvtav1`/`libaom-av1`).
+- `render_mode: nvenc` keeps working for backward compatibility and now means "re-encode with the
+  GPU or CPU". Settings, logs and documentation describe GPU encoding generically.
+
 ## 0.12.3 - 2026-12-23
 
 ### Fixed

@@ -1,9 +1,10 @@
 # core/compress.py
 """Comprimir la biblioteca: recodifica vídeos ya grabados para ocupar menos disco.
 
-Se usa NVENC (el mismo códec configurado para los renders o el que se pida) y el audio
-se copia tal cual. Un vídeo solo se sustituye si el nuevo es más pequeño y conserva la
-duración; si algo falla, el original queda intacto.
+Se usa el codificador GPU disponible (NVENC, AMF, Quick Sync, VA-API o VideoToolbox) y,
+si no hay ninguno utilizable, el procesador; el audio se copia tal cual. Un vídeo solo se
+sustituye si el nuevo es más pequeño y conserva la duración; si algo falla, el original
+queda intacto.
 """
 import asyncio
 import json
@@ -11,9 +12,8 @@ import os
 from pathlib import Path
 import time
 
-from core import filenames, hwaccel, library
+from core import encoders, filenames, hwaccel, library
 from core.i18n import tr
-from core.nvenc_worker import CODECS
 
 
 def _round(x: float) -> float:
@@ -111,7 +111,7 @@ class LibraryCompressor:
         files = await asyncio.to_thread(self.plan, ps, older_than_days, min_mb)
         if not files:
             return {"ok": False, "msg": tr("No hay vídeos que comprimir con esos criterios.")}
-        codec = codec if codec in CODECS else str(
+        codec = codec if codec in encoders.CODEC_KEYS else str(
             self.config_mgr.data["settings"].get("video_codec", "h264"))
         self.cancel_requested = False
         self.state.update({
@@ -150,8 +150,10 @@ class LibraryCompressor:
     async def _run(self, files: list[Path], codec: str, cq: int) -> None:
         settings = self.config_mgr.data["settings"]
         cq = int(cq or settings.get("nvenc_cq", 23))
-        encoder, extra = CODECS[codec]
+        options = await asyncio.to_thread(encoders.candidates, self._ffmpeg(), codec)
+        encoder, extra = options[0] if options else ("libx264", [])
         preset = str(settings.get("nvenc_preset", "p4"))
+        print(f"[i] Comprimiendo biblioteca con {encoder} ({codec})")
         try:
             for f in files:
                 if self.cancel_requested:
@@ -172,41 +174,70 @@ class LibraryCompressor:
     async def _compress(self, src: Path, encoder: str, extra: list[str], preset: str, cq: int) -> int:
         """Recodifica `src`; si sale bien y más pequeño, lo sustituye. Devuelve bytes ahorrados."""
         tmp = src.with_name(f"{src.stem}.compressing.tmp.mp4")
-        # La decodificación va a la GPU (medido: 1 min de 1080p pasa de ~63 s de CPU a ~0,4 s).
-        hw = hwaccel.decode_args(self._ffmpeg(), self.config_mgr.data["settings"].get("hwaccel", "auto"),
-                                 encoder=encoder)
-
-        async def run(hw_args: list[str]):
-            cmd = [self._ffmpeg(), "-hide_banner", "-loglevel", "error", "-y", *hw_args, "-i", str(src),
-                   "-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0",
-                   "-c:v", encoder, "-preset", preset, "-cq", str(cq), *extra,
-                   "-c:a", "copy", "-movflags", "+faststart", str(tmp)]
-            self.proc = await asyncio.create_subprocess_exec(
-                *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
-            _, err = await self.proc.communicate()
-            return self.proc.returncode, err
+        settings = self.config_mgr.data["settings"]
+        attempts: list[tuple[str, list[str]]] = [(encoder, list(extra or []))]
+        fallbacks_added = False
+        last_err = b""
 
         try:
-            code, err = await run(hw)
-            if code != 0 and hw and not self.cancel_requested:
-                print(f"[i] La GPU no pudo decodificar {src.name}; se comprime con el procesador")
-                hwaccel.disable(self._ffmpeg())
-                code, err = await run([])
-            if self.cancel_requested or code != 0:
-                if err and not self.cancel_requested:
-                    self.state["errors"].append(f"{src.name}: {err.decode(errors='replace')[-160:]}")
-                return 0
-            old_stat = src.stat()
-            if tmp.stat().st_size >= old_stat.st_size:
-                return 0
-            old_dur = await self._duration(src)
-            new_dur = await self._duration(tmp)
-            if old_dur and new_dur and abs(old_dur - new_dur) > max(2.0, old_dur * 0.02):
-                self.state["errors"].append(tr("{src}: la duración no cuadra ({new} ≠ {old} s)", src=src.name, new=_round(new_dur), old=_round(old_dur)))
-                return 0
-            os.replace(tmp, src)
-            os.utime(src, (old_stat.st_atime, old_stat.st_mtime))  # conserva la fecha en la biblioteca
-            return old_stat.st_size - src.stat().st_size
+            idx = 0
+            while idx < len(attempts):
+                cur_encoder, cur_extra = attempts[idx]
+                idx += 1
+                for variant_args in encoders.encode_arg_variants(cur_encoder, preset, cq):
+                    # La decodificación va a la GPU (medido: 1 min de 1080p pasa de ~63 s de CPU a ~0,4 s).
+                    hw = hwaccel.decode_args(
+                        self._ffmpeg(), settings.get("hwaccel", "auto"), encoder=cur_encoder,
+                    )
+
+                    async def run(hw_args: list[str]):
+                        pre_args = encoders.input_args(cur_encoder, hw_args)
+                        filter_args = encoders.video_filter(cur_encoder, None, hw_args=hw_args)
+                        cmd = [self._ffmpeg(), "-hide_banner", "-loglevel", "error", "-y",
+                               *pre_args, "-i", str(src),
+                               "-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0",
+                               "-c:v", cur_encoder, *variant_args, *cur_extra]
+                        if filter_args:
+                            cmd.extend(["-vf", filter_args])
+                        cmd.extend(["-c:a", "copy", "-movflags", "+faststart", str(tmp)])
+                        self.proc = await asyncio.create_subprocess_exec(
+                            *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+                        _, err = await self.proc.communicate()
+                        return self.proc.returncode, err
+
+                    code, err = await run(hw)
+                    if code != 0 and hw and not self.cancel_requested:
+                        print(f"[i] La GPU no pudo decodificar {src.name}; se comprime con el procesador")
+                        hwaccel.disable(self._ffmpeg())
+                        code, err = await run([])
+                    if self.cancel_requested:
+                        return 0
+                    if code == 0:
+                        old_stat = src.stat()
+                        new_size = tmp.stat().st_size if tmp.exists() else 0
+                        if new_size <= 0 or new_size >= old_stat.st_size:
+                            return 0
+                        old_dur = await self._duration(src)
+                        new_dur = await self._duration(tmp)
+                        if old_dur and new_dur and abs(old_dur - new_dur) > max(2.0, old_dur * 0.02):
+                            self.state["errors"].append(tr("{src}: la duración no cuadra ({new} ≠ {old} s)", src=src.name, new=_round(new_dur), old=_round(old_dur)))
+                            return 0
+                        os.replace(tmp, src)
+                        os.utime(src, (old_stat.st_atime, old_stat.st_mtime))  # conserva la fecha en la biblioteca
+                        return old_stat.st_size - src.stat().st_size
+                    last_err = err or last_err
+                    tmp.unlink(missing_ok=True)
+                # Todos los argumentos de este codificador fallaron: probar los siguientes.
+                if not fallbacks_added:
+                    fallbacks_added = True
+                    more = await asyncio.to_thread(encoders.fallbacks, self._ffmpeg(), encoder)
+                    attempts.extend(more)
+                    if idx < len(attempts):
+                        print(f"[i] {cur_encoder} no pudo comprimir {src.name}; "
+                              f"se prueba {attempts[idx][0]}")
+            if last_err:
+                self.state["errors"].append(f"{src.name}: {last_err.decode(errors='replace')[-160:]}")
+            return 0
         finally:
             tmp.unlink(missing_ok=True)
             self.proc = None

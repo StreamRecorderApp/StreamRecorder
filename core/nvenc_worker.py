@@ -9,16 +9,10 @@ import threading
 import time
 import uuid
 
-from core import filenames, hwaccel
+from core import encoders, filenames, hwaccel
+from core.encoders import CODECS
 from core.fmp4_fix import TimelineFixer, fixed_bytes, has_video, merge_fragments, scan_fragments
 from core.postprocess import SESSION_RE, parse_session_name
-
-# Códecs NVENC disponibles: clave de ajuste -> (encoder de ffmpeg, argumentos extra)
-CODECS = {
-    "h264": ("h264_nvenc", []),
-    "hevc": ("hevc_nvenc", ["-tag:v", "hvc1"]),  # hvc1: compatible con reproductores de Windows/Apple
-    "av1": ("av1_nvenc", []),
-}
 
 
 def model_folder_name(formatted_name: str) -> str:
@@ -85,7 +79,7 @@ class NvencWorker:
         codec = str(get("video_codec", "h264")).lower()
         self.codec = codec if codec in CODECS else "h264"
         self.watermark_text = str(get("watermark_text", "") or "").strip()
-        # "copy": une los trozos sin recodificar (rápido, sin pérdida). "nvenc": recodifica con la gráfica
+        # "copy": une los trozos sin recodificar (rápido, sin pérdida). "nvenc": recodifica con la GPU o CPU
         mode = str(get("render_mode", "copy")).lower()
         self.render_mode = mode if mode in ("copy", "nvenc") else "copy"
         # Decodificación por GPU al recodificar (auto = la mejor que ofrezca el ffmpeg)
@@ -256,28 +250,23 @@ class NvencWorker:
     async def _encode_render(self, merged_video: Path, key: str | None, merged_audio: Path | None,
                              has_audio: bool, encoder: str, encoder_extra: list[str],
                              vf: str | None, temp_out: Path, on_progress) -> tuple[bool, str]:
-        """Recodifica el vídeo unido (NVENC o libx264, con marca de agua opcional) en temp_out."""
+        """Recodifica el vídeo unido (GPU o CPU, con marca de agua opcional) en temp_out."""
         # La decodificación va a la GPU: recodificar es lo único que gasta procesador de verdad
-        # (un minuto de 1080p pasa de ~63 s de CPU a ~0,4 s con NVENC). Si la GPU falla con un
+        # (un minuto de 1080p pasa de ~63 s de CPU a ~0,4 s con GPU). Si la GPU falla con un
         # archivo raro, se reintenta con el procesador.
-        hw = hwaccel.decode_args(self.ffmpeg_path, getattr(self, "hwaccel", "auto"),
-                                 encoder=encoder, has_filters=bool(vf))
-
-        async def run(hw_args: list[str]) -> tuple[bool, str]:
+        async def run(hw_args: list[str], variant_args: list[str]) -> tuple[bool, str]:
+            pre_args = encoders.input_args(encoder, hw_args)
+            filter_now = encoders.video_filter(encoder, vf, hw_args=hw_args)
             cmd = [self.ffmpeg_path, "-y", "-nostats", "-progress", "pipe:1",
-                   *hw_args,
+                   *pre_args,
                    *(["-decryption_key", key] if key else []), "-i", str(merged_video)]
             if has_audio:
                 cmd.extend(["-i", str(merged_audio)])
             cmd.extend(["-map", "0:v:0"])
             cmd.extend(["-map", "1:a?"] if has_audio else ["-map", "0:a?"])
-            cmd.extend(["-c:v", encoder, *encoder_extra])
-            if encoder.endswith("_nvenc"):
-                cmd.extend(["-preset", self.preset, "-rc", "vbr", "-cq", self.cq])
-            else:
-                cmd.extend(["-preset", "veryfast", "-crf", "22"])
-            if vf:
-                cmd.extend(["-vf", vf])
+            cmd.extend(["-c:v", encoder, *variant_args, *encoder_extra])
+            if filter_now:
+                cmd.extend(["-vf", filter_now])
             cmd.extend([
                 "-af", "aresample=async=1",
                 "-c:a", "aac",
@@ -321,13 +310,20 @@ class NvencWorker:
             ok = process.returncode == 0 and temp_out.exists() and temp_out.stat().st_size > 0
             return ok, stderr.decode(errors="ignore")
 
-        ok, err = await run(hw)
-        if not ok and hw:
-            print(f"[i] La GPU no pudo decodificar este vídeo ({err.strip()[:140]}); "
-                  "se recodifica con el procesador")
-            hwaccel.disable(self.ffmpeg_path)
-            ok, err = await run([])
-        return ok, err
+        last_err = ""
+        for variant in encoders.encode_arg_variants(encoder, self.preset, self.cq):
+            hw = hwaccel.decode_args(self.ffmpeg_path, getattr(self, "hwaccel", "auto"),
+                                     encoder=encoder, has_filters=bool(vf))
+            ok, err = await run(hw, variant)
+            if not ok and hw:
+                print(f"[i] La GPU no pudo decodificar este vídeo ({err.strip()[:140]}); "
+                      "se recodifica con el procesador")
+                hwaccel.disable(self.ffmpeg_path)
+                ok, err = await run([], variant)
+            if ok:
+                return True, err
+            last_err = err
+        return False, last_err
 
     def _has_audio_stream(self, media: Path) -> bool:
         """True si ffprobe encuentra al menos una pista de audio en el archivo."""
@@ -734,8 +730,8 @@ class NvencWorker:
             if copy_mode:
                 print(f"[>] Uniendo sin recodificar: {formatted_name}")
             else:
-                enc = CODECS[self.codec][0]
-                print(f"[>] Renderizando{' con marca de agua' if self.watermark_text else ''} ({enc}): {formatted_name}")
+                print(f"[>] Renderizando{' con marca de agua' if self.watermark_text else ''} "
+                      f"({self.codec.upper()}): {formatted_name}")
 
             job_id = uuid.uuid4().hex
             merged_video = self.temp_dir / f"vid_{job_id}.mp4"
@@ -786,7 +782,7 @@ class NvencWorker:
                         report(stage="Uniendo sin recodificar", done=total, total=total, speed=None)
                         await asyncio.to_thread(self._cleanup_session, session_dir, formatted_name)
                         return True
-                    print(f"[!] No se pudo unir sin recodificar {formatted_name}: se recodifica con NVENC")
+                    print(f"[!] No se pudo unir sin recodificar {formatted_name}: se recodifica")
 
                 report(stage="Renderizando", done=0.0, total=total, speed=None)
 
@@ -802,10 +798,9 @@ class NvencWorker:
                     vf = self._drawtext_filter(text_file, w, h)
                     print(f"[i] {formatted_name}: marca de agua en el vídeo final ({w}x{h})")
 
-                attempts = [(CODECS[self.codec][0], CODECS[self.codec][1])]
-                if self.watermark_text:
-                    # Sin NVENC (o si falla) se recodifica en CPU para no perder la marca de agua.
-                    attempts.append(("libx264", []))
+                attempts = await asyncio.to_thread(encoders.candidates, self.ffmpeg_path, self.codec)
+                if not attempts:
+                    attempts = [("libx264", [])]
 
                 ok = False
                 last_err = ""
@@ -817,9 +812,8 @@ class NvencWorker:
                     if ok:
                         print(f"[✓] Completado con éxito: {out_file.name} ({encoder})")
                         break
-                    print(f"[!] {formatted_name}: fallo al recodificar con {encoder}: {last_err.strip()[-300:]}")
-                    if not self.watermark_text:
-                        break
+                    print(f"[!] {formatted_name}: fallo al recodificar con {encoder}: "
+                          f"{last_err.strip()[-300:]}")
 
                 if not ok and self.watermark_text:
                     # Último recurso: unir sin recodificar antes que perder la grabación.

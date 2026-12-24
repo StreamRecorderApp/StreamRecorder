@@ -10,7 +10,7 @@
   type S = Record<string, any>;
   let s = $state<S | null>(null);
   let bundled = $state<string | null>(null);
-  let gpu = $state<{ method: string; name: string; available: string[] } | null>(null);
+  let gpu = $state<{ method: string; name: string; available: string[]; encoder?: string } | null>(null);
   let autostart = $state(false);
   let saving = $state(false);
   let snapshot = $state("");
@@ -39,11 +39,13 @@
   ]);
 
   const gpuLabel = $derived(
-    gpu?.method ? `${gpu.name || "GPU"} · ${gpu.method.toUpperCase()}` : t("set.gpuNone")
+    gpu?.method
+      ? `${gpu.name || "GPU"} · ${gpu.method.toUpperCase()}${gpu.encoder ? ` · ${gpu.encoder}` : ""}`
+      : (gpu?.encoder ? `${t("set.gpuEncode")} · ${gpu.encoder}` : t("set.gpuNone"))
   );
 
   async function load() {
-    const d = await get<{ settings: S; paths: S; ffmpeg_bundled: string | null; gpu?: { method: string; name: string; available: string[] } }>("/api/settings");
+    const d = await get<{ settings: S; paths: S; ffmpeg_bundled: string | null; gpu?: { method: string; name: string; available: string[]; encoder?: string } }>("/api/settings");
     s = { ...d.settings, ...d.paths };
     bundled = d.ffmpeg_bundled;
     gpu = d.gpu ?? null;

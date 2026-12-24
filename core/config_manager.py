@@ -95,7 +95,7 @@ DEFAULT_CONFIG = {
         "notify_on_render": False,        # avisar cuando un vídeo final está listo
         "close_to_tray": True,            # la X de la ventana minimiza a la bandeja
         "stall_seconds": 90,              # reiniciar una grabación si no llegan segmentos en X s
-        "video_codec": "h264",            # h264 | hevc | av1 (NVENC)
+        "video_codec": "h264",            # h264 | hevc | av1 (codificador GPU o CPU)
         "watermark_text": "",             # marca de agua en el vídeo final (vacío = sin marca)
         "filename_template": DEFAULT_FILENAME_TEMPLATE,  # nombre del vídeo final; vacío = plantilla por defecto
         "folder_per_model": True,         # guardar cada modelo en su subcarpeta

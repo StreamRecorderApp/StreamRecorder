@@ -84,7 +84,7 @@ The old `amateurtv.com` domain no longer works; the engine uses `amateur.tv`, th
 ## Quality and size
 
 AmateurTV publishes one main variant per room, so the quality is whatever the model is sending.
-You can re-encode with NVENC in **Settings → Rendering** to save space, or keep the original
+You can re-encode with the GPU in **Settings → Rendering** to save space, or keep the original
 stream remuxed with no quality loss.
 
 ## FAQ
@@ -103,7 +103,7 @@ joined into one MP4, and a real resolution change is saved as one video per reso
 ## Related
 
 - [Recording settings](/docs/recording)
-- [Rendering and NVENC](/docs/rendering)
+- [Rendering and GPU encoding](/docs/rendering)
 - [Troubleshooting](/docs/troubleshooting)
 - [Record a Chaturbate stream](/docs/record-chaturbate) · [Stripchat](/docs/record-stripchat) · [CamSoda](/docs/record-camsoda)
 

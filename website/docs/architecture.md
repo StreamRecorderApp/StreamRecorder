@@ -44,7 +44,8 @@ and does all media work; the app is a local client.
 | `core/session_manager.py` | Active sessions, focus mode, recording state, render queue. |
 | `core/config_manager.py` | `config.yaml` defaults, path resolution, ffmpeg resolution. |
 | `core/models_store.py` | `models.yaml` parsing, reloading and atomic writes. |
-| `core/nvenc_worker.py` | Remux and NVENC render pipeline, output naming. |
+| `core/encoders.py` | GPU encoder detection and flags (NVENC, AMF, QSV, VA-API, VideoToolbox) with CPU fallback. |
+| `core/nvenc_worker.py` | Remux and GPU/CPU re-encode render pipeline, output naming. |
 | `core/postprocess.py` | Merge gap, short-video discard, candidate tracking. |
 | `core/fmp4_fix.py` | Fragment merging and timestamp correction for fMP4 streams. |
 | `core/library.py` | Video listing, thumbnails, duration cache, stats, junk check. |
@@ -74,7 +75,9 @@ The render queue is an `asyncio.Queue`. A fixed number of slots (`max_concurrent
 consume it.
 
 - **Copy mode** merges the fragments and fixes fMP4 timestamp jumps. It does not decode.
-- **NVENC mode** decodes and encodes with `h264_nvenc`, `hevc_nvenc` or `av1_nvenc`.
+- **Re-encode mode** decodes and encodes with the best available GPU encoder for the chosen codec
+  (NVENC, AMF, Quick Sync, VA-API or VideoToolbox), falling back to the next GPU encoder and then
+  to the CPU (`libx264`, `libx265`, `libsvtav1`/`libaom-av1`).
 - Output writes are serialized so several renders do not copy to disk at the same time.
 - The post-processor merges sessions of the same model that are less than `merge_gap_minutes`
   apart, then moves videos shorter than `min_recording_seconds` to `Descartados`.

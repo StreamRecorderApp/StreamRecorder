@@ -98,9 +98,10 @@ metadata beyond removing the item.
 
 ### Compress
 
-**Compress** re-encodes the selected videos with NVENC to HEVC, which usually takes half or less
-of the space. Each video is replaced only when the new file is smaller and keeps the same
-duration (checked with ffprobe); otherwise the original stays. It runs one video at a time and the
+**Compress** re-encodes the selected videos with the available GPU encoder (NVENC, AMF, Quick
+Sync, VA-API or VideoToolbox) or the CPU fallback, usually to HEVC so files take half or less of
+the space. Each video is replaced only when the new file is smaller and keeps the same duration
+(checked with ffprobe); otherwise the original stays. It runs one video at a time and the
 progress bar shows how much has been saved. Videos waiting to be merged and files changed in the
 last minutes are skipped.
 

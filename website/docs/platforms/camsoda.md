@@ -59,8 +59,9 @@ If a room starts working again later, the app clears the warning by itself on th
 ## Quality and size
 
 CamSoda sends a single stream per room; the quality is what the model is broadcasting. To reduce
-the size of the files, enable NVENC re-encoding in **Settings → Rendering** (needs an NVIDIA GPU).
-Remuxing keeps the original quality and is much faster.
+the size of the files, enable GPU re-encoding in **Settings → Rendering** (NVENC, AMF, Quick Sync,
+VA-API or VideoToolbox, with CPU fallback). Remuxing keeps the original quality and is much
+faster.
 
 The **Library** shows each file's size and can delete old recordings automatically after a number
 of days.

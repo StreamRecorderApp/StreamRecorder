@@ -48,8 +48,8 @@ The engine loads the public room page and extracts the HLS playlist from it. Fro
 
 - segments are written to a temporary folder while they arrive;
 - the quality is the best one the platform offers, or a specific variant if you chose one;
-- at the end everything is merged into an MP4, remuxed or re-encoded with NVENC depending on your
-  settings.
+- at the end everything is merged into an MP4, remuxed or re-encoded with the GPU depending on
+  your settings.
 
 While a recording is running you can open the same room in the **Live viewer**: it asks for its own
 stream URL, so the grid does not interfere with the file being written.
@@ -65,9 +65,9 @@ stream URL, so the grid does not interfere with the file being written.
 When the room publishes several HLS variants, the **Live viewer** lets you choose one per tile or
 leave it on **Auto**. Recordings take the best variant by default.
 
-To keep the files smaller, enable NVENC re-encoding in **Settings → Rendering** (needs an NVIDIA
-GPU) or set a bitrate cap. The **Library** shows the size of each file and can clean up old ones
-automatically.
+To keep the files smaller, enable GPU re-encoding in **Settings → Rendering** (NVENC, AMF, Quick
+Sync, VA-API or VideoToolbox, with CPU fallback) or set a bitrate cap. The **Library** shows the
+size of each file and can clean up old ones automatically.
 
 ## FAQ
 

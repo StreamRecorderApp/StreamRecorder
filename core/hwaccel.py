@@ -1,7 +1,7 @@
 """Decodificación por GPU para los ffmpeg de la app (CUDA, Quick Sync, VA-API, VideoToolbox).
 
 Grabar y unir no recodifican: los trozos se copian tal cual, así que ahí no hay nada que
-mover a la gráfica. Donde sí se decodifica es al recodificar (cola NVENC con `render_mode`
+mover a la gráfica. Donde sí se decodifica es al recodificar (cola de render con `render_mode`
 en `nvenc`, marca de agua y «comprimir» de la biblioteca). Esa decodificación se manda a la
 GPU para dejar el procesador libre (por ejemplo, mientras se juega).
 
@@ -35,10 +35,23 @@ _GPU_FRAMES = {
     "cuda": ("h264_nvenc", "hevc_nvenc", "av1_nvenc"),
     "qsv": ("h264_qsv", "hevc_qsv", "av1_qsv"),
     "vaapi": ("h264_vaapi", "hevc_vaapi", "av1_vaapi"),
-    "videotoolbox": ("h264_videotoolbox", "hevc_videotoolbox"),
+    "videotoolbox": ("h264_videotoolbox", "hevc_videotoolbox", "av1_videotoolbox"),
 }
 
 _VAAPI_DEVICE = "/dev/dri/renderD128"
+
+
+def vaapi_device() -> str | None:
+    """Nodo de render VA-API disponible (normalmente renderD128; en algunos equipos otro)."""
+    if Path(_VAAPI_DEVICE).exists():
+        return _VAAPI_DEVICE
+    if sys.platform.startswith("linux"):
+        try:
+            for cand in sorted(Path("/dev/dri").glob("renderD*")):
+                return str(cand)
+        except OSError:
+            pass
+    return None
 
 _OFF = {"off", "no", "0", "false", "cpu", "ninguna"}
 _METHODS: dict[str, list[str]] = {}   # ffmpeg -> métodos que anuncia (`ffmpeg -hwaccels`)
@@ -75,7 +88,7 @@ def method(ffmpeg: str) -> str | None:
     for cand in _PREFERENCE.get(sys.platform, _PREFERENCE["linux"]):
         if cand not in have:
             continue
-        if cand == "vaapi" and sys.platform.startswith("linux") and not Path(_VAAPI_DEVICE).exists():
+        if cand == "vaapi" and sys.platform.startswith("linux") and not vaapi_device():
             continue  # sin tarjeta expuesta en /dev/dri no hay VA-API
         return cand
     return None
@@ -94,7 +107,7 @@ def decode_args(ffmpeg: str, setting: str = "auto", encoder: str = "",
     if not chosen:
         return []
     if chosen == "vaapi":
-        args = ["-vaapi_device", _VAAPI_DEVICE, "-hwaccel", "vaapi"]
+        args = ["-vaapi_device", vaapi_device() or _VAAPI_DEVICE, "-hwaccel", "vaapi"]
     else:
         args = ["-hwaccel", chosen]
     if encoder and not has_filters and encoder in _GPU_FRAMES.get(chosen, ()):

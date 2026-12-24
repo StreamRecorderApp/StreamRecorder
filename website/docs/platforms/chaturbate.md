@@ -45,7 +45,7 @@ Chaturbate serves an HLS playlist (`m3u8`) that is only valid while the room is 
 
 - asks the public room API for the current stream URL;
 - writes the segments to a temporary folder as they arrive;
-- merges them at the end, either remuxing without re-encoding or re-encoding with NVENC.
+- merges them at the end, either remuxing without re-encoding or re-encoding with the GPU.
 
 Because the stream URL is **single-use**, the app requests a fresh one for the **Live viewer**, so
 watching a room in the grid does not break an ongoing recording.
@@ -68,7 +68,7 @@ This is deliberate: StreamRecorder records what the platform publishes publicly.
 If the room offers several HLS variants, the quality selector in the live viewer lets you pick
 one per tile, or leave it on **Auto**. For recordings, the engine takes the best variant the
 platform offers, and **Settings → Rendering** decides whether the result is remuxed (fast, same
-quality) or re-encoded with NVENC (smaller, needs an NVIDIA GPU).
+quality) or re-encoded with the GPU (smaller, with CPU fallback if no GPU encoder is available).
 
 ## FAQ
 
@@ -87,7 +87,7 @@ date. You can change it in **Settings → General**.
 
 - [Add and manage models](/docs/models)
 - [Recording settings](/docs/recording)
-- [Rendering and NVENC](/docs/rendering)
+- [Rendering and GPU encoding](/docs/rendering)
 - [Record a Stripchat stream](/docs/record-stripchat) · [AmateurTV](/docs/record-amateurtv) · [CamSoda](/docs/record-camsoda)
 
 :::note

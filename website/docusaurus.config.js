@@ -92,7 +92,7 @@ const config = {
         {
           name: 'keywords',
           content:
-            'StreamRecorder, live stream recorder, Chaturbate recorder, Stripchat recorder, AmateurTV, CamSoda, NVENC, Tauri',
+            'StreamRecorder, live stream recorder, Chaturbate recorder, Stripchat recorder, AmateurTV, CamSoda, NVENC, AMF, Quick Sync, VA-API, VideoToolbox, Tauri',
         },
       ],
       colorMode: {

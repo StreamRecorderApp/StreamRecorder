@@ -19,7 +19,7 @@ const FAQ = [
   },
   {
     q: 'Does it work without a GPU?',
-    a: 'Yes. The final video is merged without re-encoding by default, which is lossless and needs no GPU. NVENC (H.264, HEVC, AV1) is optional for smaller files.',
+    a: 'Yes. The final video is merged without re-encoding by default, which is lossless and needs no GPU. GPU re-encoding (NVENC, AMD AMF, Intel Quick Sync, VA-API or VideoToolbox, with CPU fallback) is optional for smaller files in H.264, HEVC or AV1.',
   },
   {
     q: 'Is it free?',
