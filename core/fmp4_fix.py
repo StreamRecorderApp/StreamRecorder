@@ -119,15 +119,26 @@ def _timescales(init: bytes) -> dict[int, int]:
 
 
 class TimelineFixer:
-    """Recorre los fragmentos en orden y corrige los saltos atrás de cada pista."""
+    """Recorre los fragmentos en orden y corrige discontinuidades de tiempo por pista.
 
-    def __init__(self) -> None:
+    - Un salto atrás de más de 1 s respecto a lo esperado es un reinicio de la emisión:
+      se desplaza esa pista para que continúe donde iba (`.jumps`).
+    - Un salto adelante de más de 1 s es un hueco (faltan fragmentos): se anota siempre en
+      `.gaps`. Con `close_gaps`, si todas las pistas conocidas tienen el mismo hueco en el
+      mismo fragmento, se cierra desplazándolas a la vez: así no se desincroniza el audio
+      y el vídeo, y el reproductor no se queda congelado mientras el tiempo sigue avanzando.
+    """
+
+    def __init__(self, close_gaps: bool = True) -> None:
+        self.close_gaps = close_gaps
         self.offset: dict[int, int] = {}      # desplazamiento acumulado por pista
         self.next_expected: dict[int, int] = {}
+        self.valid_expected: dict[int, bool] = {}
         self.first: dict[int, int] = {}
         self.last_dur: dict[int, int] = {}
         self.timescale: dict[int, int] = {}
         self.jumps = 0
+        self.gaps: list[dict] = []  # {track, seconds, at, closed} por cada hueco detectado
         self.frags: list[tuple[int, int, int | None, int | None]] = []  # del último process()
 
     def duration(self) -> float | None:
@@ -150,26 +161,73 @@ class TimelineFixer:
             if typ != b"moof":
                 continue
             moof_start = b - 8
+            infos: list[dict] = []
             for t2, b2, e2 in _boxes(src, b, e):
                 if t2 != b"traf":
                     continue
                 info = _parse_traf(src, b2, e2, moof_start)
-                if info is None:
-                    continue
+                if info is not None:
+                    infos.append(info)
+            if not infos:
+                continue
+
+            # 1. Ajuste por pista de los reinicios hacia atrás.
+            work: list[dict] = []
+            for info in infos:
                 tid, raw = info["track"], info["tfdt"]
-                adj = raw + self.offset.get(tid, 0)
+                scale = int(self.timescale.get(tid) or 90000)
+                offset = self.offset.get(tid, 0)
+                adj = raw + offset
                 exp = self.next_expected.get(tid)
-                # Salto atrás de más de 1 s (a 90 kHz) respecto a lo esperado: la emisión se reinició
-                if exp is not None and adj < exp - 90000 and adj < exp:
-                    self.offset[tid] = self.offset.get(tid, 0) + (exp - adj)
+                if exp is not None and adj < exp - scale and adj < exp:
+                    self.offset[tid] = offset + (exp - adj)
                     adj = exp
                     self.jumps += 1
-                if adj != raw:
+                work.append({"info": info, "tid": tid, "scale": scale, "raw": raw,
+                             "adj": adj, "exp": exp})
+
+            # 2. Huecos hacia delante: se detectan siempre y se cierran solo si son coherentes.
+            gap_work = [
+                w for w in work
+                if w["exp"] is not None and self.valid_expected.get(w["tid"])
+                and w["adj"] > w["exp"] + w["scale"]
+            ]
+            if gap_work:
+                close_all = False
+                if self.close_gaps:
+                    # Solo pistas ya observadas en fragmentos (no pistas declaradas en el init
+                    # que nunca llegan): si falta alguna de ellas en este fragmento no se
+                    # cierra, porque hacerlo desincronizaría audio y vídeo.
+                    known = set(self.first) | {w["tid"] for w in work}
+                    secs_by_track = {
+                        w["tid"]: (w["adj"] - w["exp"]) / w["scale"] for w in gap_work
+                    }
+                    if known and known <= set(secs_by_track):
+                        secs = [secs_by_track[t] for t in known]
+                        close_all = max(secs) - min(secs) <= 0.25
+                for w in gap_work:
+                    gap_ticks = w["adj"] - w["exp"]
+                    closed = close_all
+                    if closed:
+                        self.offset[w["tid"]] = self.offset.get(w["tid"], 0) - gap_ticks
+                        w["adj"] = w["exp"]
+                    first = self.first.get(w["tid"], w["exp"])
+                    self.gaps.append({
+                        "track": w["tid"],
+                        "seconds": gap_ticks / w["scale"],
+                        "at": (w["exp"] - first) / w["scale"],
+                        "closed": closed,
+                    })
+
+            # 3. Escribir los tfdt corregidos y actualizar el estado por pista.
+            for w in work:
+                info, tid, adj = w["info"], w["tid"], w["adj"]
+                if adj != w["raw"]:
                     if buf is None:
                         buf = bytearray(src)
                     if info["tfdt_ver"] == 1:
                         struct.pack_into(">Q", buf, info["tfdt_pos"], adj)
-                    elif adj < 2 ** 32:
+                    elif 0 <= adj < 2 ** 32:
                         struct.pack_into(">I", buf, info["tfdt_pos"], adj)
                 self.first.setdefault(tid, adj)
                 self.frags.append((tid, adj, info["first_off"], info["first_size"]))
@@ -177,13 +235,14 @@ class TimelineFixer:
                 if info["dur"]:
                     self.last_dur[tid] = info["dur"]
                 self.next_expected[tid] = adj + dur
+                self.valid_expected[tid] = bool(dur and dur > 0)
         return bytes(buf) if buf is not None else data
 
 
-def merge_fragments(files: list[Path], target: Path) -> TimelineFixer:
-    """Une los fragmentos (init primero) corrigiendo reinicios de tiempo.
-    Devuelve el TimelineFixer: .jumps (saltos corregidos) y .duration() (segundos)."""
-    fixer = TimelineFixer()
+def merge_fragments(files: list[Path], target: Path, close_gaps: bool = True) -> TimelineFixer:
+    """Une los fragmentos (init primero) corrigiendo reinicios de tiempo y huecos coherentes.
+    Devuelve el TimelineFixer: .jumps (saltos corregidos), .gaps (huecos) y .duration()."""
+    fixer = TimelineFixer(close_gaps=close_gaps)
     with open(target, "wb") as out:
         for f in files:
             data = f.read_bytes()
@@ -396,13 +455,14 @@ def fixed_bytes(path: Path, fixer: TimelineFixer) -> bytes:
     return data
 
 
-def scan_fragments(files: list[Path]) -> dict | None:
+def scan_fragments(files: list[Path], close_gaps: bool = True) -> dict | None:
     """Recorre los trozos fMP4 sin decodificar: tramos de resolución constante
-    [(inicio, fin, ancho, alto)] en segundos desde el principio, duración y reinicios corregidos.
-    None si no son fMP4 H.264 con segmento de inicio (entonces se usa el método lento)."""
+    [(inicio, fin, ancho, alto)] en segundos desde el principio, duración, reinicios corregidos
+    y huecos detectados. None si no son fMP4 H.264 con segmento de inicio (entonces se usa el
+    método lento)."""
     if not files or files[0].suffix.lower() not in (".mp4", ".m4s"):
         return None
-    fixer = TimelineFixer()
+    fixer = TimelineFixer(close_gaps=close_gaps)
     video = None
     runs: list[list] = []
     last_sps = None
@@ -438,4 +498,5 @@ def scan_fragments(files: list[Path]) -> dict | None:
                     runs.append([t, None, *res])
     if video is None:
         return None
-    return {"runs": [tuple(r) for r in runs], "duration": fixer.duration(), "jumps": fixer.jumps}
+    return {"runs": [tuple(r) for r in runs], "duration": fixer.duration(),
+            "jumps": fixer.jumps, "gaps": fixer.gaps}

@@ -120,6 +120,25 @@ the log.
 
 The log says which one happened.
 
+### Frozen frames or missing fragments
+
+An unstable connection or a CDN that rotates tokens can leave gaps in a recording. The log tells
+you exactly what happened and to which session:
+
+- `hueco de continuidad en vídeo: falta el segmento N`: a segment could not be downloaded before it
+  left the playlist window. The line includes the approximate duration and the last error.
+- `segmento ... recuperado tras N intento(s)`: the segment failed at first and arrived on a retry.
+- `corregido(s) N reinicio(s) de tiempo`: the platform restarted the timeline and the final merge
+  shifted it back into place.
+- `cerrado(s) N hueco(s) de tiempo ... para evitar que el vídeo se congele`: missing fragments left
+  a matching gap in every track, so the merge closed it without desynchronising audio and video.
+- `hueco de tiempo ... sin cerrar`: the gap only affected some tracks (or audio is recorded
+  separately), so it was left untouched and may show as a pause in the final video.
+
+If the log shows several missing segments for one model, the problem is usually that the platform
+or its CDN is dropping fragments; try a lower recording quality or check the connection. A single
+gap usually only causes a short jump and the rest of the recording is intact.
+
 ## A render fails
 
 1. Read the error in **Rendering → Finished** or the log.
@@ -163,7 +182,8 @@ ffmpeg -hide_banner -encoders | grep -E "nvenc|amf|qsv|vaapi"
 
 - Confirm the model is live on the platform.
 - Close and reopen the tile; the token may have expired.
-- Check the log for HTTP 403, 404 or timeout errors.
+- Check the log for a `Visor en directo` line naming the model, session, playlist or segment and
+  the HTTP 403, 404 or timeout reason.
 - Make sure the engine is running.
 
 ### No audio

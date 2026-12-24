@@ -13,6 +13,22 @@ offering an update).
 - `render_mode: nvenc` keeps working for backward compatibility and now means "re-encode with the
   GPU or CPU". Settings, logs and documentation describe GPU encoding generically.
 
+### Fixed
+- Recording no longer waits for each HLS segment before refreshing the playlist: segments are
+  downloaded in parallel (up to four at a time) and identified by their media sequence number, so
+  a rotating CDN token does not duplicate or drop a segment. Failed segments are retried with
+  backoff while they remain in the playlist window. Each file is validated (MPEG-TS packets or
+  complete fMP4 boxes) and published atomically, and every unfilled sequence is logged with the
+  session, track, sequence, approximate duration and reason (issue #13).
+- The fMP4 merge detects forward timestamp gaps per track. When every observed track has the same
+  gap, it closes it for all of them so the player does not freeze or stall on lost fragments; when
+  the gap is not coherent it leaves the timestamps untouched to avoid desynchronising audio and
+  video. Corrected resets, closed gaps and unfilled gaps are logged with the session and track in
+  copy, GPU and CPU renders (issue #13).
+- The live viewer proxy logs playlist, segment and remux failures with the model, session,
+  segment name and reason (HTTP status, timeout, truncated stream or ffmpeg error), throttles
+  repeated failures and reports when the source responds again (issue #13).
+
 ## 0.12.3 - 2026-12-23
 
 ### Fixed

@@ -164,14 +164,37 @@ class NvencWorker:
             except ProcessLookupError:
                 pass
 
-    def _binary_merge(self, files: list[Path], target_file: Path) -> float | None:
+    @staticmethod
+    def _report_timeline(label: str, jumps: int, gaps: list[dict], track: str = "") -> None:
+        """Registra con modelo/sesión los reinicios corregidos y los huecos de tiempo."""
+        suffix = f" ({track})" if track else ""
+        if jumps:
+            print(f"[i] {label}{suffix}: corregidos {jumps} reinicio(s) de tiempo de la emisión")
+        if not gaps:
+            return
+        closed = [g for g in gaps if g.get("closed")]
+        opened = [g for g in gaps if not g.get("closed")]
+        for g in opened[:8]:
+            print(f"[!] {label}{suffix}: hueco de tiempo de {g['seconds']:.2f}s en la pista "
+                  f"{g['track']} en t={g['at']:.2f}s sin cerrar (puede verse una pausa; no se "
+                  f"toca para no desincronizar el audio y el vídeo)")
+        if len(opened) > 8:
+            print(f"[!] {label}{suffix}: y {len(opened) - 8} hueco(s) de tiempo más sin cerrar")
+        if closed:
+            tracks = ", ".join(str(t) for t in sorted({int(g["track"]) for g in closed}))
+            detail = ", ".join(f"t={g['at']:.1f}s (~{g['seconds']:.1f}s)" for g in closed[:4])
+            more = "" if len(closed) <= 4 else f" y {len(closed) - 4} más"
+            print(f"[aviso] {label}{suffix}: cerrado(s) {len(closed)} hueco(s) de tiempo en "
+                  f"pista(s) {tracks} ({detail}{more}) para evitar que el vídeo se congele")
+
+    def _binary_merge(self, files: list[Path], target_file: Path, close_gaps: bool = True,
+                      label: str = "", track: str = "") -> float | None:
         """Une los fragmentos. En fMP4 corrige los reinicios de tiempo de la emisión (si la
-        plataforma reinicia el directo, el tiempo vuelve a 0 y ffmpeg se atascaba).
-        Devuelve la duración en segundos si se puede saber por los fragmentos."""
+        plataforma reinicia el directo, el tiempo vuelve a 0 y ffmpeg se atascaba) y detecta
+        huecos por fragmentos perdidos. Devuelve la duración en segundos si se puede saber."""
         if any(f.suffix.lower() in (".mp4", ".m4s") for f in files):
-            fixer = merge_fragments(files, target_file)
-            if fixer.jumps:
-                print(f"[i] {target_file.name}: corregidos {fixer.jumps} reinicio(s) de tiempo de la emisión")
+            fixer = merge_fragments(files, target_file, close_gaps=close_gaps)
+            self._report_timeline(label or target_file.name, fixer.jumps, fixer.gaps, track)
             return fixer.duration()
         with open(target_file, "wb") as outfile:
             for f in files:
@@ -457,10 +480,10 @@ class NvencWorker:
         return code, err.decode(errors="ignore")
 
     @staticmethod
-    def _make_feed(chunks: list[Path]):
+    def _make_feed(chunks: list[Path], close_gaps: bool = True):
         """Manda los trozos (con los tiempos corregidos) a ffmpeg, uno a uno, sin archivo intermedio."""
         async def feed(stdin) -> None:
-            fixer = TimelineFixer()
+            fixer = TimelineFixer(close_gaps=close_gaps)
             for f in chunks:
                 data = await asyncio.to_thread(fixed_bytes, f, fixer)
                 stdin.write(data)
@@ -744,7 +767,8 @@ class NvencWorker:
                 audio_arg = merged_audio if has_separate_audio else None
                 if has_separate_audio:
                     report(stage="Uniendo fragmentos", done=None, total=None, speed=None)
-                    await asyncio.to_thread(self._binary_merge, audio_chunks, merged_audio)
+                    await asyncio.to_thread(self._binary_merge, audio_chunks, merged_audio,
+                                            False, formatted_name, "audio")
                     # Un audio incompleto (sin segmento de inicio, cifrado o cortado) hace que ffmpeg
                     # no abra nada y el render falle siempre. Mejor seguir con el audio del vídeo.
                     if not await asyncio.to_thread(self._has_audio_stream, merged_audio):
@@ -757,22 +781,23 @@ class NvencWorker:
                     # Vía rápida: se analizan los trozos sin decodificar y se mandan a ffmpeg por
                     # tubería (sin escribir un archivo intermedio con todo el vídeo)
                     report(stage="Analizando", done=None, total=None, speed=None)
-                    scan = await asyncio.to_thread(scan_fragments, video_chunks)
+                    join_gaps = not has_separate_audio
+                    scan = await asyncio.to_thread(scan_fragments, video_chunks, join_gaps)
                     if scan is not None:
                         total = scan["duration"]
-                        if scan["jumps"]:
-                            print(f"[i] {formatted_name}: corregidos {scan['jumps']} reinicio(s) de tiempo de la emisión")
+                        self._report_timeline(formatted_name, scan["jumps"], scan.get("gaps", []), "vídeo")
                         report(stage="Uniendo sin recodificar", done=None, total=total, speed=None)
                         if await self._copy_render("pipe:0", audio_arg, formatted_name, out_file, job_id,
-                                                   scan["runs"], feed=self._make_feed(video_chunks), key=key,
-                                                   work_dir=session_dir, on_time=copy_time):
+                                                   scan["runs"], feed=self._make_feed(video_chunks, join_gaps),
+                                                   key=key, work_dir=session_dir, on_time=copy_time):
                             report(stage="Uniendo sin recodificar", done=total, total=total, speed=None)
                             await asyncio.to_thread(self._cleanup_session, session_dir, formatted_name)
                             return True
                         print(f"[!] {formatted_name}: la vía rápida falló, se une de la forma normal")
 
                 report(stage="Uniendo fragmentos", done=None, total=None, speed=None)
-                frag_total = await asyncio.to_thread(self._binary_merge, video_chunks, merged_video)
+                frag_total = await asyncio.to_thread(self._binary_merge, video_chunks, merged_video,
+                                                     not has_separate_audio, formatted_name, "vídeo")
                 total = frag_total or await asyncio.to_thread(self._real_duration, merged_video)
 
                 if copy_mode:

@@ -24,6 +24,28 @@ view and the **Library**.
 
 This is the best choice for most people. The output is the stream as it arrived.
 
+### Timestamp gaps and stream restarts
+
+When the platform restarts a stream, the fragment timestamps can go back to zero. Copy mode
+detects that per track and shifts the following fragments so the recording continues where it
+left off instead of stalling.
+
+If fragments are missing, the timestamps jump forward. When every observed track (for example
+video and audio) has the same gap at the same point, the engine closes it for all of them so the
+player does not freeze on a frozen picture while the timeline advances. When the gap differs
+between tracks it is not modified, to avoid desynchronising audio and video.
+
+Both cases are logged with the session and track:
+
+- `corregidos N reinicio(s) de tiempo de la emisión` for corrected restarts.
+- `cerrado(s) N hueco(s) de tiempo ... para evitar que el vídeo se congele` for closed gaps.
+- `hueco de tiempo de X s en la pista ... sin cerrar` for gaps that were left untouched.
+
+During recording, a segment that cannot be downloaded and leaves the playlist window is logged as
+`hueco de continuidad en ...: falta el segmento N`, with the session, track, approximate duration
+and the last error. Those entries point to the exact recording and fragment if a video still
+shows a pause or missing frames.
+
 ### Re-encode with the GPU
 
 `render_mode: nvenc` (kept for backward compatibility)

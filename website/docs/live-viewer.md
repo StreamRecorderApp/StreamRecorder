@@ -107,6 +107,12 @@ the platform.
 Chaturbate gives one-use stream links. The recorder requests its own link, and the viewer may
 request a new one. This is expected and does not interrupt the recording.
 
+If the platform rejects a playlist or a segment, returns an error or cuts a segment halfway, the
+system log shows a `Visor en directo` warning with the model, session, segment name and reason.
+Repeated failures are grouped so the log is not flooded, and one line is written when the source
+answers again. Remux failures for AmateurTV or EasyStream include the ffmpeg exit code and the
+end of its log.
+
 ## Limitations
 
 - The platform can change its stream format or block the request at any time.
@@ -122,7 +128,8 @@ request a new one. This is expected and does not interrupt the recording.
 ### The tile stays black
 
 1. Check that the model is actually live in the platform.
-2. Open the system log and look for an HTTP error or a timeout.
+2. Open the system log and look for a `Visor en directo` line: it names the model, session and
+   whether the playlist, a segment or the remux failed, with the HTTP status or timeout.
 3. Close the tile and open it again; the token may have expired.
 4. Make sure the engine is running (the Live view would be empty otherwise).
 
