@@ -3,6 +3,13 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.13.1 - 2026-12-24
+
+### Fixed
+- Stripchat: public live rooms are detected again. The page now includes several JSON `status`
+  fields (for example RTK query state `fulfilled`) before the real camera status, so the parser
+  no longer mistakes them for the room status and skips live models.
+
 ## 0.13.0 - 2026-12-24
 
 ### Added
