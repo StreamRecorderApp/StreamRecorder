@@ -48,12 +48,29 @@ class StripchatPlatform(BasePlatform):
         if not html_text:
             return None
 
-        # Comprobar estado de emisión en viewCamBase o JSON embebido
-        is_live_match = re.search(r'"isLive"\s*:\s*(true|false)', html_text, flags=re.IGNORECASE)
-        status_match = re.search(r'"status"\s*:\s*"([^"]+)"', html_text, flags=re.IGNORECASE)
+        # Comprobar estado de emisión en viewCamBase o JSON embebido.
+        # La página trae varios "status"/"isLive" (p. ej. estado de peticiones RTK con
+        # "fulfilled"); hay que quedarnos con el estado real de la cámara.
+        cam_statuses = {"public", "private", "groupShow", "p2p", "p2pVoice", "off", "idle", "statusOff"}
+        status = ""
+        for sm in re.finditer(r'"status"\s*:\s*"([^"]+)"', html_text, flags=re.IGNORECASE):
+            val = sm.group(1).strip()
+            if val.lower() in cam_statuses:
+                status = val.lower()
+                break
 
-        is_live = bool(is_live_match and is_live_match.group(1).lower() == "true")
-        status = status_match.group(1).lower() if status_match else ""
+        is_live = False
+        viewcam = re.search(
+            r'"(?:viewCam|viewCamBase)"\s*:\s*\{.*?"model"\s*:\s*\{(?P<model>[^{}]{0,4000}?)\}',
+            html_text, flags=re.IGNORECASE | re.DOTALL,
+        )
+        model_block = viewcam.group("model") if viewcam else html_text
+        live_match = re.search(r'"isLive"\s*:\s*(true|false)', model_block, flags=re.IGNORECASE)
+        if live_match:
+            is_live = live_match.group(1).lower() == "true"
+        elif status == "public":
+            # Respaldo: algunos layouts solo exponen el estado público.
+            is_live = True
 
         # Solo capturar transmisiones públicas en directo
         if not is_live or status != "public":
