@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { app, go, openPlayer, parseSession, report, showModelVideos, watchLive, type PlayItem } from "../store.svelte";
+  import { app, go, openPlayer, parseSession, report, samePlatform, sameUser, showModelVideos, watchLive, type PlayItem } from "../store.svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { get, post, url, type ModelStats, type Profile, type ProfileMedia, type StatsResponse } from "../api";
   import { age, ageLevel, hm, platformName, since } from "../format";
@@ -12,10 +12,14 @@
   type Vid = PlayItem & { dur_s: number | null; seen?: boolean | null };
   const key = $derived(app.model ?? "");
   const [platKey, userKey] = $derived(key.split("::"));
-  const m = $derived(app.engine?.models.find((x) => x.key.toLowerCase() === key) ?? null);
+  const m = $derived(
+    app.engine?.models.find((x) => x.key.toLowerCase() === key)
+      ?? app.engine?.models.find((x) => sameUser(x.user, userKey ?? "") && samePlatform(x.platform, platKey ?? ""))
+      ?? null,
+  );
   const live = $derived(app.engine?.active.find((a) => {
     const s = parseSession(a.name);
-    return s.user.toLowerCase() === userKey && s.platform.toLowerCase() === platKey;
+    return sameUser(s.user, userKey ?? "") && samePlatform(s.platform, platKey ?? "");
   }) ?? null);
 
   let data = $state<ModelStats | null>(null);
@@ -30,7 +34,7 @@
     Promise.all([
       get<StatsResponse>(`/library/stats?model=${encodeURIComponent(k)}`).then((r) => { if (app.model === k) data = r.models[0] ?? null; }).catch(() => {}),
       get<{ items: Vid[] }>(`/library/list?q=${encodeURIComponent(user)}&limit=24&sort=date_desc`)
-        .then((r) => { if (app.model === k) vids = r.items.filter((v) => (v.user ?? "").toLowerCase() === user && (v.platform ?? "").toLowerCase() === k.split("::")[0]); })
+        .then((r) => { if (app.model === k) vids = r.items.filter((v) => sameUser(v.user ?? "", user ?? "") && samePlatform(v.platform ?? "", k.split("::")[0] ?? "")); })
         .catch(() => {}),
     ]).finally(() => { if (app.model === k) loading = false; });
   });

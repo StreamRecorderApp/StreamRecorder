@@ -9,7 +9,7 @@ import threading
 import time
 import uuid
 
-from core import encoders, filenames, hwaccel
+from core import encoders, filenames, hwaccel, i18n
 from core.encoders import CODECS
 from core.fmp4_fix import TimelineFixer, fixed_bytes, has_video, merge_fragments, scan_fragments
 from core.postprocess import SESSION_RE, parse_session_name
@@ -132,7 +132,8 @@ class NvencWorker:
                 self.output_dir, file, formatted_name, self._render_settings,
             )
         except OSError as exc:
-            print(f"[!] No se pudo guardar el índice de {file.name}: {exc}")
+            print(i18n.tr("[!] No se pudo guardar el índice de {name}: {exc}",
+                          name=file.name, exc=exc))
 
     def _remove_stale_intermediates(self) -> None:
         """Al arrancar no hay ningún render en curso: borra intermedios de renders interrumpidos."""
@@ -140,7 +141,8 @@ class NvencWorker:
             for f in self.temp_dir.glob(pattern):
                 try:
                     f.unlink()
-                    print(f"[i] Borrado intermedio de un render interrumpido: {f.name}")
+                    print(i18n.tr("[i] Borrado intermedio de un render interrumpido: {name}",
+                                  name=f.name))
                 except OSError:
                     pass
         for pattern in ("*.merging.tmp.mp4", "*/*.merging.tmp.mp4", ".*.rendering.tmp.mp4", "*/.*.rendering.tmp.mp4",
@@ -149,7 +151,7 @@ class NvencWorker:
                 try:
                     f.unlink(missing_ok=True)
                 except OSError as exc:  # p. ej. aún lo está usando otro proceso
-                    print(f"[!] No se pudo borrar {f.name}: {exc}")
+                    print(i18n.tr("[!] No se pudo borrar {name}: {exc}", name=f.name, exc=exc))
 
     def _cleanup_session(self, session_dir: Path, formatted_name: str) -> None:
         """Borra la carpeta temporal de la sesión y su miniatura una vez existe el vídeo final."""
@@ -167,25 +169,31 @@ class NvencWorker:
     @staticmethod
     def _report_timeline(label: str, jumps: int, gaps: list[dict], track: str = "") -> None:
         """Registra con modelo/sesión los reinicios corregidos y los huecos de tiempo."""
-        suffix = f" ({track})" if track else ""
+        suffix = f" ({i18n.tr(track)})" if track else ""
         if jumps:
-            print(f"[i] {label}{suffix}: corregidos {jumps} reinicio(s) de tiempo de la emisión")
+            print(i18n.tr("[i] {label}{suffix}: corregidos {jumps} reinicio(s) de tiempo de la emisión",
+                          label=label, suffix=suffix, jumps=jumps))
         if not gaps:
             return
         closed = [g for g in gaps if g.get("closed")]
         opened = [g for g in gaps if not g.get("closed")]
         for g in opened[:8]:
-            print(f"[!] {label}{suffix}: hueco de tiempo de {g['seconds']:.2f}s en la pista "
-                  f"{g['track']} en t={g['at']:.2f}s sin cerrar (puede verse una pausa; no se "
-                  f"toca para no desincronizar el audio y el vídeo)")
+            print(i18n.tr("[!] {label}{suffix}: hueco de tiempo de {secs}s en la pista "
+                          "{track} en t={at}s sin cerrar (puede verse una pausa; no se "
+                          "toca para no desincronizar el audio y el vídeo)",
+                          label=label, suffix=suffix, secs=f"{g['seconds']:.2f}",
+                          track=g['track'], at=f"{g['at']:.2f}"))
         if len(opened) > 8:
-            print(f"[!] {label}{suffix}: y {len(opened) - 8} hueco(s) de tiempo más sin cerrar")
+            print(i18n.tr("[!] {label}{suffix}: y {n} hueco(s) de tiempo más sin cerrar",
+                          label=label, suffix=suffix, n=len(opened) - 8))
         if closed:
             tracks = ", ".join(str(t) for t in sorted({int(g["track"]) for g in closed}))
             detail = ", ".join(f"t={g['at']:.1f}s (~{g['seconds']:.1f}s)" for g in closed[:4])
-            more = "" if len(closed) <= 4 else f" y {len(closed) - 4} más"
-            print(f"[aviso] {label}{suffix}: cerrado(s) {len(closed)} hueco(s) de tiempo en "
-                  f"pista(s) {tracks} ({detail}{more}) para evitar que el vídeo se congele")
+            more = "" if len(closed) <= 4 else i18n.tr(" y {n} más", n=len(closed) - 4)
+            print(i18n.tr("[aviso] {label}{suffix}: cerrado(s) {n} hueco(s) de tiempo en "
+                          "pista(s) {tracks} ({detail}{more}) para evitar que el vídeo se congele",
+                          label=label, suffix=suffix, n=len(closed), tracks=tracks,
+                          detail=detail, more=more))
 
     def _binary_merge(self, files: list[Path], target_file: Path, close_gaps: bool = True,
                       label: str = "", track: str = "") -> float | None:
@@ -339,8 +347,9 @@ class NvencWorker:
                                      encoder=encoder, has_filters=bool(vf))
             ok, err = await run(hw, variant)
             if not ok and hw:
-                print(f"[i] La GPU no pudo decodificar este vídeo ({err.strip()[:140]}); "
-                      "se recodifica con el procesador")
+                print(i18n.tr("[i] La GPU no pudo decodificar este vídeo ({err}); "
+                              "se recodifica con el procesador",
+                              err=err.strip()[:140]))
                 hwaccel.disable(self.ffmpeg_path)
                 ok, err = await run([], variant)
             if ok:
@@ -463,7 +472,7 @@ class NvencWorker:
                     await feed(process.stdin)
                 except (BrokenPipeError, ConnectionResetError, OSError) as exc:
                     fed_ok = False
-                    print(f"[!] ffmpeg dejó de leer la entrada: {exc}")
+                    print(i18n.tr("[!] ffmpeg dejó de leer la entrada: {exc}", exc=exc))
                 finally:
                     try:
                         process.stdin.close()
@@ -516,7 +525,8 @@ class NvencWorker:
                        "-f", "mp4", str(tmp)]
             else:
                 sizes = ", ".join(f"{w}x{h}" for _, _, w, h in runs)
-                print(f"[i] {formatted_name}: cambia de resolución ({sizes}); se guarda en {len(runs)} vídeos")
+                print(i18n.tr("[i] {name}: cambia de resolución ({sizes}); se guarda en {n} vídeos",
+                              name=formatted_name, sizes=sizes, n=len(runs)))
                 for i, (start_s, _e, _w, _h) in enumerate(runs):
                     name = formatted_name if i == 0 else self._shifted_name(formatted_name, start_s)
                     parts.append((tmp_dir / f".cp_{job_id}_{i:03d}.rendering.tmp.mp4", await asyncio.to_thread(self.output_path_for, name), name))
@@ -531,7 +541,8 @@ class NvencWorker:
             code, err = await self._run_ffmpeg(cmd, feed, on_time=on_time)
             made = await asyncio.to_thread(lambda: [t for t, _f, _n in parts if t.exists() and t.stat().st_size > 0])
             if code != 0 or len(made) != len(parts):
-                print(f"[!] ffmpeg (copia) falló o no cortó donde debía: {err.strip()[-300:]}")
+                print(i18n.tr("[!] ffmpeg (copia) falló o no cortó donde debía: {err}",
+                              err=err.strip()[-300:]))
                 return False
             extras = []
             for i, (tmp, final, name) in enumerate(parts):
@@ -541,7 +552,7 @@ class NvencWorker:
                 async with self._dest_lock:
                     await asyncio.to_thread(shutil.move, str(tmp), str(final))
                 await asyncio.to_thread(self._register_output, final, name)
-                print(f"[✓] Completado con éxito (sin recodificar): {final.name}")
+                print(i18n.tr("[✓] Completado con éxito (sin recodificar): {name}", name=final.name))
                 if i:
                     extras.append((final, name))
             if extras:
@@ -631,7 +642,8 @@ class NvencWorker:
         except (OSError, ValueError):
             attempts = 0
         if attempts >= 3:
-            print(f"[!] {formatted_name}: los tramos no se pudieron unir tras varios intentos; se descarta el temporal")
+            print(i18n.tr("[!] {name}: los tramos no se pudieron unir tras varios intentos; se descarta el temporal",
+                          name=formatted_name))
             await asyncio.to_thread(self._cleanup_session, session_dir, formatted_name)
             return False
         try:
@@ -653,7 +665,8 @@ class NvencWorker:
                     if not has_video(part["init"].read_bytes()):
                         # Inicio solo de audio (cámara apagada un rato): no hay pista de vídeo
                         # que unir. Se salta en vez de tumbar toda la sesión.
-                        print(f"[i] {formatted_name}: tramo {i} solo de audio; se salta")
+                        print(i18n.tr("[i] {name}: tramo {i} solo de audio; se salta",
+                                      name=formatted_name, i=i))
                         continue
                 except OSError:
                     continue
@@ -716,7 +729,8 @@ class NvencWorker:
         async with self.semaphore:
             out_file = await asyncio.to_thread(self.output_path_for, formatted_name)
             if await asyncio.to_thread(lambda: out_file.exists() and out_file.stat().st_size > 0):
-                print(f"[i] Ya existe en destino, omitiendo y limpiando temporal: {formatted_name}")
+                print(i18n.tr("[i] Ya existe en destino, omitiendo y limpiando temporal: {name}",
+                              name=formatted_name))
                 await asyncio.to_thread(self._register_output, out_file, formatted_name)
                 await asyncio.to_thread(self._cleanup_session, session_dir, formatted_name)
                 return True
@@ -735,12 +749,14 @@ class NvencWorker:
 
             real_chunks = [f for f in video_chunks if "_init." not in f.name]
             if not real_chunks:
-                print(f"[!] Sin fragmentos reales de video en: {session_dir.name}")
+                print(i18n.tr("[!] Sin fragmentos reales de video en: {name}",
+                              name=session_dir.name))
                 return False
 
             key = await asyncio.to_thread(self._decryption_key, video_dir)
             if key:
-                print(f"[i] {formatted_name}: emisión cifrada (SAMPLE-AES), se descifra al unir")
+                print(i18n.tr("[i] {name}: emisión cifrada (SAMPLE-AES), se descifra al unir",
+                              name=formatted_name))
 
             copy_mode = self.render_mode == "copy" and not self.watermark_text
 
@@ -751,10 +767,11 @@ class NvencWorker:
                        total=known, speed=None)
 
             if copy_mode:
-                print(f"[>] Uniendo sin recodificar: {formatted_name}")
+                print(i18n.tr("[>] Uniendo sin recodificar: {name}", name=formatted_name))
             else:
-                print(f"[>] Renderizando{' con marca de agua' if self.watermark_text else ''} "
-                      f"({self.codec.upper()}): {formatted_name}")
+                watermark = i18n.tr(" con marca de agua") if self.watermark_text else ""
+                print(i18n.tr("[>] Renderizando{watermark} ({codec}): {name}",
+                              watermark=watermark, codec=self.codec.upper(), name=formatted_name))
 
             job_id = uuid.uuid4().hex
             merged_video = self.temp_dir / f"vid_{job_id}.mp4"
@@ -772,7 +789,8 @@ class NvencWorker:
                     # Un audio incompleto (sin segmento de inicio, cifrado o cortado) hace que ffmpeg
                     # no abra nada y el render falle siempre. Mejor seguir con el audio del vídeo.
                     if not await asyncio.to_thread(self._has_audio_stream, merged_audio):
-                        print(f"[!] {formatted_name}: el audio separado no se pudo leer, se usa el del vídeo")
+                        print(i18n.tr("[!] {name}: el audio separado no se pudo leer, se usa el del vídeo",
+                                      name=formatted_name))
                         merged_audio.unlink(missing_ok=True)
                         audio_arg = None
                         has_separate_audio = False
@@ -793,7 +811,8 @@ class NvencWorker:
                             report(stage="Uniendo sin recodificar", done=total, total=total, speed=None)
                             await asyncio.to_thread(self._cleanup_session, session_dir, formatted_name)
                             return True
-                        print(f"[!] {formatted_name}: la vía rápida falló, se une de la forma normal")
+                        print(i18n.tr("[!] {name}: la vía rápida falló, se une de la forma normal",
+                                      name=formatted_name))
 
                 report(stage="Uniendo fragmentos", done=None, total=None, speed=None)
                 frag_total = await asyncio.to_thread(self._binary_merge, video_chunks, merged_video,
@@ -807,7 +826,8 @@ class NvencWorker:
                         report(stage="Uniendo sin recodificar", done=total, total=total, speed=None)
                         await asyncio.to_thread(self._cleanup_session, session_dir, formatted_name)
                         return True
-                    print(f"[!] No se pudo unir sin recodificar {formatted_name}: se recodifica")
+                    print(i18n.tr("[!] No se pudo unir sin recodificar {name}: se recodifica",
+                                  name=formatted_name))
 
                 report(stage="Renderizando", done=0.0, total=total, speed=None)
 
@@ -821,7 +841,8 @@ class NvencWorker:
                     text_file = self.temp_dir / f"wm_{job_id}.txt"
                     await asyncio.to_thread(text_file.write_text, self.watermark_text, encoding="utf-8")
                     vf = self._drawtext_filter(text_file, w, h)
-                    print(f"[i] {formatted_name}: marca de agua en el vídeo final ({w}x{h})")
+                    print(i18n.tr("[i] {name}: marca de agua en el vídeo final ({w}x{h})",
+                                  name=formatted_name, w=w, h=h))
 
                 attempts = await asyncio.to_thread(encoders.candidates, self.ffmpeg_path, self.codec)
                 if not attempts:
@@ -835,14 +856,17 @@ class NvencWorker:
                         has_separate_audio, encoder, extra, vf, temp_out, encode_progress,
                     )
                     if ok:
-                        print(f"[✓] Completado con éxito: {out_file.name} ({encoder})")
+                        print(i18n.tr("[✓] Completado con éxito: {name} ({encoder})",
+                                      name=out_file.name, encoder=encoder))
                         break
-                    print(f"[!] {formatted_name}: fallo al recodificar con {encoder}: "
-                          f"{last_err.strip()[-300:]}")
+                    print(i18n.tr("[!] {name}: fallo al recodificar con {encoder}: {err}",
+                                  name=formatted_name, encoder=encoder,
+                                  err=last_err.strip()[-300:]))
 
                 if not ok and self.watermark_text:
                     # Último recurso: unir sin recodificar antes que perder la grabación.
-                    print(f"[!] {formatted_name}: no se pudo aplicar la marca de agua; se une sin ella")
+                    print(i18n.tr("[!] {name}: no se pudo aplicar la marca de agua; se une sin ella",
+                                  name=formatted_name))
                     if await self._copy_render(str(merged_video), audio_arg, formatted_name, out_file,
                                                job_id, None, key=key, work_dir=session_dir,
                                                on_time=copy_time):
@@ -866,11 +890,12 @@ class NvencWorker:
                         await asyncio.to_thread(part.unlink, missing_ok=True)
                         raise
                     await asyncio.to_thread(self._register_output, out_file, formatted_name)
-                    print(f"[✓] Completado con éxito: {out_file.name}")
+                    print(i18n.tr("[✓] Completado con éxito: {name}", name=out_file.name))
                     await asyncio.to_thread(self._cleanup_session, session_dir, formatted_name)
                     return True
 
-                print(f"[X] Error FFmpeg en {formatted_name}: {last_err.strip()[-300:]}")
+                print(i18n.tr("[X] Error FFmpeg en {name}: {err}",
+                              name=formatted_name, err=last_err.strip()[-300:]))
                 return False
             finally:
                 merged_video.unlink(missing_ok=True)

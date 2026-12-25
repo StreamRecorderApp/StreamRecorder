@@ -3,6 +3,26 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## Unreleased
+
+### Fixed
+- Live and watch pages: the per-model menu (3-dots) is always available. Session names are
+  sanitized by the engine (leading `_`, `.` or `-` characters are stripped), so the recordings were
+  not matched exactly against the model list; users and platforms are now compared normalized and
+  opening a model profile resolves to the canonical model entry (issue #14).
+- Full English support: remaining UI counts and hints (library counters, filter/clear/sort labels,
+  watch-later hints and profile titles), engine console/log messages, render/compress/post-process
+  messages, platform retry/continuity messages, notifications and stored reasons are now translated
+  when the interface language is English (issue #15).
+- System log: error and warning counters are cumulative for the session so the sidebar badge no
+  longer decreases when older lines leave the 800-line buffer; Copy log fetches and copies the
+  complete engine buffer, and copying uses the Tauri clipboard plugin instead of triggering the
+  WebView2 clipboard permission prompt (issue #16).
+- System log noise: repeated continuity-gap and segment-retry notices are summarized instead of
+  flooding the log, benign Windows asyncio `_ProactorBasePipeTransport._call_connection_lost`
+  callback records are filtered, and avatar/profile/gallery/render-candidate filesystem checks run
+  off the event loop to avoid engine stalls (issue #16).
+
 ## 0.13.1 - 2026-12-24
 
 ### Fixed

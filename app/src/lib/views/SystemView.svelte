@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
+  import { writeText as copyToClipboard } from "@tauri-apps/plugin-clipboard-manager";
   import { app, confirmDialog, toast } from "../store.svelte";
   import { get } from "../api";
   import { gb } from "../format";
@@ -9,17 +10,25 @@
   import Icon from "../Icon.svelte";
 
   type Line = { t: string; level: "info" | "warn" | "error"; text: string };
+  type LogPayload = { lines: Line[]; errors?: number; warnings?: number };
   let lines = $state<Line[]>([]);
+  let totalErr = $state<number | null>(null);
+  let totalWarn = $state<number | null>(null);
   let level = $state<"all" | "warn" | "error">((localStorage.getItem("sr_log_level") as "all" | "warn" | "error") ?? "all");
   $effect(() => localStorage.setItem("sr_log_level", level));
   const shown = $derived(level === "all" ? lines : level === "error" ? lines.filter((l) => l.level === "error") : lines.filter((l) => l.level !== "info"));
-  const nWarn = $derived(lines.filter((l) => l.level === "warn").length);
-  const nErr = $derived(lines.filter((l) => l.level === "error").length);
+  const nWarn = $derived(totalWarn ?? lines.filter((l) => l.level === "warn").length);
+  const nErr = $derived(totalErr ?? lines.filter((l) => l.level === "error").length);
   const e = $derived(app.engine!);
   let restarting = $state(false);
 
   async function load() {
-    try { lines = (await get<{ lines: Line[] }>("/api/log?limit=500")).lines; } catch {}
+    try {
+      const res = await get<LogPayload>("/api/log?limit=800");
+      lines = res.lines;
+      totalErr = res.errors ?? null;
+      totalWarn = res.warnings ?? null;
+    } catch {}
   }
   onMount(() => {
     load();
@@ -39,13 +48,24 @@
   const lvIcon = { info: "log", warn: "alert", error: "close" };
 
   async function copyLog() {
-    // Cronológico (como se lee) y con nivel: sirve para pegarlo en un aviso.
-    const text = [...lines].reverse().map((l) => `${l.t} [${l.level}] ${l.text}`).join("\n");
+    // Copia el búfer completo del motor (no solo lo cargado hace 3 s) en orden
+    // cronológico y con nivel. El plugin de Tauri no pide permisos al portapapeles
+    // como hacía navigator.clipboard dentro de WebView2.
+    let all = lines;
     try {
-      await navigator.clipboard.writeText(text);
+      all = (await get<LogPayload>("/api/log?limit=800")).lines;
+    } catch {}
+    const text = [...all].reverse().map((l) => `${l.t} [${l.level}] ${l.text}`).join("\n");
+    try {
+      await copyToClipboard(text);
       toast(t("system.copyLogDone"));
     } catch {
-      toast(t("system.copyLogError"), "warn");
+      try {
+        await navigator.clipboard.writeText(text);
+        toast(t("system.copyLogDone"));
+      } catch {
+        toast(t("system.copyLogError"), "warn");
+      }
     }
   }
 </script>

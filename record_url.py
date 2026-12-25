@@ -1,3 +1,4 @@
+from core import i18n
 import argparse
 import asyncio
 from datetime import datetime
@@ -52,7 +53,7 @@ def parse_stream_url(raw_url: str) -> tuple[str, str] | None:
 async def run_for_url(raw_url: str, config_mgr: ConfigManager, nvenc_worker: NvencWorker, wait_if_offline: bool = False):
     parsed = parse_stream_url(raw_url)
     if not parsed:
-        print(f"[X] No se pudo interpretar la URL: {raw_url}")
+        print(i18n.tr("[X] No se pudo interpretar la URL: {url}", url=raw_url))
         return
 
     platform_name, username = parsed
@@ -70,7 +71,7 @@ async def run_for_url(raw_url: str, config_mgr: ConfigManager, nvenc_worker: Nve
         }
         connector = connectors.get(platform_name.lower())
         if connector is None:
-            print(f"[X] Plataforma no soportada todavía: {platform_name}")
+            print(i18n.tr("[X] Plataforma no soportada todavía: {platform}", platform=platform_name))
             return
 
         stream_url = None
@@ -81,9 +82,11 @@ async def run_for_url(raw_url: str, config_mgr: ConfigManager, nvenc_worker: Nve
             if stream_url:
                 break
             if not wait_if_offline:
-                print(f"[i] {username} ({platform_name}) no está emitiendo en público ahora mismo.")
+                print(i18n.tr("[i] {username} ({platform}) no está emitiendo en público ahora mismo.",
+                              username=username, platform=platform_name))
                 return
-            print(f"[i] {username} ({platform_name}) offline. Reintentando en {poll_interval}s...")
+            print(i18n.tr("[i] {username} ({platform}) offline. Reintentando en {interval}s...",
+                          username=username, platform=platform_name, interval=poll_interval))
             await asyncio.sleep(poll_interval)
 
         formatted_name = config_mgr.format_session_name(
@@ -93,13 +96,14 @@ async def run_for_url(raw_url: str, config_mgr: ConfigManager, nvenc_worker: Nve
         )
         session_dir = temp_root / formatted_name
 
-        print(f"[+] Grabando {formatted_name}...")
+        print(i18n.tr("[+] Grabando {name}...", name=formatted_name))
         try:
             await connector.record_stream(stream_url, session_dir)
         except asyncio.CancelledError:
-            print(f"\n[i] Captura detenida manualmente en {formatted_name}.")
+            print(i18n.tr("\n[i] Captura detenida manualmente en {name}.", name=formatted_name))
         except Exception as exc:
-            print(f"[!] Error durante la grabación de {formatted_name}: {exc}")
+            print(i18n.tr("[!] Error durante la grabación de {name}: {exc}",
+                          name=formatted_name, exc=exc))
 
         valid_segs = [
             f for f in session_dir.rglob("*")
@@ -109,10 +113,12 @@ async def run_for_url(raw_url: str, config_mgr: ConfigManager, nvenc_worker: Nve
         ] if session_dir.exists() else []
 
         if valid_segs:
-            print(f"[>] Renderizando ({len(valid_segs)} segs): {formatted_name}")
+            print(i18n.tr("[>] Renderizando ({n} segs): {name}",
+                          n=len(valid_segs), name=formatted_name))
             await nvenc_worker.process_session(session_dir, formatted_name)
         else:
-            print(f"[i] No se descargaron segmentos reales en {formatted_name}, limpiando carpeta temporal.")
+            print(i18n.tr("[i] No se descargaron segmentos reales en {name}, limpiando carpeta temporal.",
+                          name=formatted_name))
             if session_dir.exists():
                 shutil.rmtree(session_dir, ignore_errors=True)
 
@@ -139,4 +145,4 @@ if __name__ == "__main__":
     try:
         asyncio.run(main())
     except KeyboardInterrupt:
-        print("\n[i] Proceso interrumpido por el usuario.")
+        print(i18n.tr("\n[i] Proceso interrumpido por el usuario."))

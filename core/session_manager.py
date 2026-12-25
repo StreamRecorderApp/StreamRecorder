@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import time
 
+from core import i18n
 from core.app_state import AppState
 
 HISTORY_FILE = Path(".render_history.json")
@@ -66,18 +67,18 @@ class SessionManager:
     def notify(self, title: str, message: str, target: str | None = None) -> None:
         """Aviso al sistema y a la app. `target` dice qué abrir al pulsarlo:
         'model:Plataforma::usuario' o 'view:live|library|render|settings'."""
-        print(f"[aviso] {title}: {message}")
+        print(i18n.tr("[aviso] {title}: {message}", title=title, message=message))
         if callable(self.notifier):
             try:
                 self.notifier(title, message)
             except Exception as exc:
-                print(f"[!] No se pudo mostrar el aviso: {exc}")
+                print(i18n.tr("[!] No se pudo mostrar el aviso: {exc}", exc=exc))
         for fn in self.notify_listeners:
             if callable(fn):
                 try:
                     fn(title, message, target)
                 except Exception as exc:
-                    print(f"[!] No se pudo mostrar el aviso: {exc}")
+                    print(i18n.tr("[!] No se pudo mostrar el aviso: {exc}", exc=exc))
 
     def mark_rendering(self, session_dir, name: str) -> None:
         self.render_progress[name] = {

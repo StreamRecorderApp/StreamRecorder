@@ -216,8 +216,9 @@ def _live_diag(e: dict, slot: str, ok: bool, detail: str = "", now: float | None
     if ok:
         prev = diag.pop(slot, None)
         if prev and prev.get("logged"):
-            print(f"[i] Visor en directo ({label}): {slot} vuelve a responder tras "
-                  f"{prev.get('fails', 1)} fallo(s)")
+            print(i18n.tr("[i] Visor en directo ({label}): {slot} vuelve a responder tras "
+                         "{fails} fallo(s)",
+                         label=label, slot=slot, fails=prev.get('fails', 1)))
         return
     st = diag.get(slot)
     if st is None:
@@ -228,9 +229,10 @@ def _live_diag(e: dict, slot: str, ok: bool, detail: str = "", now: float | None
     if not st.get("logged") or t - float(st.get("last", 0.0)) >= 15.0:
         st["logged"] = True
         st["last"] = t
-        extra = f" (fallo nº {st['fails']})" if st["fails"] > 1 else ""
-        print(f"[!] Visor en directo ({label}): fallo en {slot}: "
-              f"{detail or 'motivo desconocido'}{extra}")
+        extra = i18n.tr(" (fallo nº {n})", n=st["fails"]) if st["fails"] > 1 else ""
+        print(i18n.tr("[!] Visor en directo ({label}): fallo en {slot}: {detail}{extra}",
+                      label=label, slot=slot,
+                      detail=detail or i18n.tr("motivo desconocido"), extra=extra))
 
 
 def _remux_tail(r: dict, limit: int = 240) -> str:
@@ -429,7 +431,9 @@ def register_api(
             _hist_paths.update(found)
         history = [{**{k: v for k, v in h.items() if k != "path"}, "p": _hist_paths.get(h.get("path"))} for h in hist]
         try:
-            pending_merge = len(json.loads((temp_root / ".render_candidates.json").read_text(encoding="utf-8")))
+            def _pending_merges() -> int:
+                return len(json.loads((temp_root / ".render_candidates.json").read_text(encoding="utf-8")))
+            pending_merge = await asyncio.to_thread(_pending_merges)
         except Exception:
             pending_merge = 0
 
@@ -480,7 +484,7 @@ def register_api(
             except asyncio.CancelledError:
                 return
             except Exception as exc:
-                print(f"[!] No se pudo preparar el estado: {exc}")
+                print(i18n.tr("[!] No se pudo preparar el estado: {exc}", exc=exc))
             else:
                 if state_json != last_json:
                     last_json = state_json
@@ -562,12 +566,13 @@ def register_api(
         action = (await body(request)).get("action")
         if action == "start":
             session_mgr.start_recording()
-            print("[~] Vigilancia y grabación INICIADAS desde la app.")
+            print(i18n.tr("[~] Vigilancia y grabación INICIADAS desde la app."))
             return ok(i18n.tr("Vigilancia y grabación iniciadas."))
         if action == "stop":
             n = session_mgr.active_count()
             session_mgr.stop_recording()
-            print(f"[~] Vigilancia y grabación DETENIDAS desde la app ({n} grabación(es) cortadas).")
+            print(i18n.tr("[~] Vigilancia y grabación DETENIDAS desde la app ({n} grabación(es) cortadas).",
+                          n=n))
             return ok(i18n.tr("Vigilancia detenida.")
                        + (i18n.tr(" {n} grabación(es) cerrándose; pasarán a la cola de render.", n=n) if n else ""))
         return fail(i18n.tr("Acción desconocida."))
@@ -718,12 +723,15 @@ def register_api(
         return ok(i18n.tr("Aviso de prueba enviado."))
 
     async def get_log(request: web.Request) -> web.Response:
+        # Por defecto se devuelve el búfer completo (800 líneas) para que copiar el
+        # registro no se quede a medias y los recuentos coincidan con lo mostrado.
         try:
-            limit = max(1, min(800, int(request.query.get("limit", "400"))))
+            limit = max(1, min(800, int(request.query.get("limit", "800"))))
         except ValueError:
-            limit = 400
+            limit = 800
         lines = [{"t": t, "level": lv, "text": tx} for t, lv, tx in reversed(log_buffer.recent(limit))]
-        return web.json_response({"lines": lines, "errors": log_buffer.error_count()})
+        errors, warnings = log_buffer.totals()
+        return web.json_response({"lines": lines, "errors": errors, "warnings": warnings})
 
     async def record_url(request: web.Request) -> web.Response:
         """Graba una URL pegada a mano (sala de una plataforma o lista HLS) como una sesión más."""
@@ -873,8 +881,10 @@ def register_api(
                                         headers={"Cache-Control": "no-store"})
                 # Anuncio previo o lista de medios aún incompleta: se espera al directo real.
             await asyncio.sleep(1)
-        print(f"[!] Visor en directo ({_live_label(e)}): no se pudo servir la {slot} tras "
-              f"15 intentos ({last_why or 'sin lista de medios válida'})")
+        print(i18n.tr("[!] Visor en directo ({label}): no se pudo servir la {slot} tras "
+                      "15 intentos ({why})",
+                      label=_live_label(e), slot=slot,
+                      why=last_why or i18n.tr("sin lista de medios válida")))
         raise web.HTTPServiceUnavailable()
 
     async def live_hls(request: web.Request) -> web.Response:
@@ -1295,7 +1305,8 @@ def register_api(
                     if fresh:
                         url = fresh
                 except Exception as exc:
-                    print(f"[i] Ver en directo: no se pudo pedir un enlace nuevo para {user} ({exc}); se usa el de la grabación")
+                    print(i18n.tr("[i] Ver en directo: no se pudo pedir un enlace nuevo para {user} ({exc}); se usa el de la grabación",
+                                  user=user, exc=exc))
                 if not url:
                     return web.json_response({"ok": False, "msg": i18n.tr("No se pudo obtener el enlace del directo.")})
                 # AmateurTV: el visor no puede descifrar la emisión (SAMPLE-AES/cbcs en fMP4),
@@ -1355,25 +1366,28 @@ def register_api(
         plat = _valid_avatar_platform(plat)
         if not plat or not profiles.VALID_USER.match(user or ""):
             raise web.HTTPNotFound()
-        f = profiles.avatar_file(plat, user)
+        f = await asyncio.to_thread(profiles.avatar_file, plat, user)
         if not f:
             raise web.HTTPNotFound()
         # no-cache: el navegador revalida (304 si no cambió) y ve al momento una foto
         # sustituida; con max-age largo la lista seguía mostrando la imagen genérica.
-        return web.FileResponse(f, headers={"Cache-Control": "no-cache",
-                                           "Content-Type": profiles.image_mime(f)})
+        mime = await asyncio.to_thread(profiles.image_mime, f)
+        return web.FileResponse(f, headers={"Cache-Control": "no-cache", "Content-Type": mime})
 
     async def get_profile_media(request: web.Request) -> web.StreamResponse:
         plat, user = _split_model(request)
         video = request.query.get("video") == "1"
-        f = profiles.media_file(plat, user, request.query.get("id", ""), video=video)
+        mid = request.query.get("id", "")
+        f = await asyncio.to_thread(lambda: profiles.media_file(plat, user, mid, video=video))
         if not f:
             raise web.HTTPNotFound()
+        mime = await asyncio.to_thread(profiles.media_mime, f)
         return web.FileResponse(f, headers={"Cache-Control": "max-age=86400",
-                                           "Content-Type": profiles.media_mime(f)})
+                                           "Content-Type": mime})
 
     async def get_avatars(request: web.Request) -> web.Response:
-        return web.json_response({"keys": profiles.avatar_keys()})
+        keys = await asyncio.to_thread(profiles.avatar_keys)
+        return web.json_response({"keys": keys})
 
     async def ping(request: web.Request) -> web.Response:
         return web.json_response({"ok": True, "app": "StreamRecorder", "time": time.time()})

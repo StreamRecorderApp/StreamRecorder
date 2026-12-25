@@ -21,6 +21,7 @@ try:
 except ImportError:  # sin el paquete se sigue usando aiohttp (con los CDN que no filtran)
     BrowserSession = None
 
+from core import i18n
 from core.fmp4_fix import init_resolution
 
 # Claves conocidas de Mouflon (extraídas de bundle de producción de Stripchat)
@@ -263,7 +264,8 @@ class BasePlatform(ABC):
         if now - getattr(self, "_last_media_warn", 0.0) < 60:
             return
         self._last_media_warn = now
-        print(f"[!] {self.name}: error de red al pedir medios ({type(exc).__name__}: {str(exc)[:160]})")
+        print(i18n.tr("[!] {name}: error de red al pedir medios ({kind}: {detail})",
+                      name=self.name, kind=type(exc).__name__, detail=str(exc)[:160]))
 
     @abstractmethod
     async def get_stream_url(self, username: str) -> str | None:
@@ -394,15 +396,18 @@ class BasePlatform(ABC):
             try:
                 status, _, body = await self._media_fetch(master_url, headers, timeout=15)
                 if status != 200:
-                    print(f"[!] Error HTTP {status} al solicitar master playlist: {master_url}")
+                    print(i18n.tr("[!] Error HTTP {status} al solicitar master playlist: {url}",
+                                  status=status, url=master_url))
                     return (master_url, None)
                 text = body.decode("utf-8", "replace")
             except Exception as exc:
-                print(f"[!] Excepción de red al resolver master playlist: {exc}")
+                print(i18n.tr("[!] Excepción de red al resolver master playlist: {exc}",
+                              exc=exc))
                 return (master_url, None)
 
         if not text or "#EXTM3U" not in text:
-            print(f"[!] Respuesta no válida como HLS (#EXTM3U ausente): {master_url}")
+            print(i18n.tr("[!] Respuesta no válida como HLS (#EXTM3U ausente): {url}",
+                          url=master_url))
             return (master_url, None)
         self.last_resolve_ok = True
 
@@ -593,7 +598,7 @@ class BasePlatform(ABC):
         loop = asyncio.get_running_loop()
         session_name = target_dir.parent.name if target_dir.name in ("video", "audio") else target_dir.name
         track = target_dir.name if target_dir.name in ("video", "audio") else "medios"
-        track_label = "vídeo" if track == "video" else ("audio" if track == "audio" else "medios")
+        track_label = i18n.tr("vídeo" if track == "video" else ("audio" if track == "audio" else "medios"))
 
         parsed_pl = urlparse(playlist_url)
         headers = {
@@ -614,6 +619,9 @@ class BasePlatform(ABC):
         real_segments_count = 0
         missing_count = 0
         recovered_count = 0
+        retry_logged = 0
+        hidden_gaps = 0
+        hidden_retries = 0
         last_new_segment_time = loop.time()
         max_parallel = 4
 
@@ -631,16 +639,22 @@ class BasePlatform(ABC):
             return st
 
         def declare_missing(seq: int, reason: str) -> None:
-            nonlocal missing_count
+            nonlocal missing_count, hidden_gaps
             st = ensure_state(seq, "", None, False)
             if st["state"] in ("done", "missing"):
                 return
             st["state"] = "missing"
             missing_count += 1
+            # Un directo inestable puede perder decenas de segmentos seguidos: se
+            # detallan los primeros y el resto se resume al final (sin ocultar el total).
+            if missing_count > 3:
+                hidden_gaps += 1
+                return
             dur = f", ~{st['dur']:.1f}s" if st.get("dur") else ""
-            why = reason or st.get("last_error") or "no disponible"
-            print(f"[!] {session_name}: hueco de continuidad en {track_label}: "
-                  f"falta el segmento {seq}{dur} ({why})")
+            why = i18n.tr(reason or st.get("last_error") or "no disponible")
+            print(i18n.tr("[!] {session}: hueco de continuidad en {track}: "
+                          "falta el segmento {seq}{dur} ({why})",
+                          session=session_name, track=track_label, seq=seq, dur=dur, why=why))
 
         def schedule_segment(seq: int) -> None:
             nonlocal last_new_segment_time, real_segments_count, recovered_count
@@ -657,7 +671,7 @@ class BasePlatform(ABC):
             active[seq] = task
 
             def done(t: asyncio.Task) -> None:
-                nonlocal last_new_segment_time, real_segments_count, recovered_count
+                nonlocal last_new_segment_time, real_segments_count, recovered_count, retry_logged, hidden_retries
                 active.pop(seq, None)
                 current = states.get(seq)
                 if current is None or current["state"] == "missing":
@@ -675,8 +689,10 @@ class BasePlatform(ABC):
                     last_new_segment_time = now
                     if current["attempts"]:
                         recovered_count += 1
-                        print(f"[i] {session_name}: segmento de {track_label} {seq} recuperado "
-                              f"tras {current['attempts']} intento(s)")
+                        print(i18n.tr("[i] {session}: segmento de {track} {seq} recuperado "
+                                      "tras {attempts} intento(s)",
+                                      session=session_name, track=track_label, seq=seq,
+                                      attempts=current['attempts']))
                 else:
                     current["attempts"] += 1
                     current["last_error"] = reason
@@ -684,8 +700,14 @@ class BasePlatform(ABC):
                     current["next_try"] = now + delay
                     if not current.get("fail_logged"):
                         current["fail_logged"] = True
-                        print(f"[aviso] {session_name}: fallo al bajar el segmento de {track_label} "
-                              f"{seq} ({reason}); se reintenta mientras siga en la lista")
+                        if retry_logged < 3:
+                            retry_logged += 1
+                            print(i18n.tr("[aviso] {session}: fallo al bajar el segmento de {track} "
+                                          "{seq} ({reason}); se reintenta mientras siga en la lista",
+                                          session=session_name, track=track_label, seq=seq,
+                                          reason=i18n.tr(reason)))
+                        else:
+                            hidden_retries += 1
 
             task.add_done_callback(done)
 
@@ -724,7 +746,8 @@ class BasePlatform(ABC):
                 if ok:
                     init_done = True
                     if init_logged:
-                        print(f"[i] {session_name}: segmento de inicio de {track_label} descargado")
+                        print(i18n.tr("[i] {session}: segmento de inicio de {track} descargado",
+                                      session=session_name, track=track_label))
                     if expected_resolution and not resolution_checked:
                         resolution_checked = True
                         try:
@@ -732,19 +755,20 @@ class BasePlatform(ABC):
                         except OSError:
                             real = None
                         if real and tuple(real) != tuple(expected_resolution):
-                            print(
-                                f"[!] {session_name}: la lista anuncia "
-                                f"{expected_resolution[0]}x{expected_resolution[1]} pero la emisión "
-                                f"real es {real[0]}x{real[1]}: se graba la calidad real"
-                            )
+                            print(i18n.tr("[!] {session}: la lista anuncia {ew}x{eh} pero la emisión "
+                                          "real es {rw}x{rh}: se graba la calidad real",
+                                          session=session_name, ew=expected_resolution[0],
+                                          eh=expected_resolution[1], rw=real[0], rh=real[1]))
                 else:
                     init_attempts += 1
                     init_last_error = reason
                     init_next_try = loop.time() + min(8.0, max(0.05, poll_interval) * (2 ** min(init_attempts - 1, 4)))
                     if not init_logged:
                         init_logged = True
-                        print(f"[aviso] {session_name}: fallo al bajar el inicio de {track_label} "
-                              f"({reason}); se reintenta")
+                        print(i18n.tr("[aviso] {session}: fallo al bajar el inicio de {track} "
+                                      "({reason}); se reintenta",
+                                      session=session_name, track=track_label,
+                                      reason=i18n.tr(reason)))
 
             task.add_done_callback(done)
 
@@ -765,10 +789,12 @@ class BasePlatform(ABC):
                 http_errors += 1
                 if not playlist_fail_logged:
                     playlist_fail_logged = True
-                    why = f"HTTP {status}" if status else "sin respuesta (red o tiempo de espera)"
-                    print(f"[aviso] {session_name}: la lista de {track_label} devolvió {why}; se reintenta")
+                    why = f"HTTP {status}" if status else i18n.tr("sin respuesta (red o tiempo de espera)")
+                    print(i18n.tr("[aviso] {session}: la lista de {track} devolvió {why}; se reintenta",
+                                  session=session_name, track=track_label, why=why))
                 if http_errors >= 5 and real_segments_count == 0 and not active:
-                    print(f"[!] La lista de {track_label} responde HTTP {status}: se deja de intentar ({playlist_url[:90]})")
+                    print(i18n.tr("[!] La lista de {track} responde HTTP {status}: se deja de intentar ({url})",
+                                  track=track_label, status=status, url=playlist_url[:90]))
                     break
                 if stop_event is not None:
                     try:
@@ -781,7 +807,8 @@ class BasePlatform(ABC):
             http_errors = 0
             if playlist_fail_logged:
                 playlist_fail_logged = False
-                print(f"[i] {session_name}: la lista de {track_label} vuelve a responder")
+                print(i18n.tr("[i] {session}: la lista de {track} vuelve a responder",
+                              session=session_name, track=track_label))
 
             playlist_text = body.decode("utf-8", "replace")
             if not playlist_text or "#EXTM3U" not in playlist_text:
@@ -830,8 +857,9 @@ class BasePlatform(ABC):
                         new_init = urljoin(playlist_url, init_uri)
             if new_init and not init_done and new_init != init_url:
                 if init_url:
-                    print(f"[i] {session_name}: cambia la dirección del segmento de inicio de "
-                          f"{track_label}; se reintenta con la nueva")
+                    print(i18n.tr("[i] {session}: cambia la dirección del segmento de inicio de "
+                                  "{track}; se reintenta con la nueva",
+                                  session=session_name, track=track_label))
                 init_url = new_init
                 init_attempts = 0
                 init_next_try = 0.0
@@ -877,8 +905,9 @@ class BasePlatform(ABC):
                     # La lista retrocede (el directo se reinició o el CDN reempezó a contar):
                     # se sigue numerando por encima de lo ya visto para no pisar archivos.
                     seq_offset = (max_seq_seen + 1) - media_seq
-                    print(f"[aviso] {session_name}: la lista de {track_label} retrocede a la secuencia "
-                          f"{media_seq} (posible reinicio de la emisión); se continúa la numeración")
+                    print(i18n.tr("[aviso] {session}: la lista de {track} retrocede a la secuencia "
+                                  "{seq} (posible reinicio de la emisión); se continúa la numeración",
+                                  session=session_name, track=track_label, seq=media_seq))
                 last_raw_seq = media_seq
                 for i, (url, dur) in enumerate(raw_entries):
                     entries.append((media_seq + i + seq_offset, url, dur))
@@ -979,11 +1008,23 @@ class BasePlatform(ABC):
                     )
                     declare_missing(seq, f"sin descargar al cerrar la sesión: {why}")
             if init_url and not init_done:
-                print(f"[!] {session_name}: no se pudo descargar el segmento de inicio de "
-                      f"{track_label} ({init_last_error or 'sin respuesta'}): el vídeo no se podrá unir")
+                print(i18n.tr("[!] {session}: no se pudo descargar el segmento de inicio de "
+                              "{track} ({reason}): el vídeo no se podrá unir",
+                              session=session_name, track=track_label,
+                              reason=i18n.tr(init_last_error or "sin respuesta")))
         if recovered_count or missing_count:
-            print(f"[i] {session_name} ({track_label}): {real_segments_count} segmento(s) descargado(s), "
-                  f"{recovered_count} recuperado(s) tras fallo, {missing_count} perdido(s)")
+            print(i18n.tr("[i] {session} ({track}): {real} segmento(s) descargado(s), "
+                          "{recovered} recuperado(s) tras fallo, {missing} perdido(s)",
+                          session=session_name, track=track_label, real=real_segments_count,
+                          recovered=recovered_count, missing=missing_count))
+        if hidden_gaps or hidden_retries:
+            if hidden_gaps:
+                print(i18n.tr("[i] {session} ({track}): {hidden} aviso(s) de hueco de continuidad resumidos en el total de {missing} perdido(s)",
+                              session=session_name, track=track_label, hidden=hidden_gaps,
+                              missing=missing_count))
+            if hidden_retries:
+                print(i18n.tr("[i] {session} ({track}): {hidden} aviso(s) repetidos de descarga se resumen en el total",
+                              session=session_name, track=track_label, hidden=hidden_retries))
         return real_segments_count
 
     async def record_stream(
@@ -1005,7 +1046,8 @@ class BasePlatform(ABC):
         if not self.last_resolve_ok and not variants:
             # El enlace ya no vale (token de un solo uso o caducado): no insistir con la misma
             # URL. El motor dará un respiro al modelo y lo reintentará más tarde.
-            print(f"[!] {session_name}: no se pudo leer la lista de emisión; se reintentará más tarde")
+            print(i18n.tr("[!] {session}: no se pudo leer la lista de emisión; se reintentará más tarde",
+                          session=session_name))
             return session_dir
         quality_setting = recording_quality(self.settings)
         if variants:
@@ -1013,7 +1055,8 @@ class BasePlatform(ABC):
             best = next((v for v in variants if v["url"] == video_playlist_url), variants[0])
             quality = (f'{best["width"]}x{best["height"]}' if best.get("height")
                        else f'{best["bandwidth"] // 1000} kbps')
-            print(f"[i] {session_name}: calidad elegida {quality} (de {len(variants)} variantes)")
+            print(i18n.tr("[i] {session}: calidad elegida {quality} (de {n} variantes)",
+                          session=session_name, quality=quality, n=len(variants)))
         grace_period = float(self.settings.get("grace_period_seconds", 40))
         poll_interval = float(self.settings.get("segment_poll_seconds", 2.0))
 
@@ -1064,7 +1107,8 @@ class BasePlatform(ABC):
                     nxt = attempts[i + 1]
                     nxt_q = (f'{nxt["width"]}x{nxt["height"]}' if nxt.get("height")
                              else f'{nxt.get("bandwidth", 0) // 1000} kbps')
-                    print(f"[!] {session_name}: esa variante no dio segmentos; se prueba {nxt_q}")
+                    print(i18n.tr("[!] {session}: esa variante no dio segmentos; se prueba {quality}",
+                                  session=session_name, quality=nxt_q))
             if audio_task:
                 await asyncio.gather(audio_task, return_exceptions=True)
         finally:

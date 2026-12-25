@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
-  import { app, confirmDialog, openSheet, parseSession, report, toast } from "../store.svelte";
+  import { app, confirmDialog, openSheet, parseSession, report, samePlatform, sameUser, toast } from "../store.svelte";
   import { get, post, url, type Model, type StatsResponse } from "../api";
   import { age, ageLevel, platformName, since } from "../format";
   import { t } from "../i18n.svelte";
@@ -37,7 +37,7 @@
 
   const modelOf = (name: string) => {
     const s = parseSession(name);
-    return e.models.find((m) => m.user.toLowerCase() === s.user.toLowerCase() && platformName(m.platform).toLowerCase() === s.platform.toLowerCase());
+    return e.models.find((m) => sameUser(m.user, s.user) && samePlatform(m.platform, s.platform));
   };
   const ONLINE = ["En espera (límite)", "No grabable"];
   const recAll = $derived(e.active.map((r) => ({ r, s: parseSession(r.name), m: modelOf(r.name) })));
@@ -325,7 +325,7 @@
                 </button>
                 <div class="info">
                   <div class="row">
-                    <button class="link ellipsis nm" onclick={() => s.platform && openSheet(`${s.platform}::${s.user}`)} title={t("player.profileTitle", { user: s.user })}>{s.user}</button>
+                    <button class="link ellipsis nm" onclick={() => s.platform && openSheet(m?.key ?? `${s.platform}::${s.user}`)} title={t("player.profileTitle", { user: m?.user ?? s.user })}>{m?.user ?? s.user}</button>
                     {#if s.platform}<span class="plat-tag {s.platform.toLowerCase()}">{s.platform}</span>{/if}
                     {#if m?.priority === 2}<span class="prio-hi" title={t("live.highPriority")}><Icon name="prio-high" size={14} /></span>{/if}
                     <span class="grow"></span>

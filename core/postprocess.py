@@ -241,7 +241,8 @@ class PostProcessor:
                 elif self.closing:
                     self._requeue(chain)  # se cortó al cerrar la app: se une la próxima vez
             except Exception as exc:
-                print(f"[!] Error al cerrar {job['name']}: {exc}")
+                print(i18n.tr("[!] Error al cerrar {name}: {exc}",
+                              name=job['name'], exc=exc))
                 self._requeue(chain)
             finally:
                 self._drop_job(job)
@@ -263,9 +264,11 @@ class PostProcessor:
             merged = self._concat([Path(c["path"]) for c in chain], target, job)
             if merged is None:
                 if self.closing:
-                    print(f"[i] Unión de {target.name} interrumpida al cerrar; se repetirá al abrir.")
+                    print(i18n.tr("[i] Unión de {name} interrumpida al cerrar; se repetirá al abrir.",
+                                  name=target.name))
                 else:
-                    print(f"[!] No se pudieron unir {len(chain)} trozos de {target.name}; se dejan separados.")
+                    print(i18n.tr("[!] No se pudieron unir {n} trozos de {name}; se dejan separados.",
+                                  n=len(chain), name=target.name))
                 return None
             total = merged
             # Los trozos ya están dentro del primero: se quitan del índice de vídeos finales.
@@ -273,7 +276,8 @@ class PostProcessor:
                 filenames.remove_outputs(out_dir, [Path(c["path"]) for c in chain[1:]])
             except OSError:
                 pass
-            print(f"[+] Unidos {len(chain)} trozos -> {target.name} ({_fmt_dur(total)})")
+            print(i18n.tr("[+] Unidos {n} trozos -> {name} ({dur})",
+                          n=len(chain), name=target.name, dur=_fmt_dur(total)))
 
         if job is not None:
             job["stage"] = "finishing"
@@ -292,14 +296,16 @@ class PostProcessor:
                 target.replace(dest)
                 moved = dest
             except OSError as exc:
-                print(f"[!] No se pudo apartar el descartado {target.name}: {exc}")
+                print(i18n.tr("[!] No se pudo apartar el descartado {name}: {exc}",
+                              name=target.name, exc=exc))
                 target.unlink(missing_ok=True)
             try:
                 filenames.remove_output(out_dir, target)
             except OSError:
                 pass
-            print(f"[-] Descartado por corto ({_fmt_dur(total)} < {_fmt_dur(min_secs)}): {target.name}"
-                  + (f" -> {moved}" if moved else ""))
+            print(i18n.tr("[-] Descartado por corto ({total} < {min}): {name}{moved}",
+                          total=_fmt_dur(total), min=_fmt_dur(min_secs), name=target.name,
+                          moved=f" -> {moved}" if moved else ""))
             if callable(self.notifier):
                 note = i18n.tr(" Se guardó en {dest}.", dest=moved.parent) if moved else ""
                 try:
@@ -326,9 +332,9 @@ class PostProcessor:
                 platform=str(chain[0].get("platform") or plat_key),
             )
         except Exception as exc:  # un comando mal escrito nunca debe romper el postproceso
-            print(f"[!] Acción al terminar: {exc}")
+            print(i18n.tr("[!] Acción al terminar: {exc}", exc=exc))
 
-        extra = f" · {len(chain)} trozos unidos" if len(chain) > 1 else ""
+        extra = i18n.tr(" · {n} trozos unidos", n=len(chain)) if len(chain) > 1 else ""
         return f"{target.name} ({_fmt_dur(total)}{extra})"
 
     def _concat(self, files: list[Path], target: Path, job: dict | None = None) -> float | None:
