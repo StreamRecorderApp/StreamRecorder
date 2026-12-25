@@ -3,7 +3,7 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
-## Unreleased
+## 0.13.2 - 2026-12-25
 
 ### Fixed
 - Live and watch pages: the per-model menu (3-dots) is always available. Session names are
