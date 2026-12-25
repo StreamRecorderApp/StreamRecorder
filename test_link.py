@@ -1,3 +1,4 @@
+from core import i18n
 import asyncio
 from pathlib import Path
 from urllib.parse import urlparse
@@ -34,7 +35,8 @@ def parse_url(raw_url: str) -> tuple[str, str]:
 async def main():
     cfg = ConfigManager("config.yaml")
     platform, user = parse_url(URL_PRUEBA)
-    print(f"Detectado -> Plataforma: {platform} | Usuario: {user}")
+    print(i18n.tr("Detectado -> Plataforma: {platform} | Usuario: {user}",
+                  platform=platform, user=user))
 
     settings = {**cfg.data["settings"],
                 "ffmpeg_path": cfg.data["paths"].get("ffmpeg_path", "ffmpeg")}
@@ -48,18 +50,19 @@ async def main():
         }
         connector = connectors.get(platform.lower())
         if not connector:
-            print("No hay conector para esa plataforma.")
+            print(i18n.tr("No hay conector para esa plataforma."))
             return
 
         stream_url = await connector.get_stream_url(user)
-        print("Stream URL:", stream_url)
+        print(i18n.tr("Stream URL:") + f" {stream_url}")
 
         if not stream_url:
-            print("No se obtuvo stream (puede estar offline, en privado o haber cambiado el endpoint).")
+            print(i18n.tr("No se obtuvo stream (puede estar offline, en privado o haber cambiado el endpoint)."))
             return
 
         temp_dir = Path(cfg.data["paths"]["temp_dir"]) / f"test_{user}"
-        print(f"Descargando segmentos de prueba en: {temp_dir} (pulsa Ctrl+C para parar)")
+        print(i18n.tr("Descargando segmentos de prueba en: {dir} (pulsa Ctrl+C para parar)",
+                      dir=temp_dir))
         await connector.record_stream(stream_url, temp_dir)
 
 
@@ -67,4 +70,4 @@ if __name__ == "__main__":
     try:
         asyncio.run(main())
     except KeyboardInterrupt:
-        print("\nPrueba detenida.")
+        print(i18n.tr("\nPrueba detenida."))

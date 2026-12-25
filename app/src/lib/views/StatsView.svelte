@@ -102,7 +102,7 @@
         <button class="c-last" onclick={() => by("last_epoch")}>{t("stats.colLast")}{arrow("last_epoch")}</button>
       </div>
       {#each rows as m (m.key)}
-        <button class="tr" onclick={() => openSheet(m.key)} title="Ficha de {m.user}">
+        <button class="tr" onclick={() => openSheet(m.key)} title={t("player.profileTitle", { user: m.user })}>
           <span class="c-name row"><span class="ellipsis uname">{m.user}</span><span class="plat-tag {m.platform.toLowerCase()}">{m.platform}</span></span>
           <span class="c-time"><span class="meter"><span style:width="{(m.seconds / maxSec) * 100}%"></span></span><span class="tv num">{hm(m.seconds)}</span></span>
           <span class="c-num num">{m.count}</span>

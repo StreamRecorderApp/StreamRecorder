@@ -153,7 +153,8 @@ class LibraryCompressor:
         options = await asyncio.to_thread(encoders.candidates, self._ffmpeg(), codec)
         encoder, extra = options[0] if options else ("libx264", [])
         preset = str(settings.get("nvenc_preset", "p4"))
-        print(f"[i] Comprimiendo biblioteca con {encoder} ({codec})")
+        print(tr("[i] Comprimiendo biblioteca con {encoder} ({codec})",
+                 encoder=encoder, codec=codec))
         try:
             for f in files:
                 if self.cancel_requested:
@@ -207,7 +208,8 @@ class LibraryCompressor:
 
                     code, err = await run(hw)
                     if code != 0 and hw and not self.cancel_requested:
-                        print(f"[i] La GPU no pudo decodificar {src.name}; se comprime con el procesador")
+                        print(tr("[i] La GPU no pudo decodificar {name}; se comprime con el procesador",
+                                 name=src.name))
                         hwaccel.disable(self._ffmpeg())
                         code, err = await run([])
                     if self.cancel_requested:
@@ -233,8 +235,9 @@ class LibraryCompressor:
                     more = await asyncio.to_thread(encoders.fallbacks, self._ffmpeg(), encoder)
                     attempts.extend(more)
                     if idx < len(attempts):
-                        print(f"[i] {cur_encoder} no pudo comprimir {src.name}; "
-                              f"se prueba {attempts[idx][0]}")
+                        print(tr("[i] {encoder} no pudo comprimir {name}; se prueba {next}",
+                                 encoder=cur_encoder, name=src.name,
+                                 next=attempts[idx][0]))
             if last_err:
                 self.state["errors"].append(f"{src.name}: {last_err.decode(errors='replace')[-160:]}")
             return 0

@@ -517,9 +517,9 @@
     <div class="ph">
       <h1>{mode === "list" ? listName : mode === "junk" ? t("lib.junkVideos") : mode === "cont" ? t("lib.continueWatching") : t("lib.library")}</h1>
       <span class="sub">
-        {#if mode === "list"}{items.length} vídeo{items.length === 1 ? "" : "s"}
-        {:else if mode === "cont"}{cont.length} a medias
-        {:else if mode === "all"}{#if activeFilters}{matched} de {total} vídeos · {matchedSize}{:else}{total} vídeos · {totalSize}{/if}{/if}
+        {#if mode === "list"}{tp("lib.videoCount", items.length)}
+        {:else if mode === "cont"}{t("lib.contCount", { n: cont.length })}
+        {:else if mode === "all"}{#if activeFilters}{t("lib.filteredCount", { matched, total, size: matchedSize })}{:else}{tp("lib.videoCount", total)} · {totalSize}{/if}{/if}
       </span>
       <div class="r">
         {#if mode === "all"}
@@ -565,7 +565,7 @@
 
     {#if mode === "all"}
       <div class="chips">
-        <select bind:value={f.sort} onchange={changed} aria-label={t("lib.orderAria")}>{#each sorts as o}<option value={o.id}>Orden: {o.label.toLowerCase()}</option>{/each}</select>
+        <select bind:value={f.sort} onchange={changed} aria-label={t("lib.orderAria")}>{#each sorts as o}<option value={o.id}>{t("lib.sortLabel", { label: o.label.toLowerCase() })}</option>{/each}</select>
         <select bind:value={f.platform} onchange={changed} class:on={f.platform} aria-label={t("lib.platformAria")}>{#each platforms as o}<option value={o.id}>{o.label}</option>{/each}</select>
         <select bind:value={f.dur} onchange={changed} class:on={f.dur} aria-label={t("lib.durationAria")}>{#each durations as o}<option value={o.id}>{o.label}</option>{/each}</select>
         <select bind:value={f.size} onchange={changed} class:on={f.size} aria-label={t("lib.sizeAria")}>{#each sizes as o}<option value={o.id}>{o.label}</option>{/each}</select>
@@ -582,7 +582,7 @@
           <button class="ghost sm" onclick={() => { seed = String(Math.floor(Math.random() * 1e9)); changed(); }} title={t("lib.shuffleHint")}><Icon name="refresh" size={14} />{t("lib.shuffle")}</button>
         {/if}
         {#if activeFilters}
-          <button class="ghost sm clear" onclick={clearFilters}><Icon name="close" size={14} />Quitar filtros ({activeFilters})</button>
+          <button class="ghost sm clear" onclick={clearFilters}><Icon name="close" size={14} />{t("lib.clearFiltersN", { n: activeFilters })}</button>
         {/if}
       </div>
     {/if}
@@ -629,7 +629,7 @@
               </button>
               <div class="info">
                 <div class="row"><button class="link ellipsis nm" onclick={() => openSheet(`${c.platform}::${c.user}`)}>{c.user}</button><span class="plat-tag {c.platform.toLowerCase()}">{c.platform}</span></div>
-                <div class="m">quedan {mins(c.left)} · {c.date}</div>
+                <div class="m">{t("lib.left", { time: mins(c.left) })} · {c.date}</div>
               </div>
               <div class="acts"><button class="ghost" title={t("lib.forgetCont")} onclick={() => forgetCont(c)}><Icon name="close" size={15} /></button></div>
             </article>
@@ -640,15 +640,15 @@
       {/if}
     {:else}
       {#if cont.length && !activeFilters && mode === "all"}
-        <h2 class="sec">Seguir viendo<span class="line"></span></h2>
+        <h2 class="sec">{t("lib.continueWatching")}<span class="line"></span></h2>
         <div class="crow">
           {#each cont.slice(0, 4) as c, i (c.p)}
             <button class="cc" onclick={() => openPlayer(cont, i, load)} title={t("lib.continueHint")}>
               <span class="im"><img loading="lazy" src={thumbUrl(c.p)} alt="" /><span class="play"><span><Icon name="play" size={18} /></span></span><span class="pb"><span style:width="{c.dur_s ? Math.min(100, (c.pos / c.dur_s) * 100) : 0}%"></span></span></span>
-              <span class="ct"><b class="ellipsis">{c.user}</b><small>quedan {mins(c.left)}</small></span>
+              <span class="ct"><b class="ellipsis">{c.user}</b><small>{t("lib.left", { time: mins(c.left) })}</small></span>
             </button>
           {/each}
-          {#if cont.length > 4}<button class="ghost sm allc" onclick={() => setView("cont")}>Ver los {cont.length}</button>{/if}
+          {#if cont.length > 4}<button class="ghost sm allc" onclick={() => setView("cont")}>{t("lib.showAll", { n: cont.length })}</button>{/if}
         </div>
       {/if}
 
@@ -670,7 +670,7 @@
               {#each g.rows as { it, i } (it.p)}
                 {@const sel = selected.has(it.p)}
                 <article class="vc" class:sel class:selecting>
-                  <button class="im" onclick={(e) => onThumb(e, i)} title={selecting ? "Seleccionar" : "Reproducir (Ctrl+clic: seleccionar)"}
+                  <button class="im" onclick={(e) => onThumb(e, i)} title={selecting ? t("lib.select") : t("lib.playHint")}
                     onmouseenter={() => pvEnter(it)} onmousemove={(e) => pvMove(e, it)} onmouseleave={pvLeave}>
                     <img loading="lazy" src={thumbUrl(it.p)} alt="" />
                     {#if pv?.p === it.p && pv.ready && pv.idx >= 0}
@@ -715,7 +715,7 @@
           {/each}
         </div>
         {#if mode === "all" && items.length < matched}
-          <div class="moreb"><button onclick={() => { limit += 60; load(); }}>Mostrar más ({matched - items.length} restantes)</button></div>
+          <div class="moreb"><button onclick={() => { limit += 60; load(); }}>{t("lib.showMoreRemaining", { n: matched - items.length })}</button></div>
         {/if}
       {/if}
     {/if}

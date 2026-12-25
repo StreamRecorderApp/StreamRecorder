@@ -1,7 +1,7 @@
 <script lang="ts">
   // Buscador (Ctrl K): modelos, vídeos, apartados y órdenes desde cualquier pantalla.
   import { tick } from "svelte";
-  import { app, go, openPlayer, openSheet, parseSession, report, watchLive, type PlayItem, type Section } from "./store.svelte";
+  import { app, go, modelKey, openPlayer, openSheet, parseSession, report, sameUser, watchLive, type PlayItem, type Section } from "./store.svelte";
   import { get, post } from "./api";
   import { platformName } from "./format";
   import { t, stateLabel } from "./i18n.svelte";
@@ -41,10 +41,13 @@
     const has = (t: string) => !s || norm(t).includes(s);
     const out: Entry[] = [];
     if (e) {
-      const recording = new Map(e.active.map((a) => [parseSession(a.name).user.toLowerCase(), a.name]));
+      const recording = new Map(e.active.map((a) => {
+        const s = parseSession(a.name);
+        return [modelKey(s.platform, s.user), a.name];
+      }));
       const models = e.models.filter((m) => s && has(m.user)).slice(0, 6);
       for (const m of models) {
-        const live = recording.get(m.user.toLowerCase());
+        const live = recording.get(modelKey(m.platform, m.user));
         if (live) out.push({ group: t("palette.models"), icon: "eye", label: t("palette.watchLive", { user: m.user }), hint: platformName(m.platform), run: () => watchLive(live) });
         out.push({ group: t("palette.models"), icon: "user", label: m.user, hint: `${platformName(m.platform)} · ${stateLabel(m.state).toLowerCase()}`, run: () => openSheet(m.key) });
       }

@@ -52,7 +52,11 @@ export function go(section: Section) {
 export function openSheet(key: string) {
   if (app.section !== "model") app.back = app.section;
   app.player = null;
-  app.model = key.toLowerCase();
+  const [plat, user] = key.split("::");
+  // El nombre de la sesión puede venir saneado (sin guiones bajos iniciales...):
+  // se abre la ficha de la modelo real si está en la lista.
+  const canon = app.engine?.models.find((m) => sameUser(m.user, user ?? "") && samePlatform(m.platform, plat ?? ""));
+  app.model = (canon?.key ?? key).toLowerCase();
   app.section = "model";
 }
 
@@ -101,3 +105,21 @@ export const parseSession = (name: string) => {
   const m = name.match(/^(.+)-(Chaturbate|Stripchat|AmateurTV|CamSoda)-\d{4}-/i);
   return m ? { user: m[1], platform: m[2] } : { user: name, platform: "" };
 };
+
+/** Normaliza un usuario igual que `safe_component` del motor (para nombres de sesión). */
+export const normUser = (value: string) => {
+  const clean = (value ?? "").trim().replace(/[^A-Za-z0-9_.-]+/g, "_").replace(/^[._-]+/, "");
+  return clean.slice(0, 64).replace(/[. ]+$/, "").toLowerCase();
+};
+
+/** Compara usuarios teniendo en cuenta que la sesión guarda el nombre saneado. */
+export const sameUser = (a: string, b: string) => normUser(a) === normUser(b);
+
+/** Normaliza una plataforma para comparar claves de sesión/modelo. */
+export const normPlatform = (value: string) => (value ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/** Plataformas equivalentes aunque la sesión use el nombre visible ("AmateurTV"). */
+export const samePlatform = (a: string, b: string) => normPlatform(a) === normPlatform(b);
+
+/** Clave canónica para relacionar una modelo con su grabación activa. */
+export const modelKey = (platform: string, user: string) => `${normPlatform(platform)}::${normUser(user)}`;

@@ -5,7 +5,7 @@
   import { onDestroy, tick } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import Hls from "hls.js";
-  import { app, openSheet, parseSession, toast } from "./store.svelte";
+  import { app, openSheet, parseSession, samePlatform, sameUser, toast } from "./store.svelte";
   import { get } from "./api";
   import { age, ageLevel } from "./format";
   import { t } from "./i18n.svelte";
@@ -190,7 +190,7 @@
   function liveNameFor(c: Cell): string | null {
     const rec = app.engine?.active.find((a) => {
       const s = parseSession(a.name);
-      return s.user.toLowerCase() === c.user.toLowerCase() && s.platform.toLowerCase() === c.platform.toLowerCase();
+      return sameUser(s.user, c.user) && samePlatform(s.platform, c.platform);
     });
     return rec?.name ?? null;
   }

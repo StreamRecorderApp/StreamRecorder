@@ -129,25 +129,26 @@ async def record_worker(
     session_mgr.session_started[key] = time.time()
     session_mgr.live_urls[key] = (stream_url, dict(getattr(platform_connector, "headers", {}) or {}), platform_connector)
 
-    print(f"[+] Grabando: {formatted_name}")
+    print(i18n.tr("[+] Grabando: {name}", name=formatted_name))
     try:
         await platform_connector.record_stream(stream_url, session_dir, stop_event=stop_event)
     except asyncio.CancelledError:
         if key in session_mgr.preempted_keys:
             session_mgr.preempted_keys.discard(key)
-            print(f"[~] Grabación cerrada para dejar sitio a una modelo de más prioridad: {formatted_name}")
+            print(i18n.tr("[~] Grabación cerrada para dejar sitio a una modelo de más prioridad: {name}",
+                          name=formatted_name))
         elif key in session_mgr.stalled_keys:
             # Cortada por el vigilante de atascos: se conserva lo grabado y se reconecta enseguida
             session_mgr.stalled_keys.discard(key)
-            print(f"[!] Grabación atascada, se cierra y se reintenta: {formatted_name}")
+            print(i18n.tr("[!] Grabación atascada, se cierra y se reintenta: {name}", name=formatted_name))
         elif key in session_mgr.paused_keys:
             # Pausada a mano desde la app: se conserva lo grabado y se renderiza
             session_mgr.paused_keys.discard(key)
-            print(f"[i] Grabación detenida (modelo en pausa): {formatted_name}")
+            print(i18n.tr("[i] Grabación detenida (modelo en pausa): {name}", name=formatted_name))
         else:
-            print(f"[i] Grabación interrumpida al cerrar: {formatted_name}")
+            print(i18n.tr("[i] Grabación interrumpida al cerrar: {name}", name=formatted_name))
     except Exception as exc:
-        print(f"[!] Error durante la captura de {formatted_name}: {exc}")
+        print(i18n.tr("[!] Error durante la captura de {name}: {exc}", name=formatted_name, exc=exc))
     finally:
         session_mgr.session_dirs.pop(key, None)
         session_mgr.session_started.pop(key, None)
@@ -166,13 +167,14 @@ async def record_worker(
     ] if session_dir.exists() else []
 
     if valid_segs:
-        print(f"[>] Captura finalizada ({len(valid_segs)} segs) -> Cola de render: {formatted_name}")
+        print(i18n.tr("[>] Captura finalizada ({n} segs) -> Cola de render: {name}",
+                      n=len(valid_segs), name=formatted_name))
         await session_mgr.enqueue_render(session_dir, formatted_name)
     else:
         # Nada grabado: no reintentar en bucle (enlace caducado, CDN que rechaza...); se da
         # un respiro a este modelo y se vuelve a probar en unos minutos.
         session_mgr.check_backoff[key] = time.time() + 120
-        print(f"[i] Sin segmentos reales en {formatted_name}, limpiando temporal.")
+        print(i18n.tr("[i] Sin segmentos reales en {name}, limpiando temporal.", name=formatted_name))
         if session_dir.exists():
             await asyncio.to_thread(shutil.rmtree, session_dir, ignore_errors=True)
 
@@ -266,7 +268,7 @@ async def _run_postprocess(post: PostProcessor, session_mgr: SessionManager, ren
             for msg in finished:
                 session_mgr.notify(i18n.tr("Vídeo listo"), msg, "view:render")
     except Exception as exc:
-        print(f"[!] Error en postproceso (unir/descartar): {exc}")
+        print(i18n.tr("[!] Error en postproceso (unir/descartar): {exc}", exc=exc))
 
 
 async def nvenc_consumer(
@@ -350,7 +352,7 @@ async def nvenc_consumer(
         except Exception as exc:
             # Un archivo bloqueado o desaparecido no debe matar el puesto de render:
             # la sesión queda en temporal y la recuperación de huérfanos la reintenta.
-            print(f"[!] Error en el render de {formatted_name}: {exc}")
+            print(i18n.tr("[!] Error en el render de {name}: {exc}", name=formatted_name, exc=exc))
         finally:
             if session_mgr:
                 session_mgr.unmark_rendering(formatted_name)
@@ -377,7 +379,7 @@ async def nvenc_consumer_supervised(
                                  config_mgr=config_mgr, slot=slot)
             return
         except Exception as exc:
-            print(f"[!] Puesto de render {slot} reiniciado tras un error: {exc}")
+            print(i18n.tr("[!] Puesto de render {slot} reiniciado tras un error: {exc}", slot=slot, exc=exc))
             if stop_event.is_set() and queue.empty():
                 return
             await asyncio.sleep(2.0)
@@ -407,9 +409,10 @@ async def orphan_recovery_loop(
                 idle_seconds=25.0,
             )
             if added:
-                print(f"[Render] Recuperadas {len(added)} sesión(es) de temporales: {', '.join(added)}")
+                print(i18n.tr("[Render] Recuperadas {n} sesión(es) de temporales: {names}",
+                              n=len(added), names=", ".join(added)))
         except Exception as exc:
-            print(f"[Render] Error al revisar temporales: {exc}")
+            print(i18n.tr("[Render] Error al revisar temporales: {exc}", exc=exc))
 
         if post is not None:
             await run_postprocess(post, session_mgr, render_queue, config_mgr)
@@ -443,12 +446,14 @@ async def avatar_loop(connectors: dict, stop_event: asyncio.Event, interval_sec:
         known = {m.key for m in models}
         retry = {k: v for k, v in retry.items() if k in known}
         now = time.time()
-        pending = [
-            m for m in models
-            if (not profiles.avatar_file(m.platform, m.username)
-                or profiles.avatar_is_generic(m.platform, m.username))
-            and retry.get(m.key, (0, 0.0))[1] <= now
-        ]
+        def _pending_avatars() -> list:
+            return [
+                m for m in models
+                if (not profiles.avatar_file(m.platform, m.username)
+                    or profiles.avatar_is_generic(m.platform, m.username))
+                and retry.get(m.key, (0, 0.0))[1] <= now
+            ]
+        pending = await asyncio.to_thread(_pending_avatars)
         for m in pending:
             if stop_event.is_set():
                 return
@@ -456,7 +461,8 @@ async def avatar_loop(connectors: dict, stop_event: asyncio.Event, interval_sec:
             try:
                 ok = await profiles.ensure_avatar(connectors, m.platform, m.username)
             except Exception as exc:
-                print(f"[!] No se pudo descargar la foto de {m.username}: {exc}")
+                print(i18n.tr("[!] No se pudo descargar la foto de {user}: {exc}",
+                              user=m.username, exc=exc))
             if ok:
                 retry.pop(m.key, None)
             else:
@@ -501,7 +507,7 @@ async def media_loop(connectors: dict, stop_event: asyncio.Event, interval_sec: 
                 continue
             if retry.get(m.key, (0, 0.0))[1] > now:
                 continue
-            cached = profiles.cached(m.platform, m.username)
+            cached = await asyncio.to_thread(profiles.cached, m.platform, m.username)
             # Comprueba fotos guardadas en disco: fuera del bucle para no bloquearlo.
             wanted = await asyncio.to_thread(profiles.media_wanted, m.platform, m.username, cached)
             if not wanted:
@@ -525,7 +531,8 @@ async def media_loop(connectors: dict, stop_event: asyncio.Event, interval_sec: 
                 try:
                     auto_tags.set_tags(m.key, profiles.suggest_tags(res))
                 except OSError as exc:
-                    print(f"[!] No se pudieron guardar las etiquetas de {m.username}: {exc}")
+                    print(i18n.tr("[!] No se pudieron guardar las etiquetas de {user}: {exc}",
+                                  user=m.username, exc=exc))
             try:
                 await asyncio.wait_for(stop_event.wait(), timeout=5.0)
             except asyncio.TimeoutError:
@@ -592,7 +599,8 @@ async def status_reporter(
         # contar sus trozos se hace en otro hilo para no frenar el motor.
         current_dirs = [Path(p) for p in getattr(session_mgr, "session_dirs", {}).values()]
         lines = await asyncio.to_thread(_status_lines, temp_root, current_dirs, active_keys)
-        print(f"\n--- Estado [{now_str}] | Grabando: {len(active_keys)} | Cola de render: {queued_renders} ---")
+        print(i18n.tr("\n--- Estado [{now}] | Grabando: {n} | Cola de render: {queued} ---",
+                      now=now_str, n=len(active_keys), queued=queued_renders))
         for line in lines:
             print(line)
         print("--------------------------------------------------------------")
@@ -619,9 +627,10 @@ async def run_cleanup(config_mgr: ConfigManager) -> None:
                 Path(config_mgr.data["paths"]["output_dir"]),
                 Path(config_mgr.data["paths"]["temp_dir"]),
             )
-            print(f"[-] Limpieza automática: {deleted} vídeo(s) borrados, {freed / 1024 ** 3:.1f} GB liberados")
+            print(i18n.tr("[-] Limpieza automática: {deleted} vídeo(s) borrados, {freed} GB liberados",
+                          deleted=deleted, freed=f"{freed / 1024 ** 3:.1f}"))
     except Exception as exc:
-        print(f"[!] Error en la limpieza automática: {exc}")
+        print(i18n.tr("[!] Error en la limpieza automática: {exc}", exc=exc))
 
 
 async def stall_watchdog(session_mgr: SessionManager, config_mgr: ConfigManager, stop_event: asyncio.Event) -> None:
@@ -649,7 +658,8 @@ async def stall_watchdog(session_mgr: SessionManager, config_mgr: ConfigManager,
                     except OSError:
                         pass
             if now - last > limit:
-                print(f"[!] Vigilante: {key.replace('::', ' @ ')} lleva {now - last:.0f}s sin segmentos nuevos")
+                print(i18n.tr("[!] Vigilante: {key} lleva {secs}s sin segmentos nuevos",
+                              key=key.replace("::", " @ "), secs=f"{now - last:.0f}"))
                 session_mgr.stalled_keys.add(key)
                 task.cancel()
 
@@ -696,7 +706,7 @@ async def poll_loop(
         if not session_mgr.recording_enabled:
             session_mgr.waiting_limit = set()
             if last_summary != "paused":
-                print("[~] Vigilancia y grabación en pausa (pulsa Iniciar en el panel).")
+                print(i18n.tr("[~] Vigilancia y grabación en pausa (pulsa Iniciar en el panel)."))
                 last_summary = "paused"
             await _wait_poll_interval(session_mgr, stop_event, interval)
             continue
@@ -708,7 +718,7 @@ async def poll_loop(
         if not allowed:
             session_mgr.waiting_limit = set()
             if last_summary != "schedule":
-                print(f"[~] Grabación en pausa: {schedule_note}.")
+                print(i18n.tr("[~] Grabación en pausa: {note}.", note=i18n.tr(schedule_note)))
                 last_summary = "schedule"
             await _wait_poll_interval(session_mgr, stop_event, interval)
             continue
@@ -723,12 +733,15 @@ async def poll_loop(
 
         focus = session_mgr.state.focus_models
         if focus:
-            head = f"[~] Modo solo: {', '.join(sorted(k.split('::')[-1] for k in focus))}"
+            head = i18n.tr("[~] Modo solo: {names}",
+                           names=", ".join(sorted(k.split("::")[-1] for k in focus)))
         else:
-            head = f"[~] Vigilando {len(models)} canal(es)"
-        summary = (
-            f"{head} | Grabando ("
-            f"{len(active_labels)}): {', '.join(active_labels) if active_labels else 'ninguno'}"
+            head = i18n.tr("[~] Vigilando {n} canal(es)", n=len(models))
+        summary = i18n.tr(
+            "{head} | Grabando ({n}): {names}",
+            head=head,
+            n=len(active_labels),
+            names=", ".join(active_labels) if active_labels else i18n.tr("ninguno"),
         )
         if summary != last_summary:
             print(summary)
@@ -760,7 +773,8 @@ async def poll_loop(
             m_key = model_key(platform_name, username)
 
             if connector is None:
-                print(f"[!] Sin conector para plataforma '{platform_name}' ({username})")
+                print(i18n.tr("[!] Sin conector para plataforma '{platform}' ({username})",
+                              platform=platform_name, username=username))
                 continue
 
             if not session_mgr.state.in_focus(m_key):
@@ -782,10 +796,13 @@ async def poll_loop(
                     stream_url = await connector.get_stream_url(username)
             except RateLimited as exc:
                 session_mgr.platform_cooldown[platform_name.lower()] = time.time() + 90
-                print(f"[!] {describe_error(exc)}. Se deja de comprobar {platform_name} un rato.")
+                print(i18n.tr("[!] {reason}. Se deja de comprobar {platform} un rato.",
+                              reason=describe_error(exc), platform=platform_name))
                 continue
             except Exception as exc:
-                print(f"[!] Error comprobando {username} ({platform_name}): {describe_error(exc)}")
+                print(i18n.tr("[!] Error comprobando {username} ({platform}): {reason}",
+                              username=username, platform=platform_name,
+                              reason=describe_error(exc)))
                 continue
 
             if stream_url:
@@ -799,7 +816,8 @@ async def poll_loop(
             reason = getattr(connector, "unrecordable", {}).get(username.strip().lower())
             if reason:
                 if session_mgr.unrecordable.get(m_key) != reason:
-                    print(f"[!] {username} ({platform_name}): {reason}")
+                    print(i18n.tr("[!] {username} ({platform}): {reason}",
+                                  username=username, platform=platform_name, reason=i18n.tr(reason)))
                 session_mgr.unrecordable[m_key] = reason
             else:
                 session_mgr.unrecordable.pop(m_key, None)
@@ -856,7 +874,8 @@ def _make_room(session_mgr: SessionManager, key: str, limit: int, username: str)
     victim = min(lower, key=lambda k: (prio(k), -session_mgr.session_started.get(k, 0.0)))
     session_mgr.preempted_keys.add(victim)
     session_mgr.active_sessions[victim].cancel()
-    print(f"[~] Límite de {limit} grabaciones: se corta {victim.split('::')[-1]} para grabar a {username} (más prioridad).")
+    print(i18n.tr("[~] Límite de {limit} grabaciones: se corta {victim} para grabar a {username} (más prioridad).",
+                  limit=limit, victim=victim.split("::")[-1], username=username))
     return True
 
 
@@ -868,7 +887,8 @@ async def main(start_recording: bool = False, port: int = 8085, host: str = "127
         # grabando y uniendo no le quita fps a un juego abierto a la vez.
         applied = lower_process_priority()
         if applied:
-            print(f"[i] Prioridad del motor bajada ({applied}) para no quitar fps a otros programas")
+            print(i18n.tr("[i] Prioridad del motor bajada ({applied}) para no quitar fps a otros programas",
+                          applied=applied))
     nvenc_worker = NvencWorker(config_mgr.data)
     render_queue = asyncio.Queue()
     session_mgr = SessionManager(render_queue)
@@ -894,7 +914,7 @@ async def main(start_recording: bool = False, port: int = 8085, host: str = "127
     store = models_store.get_store()
     if store.migrate(parse_stream_url, Path("urls.txt"), Path("app_state.json"),
                      config_mgr.get_models(enabled_only=False)):
-        print("[i] Lista de modelos migrada a models.yaml (el urls.txt original queda en urls.txt.bak)")
+        print(i18n.tr("[i] Lista de modelos migrada a models.yaml (el urls.txt original queda en urls.txt.bak)"))
 
     # Varios puestos de render; cuántos trabajan lo decide el ajuste "renders a la vez" (en vivo)
     consumer_task = asyncio.gather(*(
@@ -970,7 +990,8 @@ async def main(start_recording: bool = False, port: int = 8085, host: str = "127
                                             session_mgr, stop_event)
                         return
                     if not wait:
-                        print(f"[i] {username} ({platform_name}) no está emitiendo en público ahora mismo.")
+                        print(i18n.tr("[i] {username} ({platform}) no está emitiendo en público ahora mismo.",
+                                      username=username, platform=platform_name))
                         return
                     await asyncio.sleep(float(config_mgr.data["settings"].get("check_interval_seconds", 30)))
 
@@ -1001,10 +1022,12 @@ async def main(start_recording: bool = False, port: int = 8085, host: str = "127
         telegram_task = asyncio.create_task(
             telegram_loop(config_mgr, session_mgr, http_session, stop_event))
 
-        print("=== StreamRecorder iniciado (Ctrl+C para detener) ===")
+        print(i18n.tr("=== StreamRecorder iniciado (Ctrl+C para detener) ==="))
         shown = "127.0.0.1" if host in ("0.0.0.0", "::") else host
-        print(f"[i] Panel web: http://{shown}:{port}" + (" (escucha en toda la red)" if shown != host else ""))
-        print(f"[i] Lista de modelos: {store.path.resolve()}")
+        web_url = f"http://{shown}:{port}" + (
+            i18n.tr(" (escucha en toda la red)") if shown != host else "")
+        print(i18n.tr("[i] Panel web: {url}", url=web_url))
+        print(i18n.tr("[i] Lista de modelos: {path}", path=store.path.resolve()))
 
         try:
             await poll_loop(config_mgr, session_mgr, connectors, stop_event)
@@ -1039,4 +1062,4 @@ if __name__ == "__main__":
         # Como script se mantiene el comportamiento clásico: vigila y graba desde el arranque
         asyncio.run(main(start_recording=True))
     except KeyboardInterrupt:
-        print("\n[i] Deteniendo StreamRecorder...")
+        print(i18n.tr("\n[i] Deteniendo StreamRecorder..."))

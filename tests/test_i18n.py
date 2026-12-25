@@ -110,3 +110,34 @@ def test_legacy_html_is_translated_without_touching_markup():
     assert out.count("<script>") == 1 and out.count("</script>") == 1
     i18n.set_language("es")
     assert i18n.tr_html(html) == html
+
+
+def test_runtime_logs_and_platform_reasons_are_english():
+    """#15: los print y motivos del motor también se traducen con el idioma en inglés."""
+    i18n.set_language("en")
+    assert i18n.tr("[+] Grabando: {name}", name="Modelo-Stripchat") == "[+] Recording: Modelo-Stripchat"
+    assert i18n.tr("[!] Error comprobando {username} ({platform}): {reason}",
+                   username="u", platform="Chaturbate",
+                   reason="the platform took too long") == (
+        "[!] Error checking u (Chaturbate): the platform took too long")
+    assert i18n.tr("En directo, pero está en privado: no hay emisión pública que grabar") == (
+        "Live, but in a private show: there's no public stream to record")
+    assert i18n.tr("En directo, pero solo se puede ver {media}: no se puede grabar",
+                   media="audio") == "Live, but only audio can be watched: it can't be recorded"
+    assert i18n.tr("[-] Limpieza automática ({reason}): {name}", reason="old", name="a.mp4") == (
+        "[-] Automatic cleanup (old): a.mp4")
+    assert i18n.tr("fragmento fMP4 truncado (caja {name})", name="mdat").startswith("fMP4 fragment truncated")
+    i18n.set_language("es")
+    assert i18n.tr("[+] Grabando: {name}", name="Modelo-Stripchat") == "[+] Grabando: Modelo-Stripchat"
+
+
+def test_english_catalog_has_no_duplicate_keys():
+    import ast
+    src = Path(i18n.__file__).read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    for node in tree.body:
+        if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") == "EN":
+            keys = [k.value for k in node.value.keys if isinstance(k, ast.Constant)]
+            assert len(keys) == len(set(keys))
+            return
+    raise AssertionError("EN catalog not found")

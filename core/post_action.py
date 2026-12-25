@@ -11,6 +11,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+from core import i18n
 from core.postprocess import parse_session_name
 
 
@@ -61,8 +62,9 @@ def run(template: str, path: Path, name: str, log_dir: Path,
             args, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
             creationflags=flags, start_new_session=(sys.platform != "win32"),
         )
-        print(f"[i] Acción al terminar lanzada para {name}")
+        print(i18n.tr("[i] Acción al terminar lanzada para {name}", name=name))
         return proc
     except OSError as exc:
-        print(f"[!] Acción al terminar: no se pudo ejecutar «{command}» ({exc})")
+        print(i18n.tr("[!] Acción al terminar: no se pudo ejecutar «{command}» ({exc})",
+                      command=command, exc=exc))
         return None

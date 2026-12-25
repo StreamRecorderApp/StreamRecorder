@@ -11,6 +11,7 @@
     "notification:default",
     "updater:default",
     "process:default",
+    "clipboard-manager:allow-write-text",
     "core:window:allow-set-fullscreen",
     "core:window:allow-is-fullscreen"
   ]

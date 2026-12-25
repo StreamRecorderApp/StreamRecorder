@@ -52,7 +52,9 @@ def start_lag_watchdog(limit: float = 3.0) -> None:
                 reported = True
                 frame = sys._current_frames().get(main_ident)
                 where = "".join(traceback.format_stack(frame)[-6:]) if frame else "?"
-                print(f"[lag] Motor bloqueado {lag:.1f} s en:\n{where}")
+                from core import i18n
+                print(i18n.tr("[lag] Motor bloqueado {lag} s en:\n{where}",
+                              lag=f"{lag:.1f}", where=where))
             elif lag <= limit:
                 reported = False
 
@@ -78,7 +80,9 @@ def run() -> int:
 
     import main as core_main
 
-    print(f"\n=== Motor iniciado {time.strftime('%Y-%m-%d %H:%M:%S')} · datos: {data_dir} · puerto {args.port} ===")
+    from core import i18n
+    print(i18n.tr("\n=== Motor iniciado {time} · datos: {data} · puerto {port} ===",
+                  time=time.strftime('%Y-%m-%d %H:%M:%S'), data=data_dir, port=args.port))
 
     async def runner() -> None:
         start_lag_watchdog()
@@ -106,7 +110,8 @@ def run() -> int:
     except BaseException:
         traceback.print_exc()
         return 1
-    print("=== Motor detenido ===")
+    from core import i18n
+    print(i18n.tr("=== Motor detenido ==="))
     return 0
 
 

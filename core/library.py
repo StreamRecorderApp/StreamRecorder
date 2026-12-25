@@ -183,9 +183,12 @@ def apply_cleanup(
             filenames.remove_output(output_dir, p)
             deleted += 1
             freed += v.size
-            print(f"[-] Limpieza automática ({reason}): {p.name}")
+            from core import i18n
+            print(i18n.tr("[-] Limpieza automática ({reason}): {name}",
+                          reason=i18n.tr(reason), name=p.name))
         except OSError as exc:
-            print(f"[!] No se pudo borrar {p.name}: {exc}")
+            from core import i18n
+            print(i18n.tr("[!] No se pudo borrar {name}: {exc}", name=p.name, exc=exc))
     return deleted, freed
 
 

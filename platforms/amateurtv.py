@@ -21,6 +21,7 @@ from platforms.base import BasePlatform
 from platforms.easystream import (
     EasyStreamClient, EasyStreamError, format_signature, kid_from_init,
 )
+from core import i18n
 from core.config_manager import ffmpeg_proxy_args
 from core.fmp4_fix import has_video
 
@@ -181,7 +182,7 @@ class AmateurTVPlatform(BasePlatform):
             return
         if message:
             self._diag_state[key] = message
-            print(message)
+            print(i18n.tr(message))
         else:
             self._diag_state.pop(key, None)
 
@@ -310,7 +311,8 @@ class AmateurTVPlatform(BasePlatform):
                 # Sin pista de vídeo no se puede unir con lo anterior (ffmpeg no encuentra
                 # el stream). Se descarta ese rato de audio y se sigue con el siguiente tramo.
                 if not discard:
-                    print(f"[i] {username}: la emisión manda solo audio; se descarta hasta que vuelva el vídeo")
+                    print(i18n.tr("[i] {user}: la emisión manda solo audio; se descarta hasta que vuelva el vídeo",
+                                  user=username))
                 discard = True
                 return False
             discard = False
@@ -372,9 +374,11 @@ class AmateurTVPlatform(BasePlatform):
                 if any(w in text for w in ("stream_unavailable", "emisión terminó", "not available")):
                     # La sala figura en directo pero el servidor no ofrece la emisión (show
                     # terminado, reinicio del codificador o privado): no es un fallo de la app.
-                    print(f"[i] {username}: AmateurTV no ofrece la emisión ahora mismo ({text}); se reintenta")
+                    print(i18n.tr("[i] {user}: AmateurTV no ofrece la emisión ahora mismo ({text}); se reintenta",
+                                  user=username, text=text))
                 else:
-                    print(f"[!] {username}: conexión de AmateurTV interrumpida ({text}); se reintenta")
+                    print(i18n.tr("[!] {user}: conexión de AmateurTV interrumpida ({text}); se reintenta",
+                                  user=username, text=text))
             finally:
                 if client is not None:
                     await client.close()
@@ -385,7 +389,8 @@ class AmateurTVPlatform(BasePlatform):
                 self.unrecordable[username.lower()] = (
                     "En directo, pero AmateurTV no ofrece la emisión (el show puede haber terminado o estar en privado)"
                 )
-                print(f"[i] {username}: sin datos tras varios intentos; se cierra la grabación")
+                print(i18n.tr("[i] {user}: sin datos tras varios intentos; se cierra la grabación",
+                              user=username))
                 return
             await asyncio.sleep(_retry_delay(idle_rounds))
 

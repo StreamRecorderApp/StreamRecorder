@@ -18,6 +18,8 @@ import time
 
 import aiohttp
 
+from core import i18n
+
 DEFAULT_TEMPLATE = '{"content": "{title}: {message}"}'
 
 
@@ -58,9 +60,11 @@ async def send(session: aiohttp.ClientSession, url: str, template: str,
             timeout=aiohttp.ClientTimeout(total=timeout),
         ) as resp:
             if resp.status >= 300:
-                print(f"[!] Webhook: HTTP {resp.status} de {url}")
+                print(i18n.tr("[!] Webhook: HTTP {status} de {url}",
+                              status=resp.status, url=url))
                 return False
             return True
     except Exception as exc:  # noqa: BLE001
-        print(f"[!] Webhook: no se pudo enviar a {url}: {exc}")
+        print(i18n.tr("[!] Webhook: no se pudo enviar a {url}: {exc}",
+                      url=url, exc=exc))
         return False

@@ -56,7 +56,9 @@ def load_or_create(config_mgr) -> str:
             if os.name != "nt":
                 os.chmod(path, 0o600)
         except OSError as exc:
-            print(f"[!] No se pudo guardar el token del motor en {path}: {exc}")
+            from core import i18n
+            print(i18n.tr("[!] No se pudo guardar el token del motor en {path}: {exc}",
+                          path=path, exc=exc))
     _TOKEN = tok
     return tok
 

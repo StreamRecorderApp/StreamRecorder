@@ -2026,7 +2026,7 @@ def _age_class(sec: float) -> str:
 
 def _log_lines_html() -> str:
     rows = []
-    for stamp, level, text in reversed(log_buffer.recent(400)):
+    for stamp, level, text in reversed(log_buffer.recent(800)):
         rows.append(f'<div class="log-line lv-{level}"><span class="log-t">{stamp}</span>{escape(text)}</div>')
     return "".join(rows) or '<div class="muted">Sin mensajes todavía.</div>'
 
