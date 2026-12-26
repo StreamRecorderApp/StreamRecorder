@@ -1,12 +1,19 @@
 """Sincronía audio/vídeo al muxear los archivos finales (issue #18)."""
 import asyncio
 import json
+import shutil
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from core import encoders
+
+FFMPEG = shutil.which("ffmpeg")
+FFPROBE = shutil.which("ffprobe")
+requires_ffmpeg = pytest.mark.skipif(FFMPEG is None or FFPROBE is None,
+                                     reason="ffmpeg/ffprobe no disponibles")
 
 
 class _FakeStdout:
@@ -246,3 +253,58 @@ def test_copy_de_archivo_sondea_ambas_pistas_y_segmenta_con_offset(monkeypatch, 
     assert cmd[audio_at - 1] == "-i"
     assert "-itsoffset" not in cmd[video_at:audio_at]
     assert "-f" in cmd and "segment" in cmd and "-reset_timestamps" in cmd
+
+
+def _start_time(ffprobe: str, path: Path, selector: str) -> float | None:
+    """start_time real de una pista (None si no se puede leer)."""
+    res = subprocess.run(
+        [ffprobe, "-v", "error", "-select_streams", selector,
+         "-show_entries", "stream=start_time", "-of", "default=noprint_wrappers=1:nokey=1",
+         str(path)],
+        capture_output=True, text=True, timeout=30,
+    )
+    out = res.stdout.strip()
+    if not out or out == "N/A":
+        return None
+    try:
+        return float(out)
+    except ValueError:
+        return None
+
+
+@requires_ffmpeg
+def test_mux_real_ffmpeg_preserva_offset_con_itsoffset(tmp_path):
+    """Con ffmpeg real: sin -itsoffset se pierde el desfase; con -itsoffset se conserva.
+
+    Es el supuesto en el que se basa el arreglo del issue #18 (retrasar la pista que
+    empieza más tarde en vez de dejar que ffmpeg ponga ambas a 0).
+    """
+    video = tmp_path / "v.mp4"
+    audio = tmp_path / "a.m4a"
+    old = tmp_path / "old.mp4"
+    new = tmp_path / "new.mp4"
+
+    subprocess.run(
+        [FFMPEG, "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=64x64:rate=25:duration=2",
+         "-c:v", "libx264", "-pix_fmt", "yuv420p", str(video)],
+        check=True, timeout=60,
+    )
+    subprocess.run(
+        [FFMPEG, "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+         "-c:a", "aac", str(audio)],
+        check=True, timeout=60,
+    )
+
+    # Comportamiento antiguo: mux plano (ffmpeg pone ambas pistas a start_time 0)
+    subprocess.run([FFMPEG, "-y", "-v", "error", "-i", str(video), "-i", str(audio),
+                    "-c", "copy", str(old)], check=True, timeout=60)
+    # Comportamiento nuevo: retrasar el audio 0.25 s antes de su -i
+    subprocess.run([FFMPEG, "-y", "-v", "error", "-itsoffset", "0.250",
+                    "-i", str(audio), "-i", str(video), "-c", "copy", str(new)],
+                   check=True, timeout=60)
+
+    old_a = _start_time(FFPROBE, old, "a:0")
+    new_a = _start_time(FFPROBE, new, "a:0")
+    assert old_a == pytest.approx(0.0, abs=1e-3)   # sin -itsoffset el desfase se pierde
+    # Con -itsoffset se conserva (~0.25 s; el margen absorbe el priming del AAC, ~0.023 s).
+    assert new_a is not None and 0.20 <= new_a <= 0.28
