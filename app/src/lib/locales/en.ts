@@ -710,5 +710,8 @@ export const en: Record<string, string> = {
   "lib.continueHint": "Continue where you left off",
   "system.copyLog": "Copy log",
   "system.copyLogDone": "Log copied.",
+  "system.copyLogDoneAll": "All logs copied.",
+  "system.copyLogDoneWarn": "Warnings and errors logs copied.",
+  "system.copyLogDoneError": "Errors logs copied.",
   "system.copyLogError": "Couldn't copy the log.",
 };

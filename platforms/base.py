@@ -529,20 +529,20 @@ class BasePlatform(ABC):
         try:
             status, content_type, data = await self._media_fetch(url, headers, timeout=20)
             if status != 200:
-                return False, (f"HTTP {status}" if status else "sin respuesta (red o tiempo de espera)")
+                return False, (f"HTTP {status}" if status else i18n.tr("sin respuesta (red o tiempo de espera)"))
             content_type = (content_type or "").lower()
             if "html" in content_type or "text" in content_type:
-                return False, f"tipo de contenido no multimedia ({content_type})"
+                return False, i18n.tr("tipo de contenido no multimedia ({content_type})", content_type=content_type)
             if not data or len(data) < 100:
-                return False, f"fragmento vacío o demasiado corto ({len(data) if data else 0} bytes)"
+                return False, i18n.tr("fragmento vacío o demasiado corto ({size} bytes)", size=len(data) if data else 0)
 
             # Descartar respuestas de error HTML disfrazadas
             head_sample = data[:64].lower()
             if b"<!doctype" in head_sample or b"<html" in head_sample or b"<error" in head_sample:
-                return False, "la respuesta es HTML, no vídeo"
+                return False, i18n.tr("la respuesta es HTML, no vídeo")
             # Una playlist (p. ej. el anuncio previo de Stripchat) no es vídeo
             if data.lstrip()[:7] == b"#EXTM3U":
-                return False, "la respuesta es una lista HLS, no un fragmento"
+                return False, i18n.tr("la respuesta es una lista HLS, no un fragmento")
 
             # Verificación de integridad elemental para contenedores multimedia
             dest_suffix = dest_file.suffix.lower()

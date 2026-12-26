@@ -10,11 +10,13 @@ import time
 ERROR_MARKERS = ("[!]", "[X]", "Traceback", "Error", "error:", "Exception")
 WARN_MARKERS = ("[aviso]", "[-]", "atascada", "Poco espacio")
 
-_lines: deque[tuple[str, str, str]] = deque(maxlen=800)  # (hora, nivel, texto)
+MAX_LINES = 10000
+
+_lines: deque[tuple[str, str, str]] = deque(maxlen=MAX_LINES)  # (hora, nivel, texto)
 _lock = threading.Lock()
 _installed = False
 # Totales de la sesión: el contador de errores no baja cuando las líneas viejas
-# salen de la ventana de 800 (antes el aviso de la barra lateral parecía decrecer).
+# salen de la ventana (antes el aviso de la barra lateral parecía decrecer).
 _error_total = 0
 _warn_total = 0
 
@@ -90,7 +92,7 @@ class _AsyncioNoiseFilter(logging.Filter):
 
 
 def recent(limit: int | None = None) -> list[tuple[str, str, str]]:
-    """Últimas líneas guardadas; sin límite devuelve todo el búfer (hasta 800)."""
+    """Últimas líneas guardadas; sin límite devuelve todo el búfer."""
     with _lock:
         return list(_lines) if limit is None or limit <= 0 else list(_lines)[-limit:]
 

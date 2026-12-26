@@ -710,5 +710,8 @@ export const es: Record<string, string> = {
   "lib.continueHint": "Seguir desde donde lo dejaste",
   "system.copyLog": "Copiar registro",
   "system.copyLogDone": "Registro copiado.",
+  "system.copyLogDoneAll": "Registro completo copiado (todo).",
+  "system.copyLogDoneWarn": "Registro copiado (avisos y errores).",
+  "system.copyLogDoneError": "Registro copiado (solo errores).",
   "system.copyLogError": "No se pudo copiar el registro.",
 };

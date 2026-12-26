@@ -1406,7 +1406,7 @@ async def recover_orphan_temp_sessions(
                             for f in sdir.rglob("*")
                         ):
                             shutil.rmtree(sdir, ignore_errors=True)
-                            print(f"[i] Eliminada sesión temporal vacía: {sdir.name}")
+                            print(i18n.tr("[i] Eliminada sesión temporal vacía: {name}", name=sdir.name))
                         continue
                     latest_mtime = await asyncio.to_thread(lambda: max(f.stat().st_mtime for f in segs))
                 except OSError:
@@ -2026,9 +2026,9 @@ def _age_class(sec: float) -> str:
 
 def _log_lines_html() -> str:
     rows = []
-    for stamp, level, text in reversed(log_buffer.recent(800)):
+    for stamp, level, text in reversed(log_buffer.recent()):
         rows.append(f'<div class="log-line lv-{level}"><span class="log-t">{stamp}</span>{escape(text)}</div>')
-    return "".join(rows) or '<div class="muted">Sin mensajes todavía.</div>'
+    return "".join(rows) or '<div class="muted">No messages yet.</div>'
 
 
 def _model_state(session_mgr: SessionManager, key: str, active_sessions: list[str]) -> str:
@@ -2460,7 +2460,7 @@ def create_web_app(
             raise
         except Exception:
             import traceback
-            print("[!] Error generando el panel:\n" + traceback.format_exc())
+            print(i18n.tr("[!] Error generando el panel:\n{detail}", detail=traceback.format_exc()))
             return web.Response(
                 text=(
                     '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="3">'
@@ -2747,13 +2747,13 @@ def create_web_app(
 
     async def recording_start(request: web.Request) -> web.Response:
         session_mgr.start_recording()
-        print("[~] Vigilancia y grabación INICIADAS desde el panel.")
+        print(i18n.tr("[~] Vigilancia y grabación INICIADAS desde el panel."))
         raise web.HTTPFound("/?msg_type=ok&msg=" + quote(i18n.tr("Vigilancia y grabación iniciadas.")))
 
     async def recording_stop(request: web.Request) -> web.Response:
         n = session_mgr.active_count()
         session_mgr.stop_recording()
-        print(f"[~] Vigilancia y grabación DETENIDAS desde el panel ({n} grabación(es) cortadas).")
+        print(i18n.tr("[~] Vigilancia y grabación DETENIDAS desde el panel ({n} grabación(es) cortadas).", n=n))
         msg = i18n.tr("Vigilancia detenida.")
         if n:
             msg += i18n.tr(" {n} grabación(es) cerrándose; pasarán a la cola de render.", n=n)
@@ -2959,9 +2959,9 @@ def create_web_app(
             junk_state["found"] = [
                 {**_lib_item(v, out, durations.get(v.path), set()), "reasons": r} for v, r in found
             ]
-            print(f"[i] Revisión de vídeos basura: {len(found)} de {len(videos)}.")
+            print(i18n.tr("[i] Revisión de vídeos basura: {found} de {total}.", found=len(found), total=len(videos)))
         except Exception as exc:
-            print(f"[!] Falló la revisión de vídeos basura: {exc}")
+            print(i18n.tr("[!] Falló la revisión de vídeos basura: {exc}", exc=exc))
         finally:
             junk_state["running"] = False
             junk_state["finished_at"] = time.time()
@@ -3160,7 +3160,7 @@ def create_web_app(
                 except OSError:
                     pass
                 favorites.set_fav(p.relative_to(out.resolve()).as_posix(), False)
-                print(f"[-] Borrado desde la Biblioteca: {p.name}")
+                print(i18n.tr("[-] Borrado desde la Biblioteca: {name}", name=p.name))
             else:
                 return web.json_response({"ok": False, "msg": i18n.tr("Acción desconocida.")})
         except OSError as exc:
@@ -3301,7 +3301,7 @@ def create_web_app(
         except Exception as exc:
             part.unlink(missing_ok=True)
             return web.json_response({"ok": False, "msg": i18n.tr("No se pudo recortar: {exc}", exc=exc)})
-        print(f"[+] Recorte guardado: {dest.name} ({_format_duration(end - start)})")
+        print(i18n.tr("[+] Recorte guardado: {name} ({dur})", name=dest.name, dur=_format_duration(end - start)))
         return web.json_response({"ok": True, "msg": i18n.tr("Recorte guardado ({dur}).", dur=_format_duration(end - start)),
                                   "p": dest.relative_to(out).as_posix(), "name": dest.name})
 

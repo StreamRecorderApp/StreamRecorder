@@ -16,10 +16,11 @@ def test_counters_are_cumulative_after_old_lines_leave_the_buffer():
     tee = log_buffer._Tee(Sink())
     for _ in range(400):
         tee.write("[!] error viejo\n")
-    for _ in range(850):
+    # Push enough normal lines to evict the old errors from the buffer window.
+    for _ in range(log_buffer.MAX_LINES + 50):
         tee.write("línea normal\n")
-    # Los errores antiguos ya salieron de la ventana de 800, pero el acumulado no baja.
-    assert len(log_buffer.recent()) == 800
+    # The old errors left the window, but the cumulative counter must not decrease.
+    assert len(log_buffer.recent()) == log_buffer.MAX_LINES
     assert all(lvl != "error" for _, lvl, _ in log_buffer.recent())
     assert log_buffer.error_count() == 400
     assert log_buffer.totals() == (400, 0)
@@ -36,13 +37,14 @@ def test_recent_without_limit_returns_the_whole_buffer():
         def flush(self):
             pass
     tee = log_buffer._Tee(Sink())
-    for i in range(900):
+    total = log_buffer.MAX_LINES + 100
+    for i in range(total):
         tee.write(f"[aviso] aviso {i}\n")
-    assert len(log_buffer.recent()) == 800
+    assert len(log_buffer.recent()) == log_buffer.MAX_LINES
     assert len(log_buffer.recent(500)) == 500
-    assert len(log_buffer.recent(0)) == 800
-    assert log_buffer.warn_count() == 900
-    assert log_buffer.recent()[-1][2] == "[aviso] aviso 899"
+    assert len(log_buffer.recent(0)) == log_buffer.MAX_LINES
+    assert log_buffer.warn_count() == total
+    assert log_buffer.recent()[-1][2] == f"[aviso] aviso {total - 1}"
     log_buffer.reset_for_tests()
 
 

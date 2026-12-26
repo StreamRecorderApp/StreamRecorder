@@ -158,6 +158,11 @@
     if (isHls && !video.canPlayType("application/vnd.apple.mpegurl") && Hls.isSupported()) {
       const hls = new Hls({
         enableWorker: true,
+        // The proxy serves plain HLS (no LL-HLS blocking), so keep low-latency mode off
+        // and stay close to the live edge to avoid requesting expired segments (HTTP 410).
+        lowLatencyMode: false,
+        liveSyncDurationCount: 3,
+        liveMaxLatencyDurationCount: 10,
         // La red y la plataforma fallan de vez en cuando: dejar que hls.js reintente antes de
         // dar la casilla por perdida (y, si aun así falla, se reabre con un enlace nuevo).
         manifestLoadingMaxRetry: 6,
@@ -319,7 +324,12 @@
       else if (!missingSince[c.name]) missingSince[c.name] = now;
       const gone = !!missingSince[c.name] && now - missingSince[c.name] > GONE_MS;
       const next = gone ? "gone" : frozen ? "frozen" : undefined;
-      if (stalled[c.name] !== next) stalled[c.name] = next;
+      if (stalled[c.name] !== next) {
+        stalled[c.name] = next;
+        // A frozen player (common when LL-HLS segments expire / 410) won't recover on its
+        // own; reopen the cell with a fresh URL instead of staying stuck on "stream stopped".
+        if (next === "frozen") retry(c);
+      }
     }
   }
 
