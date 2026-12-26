@@ -1,0 +1,69 @@
+name: Moderate malicious comments
+
+on:
+  issue_comment:
+    types: [created, edited]
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  moderate:
+    name: Detect and remove malicious comments
+    runs-on: ubuntu-latest
+    if: ${{ !github.event.comment.deleted }}
+    steps:
+      - name: Check comment for malicious patterns
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const body = context.payload.comment?.body || '';
+            const author = context.payload.comment?.user?.login || '';
+            const nodeId = context.payload.comment?.node_id;
+            const commentId = context.payload.comment?.id;
+
+            // Strong indicators of PowerShell/download-cradle malware spam
+            const patterns = [
+              /\b(?:iex|invoke-expression)\b[\s\S]{0,120}\b(?:irm|iwr|invoke-restmethod|invoke-webrequest|downloadstring|downloadfile|start-bitstransfer|new-object\s+net\.webclient)\b/i,
+              /\b(?:irm|iwr|invoke-restmethod|invoke-webrequest|downloadstring|downloadfile)\b[\s\S]{0,120}\b(?:iex|invoke-expression)\b/i,
+              /\b(?:iex|invoke-expression)\b\s*\(\s*\(?\s*["']?(?:irm|iwr)\b/i,
+              /powershell[^\n]{0,200}\b(?:iex|irm|iwr|invoke-expression|downloadstring)\b/i,
+              /\b(?:curl|wget)\b[^\n]{0,200}\|\s*(?:sh|bash|powershell|pwsh|cmd)\b/i,
+              /\bSet-ExecutionPolicy\b[^\n]{0,120}\b(?:Bypass|Unrestricted)\b/i,
+            ];
+
+            const matched = patterns.filter((p) => p.test(body));
+            if (matched.length === 0) {
+              core.info('No malicious patterns detected.');
+              return;
+            }
+
+            core.warning(`Malicious pattern detected in comment ${commentId} by @${author}.`);
+
+            // Minimize the comment as spam (keeps an audit trail, hides content).
+            try {
+              await github.graphql(
+                `mutation($id: ID!) {
+                  minimizeComment(input: {subjectId: $id, classifier: SPAM}) {
+                    minimizedComment { isMinimized }
+                  }
+                }`,
+                { id: nodeId }
+              );
+              core.info('Comment minimized as spam.');
+            } catch (error) {
+              core.warning(`Could not minimize comment: ${error.message}`);
+            }
+
+            // Delete the comment to remove the malicious payload completely.
+            try {
+              await github.request('DELETE /repos/{owner}/{repo}/issues/comments/{comment_id}', {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: commentId,
+              });
+              core.info('Comment deleted.');
+            } catch (error) {
+              core.warning(`Could not delete comment: ${error.message}`);
+            }
