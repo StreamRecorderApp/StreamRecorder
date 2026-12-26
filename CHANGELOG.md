@@ -3,6 +3,21 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.13.4 - 2026-12-26
+
+### Fixed
+- Recordings: audio and video could drift out of sync in the final merged and remuxed files. The
+  engine now preserves the source's cross-track offset when muxing, so the audio stays aligned with
+  the video (issue #18).
+- Rendering page: the "N videos waiting to merge" banner counted every rendered candidate, even ones
+  whose merge window had already passed while nothing was recording, so it could stay visible while
+  the app was idle. It now counts only the videos that are actually still waiting (issue #19).
+- Rendering page: a long copy of the final file to another drive (`.rendering.tmp.mp4`) showed no
+  progress and could look like the render had already finished. The render now reports a "Saving
+  file" stage until the file is fully written (issue #19).
+- Notifications: long text could overflow the toast, and many toasts at once could stack up without
+  limit. Toasts now wrap their text and are capped to a few at a time (issue #19).
+
 ## 0.13.3 - 2026-12-26
 
 ### Fixed
