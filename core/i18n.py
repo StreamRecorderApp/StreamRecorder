@@ -205,6 +205,7 @@ EN: dict[str, str] = {
     "Renderizando": "Rendering",
     "Uniendo sin recodificar": "Merging without re-encoding",
     "Uniendo fragmentos": "Merging fragments",
+    "Guardando archivo": "Saving file",
     "Analizando": "Analyzing",
     "Preparando…": "Preparing…",
     "Vídeo final: {dur}": "Final video: {dur}",

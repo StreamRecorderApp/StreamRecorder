@@ -41,7 +41,7 @@
   {#each app.toasts as t (t.id)}
     <button type="button" class="toast {t.kind}" class:clickable={!!t.target} onclick={() => openToast(t.target)}>
       <Icon name={t.kind === "ok" ? "check" : "alert"} size={16} />
-      <span>{t.text}</span>
+      <span class="toast-text">{t.text}</span>
     </button>
   {/each}
 </div>
@@ -51,10 +51,11 @@
   .dialog { width: min(460px, 92vw); box-shadow: 0 20px 60px rgba(0,0,0,.5); }
   .dialog p { line-height: 1.5; margin: 0 0 18px; }
   .actions { display: flex; justify-content: flex-end; gap: 8px; }
-  .toasts { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 300; max-width: 440px; }
-  .toast { display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--border); box-shadow: 0 10px 30px rgba(0,0,0,.45); line-height: 1.4; animation: slide .18s ease-out; text-align: left; color: var(--text); font: inherit; }
+  .toasts { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 300; width: min(440px, calc(100vw - 36px)); }
+  .toast { display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--border); box-shadow: 0 10px 30px rgba(0,0,0,.45); line-height: 1.4; animation: slide .18s ease-out; text-align: left; color: var(--text); font: inherit; max-width: 100%; }
   .toast.clickable { cursor: pointer; }
   .toast.clickable:hover { border-color: var(--accent); }
+  .toast-text { min-width: 0; overflow-wrap: anywhere; word-break: break-word; white-space: pre-wrap; }
   .toast.ok { border-color: rgba(34,197,94,.45); }
   .toast.ok :global(svg) { color: var(--green); flex-shrink: 0; margin-top: 2px; }
   .toast.warn, .toast.error { border-color: rgba(245,158,11,.5); }

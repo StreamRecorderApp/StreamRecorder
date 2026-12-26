@@ -3414,16 +3414,72 @@ def create_web_app(
     return app
 
 
+def busy_model_keys(session_mgr, render_queue, temp_root: Path) -> set[str]:
+    """Modelos con algo pendiente (grabando/cola/render/temporal reciente), normalizados."""
+    from core.postprocess import parse_session_name, clean_model_key
+
+    busy = {clean_model_key(k) for k, t in session_mgr.active_sessions.items() if not t.done()}
+    names = [str(e[1]) for e in list(getattr(render_queue, "_queue", []))
+             if isinstance(e, (tuple, list)) and len(e) >= 2]
+    names += list(getattr(session_mgr, "render_progress", {}).keys())
+    for name in names:
+        parsed = parse_session_name(name)
+        if parsed:
+            busy.add(parsed[0])
+    try:
+        if temp_root.exists():
+            now = time.time()
+            for d in temp_root.iterdir():
+                v = d / "video"
+                if d.is_dir() and v.exists() and now - v.stat().st_mtime < 600:
+                    parsed = parse_session_name(d.name)
+                    if parsed:
+                        busy.add(parsed[0])
+    except OSError:
+        pass
+    return busy
+
+
+def count_pending_merge_candidates(
+    candidates_file: Path,
+    *,
+    busy_models: set[str],
+    gap_minutes: float,
+    now: float | None = None,
+) -> int:
+    """Cuenta vídeos renderizados que aún esperan poder unirse con otro trozo.
+
+    Solo cuenta candidatos existentes cuyo modelo sigue ocupado o cuyo margen de
+    unión todavía no venció. Así no se muestra el aviso cuando no hay nada pendiente.
+    """
+    try:
+        items = json.loads(candidates_file.read_text(encoding="utf-8"))
+    except Exception:
+        return 0
+    if not isinstance(items, list):
+        return 0
+    gap = max(0.0, float(gap_minutes)) * 60
+    ref = time.time() if now is None else float(now)
+    n = 0
+    for c in items:
+        if not isinstance(c, dict):
+            continue
+        path = c.get("path")
+        if not path or not Path(path).exists():
+            continue
+        model = str(c.get("model") or "")
+        end = float(c.get("start") or 0.0) + float(c.get("duration") or 0.0)
+        if model in busy_models or (gap > 0 and ref - end < gap):
+            n += 1
+    return n
+
+
 def _merge_info_html(config_mgr: ConfigManager) -> str:
     st = config_mgr.data["settings"]
     gap = float(st.get("merge_gap_minutes", 10))
     min_s = float(st.get("min_recording_seconds", 0))
     cand = Path(config_mgr.data["paths"]["temp_dir"]) / ".render_candidates.json"
-    try:
-        import json as _json
-        n = len(_json.loads(cand.read_text(encoding="utf-8")))
-    except Exception:
-        n = 0
+    n = count_pending_merge_candidates(cand, busy_models=set(), gap_minutes=gap)
     parts = []
     parts.append(f"Une cortes separados menos de {gap:g} min" if gap > 0 else "Unir cortes: desactivado")
     parts.append(f"descarta vídeos de menos de {min_s:g} s" if min_s > 0 else "no descarta vídeos cortos")

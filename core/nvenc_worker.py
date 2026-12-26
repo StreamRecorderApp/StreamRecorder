@@ -947,6 +947,7 @@ class NvencWorker:
                     # Mover a otra unidad copia el archivo entero: se copia con un nombre temporal
                     # y se renombra al final, para que un corte a mitad no deje un vídeo a medias
                     # con el nombre definitivo (al reabrir se tomaría por hecho y se borrarían los trozos)
+                    report(stage="Guardando archivo", done=total, total=total, speed=None)
                     part = out_file.parent / f".{out_file.stem}.rendering.tmp.mp4"
                     if self._dest_lock is None:
                         self._dest_lock = asyncio.Lock()

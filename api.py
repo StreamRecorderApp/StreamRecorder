@@ -433,7 +433,12 @@ def register_api(
         history = [{**{k: v for k, v in h.items() if k != "path"}, "p": _hist_paths.get(h.get("path"))} for h in hist]
         try:
             def _pending_merges() -> int:
-                return len(json.loads((temp_root / ".render_candidates.json").read_text(encoding="utf-8")))
+                busy = wp.busy_model_keys(session_mgr, render_queue, temp_root)
+                return wp.count_pending_merge_candidates(
+                    temp_root / ".render_candidates.json",
+                    busy_models=busy,
+                    gap_minutes=float(st.get("merge_gap_minutes", 10)),
+                )
             pending_merge = await asyncio.to_thread(_pending_merges)
         except Exception:
             pending_merge = 0

@@ -77,9 +77,11 @@ export function watchLive(name: string) {
 }
 
 let toastId = 0;
+const MAX_TOASTS = 5;
 export function toast(text: string, kind: Toast["kind"] = "ok", ms = 4500, target: string | null = null) {
   const id = ++toastId;
   app.toasts.push({ id, kind, text, target });
+  if (app.toasts.length > MAX_TOASTS) app.toasts = app.toasts.slice(-MAX_TOASTS);
   setTimeout(() => {
     app.toasts = app.toasts.filter((t) => t.id !== id);
   }, ms);
