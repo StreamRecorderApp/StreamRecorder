@@ -213,6 +213,7 @@ def _live_diag(e: dict, slot: str, ok: bool, detail: str = "", now: float | None
     """
     diag = e.setdefault("diag", {})
     label = _live_label(e)
+    slot = i18n.tr(slot)
     if ok:
         prev = diag.pop(slot, None)
         if prev and prev.get("logged"):
@@ -723,12 +724,12 @@ def register_api(
         return ok(i18n.tr("Aviso de prueba enviado."))
 
     async def get_log(request: web.Request) -> web.Response:
-        # Por defecto se devuelve el búfer completo (800 líneas) para que copiar el
-        # registro no se quede a medias y los recuentos coincidan con lo mostrado.
+        # Por defecto se devuelve el búfer completo para que copiar el registro
+        # no se quede a medias y los recuentos coincidan con lo mostrado.
         try:
-            limit = max(1, min(800, int(request.query.get("limit", "800"))))
+            limit = max(1, min(log_buffer.MAX_LINES, int(request.query.get("limit", str(log_buffer.MAX_LINES)))))
         except ValueError:
-            limit = 800
+            limit = log_buffer.MAX_LINES
         lines = [{"t": t, "level": lv, "text": tx} for t, lv, tx in reversed(log_buffer.recent(limit))]
         errors, warnings = log_buffer.totals()
         return web.json_response({"lines": lines, "errors": errors, "warnings": warnings})
@@ -784,7 +785,7 @@ def register_api(
     async def _fetch_playlist_result(conn, url: str) -> tuple[str, str]:
         """(texto, motivo) de una lista del visor; el texto queda vacío si falló."""
         if not await _safe_remote_url(url):
-            return "", "destino no permitido"
+            return "", i18n.tr("destino no permitido")
         try:
             status, _, body = await conn._media_fetch(url, _live_headers(conn, url), timeout=10)
         except asyncio.CancelledError:
@@ -793,9 +794,9 @@ def register_api(
             text = str(exc).strip()
             return "", (f"{type(exc).__name__}: {text[:120]}" if text else type(exc).__name__)
         if status != 200:
-            return "", (f"HTTP {status}" if status else "sin respuesta (red o tiempo de espera)")
+            return "", (f"HTTP {status}" if status else i18n.tr("sin respuesta (red o tiempo de espera)"))
         if not body:
-            return "", "respuesta vacía"
+            return "", i18n.tr("respuesta vacía")
         # Una lista de reproducción nunca es grande: se corta para que una respuesta
         # manipulada no llene la memoria.
         return body[: 1 << 20].decode("utf-8", errors="replace"), ""
@@ -850,7 +851,7 @@ def register_api(
         if not e or e["key"] not in session_mgr.live_urls:
             raise web.HTTPNotFound()
         conn = e["connector"]
-        slot = f"lista de {'vídeo' if track == 'video' else 'audio'}"
+        slot = i18n.tr("lista de vídeo" if track == "video" else "lista de audio")
         last_why = ""
         for _ in range(15):  # al empezar puede dar el anuncio unos segundos
             url = e["url"] if track == "video" else e.get("audio")
@@ -861,7 +862,7 @@ def register_api(
                 last_why = why
                 _live_diag(e, slot, False, why)
             elif "#EXTM3U" not in text:
-                last_why = "la respuesta no es una lista HLS (#EXTM3U ausente)"
+                last_why = i18n.tr("la respuesta no es una lista HLS (#EXTM3U ausente)")
                 _live_diag(e, slot, False, last_why)
             else:
                 _live_diag(e, slot, True)
@@ -942,7 +943,7 @@ def register_api(
         if u not in e.get("urls", {}):
             raise web.HTTPForbidden()
         conn = e["connector"]
-        seg = u.split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1][:60] or "segmento"
+        seg = u.split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1][:60] or i18n.tr("segmento")
         if conn._browser() is not None:
             # CDN que filtra por huella TLS (Chaturbate): el segmento es finito, se pide
             # entero con el cliente de navegador y se devuelve tal cual.
@@ -954,7 +955,7 @@ def register_api(
                 )
             except web.HTTPException as exc:
                 _live_diag(e, "segmento", False,
-                           f"{seg}: destino no permitido" if exc.status == 403
+                           f"{seg}: {i18n.tr('destino no permitido')}" if exc.status == 403
                            else f"{seg}: HTTP {exc.status}")
                 raise
             except asyncio.CancelledError:
@@ -965,11 +966,11 @@ def register_api(
                            f"{seg}: {type(exc).__name__}: {detail[:100]}")
                 raise web.HTTPBadGateway()
             if status != 200:
-                why = f"HTTP {status}" if status else "sin respuesta (red o tiempo de espera)"
+                why = f"HTTP {status}" if status else i18n.tr("sin respuesta (red o tiempo de espera)")
                 _live_diag(e, "segmento", False, f"{seg}: {why}")
                 raise web.HTTPBadGateway()
             if not data:
-                _live_diag(e, "segmento", False, f"{seg}: respuesta vacía")
+                _live_diag(e, "segmento", False, f"{seg}: {i18n.tr('respuesta vacía')}")
                 raise web.HTTPBadGateway()
             _live_diag(e, "segmento", True)
             return web.Response(body=data, headers={
@@ -1003,8 +1004,9 @@ def register_api(
                     return response
                 except Exception as exc:
                     # El CDN cortó el segmento a mitad: el reproductor verá el error y reintentará.
+                    detail = f"{type(exc).__name__}: {str(exc)[:100]}"
                     _live_diag(e, "segmento", False,
-                               f"{seg}: corte a mitad ({type(exc).__name__}: {str(exc)[:100]})")
+                               f"{seg}: {i18n.tr('corte a mitad ({detail})', detail=detail)}")
                     return response
                 try:
                     await response.write_eof()
@@ -1013,7 +1015,7 @@ def register_api(
                 return response
         except web.HTTPException as exc:
             if exc.status == 403:
-                reason = "destino no permitido"
+                reason = i18n.tr("destino no permitido")
             else:
                 reason = getattr(exc, "reason", "") or f"HTTP {exc.status}"
             _live_diag(e, "segmento", False, f"{seg}: {reason}")

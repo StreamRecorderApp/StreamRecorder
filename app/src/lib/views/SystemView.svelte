@@ -24,7 +24,7 @@
 
   async function load() {
     try {
-      const res = await get<LogPayload>("/api/log?limit=800");
+      const res = await get<LogPayload>("/api/log?limit=10000");
       lines = res.lines;
       totalErr = res.errors ?? null;
       totalWarn = res.warnings ?? null;
@@ -48,21 +48,32 @@
   const lvIcon = { info: "log", warn: "alert", error: "close" };
 
   async function copyLog() {
-    // Copia el búfer completo del motor (no solo lo cargado hace 3 s) en orden
-    // cronológico y con nivel. El plugin de Tauri no pide permisos al portapapeles
-    // como hacía navigator.clipboard dentro de WebView2.
+    // Copies the full engine buffer in chronological order and only for the
+    // currently selected tab (All / Warnings and errors / Errors).
     let all = lines;
     try {
-      all = (await get<LogPayload>("/api/log?limit=800")).lines;
+      all = (await get<LogPayload>("/api/log?limit=10000")).lines;
     } catch {}
-    const text = [...all].reverse().map((l) => `${l.t} [${l.level}] ${l.text}`).join("\n");
+    const filtered =
+      level === "all"
+        ? all
+        : level === "error"
+          ? all.filter((l) => l.level === "error")
+          : all.filter((l) => l.level !== "info");
+    const text = [...filtered].reverse().map((l) => `${l.t} [${l.level}] ${l.text}`).join("\n");
+    const doneKey =
+      level === "all"
+        ? "system.copyLogDoneAll"
+        : level === "error"
+          ? "system.copyLogDoneError"
+          : "system.copyLogDoneWarn";
     try {
       await copyToClipboard(text);
-      toast(t("system.copyLogDone"));
+      toast(t(doneKey));
     } catch {
       try {
         await navigator.clipboard.writeText(text);
-        toast(t("system.copyLogDone"));
+        toast(t(doneKey));
       } catch {
         toast(t("system.copyLogError"), "warn");
       }
