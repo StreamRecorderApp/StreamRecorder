@@ -161,3 +161,80 @@ def test_reporte_de_huecos_incluye_sesion_pista_y_si_se_cerro(capsys):
     out = capsys.readouterr().out
     assert "[!] Modelo-Chaturbate-session (audio): hueco de tiempo de 1.50s en la pista 1 " \
            "en t=3.00s sin cerrar" in out
+
+
+def _init_avc(width=1280, height=720, tid=1, scale=90000):
+    """Segmento de inicio mínimo con una pista de vídeo H.264 (avc1) legible por _video_track."""
+    avcc = _box(b"avcC", b"\x01\x64\x00\x1f\xff\xe0\x00")
+    avc1 = _box(b"avc1", b"\x00" * 24 + struct.pack(">HH", width, height)
+                + b"\x00" * (78 - 28) + avcc)
+    stsd = _box(b"stsd", b"\x00" * 4 + struct.pack(">I", 1) + avc1)
+    stbl = _box(b"stbl", stsd)
+    minf = _box(b"minf", stbl)
+    hdlr = _box(b"hdlr", b"\x00" * 8 + b"vide" + b"\x00" * 12)
+    mdhd = _box(b"mdhd", b"\x00" * 12 + struct.pack(">I", scale))
+    mdia = _box(b"mdia", hdlr + mdhd + minf)
+    tkhd = _box(b"tkhd", b"\x00" * 12 + struct.pack(">I", tid))
+    trak = _box(b"trak", tkhd + mdia)
+    return _box(b"moov", trak)
+
+
+def _fmp4_frag_con_cto(samples, version=0, seq=1):
+    """Como _fmp4_frag pero con composition time offset por muestra (firmado en versión 1)."""
+    trafs = b""
+    for tid, tfdt, durations, ctos in samples:
+        tfhd = _box(b"tfhd", struct.pack(">II", 0x00020000, tid))
+        tfdt_box = _box(b"tfdt", b"\x01\x00\x00\x00" + struct.pack(">Q", tfdt))
+        flags = 0x300 | 0x800
+        trun = bytes([version]) + flags.to_bytes(3, "big") + struct.pack(">I", len(durations))
+        fmt = ">i" if version == 1 else ">I"
+        for dur, cto in zip(durations, ctos):
+            trun += struct.pack(">I", dur) + struct.pack(">I", 4) + struct.pack(fmt, cto)
+        trafs += _box(b"traf", tfhd + tfdt_box + _box(b"trun", trun))
+    moof = _box(b"moof", _box(b"mfhd", struct.pack(">II", 0, seq)) + trafs)
+    return moof + _box(b"mdat", b"\x00" * 32)
+
+
+def _trafs_de(data):
+    for typ, b, e in _boxes(data, 0, len(data)):
+        if typ == b"moof":
+            for t2, b2, e2 in _boxes(data, b, e):
+                if t2 == b"traf":
+                    info = _parse_traf(data, b2, e2, b - 8)
+                    if info is not None:
+                        yield info
+
+
+def test_parsea_cto_positivo_de_la_primera_muestra():
+    data = _fmp4_frag_con_cto([(1, 1000, [90000], [3060])])
+    info = next(_trafs_de(data))
+    assert info["first_cto"] == 3060
+
+
+def test_parsea_cto_negativo_en_trun_version_1():
+    data = _fmp4_frag_con_cto([(1, 100000, [90000], [-3000])], version=1)
+    info = next(_trafs_de(data))
+    assert info["first_cto"] == -3000
+
+
+def test_primer_pts_incluye_cto_y_sobrevive_a_reinicios():
+    fixer = TimelineFixer()
+    fixer.process(_init_fmp4())
+    fixer.process(_fmp4_frag_con_cto([(1, 1000, [90000], [3060]), (2, 500, [48000], [0])]))
+    # Reinicio hacia atrás: el tfdt se corrige, pero first_pts conserva el CTO de la primera muestra.
+    fixer.process(_fmp4_frag_con_cto([(1, 0, [90000], [90]), (2, 0, [48000], [0])]))
+    assert fixer.first_pts[1] == 1000 + 3060
+    assert fixer.first_pts[2] == 500
+
+
+def test_scan_fragments_devuelve_inicio_de_video_con_cto(tmp_path):
+    from core.fmp4_fix import scan_fragments
+
+    init = tmp_path / "000000_init.mp4"
+    init.write_bytes(_init_avc())
+    frag = tmp_path / "000001.m4s"
+    frag.write_bytes(_fmp4_frag_con_cto([(1, 90000, [90000], [3060])]))
+    scan = scan_fragments([init, frag])
+    assert scan is not None
+    assert scan["video_start"] == (90000 + 3060) / 90000
+    assert scan["runs"] == [(0.0, None, 1280, 720)]

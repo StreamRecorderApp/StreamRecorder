@@ -1,5 +1,6 @@
 import asyncio
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -285,14 +286,25 @@ class NvencWorker:
         # La decodificación va a la GPU: recodificar es lo único que gasta procesador de verdad
         # (un minuto de 1080p pasa de ~63 s de CPU a ~0,4 s con GPU). Si la GPU falla con un
         # archivo raro, se reintenta con el procesador.
+        video_start = None
+        if has_audio and merged_audio is not None:
+            video_start = await asyncio.to_thread(
+                self._stream_start_time, merged_video, "v:0", key)
+            audio_start = await asyncio.to_thread(
+                self._stream_start_time, merged_audio, "a:0")
+            video_delay, audio_delay = self._sync_delays(video_start, audio_start)
+        else:
+            video_delay, audio_delay = 0.0, 0.0
+
         async def run(hw_args: list[str], variant_args: list[str]) -> tuple[bool, str]:
             pre_args = encoders.input_args(encoder, hw_args)
             filter_now = encoders.video_filter(encoder, vf, hw_args=hw_args)
             cmd = [self.ffmpeg_path, "-y", "-nostats", "-progress", "pipe:1",
                    *pre_args,
-                   *(["-decryption_key", key] if key else []), "-i", str(merged_video)]
+                   *(["-decryption_key", key] if key else []),
+                   *self._delay_args(video_delay), "-i", str(merged_video)]
             if has_audio:
-                cmd.extend(["-i", str(merged_audio)])
+                cmd.extend([*self._delay_args(audio_delay), "-i", str(merged_audio)])
             cmd.extend(["-map", "0:v:0"])
             cmd.extend(["-map", "1:a?"] if has_audio else ["-map", "0:a?"])
             cmd.extend(["-c:v", encoder, *variant_args, *encoder_extra])
@@ -385,6 +397,49 @@ class NvencWorker:
             return real if real > 0 else None
         except Exception:
             return None
+
+    def _stream_start_time(self, media: Path, selector: str, key: str | None = None) -> float | None:
+        """Primer PTS (en segundos, reloj de la fuente) de la pista indicada."""
+        try:
+            res = subprocess.run(
+                [self._ffprobe_path(), "-v", "error", *(["-decryption_key", key] if key else []),
+                 "-select_streams", selector, "-show_entries", "stream=start_time:format=start_time",
+                 "-of", "json", str(media)],
+                capture_output=True, text=True, timeout=60,
+            )
+            doc = json.loads(res.stdout or "{}")
+            candidates = [s.get("start_time") for s in doc.get("streams", [])]
+            candidates.append(doc.get("format", {}).get("start_time"))
+            for raw in candidates:
+                try:
+                    value = float(raw)
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(value):
+                    return value
+        except Exception:
+            pass
+        return None
+
+    @staticmethod
+    def _sync_delays(video_start: float | None, audio_start: float | None) -> tuple[float, float]:
+        """Retrasos (vídeo, audio) para conservar la diferencia de inicio entre pistas.
+
+        ffmpeg normaliza cada entrada a 0 por separado si no se le indica lo contrario, y en
+        directos HLS el audio y el vídeo suelen empezar con ~0,25 s de diferencia. Se retrasa
+        la pista que empieza más tarde para que el resultado mantenga ese desfase."""
+        if video_start is None or audio_start is None:
+            return 0.0, 0.0
+        delta = audio_start - video_start
+        if delta > 0.001:
+            return 0.0, delta
+        if delta < -0.001:
+            return -delta, 0.0
+        return 0.0, 0.0
+
+    @staticmethod
+    def _delay_args(delay: float) -> list[str]:
+        return ["-itsoffset", f"{delay:.6f}"] if delay > 0 else []
 
     @staticmethod
     def _decryption_key(video_dir: Path) -> str | None:
@@ -501,13 +556,26 @@ class NvencWorker:
 
     async def _copy_render(self, video_input: str, merged_audio: Path | None, formatted_name: str,
                            out_file: Path, job_id: str, runs, feed=None, key: str | None = None,
-                           work_dir: Path | None = None, on_time=None) -> bool:
+                           work_dir: Path | None = None, on_time=None,
+                           video_start: float | None = None) -> bool:
         """Une sin recodificar. Si la resolución cambia a mitad, crea un vídeo por cada tramo.
         `video_input` es un archivo o "pipe:0" (entonces `feed` le manda los trozos).
         `work_dir` es donde se escriben los temporales (disco de la sesión); al destino solo
         se mueven al final, de uno en uno. `on_time(segundos)` recibe el progreso real."""
-        inputs = [*(["-decryption_key", key] if key else []), "-i", video_input] + (
-            ["-i", str(merged_audio)] if merged_audio else [])
+        if merged_audio:
+            if video_input != "pipe:0":
+                video_start = await asyncio.to_thread(
+                    self._stream_start_time, Path(video_input), "v:0", key)
+            audio_start = await asyncio.to_thread(
+                self._stream_start_time, merged_audio, "a:0")
+            video_delay, audio_delay = self._sync_delays(video_start, audio_start)
+        else:
+            video_delay, audio_delay = 0.0, 0.0
+        inputs = [
+            *(["-decryption_key", key] if key else []),
+            *self._delay_args(video_delay), "-i", video_input,
+            *([*self._delay_args(audio_delay), "-i", str(merged_audio)] if merged_audio else []),
+        ]
         maps = ["-map", "0:v:0", "-map", "1:a?" if merged_audio else "0:a?"]
 
         # [(archivo temporal, destino, nombre)]
@@ -807,7 +875,8 @@ class NvencWorker:
                         report(stage="Uniendo sin recodificar", done=None, total=total, speed=None)
                         if await self._copy_render("pipe:0", audio_arg, formatted_name, out_file, job_id,
                                                    scan["runs"], feed=self._make_feed(video_chunks, join_gaps),
-                                                   key=key, work_dir=session_dir, on_time=copy_time):
+                                                   key=key, work_dir=session_dir, on_time=copy_time,
+                                                   video_start=scan.get("video_start")):
                             report(stage="Uniendo sin recodificar", done=total, total=total, speed=None)
                             await asyncio.to_thread(self._cleanup_session, session_dir, formatted_name)
                             return True

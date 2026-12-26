@@ -35,7 +35,7 @@ def _parse_traf(buf, b: int, e: int, moof_start: int = 0) -> dict | None:
     """track_id, posición/versión del tfdt, valor y duración del fragmento (si se puede saber),
     y posición/tamaño de su primera muestra (first_off/first_size)."""
     info = {"track": None, "tfdt_pos": None, "tfdt_ver": 0, "tfdt": None, "dur": None,
-            "first_off": None, "first_size": None}
+            "first_off": None, "first_size": None, "first_cto": 0}
     default_dur = None
     default_size = None
     base = moof_start
@@ -62,6 +62,7 @@ def _parse_traf(buf, b: int, e: int, moof_start: int = 0) -> dict | None:
             info["tfdt_pos"] = cb + 4
             info["tfdt"] = struct.unpack_from(">Q" if ver == 1 else ">I", buf, cb + 4)[0]
         elif typ == b"trun":
+            version = buf[cb]
             flags = int.from_bytes(buf[cb + 1:cb + 4], "big")
             count = struct.unpack_from(">I", buf, cb + 4)[0]
             off = cb + 8
@@ -72,6 +73,11 @@ def _parse_traf(buf, b: int, e: int, moof_start: int = 0) -> dict | None:
             if flags & 0x04:
                 off += 4  # first-sample-flags
             per = 4 * sum(bool(flags & f) for f in (0x100, 0x200, 0x400, 0x800))
+            if flags & 0x800 and count:
+                # El primer PTS es tfdt + composición de la primera muestra (no solo tfdt).
+                cto_pos = off + 4 * sum(bool(flags & f) for f in (0x100, 0x200, 0x400))
+                cto_fmt = ">i" if version == 1 else ">I"
+                info["first_cto"] = struct.unpack_from(cto_fmt, buf, cto_pos)[0]
             if info["first_off"] is None and count:
                 if flags & 0x200:
                     size_pos = off + (4 if flags & 0x100 else 0)
@@ -135,6 +141,7 @@ class TimelineFixer:
         self.next_expected: dict[int, int] = {}
         self.valid_expected: dict[int, bool] = {}
         self.first: dict[int, int] = {}
+        self.first_pts: dict[int, int] = {}
         self.last_dur: dict[int, int] = {}
         self.timescale: dict[int, int] = {}
         self.jumps = 0
@@ -230,6 +237,7 @@ class TimelineFixer:
                     elif 0 <= adj < 2 ** 32:
                         struct.pack_into(">I", buf, info["tfdt_pos"], adj)
                 self.first.setdefault(tid, adj)
+                self.first_pts.setdefault(tid, adj + (info["first_cto"] or 0))
                 self.frags.append((tid, adj, info["first_off"], info["first_size"]))
                 dur = info["dur"] or self.last_dur.get(tid, 0)
                 if info["dur"]:
@@ -498,5 +506,11 @@ def scan_fragments(files: list[Path], close_gaps: bool = True) -> dict | None:
                     runs.append([t, None, *res])
     if video is None:
         return None
+    video_start = None
+    vid = video["track"]
+    if vid in fixer.first_pts:
+        scale = fixer.timescale.get(vid)
+        if scale:
+            video_start = fixer.first_pts[vid] / scale
     return {"runs": [tuple(r) for r in runs], "duration": fixer.duration(),
-            "jumps": fixer.jumps, "gaps": fixer.gaps}
+            "jumps": fixer.jumps, "gaps": fixer.gaps, "video_start": video_start}
