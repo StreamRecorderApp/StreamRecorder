@@ -3,6 +3,18 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.13.5 - 2026-12-26
+
+### Added
+- Update window: when a new version is detected on startup, or when you press "Update" in
+  System, the app now opens a window with the rendered patch notes and an "Update now" button.
+  You can close it with "Later", the close button, Esc or by clicking outside; a dismissed version
+  is not reopened automatically on later launches (the update stays available in System and a
+  small dot marks the System entry in the sidebar). While installing, the same window shows the
+  download progress and cannot be closed until it finishes.
+- Patch notes are shown in the app's selected language (English or Spanish) and rendered as
+  Markdown (headings, lists, bold, code and issue links).
+
 ## 0.13.4 - 2026-12-26
 
 ### Fixed
