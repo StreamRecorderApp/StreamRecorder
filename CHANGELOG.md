@@ -3,6 +3,21 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.13.3 - 2026-12-26
+
+### Fixed
+- Live viewer: a stream that stopped advancing (for example when Chaturbate LL-HLS segments expired
+  and returned HTTP 410) could stay stuck on "The stream stopped" until the user retried manually.
+  The viewer now reopens the stream automatically when playback freezes, and HLS playback stays
+  close to the live edge without LL-HLS blocking mode so it does not fall behind the proxy (issue
+  #18).
+- System log: the in-memory log buffer kept only the last 800 lines, so older entries disappeared
+  from the log page. The buffer and the log API now keep a much larger session history (issue #18).
+- System log: "Copy log" now copies only the currently selected tab (All, Warnings and errors, or
+  Errors) and the notification indicates which tab was copied (issue #18).
+- Mixed-language log messages: live-viewer and HLS continuity/segment messages that were shown in
+  Spanish are now translated when the interface language is English (issue #18).
+
 ## 0.13.2 - 2026-12-25
 
 ### Fixed
