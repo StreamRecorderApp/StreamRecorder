@@ -682,6 +682,7 @@ export const en: Record<string, string> = {
   "upd.restartAfterInstall": "The app will restart after installing",
   "upd.installingNote": "Installing… don't close StreamRecorder. It will restart by itself when done.",
   "upd.noNotes": "No patch notes for this version.",
+  "upd.availableBadge": "New version available: {version}",
   "common.couldNot": "Couldn't do it.",
   "common.delete": "Delete",
   "player.deleteConfirmTitle": "Delete this video?",

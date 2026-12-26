@@ -5,7 +5,7 @@
   import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
   import { app, confirmDialog, go, report, toast, type Section } from "$lib/store.svelte";
   import { loadEngineInfo, ping, post, subscribe, get } from "$lib/api";
-  import { checkUpdates, loadVersion, openUpdateDialog, updates } from "$lib/updates.svelte";
+  import { checkUpdates, loadVersion, openUpdateDialog, shouldAutoOpenUpdateDialog, updates } from "$lib/updates.svelte";
   import { t, initLang } from "$lib/i18n.svelte";
   import { gb } from "$lib/format";
   import Icon from "$lib/Icon.svelte";
@@ -125,7 +125,7 @@
       // Aviso de versión nueva (en segundo plano, sin molestar si no hay red)
       loadVersion();
       checkUpdates(false).then((found) => {
-        if (found && updates.available) openUpdateDialog();
+        if (found && updates.available && shouldAutoOpenUpdateDialog()) openUpdateDialog();
       });
       // La X minimiza a la bandeja según el ajuste
       try {
@@ -179,6 +179,9 @@
       <button class="nav" class:on={current === s.id && !app.player} title={s.label} onclick={() => go(s.id)}>
         <Icon name={s.icon} />
         <span class="lbl grow">{s.label}</span>
+        {#if s.id === "system" && updates.available}
+          <span class="upd-dot" title={t("upd.availableBadge", { version: updates.available.version })} aria-label={t("upd.availableBadge", { version: updates.available.version })}></span>
+        {/if}
         {#if s.id === "system" && e?.log_errors}<em class="b err lbl">{e.log_errors}</em>{/if}
       </button>
     {/each}
@@ -255,6 +258,7 @@
   .b { font-style: normal; font-size: 11.5px; font-weight: 700; padding: 0 7px; border-radius: 99px; background: #2b313c; color: #d6dbe3; }
   .b.live { background: var(--live-bg); color: #fff; }
   .b.err { background: #6f2430; color: #ffd5da; }
+  .upd-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px rgba(123, 155, 255, .18); flex-shrink: 0; }
   .mini { width: 38px; height: 4px; border-radius: 9px; background: #2b313c; overflow: hidden; }
   .mini i { display: block; height: 100%; background: var(--accent); transition: width .6s; }
   .sep { height: 1px; background: var(--border); margin: 10px 6px; }

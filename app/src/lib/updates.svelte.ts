@@ -57,9 +57,33 @@ export function openUpdateDialog(): void {
   updates.dialog = true;
 }
 
+const DISMISSED_KEY = "sr_update_dismissed";
+
+/** Versión que el usuario descartó (cerró el diálogo sin actualizar). */
+export function dismissedUpdateVersion(): string {
+  try {
+    return localStorage.getItem(DISMISSED_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/** ¿Debe abrirse el diálogo solo al arrancar? No si el usuario ya descartó esa misma versión. */
+export function shouldAutoOpenUpdateDialog(): boolean {
+  return !!updates.available && updates.available.version !== dismissedUpdateVersion();
+}
+
 /** Cierra la ventana sin actualizar. No se puede cerrar mientras se está instalando. */
 export function closeUpdateDialog(): void {
   if (updates.installing) return;
+  // Recordar la versión para no volver a abrir el diálogo automáticamente en cada arranque.
+  if (updates.available) {
+    try {
+      localStorage.setItem(DISMISSED_KEY, updates.available.version);
+    } catch {
+      /* sin almacenamiento */
+    }
+  }
   updates.dialog = false;
 }
 
