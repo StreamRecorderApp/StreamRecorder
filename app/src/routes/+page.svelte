@@ -5,7 +5,7 @@
   import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
   import { app, confirmDialog, go, report, toast, type Section } from "$lib/store.svelte";
   import { loadEngineInfo, ping, post, subscribe, get } from "$lib/api";
-  import { checkUpdates, loadVersion, updates } from "$lib/updates.svelte";
+  import { checkUpdates, loadVersion, openUpdateDialog, updates } from "$lib/updates.svelte";
   import { t, initLang } from "$lib/i18n.svelte";
   import { gb } from "$lib/format";
   import Icon from "$lib/Icon.svelte";
@@ -125,9 +125,7 @@
       // Aviso de versión nueva (en segundo plano, sin molestar si no hay red)
       loadVersion();
       checkUpdates(false).then((found) => {
-        if (found && updates.available) {
-          toast(t("upd.newVersionToast", { version: updates.available.version }), "ok", 9000);
-        }
+        if (found && updates.available) openUpdateDialog();
       });
       // La X minimiza a la bandeja según el ajuste
       try {

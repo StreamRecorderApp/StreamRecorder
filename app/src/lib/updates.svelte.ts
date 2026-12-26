@@ -16,6 +16,7 @@ export const updates = $state({
   progress: -1, // % descargado; -1 mientras no se sepa
   error: "",
   checked: false,
+  dialog: false, // ¿está abierta la ventana con las notas del parche?
 });
 
 let pending: Update | null = null;
@@ -36,15 +37,30 @@ export async function checkUpdates(interactive = true): Promise<boolean> {
   try {
     pending = await check();
     updates.available = pending ? { version: pending.version, notes: pending.body ?? "" } : null;
+    if (!pending) updates.dialog = false;
     updates.checked = true;
     return pending !== null;
   } catch (e) {
     updates.available = null;
+    updates.dialog = false;
     if (interactive) updates.error = e instanceof Error ? e.message : String(e);
     return false;
   } finally {
     updates.checking = false;
   }
+}
+
+/** Abre la ventana con las notas del parche (al detectar una versión nueva o al pulsar Actualizar). */
+export function openUpdateDialog(): void {
+  if (!updates.available) return;
+  updates.error = "";
+  updates.dialog = true;
+}
+
+/** Cierra la ventana sin actualizar. No se puede cerrar mientras se está instalando. */
+export function closeUpdateDialog(): void {
+  if (updates.installing) return;
+  updates.dialog = false;
 }
 
 /** Descarga e instala la versión encontrada y reinicia la app. */

@@ -5,8 +5,9 @@
   import { app, confirmDialog, toast } from "../store.svelte";
   import { get } from "../api";
   import { gb } from "../format";
-  import { checkUpdates, installUpdate, loadVersion, updates } from "../updates.svelte";
-  import { t } from "../i18n.svelte";
+  import { checkUpdates, loadVersion, openUpdateDialog, updates } from "../updates.svelte";
+  import { i18n, t } from "../i18n.svelte";
+  import { pickLocalizedNotes, renderMarkdown } from "../markdown";
   import Icon from "../Icon.svelte";
 
   type Line = { t: string; level: "info" | "warn" | "error"; text: string };
@@ -19,6 +20,7 @@
   const shown = $derived(level === "all" ? lines : level === "error" ? lines.filter((l) => l.level === "error") : lines.filter((l) => l.level !== "info"));
   const nWarn = $derived(totalWarn ?? lines.filter((l) => l.level === "warn").length);
   const nErr = $derived(totalErr ?? lines.filter((l) => l.level === "error").length);
+  const updNotes = $derived(pickLocalizedNotes(updates.available?.notes ?? "", i18n.lang));
   const e = $derived(app.engine!);
   let restarting = $state(false);
 
@@ -109,8 +111,8 @@
           <dt>{t("upd.status")}</dt><dd>{t("upd.upToDate")}</dd>
         {/if}
       </dl>
-      {#if updates.available?.notes}
-        <div class="notes">{updates.available.notes}</div>
+      {#if updNotes}
+        <div class="notes">{@html renderMarkdown(updNotes)}</div>
       {/if}
       {#if updates.installing}
         <div class="prog"><span style:width="{updates.progress < 0 ? 15 : updates.progress}%"></span></div>
@@ -123,7 +125,7 @@
             <Icon name="refresh" size={14} />{updates.checking ? t("upd.searching") : t("upd.check")}
           </button>
           {#if updates.available}
-            <button class="sm primary" onclick={installUpdate}>
+            <button class="sm primary" onclick={openUpdateDialog}>
               <Icon name="download" size={14} />{t("upd.updateTo", { version: updates.available.version })}
             </button>
           {/if}
@@ -175,7 +177,16 @@
   .kv dd.ok { color: var(--green); }
   .btns { margin-top: 14px; display: flex; gap: 6px; flex-wrap: wrap; }
   .data { margin-top: 10px; word-break: break-all; }
-  .notes { margin-top: 10px; font-size: 12.5px; color: var(--muted); white-space: pre-wrap; max-height: 120px; overflow: auto; }
+  .notes { margin-top: 10px; font-size: 12.5px; color: var(--muted); max-height: 120px; overflow: auto; }
+  .notes :global(h1), .notes :global(h2), .notes :global(h3), .notes :global(h4) { font-size: 12.5px; margin: 10px 0 5px; font-weight: 650; color: var(--text); }
+  .notes :global(:first-child) { margin-top: 0; }
+  .notes :global(p) { margin: 0 0 7px; }
+  .notes :global(ul), .notes :global(ol) { margin: 0 0 7px; padding-left: 18px; }
+  .notes :global(li) { margin: 0 0 4px; }
+  .notes :global(strong) { color: var(--text); }
+  .notes :global(code) { font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; background: #1e232c; border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
+  .notes :global(a) { color: var(--accent); }
+  .notes :global(a.issue) { display: inline-block; font-size: 11px; border: 1px solid rgba(123,155,255,.3); border-radius: 99px; padding: 0 6px; text-decoration: none; }
   .prog { margin-top: 14px; height: 6px; border-radius: 9px; background: #2a303a; overflow: hidden; }
   .prog span { display: block; height: 100%; background: var(--accent); transition: width .3s; }
   .disk { display: grid; grid-template-columns: 1fr auto auto; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; }

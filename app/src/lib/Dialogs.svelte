@@ -2,6 +2,7 @@
   import { app, go, openSheet } from "./store.svelte";
   import { t } from "./i18n.svelte";
   import Icon from "./Icon.svelte";
+  import UpdateDialog from "./UpdateDialog.svelte";
 
   function openToast(target?: string | null) {
     if (!target) return;
@@ -36,6 +37,8 @@
     </div>
   </div>
 {/if}
+
+<UpdateDialog />
 
 <div class="toasts">
   {#each app.toasts as t (t.id)}
