@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>StreamRecorder — Interface Concepts</title>
+<style>
+  body{margin:0;background:#111318;color:#e8ecf3;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;padding:28px 32px 60px}
+  h1{font-size:26px;margin:0 0 6px;letter-spacing:-.02em}
+  p.lead{margin:0 0 28px;color:#94a0b3;font-size:13px;max-width:900px;line-height:1.5}
+  h2{font-size:17px;margin:34px 0 4px;letter-spacing:-.01em}
+  .desc{color:#94a0b3;font-size:12.5px;margin:0 0 12px;max-width:1000px;line-height:1.45}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  figure{margin:0;background:#171b22;border:1px solid #232a34;border-radius:10px;overflow:hidden}
+  figure img{display:block;width:100%;height:auto}
+  figcaption{padding:7px 10px;font-size:11px;color:#9aa6b8;text-transform:uppercase;letter-spacing:.08em}
+  .new{display:inline-block;font-size:11px;background:#23305a;border:1px solid #3b4f8f;color:#bccbff;border-radius:99px;padding:1px 8px;margin-left:6px;vertical-align:middle;text-transform:none;letter-spacing:0}
+</style>
+</head>
+<body>
+<h1>StreamRecorder — 5 interface concepts</h1>
+<p class="lead">Five different UI concepts for the redesign discussion (#17). Every concept supports the three themes required: <b>OLED</b> (pure black #000000), <b>Dark</b> (normal dark) and <b>Light</b>. Each concept is rendered at 3200×2000 in all three themes.</p>
+
+<h2>01 · Atelier <span class="new">Overview + Activity + Schedule</span></h2>
+<p class="desc">Editorial warm-paper interface: classic sidebar, serif headlines, featured live hero with side column of active recordings, rendering, storage and recent activity. New sections: Overview (home), Activity (event feed) and Schedule (recording window).</p>
+<div class="grid">
+  <figure><img src="01-atelier-light.png" alt="Atelier light"><figcaption>Light</figcaption></figure>
+  <figure><img src="01-atelier-dark.png" alt="Atelier dark"><figcaption>Dark</figcaption></figure>
+  <figure><img src="01-atelier-oled.png" alt="Atelier OLED"><figcaption>OLED</figcaption></figure>
+</div>
+
+<h2>02 · Command Deck <span class="new">Overview + Viewer + Activity + Schedule</span></h2>
+<p class="desc">Dense broadcast control-room: top navigation, Live models list, 2×2 live viewer, active recordings, render queue, system health, activity feed and schedule, with a bottom status bar. Teal accent, monospace numerals.</p>
+<div class="grid">
+  <figure><img src="02-command-deck-light.png" alt="Command Deck light"><figcaption>Light</figcaption></figure>
+  <figure><img src="02-command-deck-dark.png" alt="Command Deck dark"><figcaption>Dark</figcaption></figure>
+  <figure><img src="02-command-deck-oled.png" alt="Command Deck OLED"><figcaption>OLED</figcaption></figure>
+</div>
+
+<h2>03 · Rail Focus <span class="new">Overview + Viewer + Activity</span></h2>
+<p class="desc">Slim icon rail + immersive featured live player, detail panel with recording stats, next in rotation, and a horizontal Live now filmstrip. Violet/blue gradient accent, large rounded cards.</p>
+<div class="grid">
+  <figure><img src="03-rail-focus-light.png" alt="Rail Focus light"><figcaption>Light</figcaption></figure>
+  <figure><img src="03-rail-focus-dark.png" alt="Rail Focus dark"><figcaption>Dark</figcaption></figure>
+  <figure><img src="03-rail-focus-oled.png" alt="Rail Focus OLED"><figcaption>OLED</figcaption></figure>
+</div>
+
+<h2>04 · Bento Board <span class="new">Overview as home + Activity</span></h2>
+<p class="desc">Dashboard-first bento grid of pastel tiles: Live now (2×2), active recordings, circular render progress, storage, watching status, activity feed, Library preview and quick actions. Overview becomes the landing page.</p>
+<div class="grid">
+  <figure><img src="04-bento-board-light.png" alt="Bento Board light"><figcaption>Light</figcaption></figure>
+  <figure><img src="04-bento-board-dark.png" alt="Bento Board dark"><figcaption>Dark</figcaption></figure>
+  <figure><img src="04-bento-board-oled.png" alt="Bento Board OLED"><figcaption>OLED</figcaption></figure>
+</div>
+
+<h2>05 · Ledger <span class="new">Overview + Viewer + Activity + Schedule</span></h2>
+<p class="desc">Dense pro data-table interface for power users: sortable model table with status, recording, quality, viewers and priority; right model-details slide-over with live preview and recent sessions; under-table widgets for activity, render queue and schedule; keyboard-first status bar. Graphite + amber accent.</p>
+<div class="grid">
+  <figure><img src="05-data-table-light.png" alt="Ledger light"><figcaption>Light</figcaption></figure>
+  <figure><img src="05-data-table-dark.png" alt="Ledger dark"><figcaption>Dark</figcaption></figure>
+  <figure><img src="05-data-table-oled.png" alt="Ledger OLED"><figcaption>OLED</figcaption></figure>
+</div>
+</body>
+</html>
