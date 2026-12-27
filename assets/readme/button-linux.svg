@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="40" role="img" aria-label="Download for Linux">
+  <title>Download for Linux</title>
+  <rect x="1" y="1" width="178" height="38" rx="9" fill="#14171c" stroke="#333d4a"/>
+  <circle cx="18" cy="20" r="3" fill="#f5a524"/>
+  <text x="30" y="25" fill="#e9ecf1" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="600">Download for Linux</text>
+</svg>
