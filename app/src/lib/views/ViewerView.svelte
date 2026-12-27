@@ -2,8 +2,9 @@
   import { onMount, tick } from "svelte";
   import { app, openSheet, parseSession } from "../store.svelte";
   import { url } from "../api";
-  import { age, ageLevel, platformName } from "../format";
-  import { t } from "../i18n.svelte";
+  import { age, ageLevel, comparePlatforms, platformName } from "../format";
+  import { i18n, t } from "../i18n.svelte";
+  import { localeTag } from "../locales";
   import Icon from "../Icon.svelte";
   import LiveViewer from "../LiveViewer.svelte";
   import { modelMatchesLink, parseModelLink } from "../modelSearch";
@@ -12,14 +13,24 @@
   let viewer: LiveViewer | undefined = $state();
   let watching = $state<string[]>([]);
   let q = $state("");
+  let order = $state<"name" | "platform">((sessionStorage.getItem("sr_viewer_o") as "name" | "platform") ?? "platform");
+  $effect(() => {
+    sessionStorage.setItem("sr_viewer_o", order);
+  });
 
   const available = $derived.by(() => {
     const link = parseModelLink(q);
+    const loc = localeTag(i18n.lang);
+    const byName = (a: { s: { user: string } }, b: { s: { user: string } }) =>
+      a.s.user.localeCompare(b.s.user, loc, { sensitivity: "base" });
+    const byPlatform = (a: { s: { platform: string } }, b: { s: { platform: string } }) =>
+      comparePlatforms(a.s.platform, b.s.platform);
     return e.active
       .map((r) => ({ r, s: parseSession(r.name) }))
       .filter(({ s }) => link
         ? modelMatchesLink(s, link)
-        : (!q.trim() || s.user.toLowerCase().includes(q.trim().toLowerCase())));
+        : (!q.trim() || s.user.toLowerCase().includes(q.trim().toLowerCase())))
+      .sort((a, b) => (order === "platform" ? byPlatform(a, b) || byName(a, b) : byName(a, b) || byPlatform(a, b)));
   });
 
   const initials = (u: string) => u.replace(/[^a-z0-9]/gi, "").slice(0, 2).toUpperCase() || "?";
@@ -59,7 +70,13 @@
 
     <aside class="pool" aria-label={t("viewer.liveNow")}>
       <div class="pool-head">
-        <h2>{t("viewer.liveNow")} <span class="c">{e.active.length}</span></h2>
+        <div class="pool-top">
+          <h2>{t("viewer.liveNow")} <span class="c">{e.active.length}</span></h2>
+          <select class="order" bind:value={order} aria-label={t("viewer.orderAria")} title={t("viewer.orderAria")}>
+            <option value="name">{t("viewer.orderName")}</option>
+            <option value="platform">{t("viewer.orderPlatform")}</option>
+          </select>
+        </div>
         <label class="search"><Icon name="search" size={14} /><input type="search" placeholder={t("viewer.searchPlaceholder")} bind:value={q} /></label>
       </div>
       <div class="pool-list">
@@ -99,8 +116,10 @@
   .vempty p { margin: 0; color: var(--muted); font-size: 12.5px; max-width: 40ch; }
   .pool { min-height: 0; display: flex; flex-direction: column; gap: 8px; }
   .pool-head { flex: none; display: flex; flex-direction: column; gap: 7px; }
+  .pool-top { display: flex; align-items: center; gap: 8px; }
   .pool-head h2 { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); display: flex; gap: 6px; align-items: center; font-weight: 600; }
   .pool-head h2 .c { color: var(--faint); font-variant-numeric: tabular-nums; }
+  .pool-head .order { margin-left: auto; padding: 3px 7px; font-size: 11.5px; color: var(--muted); max-width: 135px; }
   .pool-head .search { width: 100%; }
   .pool-head .search input { width: 100%; }
   .pool-list { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 2px; }
