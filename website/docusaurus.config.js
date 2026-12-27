@@ -77,6 +77,8 @@ const config = {
     ],
   ],
 
+  clientModules: [require.resolve('./src/clientModules/analytics.js')],
+
   plugins: [
     [
       require.resolve('@easyops-cn/docusaurus-search-local'),

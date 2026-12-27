@@ -1,7 +1,8 @@
 # Listing and verification texts
 
 Ready-to-paste copy for directories and search engines. Nothing here is published
-automatically; each form needs your account.
+automatically; each form needs your account. For UTM links, GoatCounter events and the monthly
+metrics routine, see [tracking.md](tracking.md).
 
 ## AlternativeTo
 

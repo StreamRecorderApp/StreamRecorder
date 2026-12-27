@@ -269,8 +269,8 @@ Before publishing a version: bump the version in `app/src-tauri/tauri.conf.json`
 - `app/`: Tauri + Svelte desktop client.
 - `website/`: Docusaurus documentation site.
 - `packaging/`: installers, signing helpers and Homebrew, Scoop, winget and AUR manifests.
-- `marketing/`: launch kit, README mockup sources and the HyperFrames showreel project.
-- `scripts/`: developer utilities such as icon generation.
+- `marketing/`: launch kit, UTM and metrics tracking docs, README mockup sources and the HyperFrames showreel project.
+- `scripts/`: developer utilities such as icon generation and the monthly growth report.
 - `tests/`: pytest suite.
 
 Tests run with:
