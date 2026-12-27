@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="base.css" />
+    <script>
+      document.documentElement.dataset.theme =
+        new URLSearchParams(location.search).get("theme") || "dark";
+    </script>
+    <style>
+      .ovcards {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 14px;
+        flex: 0 0 auto;
+      }
+
+      .ovcard {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        height: 148px;
+        padding: 16px 17px;
+        border: 1px solid var(--border);
+        border-radius: 9px;
+        background: var(--panel);
+        overflow: hidden;
+      }
+
+      .ovcard small {
+        color: var(--muted);
+        font-size: 16px;
+        line-height: 1.2;
+      }
+
+      .ovcard .big {
+        color: var(--ink);
+        font-size: 42px;
+        font-weight: 650;
+        letter-spacing: -0.02em;
+        line-height: 1.1;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .ovcard .big .of {
+        color: var(--faint);
+        font-size: 23px;
+        font-weight: 500;
+      }
+
+      .ovcard .subline {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-top: 2px;
+        color: var(--faint);
+        font-size: 14px;
+        white-space: nowrap;
+        overflow: hidden;
+      }
+
+      .ovcard .bar {
+        width: 100%;
+        height: 5px;
+        margin: 4px 0 2px;
+        overflow: hidden;
+        border-radius: 999px;
+        background: var(--border);
+      }
+
+      .ovcard .bar i {
+        display: block;
+        width: 42%;
+        height: 100%;
+        border-radius: inherit;
+        background: var(--amber);
+      }
+
+      .ovcols {
+        display: grid;
+        grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+        gap: 30px;
+        margin-top: 22px;
+        min-height: 0;
+      }
+
+      .ovcols > div {
+        min-width: 0;
+      }
+
+      .livegrid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+      }
+
+      .lcard {
+        overflow: hidden;
+        border: 1px solid var(--border);
+        border-radius: 9px;
+        background: var(--panel);
+      }
+
+      .lthumb {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 128px;
+        background: #07090d;
+        color: #7f8b98;
+      }
+
+      .lthumb .mono-mark {
+        color: rgba(238, 241, 245, 0.2);
+        font-size: 46px;
+        font-weight: 650;
+        letter-spacing: 0.03em;
+        line-height: 1;
+      }
+
+      .lthumb .lt {
+        position: absolute;
+        left: 10px;
+        top: 9px;
+        padding: 3px 7px;
+        border-radius: 4px;
+        background: var(--live);
+        color: #fff;
+        font-size: 10.5px;
+        font-weight: 700;
+        letter-spacing: 0.05em;
+      }
+
+      .lthumb .time {
+        position: absolute;
+        right: 10px;
+        bottom: 8px;
+        color: var(--ink-soft);
+        font-family: var(--mono);
+        font-size: 12px;
+      }
+
+      .linfo {
+        padding: 10px 12px 11px;
+      }
+
+      .linfo .row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+
+      .linfo .nm {
+        color: var(--ink);
+        font-size: 18px;
+        font-weight: 600;
+      }
+
+      .plat-tag {
+        padding: 2px 6px;
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        color: var(--muted);
+        font-size: 11px;
+        font-weight: 500;
+        white-space: nowrap;
+      }
+
+      .linfo .age {
+        margin-left: auto;
+        color: var(--green);
+        font-family: var(--mono);
+        font-size: 12px;
+      }
+
+      .linfo .lmeta {
+        margin-top: 4px;
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 12.5px;
+      }
+
+      .qlist {
+        display: grid;
+        gap: 7px;
+      }
+
+      .qrow {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 10px 12px;
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        background: var(--panel);
+        font-size: 14px;
+      }
+
+      .qrow svg {
+        color: var(--amber);
+        flex: 0 0 auto;
+      }
+
+      .qrow b {
+        color: var(--ink);
+        font-weight: 600;
+      }
+
+      .qrow .label {
+        margin-left: auto;
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      .qrow .pct {
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 13px;
+      }
+
+      .sidecard {
+        padding: 13px 14px;
+        border: 1px solid var(--border);
+        border-radius: 9px;
+        background: var(--panel);
+      }
+
+      .librow {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .libicon {
+        display: grid;
+        place-items: center;
+        width: 38px;
+        height: 38px;
+        border-radius: 8px;
+        background: var(--amber-soft);
+        color: var(--amber);
+      }
+
+      .librow b {
+        display: block;
+        color: var(--ink);
+        font-size: 16px;
+        font-weight: 600;
+      }
+
+      .librow small {
+        display: block;
+        margin-top: 1px;
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 12.5px;
+      }
+
+      .diskrow {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 13.5px;
+      }
+
+      .diskrow + .diskrow {
+        margin-top: 7px;
+      }
+
+      .diskrow b {
+        color: var(--ink);
+        font-weight: 600;
+      }
+
+      .diskrow .free {
+        margin-left: auto;
+        color: var(--ink-soft);
+        font-family: var(--mono);
+        font-size: 12.5px;
+      }
+
+      .level {
+        width: 7px;
+        height: 7px;
+        border-radius: 999px;
+        background: var(--green);
+      }
+
+      .rrow {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 7px 0;
+        border-top: 1px solid var(--line);
+      }
+
+      .rrow:first-child {
+        padding-top: 0;
+        border-top: 0;
+      }
+
+      .rrow .res {
+        display: grid;
+        place-items: center;
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+        background: color-mix(in srgb, var(--green) 12%, transparent);
+        color: var(--green);
+        flex: 0 0 auto;
+      }
+
+      .rrow b {
+        color: var(--ink);
+        font-size: 14px;
+        font-weight: 600;
+      }
+
+      .rrow .plat {
+        margin-left: 6px;
+        color: var(--faint);
+        font-size: 12px;
+      }
+
+      .rrow small {
+        display: block;
+        margin-top: 1px;
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 11.5px;
+      }
+
+      .rrow .play {
+        margin-left: auto;
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <div class="topbar">
+        <div class="brand">
+          <img src="../../../website/static/img/icon.png" alt="" />
+          <span>StreamRecorder</span>
+        </div>
+        <div class="search">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <circle cx="11" cy="11" r="6.8" /><path d="m16.2 16.2 4 4" />
+          </svg>
+          <span>Search model or paste a link</span>
+          <kbd>Ctrl K</kbd>
+        </div>
+        <div class="watchpill">
+          <span class="dot"></span>
+          <span>Watching</span>
+          <span class="count">4</span>
+        </div>
+        <div class="themes">
+          <span class="th-oled">OLED</span><span class="th-dark">Dark</span><span class="th-light">Light</span>
+        </div>
+      </div>
+
+      <div class="bodyrow">
+        <aside class="sidebar">
+          <div class="side-label">Workspace</div>
+          <div class="tab on">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <rect x="3.5" y="3.5" width="7" height="7" rx="1.2" /><rect x="13.5" y="3.5" width="7" height="7" rx="1.2" />
+              <rect x="3.5" y="13.5" width="7" height="7" rx="1.2" /><rect x="13.5" y="13.5" width="7" height="7" rx="1.2" />
+            </svg>
+            <span>Overview</span>
+          </div>
+          <div class="tab">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <circle cx="12" cy="12" r="8.2" /><circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none" />
+            </svg>
+            <span>Live</span>
+            <span class="live-badge"></span>
+          </div>
+          <div class="tab">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M2.2 12s3.6-6.2 9.8-6.2S21.8 12 21.8 12s-3.6 6.2-9.8 6.2S2.2 12 2.2 12Z" /><circle cx="12" cy="12" r="2.6" />
+            </svg>
+            <span>Viewer</span>
+            <span class="badge">2</span>
+          </div>
+          <div class="tab">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M3.5 6.8a1.8 1.8 0 0 1 1.8-1.8h4l2 2h7.4a1.8 1.8 0 0 1 1.8 1.8v7.4a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8Z" />
+            </svg>
+            <span>Models</span>
+          </div>
+          <div class="tab">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M4.5 5.5h6v14h-6zM13.5 5.5h6v14h-6z" /><path d="M4.5 9.2h6M13.5 9.2h6" />
+            </svg>
+            <span>Library</span>
+          </div>
+
+          <div class="side-label">Production</div>
+          <div class="tab">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <rect x="4" y="4" width="16" height="16" rx="2.2" /><path d="M9 12.5 11.2 15 15.4 9.5" />
+            </svg>
+            <span>Rendering</span>
+            <span class="badge">2</span>
+          </div>
+          <div class="tab">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M4 7h16M4 12h16M4 17h10" />
+            </svg>
+            <span>Activity</span>
+          </div>
+          <div class="tab">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <rect x="3.5" y="5" width="17" height="15" rx="2" /><path d="M3.5 9.5h17M8 3.5v3M16 3.5v3" />
+            </svg>
+            <span>Schedule</span>
+          </div>
+          <div class="tab">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M4 19.5V13M10 19.5V7M16 19.5v-9M22 19.5V4" />
+            </svg>
+            <span>Stats</span>
+          </div>
+
+          <div style="margin-top: auto"></div>
+          <div class="tab">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <circle cx="12" cy="12" r="3" /><path d="M12 2.8v2.2M12 19v2.2M4.2 7.2l1.9 1.1M17.9 15.7l1.9 1.1M4.2 16.8l1.9-1.1M17.9 8.3l1.9-1.1" />
+            </svg>
+            <span>System</span>
+          </div>
+          <div class="tab">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <circle cx="12" cy="12" r="3.2" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1a1.7 1.7 0 0 0 1.9.3A1.7 1.7 0 0 0 10 3V2.8h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z" />
+            </svg>
+            <span>Settings</span>
+          </div>
+        </aside>
+
+        <main class="main">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">Overview</h1>
+              <div class="page-sub">At a glance: recordings, renders and disk.</div>
+            </div>
+            <div class="head-right">
+              <span class="btn">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M2.2 12s3.6-6.2 9.8-6.2S21.8 12 21.8 12s-3.6 6.2-9.8 6.2S2.2 12 2.2 12Z" /><circle cx="12" cy="12" r="2.6" />
+                </svg>
+                Open viewer
+              </span>
+              <span class="btn primary">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+                Add model
+              </span>
+            </div>
+          </div>
+
+          <div class="ovcards">
+            <section class="ovcard">
+              <small>Recording now</small>
+              <b class="big">2<span class="of"> / 4</span></b>
+              <div class="subline"><span class="status-pill live"><span class="live-dot"></span>Watching on</span></div>
+            </section>
+            <section class="ovcard">
+              <small>Rendering</small>
+              <b class="big">42%</b>
+              <div class="bar"><i></i></div>
+              <div class="subline">nova · 00:38</div>
+            </section>
+            <section class="ovcard">
+              <small>Models</small>
+              <b class="big">4</b>
+              <div class="subline">2 online · 1 paused</div>
+            </section>
+            <section class="ovcard">
+              <small>Free space</small>
+              <b class="big">182 <span class="of">GB</span></b>
+              <div class="subline">1 disk</div>
+            </section>
+          </div>
+
+          <div class="ovcols">
+            <div>
+              <h2 class="sec-head">Live now <span class="c">2</span><span class="line"></span><span class="ghost-link">Open viewer</span></h2>
+              <div class="livegrid">
+                <article class="lcard">
+                  <div class="lthumb">
+                    <span class="lt">LIVE</span>
+                    <span class="mono-mark">LU</span>
+                    <span class="time">01:12:08</span>
+                  </div>
+                  <div class="linfo">
+                    <div class="row">
+                      <span class="nm">luna</span>
+                      <span class="plat-tag">Chaturbate</span>
+                      <span class="age">now</span>
+                    </div>
+                    <div class="lmeta">1080p · 3.1 MB/s · 2.4 GB</div>
+                  </div>
+                </article>
+                <article class="lcard">
+                  <div class="lthumb">
+                    <span class="lt">LIVE</span>
+                    <span class="mono-mark">MI</span>
+                    <span class="time">00:18:44</span>
+                  </div>
+                  <div class="linfo">
+                    <div class="row">
+                      <span class="nm">mira</span>
+                      <span class="plat-tag">Stripchat</span>
+                      <span class="age">now</span>
+                    </div>
+                    <div class="lmeta">720p · 1.2 MB/s · 0.8 GB</div>
+                  </div>
+                </article>
+              </div>
+
+              <h2 class="sec-head" style="margin-top: 18px">Render queue <span class="c">2</span><span class="line"></span><span class="ghost-link">Rendering</span></h2>
+              <div class="qlist">
+                <div class="qrow">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                    <rect x="4" y="4" width="16" height="16" rx="2.2" /><path d="M9 12.5 11.2 15 15.4 9.5" />
+                  </svg>
+                  <b>nova</b><span class="plat-tag">Chaturbate</span>
+                  <span class="label">Merging 3 parts</span><span class="pct">42%</span>
+                </div>
+                <div class="qrow">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                    <rect x="4" y="4" width="16" height="16" rx="2.2" /><path d="M9 12.5 11.2 15 15.4 9.5" />
+                  </svg>
+                  <b>sol</b><span class="plat-tag">Stripchat</span>
+                  <span class="label">Queued to merge 2 parts</span><span class="pct">queued</span>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <h2 class="sec-head">Library<span class="line"></span><span class="ghost-link">Open library</span></h2>
+              <section class="sidecard">
+                <div class="librow">
+                  <span class="libicon">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                      <path d="M4.5 5.5h6v14h-6zM13.5 5.5h6v14h-6z" /><path d="M4.5 9.2h6M13.5 9.2h6" />
+                    </svg>
+                  </span>
+                  <div>
+                    <b>128 videos · 92 GB · 46 h</b>
+                    <small>Everything is on this disk</small>
+                  </div>
+                </div>
+              </section>
+
+              <h2 class="sec-head" style="margin-top: 18px">Disks</h2>
+              <section class="sidecard">
+                <div class="diskrow">
+                  <span class="level"></span><span><b>Macintosh HD</b> · 182 GB free</span>
+                </div>
+              </section>
+
+              <h2 class="sec-head" style="margin-top: 18px">Recent renders<span class="line"></span><span class="ghost-link">All activity</span></h2>
+              <section class="sidecard">
+                <div class="rrow">
+                  <span class="res">✓</span>
+                  <div><b>luna</b><span class="plat">Chaturbate</span><small>today · 02:14:34 · 3.4 GB</small></div>
+                  <span class="play">▶</span>
+                </div>
+                <div class="rrow">
+                  <span class="res">✓</span>
+                  <div><b>mira</b><span class="plat">Stripchat</span><small>today · 00:48:12 · 1.1 GB</small></div>
+                  <span class="play">▶</span>
+                </div>
+                <div class="rrow">
+                  <span class="res">✓</span>
+                  <div><b>noa</b><span class="plat">Chaturbate</span><small>yesterday · 00:56:10 · 1.5 GB</small></div>
+                  <span class="play">▶</span>
+                </div>
+              </section>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+  </body>
+</html>

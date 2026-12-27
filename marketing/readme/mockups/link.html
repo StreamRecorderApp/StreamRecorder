@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="base.css" />
+    <script>
+      document.documentElement.dataset.theme =
+        new URLSearchParams(location.search).get("theme") || "dark";
+    </script>
+    <style>
+      .lk {
+        position: absolute;
+        inset: 0;
+        padding: 70px 78px;
+        background: var(--canvas);
+      }
+
+      .lk-top {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        color: var(--muted);
+        font-size: 15px;
+      }
+
+      .lk-top img {
+        width: 28px;
+        height: 28px;
+        border-radius: 7px;
+      }
+
+      .lk-top b {
+        color: var(--ink-soft);
+        font-weight: 650;
+      }
+
+      .lk-grid {
+        display: grid;
+        grid-template-columns: 620px minmax(0, 1fr);
+        gap: 74px;
+        align-items: start;
+        margin-top: 86px;
+      }
+
+      .lk-copy h2 {
+        margin: 0;
+        color: var(--ink);
+        font-size: 78px;
+        font-weight: 700;
+        letter-spacing: -0.04em;
+        line-height: 0.98;
+      }
+
+      .lk-copy h2 span {
+        display: block;
+        white-space: nowrap;
+      }
+
+      .lk-copy h2 em {
+        color: var(--amber);
+        font-style: normal;
+      }
+
+      .lk-copy p {
+        max-width: 540px;
+        margin: 28px 0 0;
+        color: var(--muted);
+        font-size: 24px;
+        line-height: 1.45;
+      }
+
+      .lk-note {
+        display: inline-block;
+        margin-top: 92px;
+        padding-top: 18px;
+        border-top: 1px solid var(--border);
+        color: var(--faint);
+        font-size: 17px;
+        line-height: 1.5;
+      }
+
+      .lk-note b {
+        color: var(--ink-soft);
+        font-weight: 600;
+      }
+
+      .search {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        width: 100%;
+        height: 82px;
+        padding: 0 24px;
+        border: 1px solid var(--amber);
+        border-radius: 10px;
+        background: var(--panel);
+      }
+
+      .search svg {
+        flex: 0 0 auto;
+        color: var(--amber);
+      }
+
+      .search .url {
+        color: var(--ink);
+        font-family: var(--mono);
+        font-size: 24px;
+        font-weight: 500;
+        letter-spacing: -0.025em;
+      }
+
+      .cursor {
+        display: inline-block;
+        width: 3px;
+        height: 30px;
+        margin-left: 3px;
+        vertical-align: -6px;
+        background: var(--amber);
+      }
+
+      .lk-status {
+        margin: 17px 0 14px;
+        color: var(--amber-text);
+        font-size: 19px;
+        font-weight: 600;
+      }
+
+      .lk-status span {
+        color: var(--faint);
+        font-weight: 450;
+      }
+
+      .rows {
+        display: grid;
+        gap: 9px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        height: 72px;
+        padding: 0 20px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--panel);
+      }
+
+      .row.ghost {
+        opacity: 0.3;
+      }
+
+      .row.on {
+        border-color: var(--amber);
+        background: color-mix(in srgb, var(--amber) 9%, var(--panel));
+      }
+
+      .row .dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 999px;
+        background: var(--faint);
+        flex: 0 0 auto;
+      }
+
+      .row.on .dot {
+        background: var(--green);
+      }
+
+      .row .user {
+        color: var(--ink);
+        font-family: var(--mono);
+        font-size: 21px;
+        font-weight: 500;
+        letter-spacing: -0.02em;
+      }
+
+      .row .plat {
+        color: var(--muted);
+        font-size: 19px;
+      }
+
+      .row .state {
+        margin-left: auto;
+        color: var(--faint);
+        font-size: 15px;
+        white-space: nowrap;
+      }
+
+      .row.on .state {
+        color: var(--amber-text);
+        font-weight: 600;
+      }
+
+      .row.on .plat {
+        color: var(--ink-soft);
+        font-weight: 550;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="lk">
+      <div class="lk-top">
+        <img src="../../../website/static/img/icon.png" alt="" />
+        <b>StreamRecorder</b>
+        <span>· Models</span>
+      </div>
+
+      <div class="lk-grid">
+        <div class="lk-copy">
+          <h2>
+            <span>Paste the link.</span>
+            <span><em>Get the model.</em></span>
+          </h2>
+          <p>
+            Same username on four platforms? The room URL filters the exact
+            model and platform.
+          </p>
+          <div class="lk-note">
+            <b>Works in</b> Live, Models, Viewer, Stats, Library and the Ctrl+K
+            palette.
+          </div>
+        </div>
+
+        <div>
+          <div class="search">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <circle cx="11" cy="11" r="6.8" /><path d="m16.2 16.2 4 4" />
+            </svg>
+            <span class="url">https://stripchat.com/es/model-0127<span class="cursor"></span></span>
+          </div>
+          <div class="lk-status">
+            1 exact match · Stripchat · model-0127 <span>· /es/ language path ignored</span>
+          </div>
+
+          <ul class="rows">
+            <li class="row on">
+              <span class="dot"></span>
+              <span class="user">model-0127</span>
+              <span class="plat">Stripchat</span>
+              <span class="state">Online</span>
+            </li>
+            <li class="row ghost">
+              <span class="dot"></span>
+              <span class="user">model-0127</span>
+              <span class="plat">Chaturbate</span>
+              <span class="state">Recording</span>
+            </li>
+            <li class="row ghost">
+              <span class="dot"></span>
+              <span class="user">model-0127</span>
+              <span class="plat">AmateurTV</span>
+              <span class="state">Offline</span>
+            </li>
+            <li class="row ghost">
+              <span class="dot"></span>
+              <span class="user">model-0127</span>
+              <span class="plat">CamSoda</span>
+              <span class="state">Paused</span>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

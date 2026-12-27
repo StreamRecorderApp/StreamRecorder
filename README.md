@@ -1,68 +1,138 @@
-<div align="center">
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/readme/hero-light.png">
+    <img src="assets/readme/hero-light.png" alt="StreamRecorder recording a Chaturbate stream at 1080p, with a REC timer, waveform, Overview cards and a segmented capture timeline" width="860">
+  </picture>
+</p>
 
-<img src="website/static/img/icon.png" alt="StreamRecorder icon" width="112">
+<h1 align="center">Never miss the start.</h1>
 
-# Never miss the start.
+<p align="center">
+  <strong>StreamRecorder</strong> watches the models you follow on <strong>Chaturbate</strong>, <strong>Stripchat</strong>, <strong>AmateurTV</strong> and <strong>CamSoda</strong> and records them the moment they go live — in full quality, from the first second.<br>
+  A local desktop app for Windows, macOS and Linux, with a library you can play, tag and organize. Free and open source.
+</p>
 
-StreamRecorder watches the models you follow on **Chaturbate**, **Stripchat**, **AmateurTV** and **CamSoda** and records them the moment they go live — in full quality, from the first second.<br>
-It runs on Windows, macOS and Linux and keeps every session in a library you can play, tag and organize. Free and open source.
+<p align="center">
+  <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/StreamRecorderApp/StreamRecorder?label=release&amp;labelColor=14171c&amp;color=9a5c00&amp;style=flat-square"></a>
+  <a href="https://github.com/StreamRecorderApp/StreamRecorder/actions"><img alt="Build" src="https://img.shields.io/github/actions/workflow/status/StreamRecorderApp/StreamRecorder/build.yml?label=build&amp;labelColor=14171c&amp;color=9a5c00&amp;style=flat-square"></a>
+  <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/StreamRecorderApp/StreamRecorder/total?label=downloads&amp;labelColor=14171c&amp;color=9a5c00&amp;style=flat-square"></a>
+  <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/github/license/StreamRecorderApp/StreamRecorder?labelColor=14171c&amp;color=9a5c00&amp;style=flat-square"></a>
+</p>
 
-[![Latest release](https://img.shields.io/github/v/release/StreamRecorderApp/StreamRecorder?label=release)](https://github.com/StreamRecorderApp/StreamRecorder/releases)
-[![Build](https://img.shields.io/github/actions/workflow/status/StreamRecorderApp/StreamRecorder/build.yml?label=build)](https://github.com/StreamRecorderApp/StreamRecorder/actions)
-[![Downloads](https://img.shields.io/github/downloads/StreamRecorderApp/StreamRecorder/total?label=downloads)](https://github.com/StreamRecorderApp/StreamRecorder/releases)
-[![License: GPL-3.0](https://img.shields.io/github/license/StreamRecorderApp/StreamRecorder)](LICENSE)
+<p align="center">
+  <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases/latest"><strong>Download the latest release</strong></a>
+  &nbsp;·&nbsp; <a href="https://streamrecorderapp.github.io/StreamRecorder/">Documentation</a>
+  &nbsp;·&nbsp; <a href="CHANGELOG.md">Changelog</a>
+</p>
 
-### [Download the latest release](https://github.com/StreamRecorderApp/StreamRecorder/releases/latest) · [Documentation](https://streamrecorderapp.github.io/StreamRecorder/) · [Changelog](CHANGELOG.md)
-
-[Windows](https://streamrecorderapp.github.io/StreamRecorder/docs/install#windows) · [macOS](https://streamrecorderapp.github.io/StreamRecorder/docs/install#macos) · [Linux](https://streamrecorderapp.github.io/StreamRecorder/docs/install#linux) · [Docker](https://streamrecorderapp.github.io/StreamRecorder/docs/server)<br>
-[Discussions](https://github.com/StreamRecorderApp/StreamRecorder/discussions) · [Issues](https://github.com/StreamRecorderApp/StreamRecorder/issues) · [Verify a download](https://streamrecorderapp.github.io/StreamRecorder/docs/verify)
-
-</div>
+<p align="center">
+  <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/install#windows">Windows</a>
+  · <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/install#macos">macOS</a>
+  · <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/install#linux">Linux</a>
+  · <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/server">Docker</a>
+  · <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/verify">Verify a download</a>
+</p>
 
 https://github.com/user-attachments/assets/a7b242ad-2ad6-422b-beda-665ef067acf2
 
-<sub>A 42-second tour: the Ledger workspace, recording from the first segment, model search by link, the nine-camera viewer and the library.</sub>
+<p align="center"><sub>A 42-second tour: the Ledger workspace, recording from the first segment, model search by link, the nine-camera viewer and the library.</sub></p>
 
-StreamRecorder is a desktop app for following many models over weeks without babysitting them. It watches your list, starts recording when a room is live and public, survives stalls and reconnects, and renders each session to a single MP4. Everything else — thumbnails, tags, favorites, playlists, clips and a live viewer — lives in the same app.
+## One app, from live room to finished file
 
-## Why not just streamlink + yt-dlp?
+StreamRecorder is built for following many models over weeks without babysitting them. Add a room once; the engine checks your list, starts recording when a stream goes live and public, survives stalls and reconnects, and renders each session to a single MP4. Thumbnails, tags, favorites, playlists, clips, stats and a nine-camera viewer live in the same desktop app.
+
+> **Local by design.** Models, settings, logs and videos stay in folders you choose. No account, no cloud and no telemetry.
+
+## The Ledger workspace
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/workspace-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/readme/workspace-light.png">
+    <img src="assets/readme/workspace-light.png" alt="The StreamRecorder Ledger Overview showing active recordings, render progress, models, free space, live now cards, render queue, library totals, disks and recent renders" width="860">
+  </picture>
+</p>
+
+<p align="center"><sub>Illustrative Overview with sample models and recordings.</sub></p>
+
+The 0.14 **Ledger** redesign puts the whole workflow in one window. Choose **OLED**, **Dark** or **Light**, keep the tabs on a vertical sidebar or across the top, and pick which corner shows notifications.
+
+- **Overview** — active recordings, render progress, models, free space, live streams, render queue and recent renders at a glance.
+- **Live and Models** — the model list in thumbnail or compact table view, plus compact cards grouped by platform with state filters and A–Z/Z–A sorting.
+- **Viewer** — the multi-camera grid, with a live-room picker, saved camera sets and per-tile controls.
+- **Library** — recordings, playlists, favorites, junk check, clips, tags and stats.
+- **Rendering, Activity and Schedule** — active captures and renders, the live engine event feed, finished renders and the daily recording window.
+- **Stats, System and Settings** — recording heatmaps, disk and engine health, the full log, and every setting in one place.
+
+The interface, engine logs, notifications, tray menu and update notes follow **English or Spanish**. The app follows your system language on first run.
+
+## Watch while it records
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/viewer-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/readme/viewer-light.png">
+    <img src="assets/readme/viewer-light.png" alt="StreamRecorder Viewer with a 3×3 grid of live streams, one selected camera with audio, and a Live now list" width="860">
+  </picture>
+</p>
+
+<p align="center"><sub>Illustrative Viewer with sample rooms.</sub></p>
+
+The **Viewer** plays up to nine live streams at once in a 3×3 grid while recordings continue in the background. Save the current set of cameras, drag tiles to reorder them, route audio with keys 1–9 and choose a quality per tile. Chaturbate's separate video and audio playlists stay in sync, and a dropped viewer link retries without touching the recording.
+
+## Paste the room link
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/link-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/readme/link-light.png">
+    <img src="assets/readme/link-light.png" alt="Pasting https://stripchat.com/es/model-0127 into StreamRecorder filters four same-name models to the exact Stripchat model" width="860">
+  </picture>
+</p>
+
+<p align="center"><sub>Illustrative diagram: the same username on four platforms resolves to the room in the link.</sub></p>
+
+Paste a room link into **Live**, **Models**, **Viewer**, **Stats**, **Library** or the `Ctrl+K` command palette. StreamRecorder extracts the platform and username and filters the exact model on that platform — even when the same username exists on another one. Links work with or without `https://`, with a trailing slash, with language subdomains such as `es.stripchat.com/user`, and with language paths such as `/es/user`.
+
+## From live to a clean MP4
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/library-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/readme/library-light.png">
+    <img src="assets/readme/library-light.png" alt="StreamRecorder Library with views, filters, playlists, video cards, tags and recording durations" width="860">
+  </picture>
+</p>
+
+<p align="center"><sub>Illustrative Library with sample recordings.</sub></p>
+
+When a stream ends, the fragments are merged into a single MP4. **Copy mode** is instant and lossless. **Re-encode mode** writes H.264, HEVC or AV1 with NVIDIA NVENC, AMD AMF, Intel Quick Sync, Linux VA-API or macOS VideoToolbox, falling back to CPU encoders when no hardware encoder is usable. Use a filename template, one folder per model, a watermark or per-model overrides — then trim clips without re-encoding, tag, favorite, compress selected files, and let automatic cleanup remove old recordings without ever touching favorites.
+
+## Why not just Streamlink + yt-dlp?
 
 `streamlink` and `yt-dlp` are excellent at pulling one URL. StreamRecorder is built for following many models over weeks without babysitting them:
 
-| | streamlink / yt-dlp | StreamRecorder |
+| | Streamlink / yt-dlp | StreamRecorder |
 | --- | --- | --- |
-| Starting a recording | You run a command | It watches your list and records on its own |
-| Several models | One process per model, scripted | Built in, with priorities and per-model pause |
+| Starting a recording | You run a command | Watches your list and records on its own |
+| Several models | One process per model, scripted | Built in, with priorities, pause and focus mode |
 | Several sites | One extractor per site | Four platforms in the same app |
-| A stream that stalls | You restart it | It reconnects and keeps the same session |
-| What you get | One file per run | Fragments merged into a single MP4 per session |
+| A stream that stalls | You restart it | Reconnects and keeps the same session |
+| What you get | One file per run | Fragments merged into one MP4 per session |
 | Afterwards | A folder of files | Library with player, thumbnails, tags, favorites and playlists |
 | New versions | You update it | The app updates itself |
 
 It is a desktop app, so there is nothing to script to get started.
 
-## What you get
-
-- **Automatic recording**: watches the models in `models.yaml` and starts recording when they are live and public.
-- **Nothing lost to a stall**: saves the stream in segments, so a stall, crash or power cut does not lose everything.
-- **One MP4 per session**: merges the fragments and renders to MP4, either remuxing or re-encoding with the GPU when available (NVENC, AMD AMF, Intel Quick Sync, VA-API or VideoToolbox) and CPU fallback (H.264, HEVC or AV1).
-- **A Ledger workspace**: Overview, Live, Viewer, Models, Library, Rendering, Activity, Schedule, Stats, System and Settings, with OLED, Dark and Light themes.
-- **A library, not a folder**: built-in player, thumbnails, clips, tags, favorites, playlists, unseen view and stats.
-- **Live viewer**: watch up to nine streams at once in a grid with saved camera sets, audio routing and quality selection.
-- **Search by link**: paste a Chaturbate, Stripchat, AmateurTV or CamSoda room link into a model search to filter that exact model on that platform.
-- **Encrypted public streams**: decrypts AmateurTV HLS SAMPLE-AES and EasyStream ClearKey.
-- **Runs where you do**: Windows, macOS, Linux, or headless on a server with Docker.
-- **Updates itself**: stable or beta channel, from inside the app, with release notes in the selected language.
-- **Your language**: interface, logs, notifications, tray menu and update notes in Spanish or English, following the system language.
-
 ## Supported platforms
 
 | Platform | Recording | Live viewer | Notes |
 | --- | --- | --- | --- |
-| [Chaturbate](https://streamrecorderapp.github.io/StreamRecorder/docs/record-chaturbate) | Yes | Yes, with audio | Stream links are one-use and requested again for the viewer. |
-| [Stripchat](https://streamrecorderapp.github.io/StreamRecorder/docs/record-stripchat) | Yes | Yes | Room URLs with a language prefix such as `/es/user` are accepted. |
-| [AmateurTV](https://streamrecorderapp.github.io/StreamRecorder/docs/record-amateurtv) | Yes | Yes | Public HLS streams are decrypted by the engine. |
-| [CamSoda](https://streamrecorderapp.github.io/StreamRecorder/docs/record-camsoda) | Yes | Yes | Recording uses the platform's stream API. |
+| [Chaturbate](https://streamrecorderapp.github.io/StreamRecorder/docs/record-chaturbate) | Yes | Yes, with audio | One-use stream links are refreshed for the viewer without interrupting capture. |
+| [Stripchat](https://streamrecorderapp.github.io/StreamRecorder/docs/record-stripchat) | Yes | Yes | Language-prefixed URLs such as `/es/user` are accepted. |
+| [AmateurTV](https://streamrecorderapp.github.io/StreamRecorder/docs/record-amateurtv) | Yes | Yes | Public HLS SAMPLE-AES and EasyStream ClearKey rooms are decrypted by the engine. |
+| [CamSoda](https://streamrecorderapp.github.io/StreamRecorder/docs/record-camsoda) | Yes | Yes | Recording uses the platform's stream API and reports blocked rooms clearly. |
 
 A private, password-protected, geo-blocked or deleted room cannot be recorded.
 
@@ -73,33 +143,66 @@ Download the latest release from
 
 | System | File | Notes |
 | --- | --- | --- |
-| Windows | `.exe` installer | Includes ffmpeg and ffprobe. |
-| macOS | `.zip` (`.dmg` when available) | Apple Silicon build; uses the system ffmpeg. |
-| Linux | `.deb`, `.rpm`, `.AppImage` or the Arch `.pkg.tar.zst` | Uses the system ffmpeg. The AppImage can update itself. |
-| Server | Docker (`Dockerfile`, `docker-compose.yml`) | Headless engine; the full panel opens in the browser. |
+| [Windows](https://streamrecorderapp.github.io/StreamRecorder/docs/install#windows) | `.exe` installer | Includes ffmpeg and ffprobe. |
+| [macOS](https://streamrecorderapp.github.io/StreamRecorder/docs/install#macos) | `.zip` (`.dmg` when available) | Apple Silicon build; uses the system ffmpeg. |
+| [Linux](https://streamrecorderapp.github.io/StreamRecorder/docs/install#linux) | `.deb`, `.rpm`, `.AppImage` or the Arch `.pkg.tar.zst` | Uses the system ffmpeg. The AppImage can update itself. |
+| [Server](https://streamrecorderapp.github.io/StreamRecorder/docs/server) | Docker (`Dockerfile`, `docker-compose.yml`) | Headless engine; the full panel opens in the browser. |
 
-The macOS and Linux builds are not notarized with a paid developer certificate, so the system may
-warn the first time. The Windows installer is code-signed through SignPath Foundation, though
-SmartScreen may still warn for new releases:
+The Windows installer is code-signed through [SignPath Foundation](https://signpath.org/). The macOS and Linux builds are not notarized with a paid developer certificate, so the system may warn on first launch.
 
-- **Windows**: SmartScreen may show «Windows protected your PC». Choose **More info** → **Run anyway**.
-- **macOS**: if it says the app is damaged or cannot be verified, run
-  `xattr -dr com.apple.quarantine /Applications/StreamRecorder.app` and open it again.
-  On **0.11.1 and older** the engine does not start (`código 255`); update to 0.11.2 or re-sign the
-  app with `codesign --force --deep --sign - /Applications/StreamRecorder.app`.
+<details>
+<summary><strong>First launch warnings</strong></summary>
+
+- **Windows:** SmartScreen may show *Windows protected your PC*. Choose **More info → Run anyway**.
+- **macOS:** if macOS says the app is damaged or cannot be verified, run:
+
+  ```bash
+  xattr -dr com.apple.quarantine /Applications/StreamRecorder.app
+  ```
+
+  Then open the app again.
+- **On 0.11.1 and older:** the engine does not start (`código 255`). Update to 0.11.2 or newer, or re-sign the installed app:
+
+  ```bash
+  codesign --force --deep --sign - /Applications/StreamRecorder.app
+  ```
+
+</details>
 
 ### First run
 
-1. Open **Live** (or **Models**) and press **Add model**.
+1. Open **Live** or **Models** and press **Add model**.
 2. Paste a room URL or type the username and choose the platform.
-3. Pick the folders for recordings and temporary files in **Settings**.
-4. Press **Start watching**. Recordings appear in the library when they finish rendering.
+3. Pick your recordings and temporary folders in **Settings → Paths**.
+4. Press **Watching stopped** in the top bar to start watching. Finished recordings appear in the **Library** after they render.
 
-The full walkthrough is in [Quick start](https://streamrecorderapp.github.io/StreamRecorder/docs/quickstart).
+The full walkthrough is in the [Quick start](https://streamrecorderapp.github.io/StreamRecorder/docs/quickstart).
 
-## Run from source
+## Run it your way
 
-Requirements: Python 3.12 or later and `ffmpeg`/`ffprobe` in PATH (or configured in `config.yaml`).
+### Desktop app
+
+Install a release above. The app starts the engine as a sidecar, manages the tray icon, notifications and automatic updates, and keeps your data in the system's app-data folder.
+
+### Headless engine with Docker
+
+The engine serves the full web panel on port `8085`:
+
+```bash
+docker compose up -d --build
+```
+
+Open `http://<server-ip>:8085` and log in with the token generated in the data volume:
+
+```bash
+docker compose exec streamrecorder cat /data/.engine_token
+```
+
+See [Run on a server](https://streamrecorderapp.github.io/StreamRecorder/docs/server) for volumes, security and hardware acceleration.
+
+### From source
+
+Requirements: Python 3.12 or later and `ffmpeg`/`ffprobe` in `PATH` (or configured in `config.yaml`).
 
 ```bash
 pip install -r requirements.txt
@@ -108,9 +211,7 @@ cp models.example.yaml models.yaml     # model list (also editable from the app)
 python engine.py --data-dir . --port 8085
 ```
 
-`models.yaml` is the only place where models and their settings live (paused, notifications,
-priority, tags and notes). If you come from an older version with `urls.txt`, it is migrated
-automatically the first time and the original is kept as `urls.txt.bak`.
+`models.yaml` is the only place where models and their settings live (paused, notifications, priority, tags and notes). If you come from an older version with `urls.txt`, it is migrated automatically the first time and the original is kept as `urls.txt.bak`.
 
 For the desktop interface you also need Node 20 or later and stable Rust:
 
@@ -120,74 +221,61 @@ npm install
 npm run tauri dev
 ```
 
-## Run on a server (Docker)
+<details>
+<summary><strong>Build installers, updates and repository layout</strong></summary>
 
-The engine serves the whole interface as a web page, so it can run headless on a server:
+### Build
 
-```bash
-docker compose up -d --build
-```
-
-Open `http://<server-ip>:8085` and log in with the engine token
-(`docker compose exec streamrecorder cat /data/.engine_token`). See
-[Run on a server (Docker)](website/docs/server.md) for volumes, security and hardware acceleration.
-
-## Build
-
-The installers (`.exe`, `.app`/`.dmg`, `.deb`/`.rpm`/`.AppImage`) are produced by
-`.github/workflows/build.yml` on GitHub Actions for all three platforms, or locally:
+The installers (`.exe`, `.app`/`.dmg`, `.deb`/`.rpm`/`.AppImage`) are produced by `.github/workflows/build.yml` on GitHub Actions, or locally:
 
 ```bash
 cd app && npm run tauri build
 ```
 
-The engine is packaged first with PyInstaller (`StreamRecorderEngine.spec`) and the app uses it as a
-sidecar. On Windows, `resources/ffmpeg` carries ffmpeg and ffprobe; on macOS and Linux the system
-ffmpeg is used.
+The engine is packaged first with PyInstaller (`StreamRecorderEngine.spec`) and the app uses it as a sidecar. On Windows, `app/src-tauri/resources/ffmpeg` carries ffmpeg and ffprobe; on macOS and Linux the system ffmpeg is used.
 
-## Updates
+### Updates and releases
 
-The app checks the latest published release and shows in «System» whether a new version exists,
-with a button to download and install it. The engine serves the manifest
-(`/api/updates/latest.json`) and, in Settings → General, you can choose the **Stable** or **Beta**
-update channel; the beta channel offers the latest pre-release instead of the latest stable one. The
-manifest (`latest.json`) and the signatures are produced by the build workflow; the private signing
-key is stored as the `TAURI_SIGNING_PRIVATE_KEY` secret on GitHub. On Linux only the AppImage updates
-itself; `.deb` and `.rpm` packages are reinstalled.
+The app checks the latest published release and shows in **System** whether a new version exists, with a window showing the release notes and an **Update now** button. The engine serves the manifest at `/api/updates/latest.json`. In **Settings → General** you can choose the **Stable** or **Beta** channel; the beta channel offers the latest pre-release instead of the latest stable one. On Linux only the AppImage updates itself; `.deb` and `.rpm` packages are reinstalled.
 
-Before publishing a version: bump the number in `app/src-tauri/tauri.conf.json` and
-`app/package.json`, and push the `X.Y.Z` tag. The release is created as a draft for review.
-Release notes are written in English (see `CHANGELOG.md`).
+Before publishing a version: bump the version in `app/src-tauri/tauri.conf.json`, `app/package.json` and `app/package-lock.json`, and push the `X.Y.Z` tag. The release is created as a draft for review. Release notes are written in English in `CHANGELOG.md`, and GitHub release bodies support English and Spanish.
 
-Branches: `main` is the stable code and `dev` is where changes land first. Every push to either one
-builds the installers as workflow artifacts. For a beta, tag `dev` with a hyphenated version (for
-example `0.10.0-beta.1`): the release is marked as a pre-release, so the app's updater (which follows
-the latest stable release) does not offer it; beta installers are downloaded manually from the
-release.
+`main` is the stable code and `dev` is where changes land first. Every push to either branch builds the installers as workflow artifacts. For a beta, tag `dev` with a hyphenated version (for example `0.10.0-beta.1`): the release is marked as a pre-release, so the stable updater does not offer it.
 
-## Repository layout
+### Repository layout
 
-- `engine.py`, `main.py`, `api.py`, `web_panel.py`, `record_url.py`: headless engine, watch loop,
-  JSON API, shared helpers and direct URL recorder.
+- `engine.py`, `main.py`, `api.py`, `web_panel.py`, `record_url.py`: headless engine, watch loop, JSON API, shared helpers and direct URL recorder.
 - `core/`: shared engine modules (config, models, sessions, rendering, library, translations).
-- `platforms/`: platform adapters for Chaturbate, Stripchat, AmateurTV and CamSoda.
+- `platforms/`: Chaturbate, Stripchat, AmateurTV and CamSoda adapters.
 - `app/`: Tauri + Svelte desktop client.
 - `website/`: Docusaurus documentation site.
 - `packaging/`: installers, signing helpers and Homebrew, Scoop, winget and AUR manifests.
-- `scripts/`: developer utilities such as `scripts/make_icon.py`.
+- `marketing/`: launch kit, README mockup sources and the HyperFrames showreel project.
+- `scripts/`: developer utilities such as icon generation.
 - `tests/`: pytest suite.
+
+Tests run with:
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+</details>
 
 ## Community
 
 - **Questions and ideas:** [GitHub Discussions](https://github.com/StreamRecorderApp/StreamRecorder/discussions)
 - **Bugs and feature requests:** [Issues](https://github.com/StreamRecorderApp/StreamRecorder/issues)
 - **Documentation:** [streamrecorderapp.github.io/StreamRecorder](https://streamrecorderapp.github.io/StreamRecorder/)
+- **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
 ## Credits
 
 - [ffmpeg](https://ffmpeg.org/) and ffprobe for capture and rendering.
 - [Tauri](https://tauri.app/) and [Svelte](https://svelte.dev/) for the desktop app.
+- [IBM Plex Sans](https://github.com/IBM/plex) for the interface typeface (SIL OFL).
 
 ## License
 
-GPL-3.0. See `LICENSE`.
+GPL-3.0. See [LICENSE](LICENSE).

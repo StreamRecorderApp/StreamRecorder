@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="base.css" />
+    <script>
+      document.documentElement.dataset.theme =
+        new URLSearchParams(location.search).get("theme") || "dark";
+    </script>
+  </head>
+  <body class="hero-canvas">
+    <div class="hero">
+      <div class="hero-top">
+        <div class="hero-brand">
+          <img src="../../../website/static/img/icon.png" alt="" />
+          <span>StreamRecorder</span>
+        </div>
+        <div class="hero-meta">Open source · GPL-3.0 · Windows, macOS and Linux</div>
+      </div>
+
+      <div class="hero-body">
+        <div>
+          <div class="hero-rec">
+            <span class="dot" style="width: 10px; height: 10px; border-radius: 999px; background: var(--live)"></span>
+            REC
+            <span class="who">luna · Chaturbate</span>
+          </div>
+          <div class="hero-time">00:00:02</div>
+          <div class="hero-sub">1080p · H.264 · AAC · recording straight to disk</div>
+          <div class="hero-wave" aria-hidden="true">
+            <i style="height: 16%"></i><i style="height: 32%"></i><i style="height: 22%"></i><i style="height: 45%"></i>
+            <i style="height: 28%"></i><i style="height: 58%"></i><i style="height: 36%"></i><i style="height: 22%"></i>
+            <i style="height: 64%"></i><i style="height: 42%"></i><i style="height: 30%"></i><i style="height: 52%"></i>
+            <i style="height: 24%"></i><i style="height: 46%"></i><i style="height: 68%"></i><i style="height: 34%"></i>
+            <i style="height: 50%"></i><i style="height: 28%"></i><i style="height: 60%"></i><i style="height: 38%"></i>
+            <i style="height: 22%"></i><i style="height: 54%"></i><i style="height: 32%"></i><i style="height: 66%"></i>
+            <i style="height: 44%"></i><i style="height: 24%"></i><i style="height: 58%"></i><i style="height: 36%"></i>
+            <i style="height: 48%"></i><i style="height: 26%"></i><i style="height: 62%"></i><i style="height: 40%"></i>
+            <i style="height: 28%"></i><i style="height: 56%"></i><i style="height: 34%"></i><i style="height: 64%"></i>
+            <i style="height: 42%"></i><i style="height: 22%"></i>
+          </div>
+        </div>
+
+        <div class="hero-panel">
+          <div class="hero-panel-bar">
+            <span>Overview</span>
+            <span>At a glance</span>
+          </div>
+          <div class="hero-stats">
+            <div class="hero-stat">
+              <small>Recording now</small>
+              <b>2 <em>/ 4</em></b>
+              <span>Watching on</span>
+            </div>
+            <div class="hero-stat">
+              <small>Rendering</small>
+              <b>42%</b>
+              <div class="bar"><i></i></div>
+              <span>nova · 00:38</span>
+            </div>
+            <div class="hero-stat">
+              <small>Models</small>
+              <b>4</b>
+              <span>2 online · 1 paused</span>
+            </div>
+            <div class="hero-stat">
+              <small>Free space</small>
+              <b>182 <em>GB</em></b>
+              <span>1 disk</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hero-timeline" aria-hidden="true">
+        <div class="hero-ruler">
+          <span style="left: 0%">00:00</span>
+          <span style="left: 25%">00:30</span>
+          <span style="left: 50%">01:00</span>
+          <span style="left: 75%">01:30</span>
+          <span style="left: 100%">02:00</span>
+        </div>
+        <div class="hero-segments">
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>
