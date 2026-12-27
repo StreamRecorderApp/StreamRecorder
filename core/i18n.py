@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import contextvars
 import html as _html
+import locale
+import os
 import re
 from html.parser import HTMLParser
 
@@ -35,6 +37,27 @@ def set_language(value: object) -> str:
     global _lang
     _lang = normalize_lang(value) or DEFAULT_LANG
     return _lang
+
+
+def system_language() -> str:
+    """Idioma inicial cuando aún no hay uno guardado: castellano si el sistema está en
+    castellano; inglés en cualquier otro caso (igual que el valor por defecto de la app)."""
+    name = ""
+    try:
+        name = locale.getlocale()[0] or ""
+    except Exception:
+        pass
+    if not name:
+        name = os.environ.get("LANG") or os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or ""
+    if not name:
+        try:
+            import ctypes
+            lang_id = ctypes.windll.kernel32.GetUserDefaultUILanguage()
+            return "es" if (lang_id & 0x3FF) == 0x0A else "en"
+        except Exception:
+            return "en"
+    low = name.lower().replace("-", "_")
+    return "es" if low.startswith("es") or low.startswith("spanish") else "en"
 
 
 def get_language() -> str:

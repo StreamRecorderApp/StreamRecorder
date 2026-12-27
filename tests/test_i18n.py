@@ -143,6 +143,16 @@ def test_english_warnings_use_warn_prefix():
                    session="S", track="video", why="HTTP 403").startswith("[aviso]")
 
 
+def test_system_language_fallback(monkeypatch):
+    monkeypatch.setattr(i18n.locale, "getlocale", lambda: ("Spanish_Spain", "cp1252"))
+    assert i18n.system_language() == "es"
+    monkeypatch.setattr(i18n.locale, "getlocale", lambda: ("French_France", "cp1252"))
+    assert i18n.system_language() == "en"
+    monkeypatch.setattr(i18n.locale, "getlocale", lambda: (None, None))
+    monkeypatch.setenv("LANG", "es_ES.UTF-8")
+    assert i18n.system_language() == "es"
+
+
 def test_engine_language_is_saved_in_app_state(tmp_path):
     from core.app_state import AppState
     path = tmp_path / "app_state.json"

@@ -3,6 +3,22 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.14.2 - 2026-12-27
+
+### Fixed
+- Live viewer: since Chromium 142 (Chrome, Edge and WebView2 on Windows),
+  `canPlayType('application/vnd.apple.mpegurl')` returns `"maybe"` and the app was using the
+  browser's native HLS player instead of hls.js. That player does not keep Chaturbate's separate
+  audio and video playlists in sync reliably (the delay changed on every entry, up to a few
+  seconds) and ignored the quality selector. The viewer now prefers hls.js whenever Media Source
+  Extensions are available, keeping native HLS only on Safari (ManagedMediaSource) or when hls.js
+  is unavailable (issue #18).
+- Settings: the section menu now follows the same order as the page (Appearance first, then
+  General), so the menu matches what is shown at the top (issue #18).
+- System log: the engine now starts in the language saved by the app, or the system language on
+  first run, so startup log lines are no longer always in Spanish when the interface is in
+  English (issue #18).
+
 ## 0.14.1 - 2026-12-27
 
 ### Fixed

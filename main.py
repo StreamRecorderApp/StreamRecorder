@@ -883,11 +883,11 @@ def _make_room(session_mgr: SessionManager, key: str, limit: int, username: str)
 async def main(start_recording: bool = False, port: int = 8085, host: str = "127.0.0.1"):
     log_buffer.install()
     # El idioma elegido en la app se guarda para que los avisos y registros sigan en su
-    # idioma aunque el motor se reinicie (actualizaciones, «Reiniciar motor»...).
+    # idioma aunque el motor se reinicie (actualizaciones, «Reiniciar motor»...). En el
+    # primer arranque se deduce del idioma del sistema.
     try:
         saved_lang = AppState("app_state.json").language
-        if saved_lang:
-            i18n.set_language(saved_lang)
+        i18n.set_language(saved_lang or i18n.system_language())
     except Exception:
         pass
     config_mgr = ConfigManager("config.yaml")

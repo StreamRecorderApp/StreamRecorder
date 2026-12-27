@@ -149,13 +149,21 @@
     retry(c);
   }
 
-  /** Abre la emisión en el <video> de su casilla: HLS nativo o hls.js si el navegador no puede. */
+  /** Abre la emisión en el <video> de su casilla: hls.js con MSE o HLS nativo (Safari). */
   function attach(c: Cell, video: HTMLVideoElement, url: string) {
     const isHls = url.includes(".m3u8");
     players[c.name]?.destroy();
     delete players[c.name];
     mediaRecovered[c.name] = false;
-    if (isHls && !video.canPlayType("application/vnd.apple.mpegurl") && Hls.isSupported()) {
+    // Desde Chrome/Edge/WebView2 142, canPlayType('application/vnd.apple.mpegurl')
+    // devuelve "maybe" y el navegador usa su reproductor HLS nativo, que no sincroniza
+    // bien las pistas de audio y vídeo separadas de Chaturbate ni permite elegir calidad.
+    // Se usa hls.js siempre que haya MSE; solo se deja el nativo en Safari (ManagedMediaSource)
+    // o cuando hls.js no está disponible.
+    const nativeHls = !!video.canPlayType("application/vnd.apple.mpegurl");
+    const nativeManaged = nativeHls && ("ManagedMediaSource" in window);
+    const useHlsJs = isHls && Hls.isSupported() && !nativeManaged;
+    if (useHlsJs) {
       const hls = new Hls({
         enableWorker: true,
         // The proxy serves plain HLS (no LL-HLS blocking) and prefetches fresh segments.

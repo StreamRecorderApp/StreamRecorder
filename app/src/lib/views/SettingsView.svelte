@@ -17,8 +17,8 @@
   let snapshot = $state("");
   const dirty = $derived(!!s && snapshot !== JSON.stringify([s, autostart]));
   const SECTIONS = $derived([
-    { id: "lang", label: t("set.general") },
     { id: "app", label: t("set.appearance") },
+    { id: "lang", label: t("set.general") },
     { id: "rec", label: t("set.rec") },
     { id: "video", label: t("set.video") },
     { id: "notify", label: t("set.notify") },
