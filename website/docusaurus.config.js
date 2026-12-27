@@ -1,5 +1,14 @@
 const { themes } = require('prism-react-renderer');
 
+const codeTheme = {
+  ...themes.oneDark,
+  styles: themes.oneDark.styles.map((entry) =>
+    entry.types.includes('comment')
+      ? { ...entry, style: { ...entry.style, color: '#a7b0bd' } }
+      : entry,
+  ),
+};
+
 const repo = 'https://github.com/StreamRecorderApp/StreamRecorder';
 
 /** @type {import('@docusaurus/types').Config} */
@@ -85,6 +94,10 @@ const config = {
       image: 'img/showreel-poster.jpg',
       metadata: [
         {
+          name: 'theme-color',
+          content: '#0e1014',
+        },
+        {
           name: 'description',
           content:
             'Documentation for StreamRecorder 0.14: a live stream recorder for Chaturbate, Stripchat, AmateurTV and CamSoda, with the Ledger workspace, a nine-camera live viewer, a local library and GPU rendering.',
@@ -103,7 +116,7 @@ const config = {
       navbar: {
         title: 'StreamRecorder',
         logo: {
-          alt: 'StreamRecorder',
+          alt: '',
           src: 'img/icon.png',
         },
         items: [
@@ -151,8 +164,8 @@ const config = {
         copyright: `Copyright © ${new Date().getFullYear()} StreamRecorder. Built with Docusaurus.`,
       },
       prism: {
-        theme: themes.oneDark,
-        darkTheme: themes.oneDark,
+        theme: codeTheme,
+        darkTheme: codeTheme,
         additionalLanguages: ['bash', 'json', 'yaml', 'powershell', 'python', 'rust'],
       },
       tableOfContents: {

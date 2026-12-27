@@ -3,7 +3,6 @@ import clsx from 'clsx';
 import Link from '@docusaurus/Link';
 import Head from '@docusaurus/Head';
 import Layout from '@theme/Layout';
-import useBaseUrl from '@docusaurus/useBaseUrl';
 import styles from './index.module.css';
 
 const REPO = 'https://github.com/StreamRecorderApp/StreamRecorder';
@@ -61,68 +60,89 @@ const STRUCTURED_DATA = {
   ],
 };
 
-function Hero() {
-  const poster = useBaseUrl('/img/showreel-poster.jpg');
+const PLATFORM_ROWS = [
+  ['Chaturbate', 'Public rooms, video and sound'],
+  ['Stripchat', 'Localized URLs and quality selection'],
+  ['AmateurTV', 'SAMPLE-AES and EasyStream rooms'],
+  ['CamSoda', 'Stream API with clear 403 reporting'],
+];
+
+const TILES = ['luna', 'mira', 'sol', 'vera', 'iris', 'noa', null, null, null];
+
+function Icon({ name, size = 16 }) {
+  const paths = {
+    check: <path d="m5 12.5 4.4 4.3L19 7" />,
+    speaker: (
+      <>
+        <path d="M4 9.5h3L11.5 5.7v12.6L7 14.5H4z" />
+        <path d="M15.5 8.6a4.8 4.8 0 0 1 0 6.8" />
+      </>
+    ),
+  };
   return (
-    <header className={styles.hero}>
-      <div className={styles.heroGrid} />
-      <div className={styles.glowA} />
-      <div className={styles.glowB} />
-      <div className="container">
-        <div className={styles.heroInner}>
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {paths[name]}
+    </svg>
+  );
+}
+
+function Hero() {
+  return (
+    <header className={styles.heroSimple}>
+      <div className={styles.container}>
+        <div className={styles.heroSimpleInner}>
           <div className={styles.heroCopy}>
-            <span className={styles.eyebrow}>
-              <span className={styles.pulse} />
-              Free · Open source · GPL-3.0
-            </span>
-            <h1>
-              Record live cam streams
-              <br />
-              <span>automatically.</span>
-            </h1>
+            <h1>Record live streams<br />automatically.</h1>
             <p className={styles.lead}>
-              StreamRecorder watches the Chaturbate, Stripchat, AmateurTV and CamSoda models you
-              follow and records them when they go live. You get clean MP4 files, a local library,
-              a nine-camera live viewer and the new Ledger workspace. No account, no cloud, no telemetry.
+              StreamRecorder watches the Chaturbate, Stripchat, AmateurTV and CamSoda models
+              you follow and records them when they go live. You get clean MP4 files, a local
+              library, a nine-camera viewer and the Ledger workspace. No account, no cloud, no
+              telemetry.
             </p>
             <div className={styles.actions}>
-              <Link className={clsx('button button--primary button--lg', styles.primary)} to="/docs/install">
+              <Link
+                className={clsx('button button--primary button--lg', styles.primary)}
+                to="/docs/install"
+              >
                 Install StreamRecorder
               </Link>
-              <Link className={clsx('button button--secondary button--lg', styles.secondary)} href={`${REPO}/releases/latest`}>
+              <Link
+                className={clsx('button button--secondary button--lg', styles.secondary)}
+                href={`${REPO}/releases/latest`}
+              >
                 Download the latest release
               </Link>
             </div>
-            <div className={styles.platforms}>
-              <span>Works with</span>
-              {['Chaturbate', 'Stripchat', 'AmateurTV', 'CamSoda'].map((platform) => (
-                <span className={styles.platform} key={platform}>{platform}</span>
+            <p className={styles.heroNote}>
+              Windows, macOS and Linux. Free and open source under GPL-3.0.
+            </p>
+          </div>
+          <div className={styles.seoPanel}>
+            <div className={styles.figureBar}>
+              <span>Supported rooms</span>
+              <span>4 platforms</span>
+            </div>
+            <div className={styles.seoRows}>
+              {PLATFORM_ROWS.map(([name, detail]) => (
+                <div key={name}>
+                  <b>{name}</b>
+                  <span>{detail}</span>
+                </div>
               ))}
             </div>
-          </div>
-          <div className={styles.heroMedia}>
-            <div className={styles.videoFrame}>
-              <div className={styles.videoChrome}>
-                <span className={styles.chromeDot} />
-                <span className={styles.chromeDot} />
-                <span className={styles.chromeDot} />
-                <span className={styles.chromeLabel}>StreamRecorder — 53 s tour</span>
-              </div>
-              <video
-                className={styles.video}
-                src="https://github.com/user-attachments/assets/0486aa81-b9b9-45ba-934d-5c8421a095df"
-                poster={poster}
-                autoPlay
-                muted
-                loop
-                playsInline
-                controls
-                preload="metadata"
-                aria-label="StreamRecorder showreel"
-              />
-            </div>
-            <p className={styles.videoCaption}>
-              Watching, recording, rendering, the live viewer and the library, in under a minute.
+            <p className={styles.seoPanelNote}>
+              Public rooms only. One MP4 per session, named by model, platform and date.
             </p>
           </div>
         </div>
@@ -133,25 +153,248 @@ function Hero() {
 
 function HowItWorks() {
   const steps = [
-    ['Add the models you follow', 'Paste a room link or type a username, or paste a link into search to find that exact model on its platform.'],
-    ['Leave it watching', 'The engine checks on your schedule, records in segments and survives stalls and restarts.'],
-    ['Open the library', 'Every session becomes an MP4 named after the model and date, ready to play, clip, tag or clean up.'],
+    [
+      'Add the models you follow',
+      'Paste a room link or type a username, or paste a link into search to find that exact model on its platform.',
+    ],
+    [
+      'Leave it watching',
+      'The engine checks on your schedule, records in segments and survives stalls and restarts. Renders keep working when watching is stopped.',
+    ],
+    [
+      'Open the library',
+      'Every session becomes an MP4 named after the model and date, ready to play, clip, tag or clean up.',
+    ],
   ];
   return (
     <section className={styles.section}>
-      <div className="container">
-        <div className={styles.sectionHead}>
-          <span className={styles.kicker}>How it works</span>
-          <h2>Three steps, then it runs in the background.</h2>
+      <div className={styles.container}>
+        <div className={styles.splitHead}>
+          <h2>Three steps, then it runs.</h2>
+          <p>
+            The desktop app is a local client for a Python engine. Recording, merging and
+            library metadata all stay on your machine.
+          </p>
         </div>
-        <div className={styles.steps}>
-          {steps.map(([title, body], i) => (
-            <div className={styles.step} key={title}>
-              <span className={styles.stepNumber}>{String(i + 1).padStart(2, '0')}</span>
+        <ol className={clsx(styles.pipeline, styles.stepsThree)}>
+          {steps.map(([title, body]) => (
+            <li key={title}>
               <h3>{title}</h3>
               <p>{body}</p>
-            </div>
+            </li>
           ))}
+        </ol>
+      </div>
+    </section>
+  );
+}
+
+function ViewerSection() {
+  return (
+    <section className={clsx(styles.section, styles.bandDark)}>
+      <div className={styles.container}>
+        <div className={styles.featureSplit}>
+          <div>
+            <h2>Watch while it records.</h2>
+            <p>
+              The Viewer section sits beside the recording list. Open up to nine live streams
+              in a grid while the engine keeps writing the real MP4 in the background.
+            </p>
+            <ul className={styles.checkList}>
+              <li>
+                <Icon name="check" />
+                <span>Saved camera sets and drag-to-reorder tiles.</span>
+              </li>
+              <li>
+                <Icon name="check" />
+                <span>Keys 1–9 route audio; quality selector per tile.</span>
+              </li>
+              <li>
+                <Icon name="check" />
+                <span>Separate audio and video playlists stay in sync.</span>
+              </li>
+            </ul>
+            <Link className={styles.textLink} to="/docs/live-viewer">
+              Read the viewer guide
+            </Link>
+          </div>
+          <figure className={styles.viewerFigure}>
+            <div className={styles.figureBar}>
+              <span>Viewer</span>
+              <span>6 of 9 cameras</span>
+            </div>
+            <div className={styles.camGrid} aria-hidden="true">
+              {TILES.map((name, index) =>
+                name ? (
+                  <div
+                    key={name}
+                    className={clsx(styles.camTile, index === 0 && styles.camTileSelected)}
+                  >
+                    <div className={styles.camTop}>
+                      <span className={styles.camLive} />
+                      <span>{index % 2 ? 'Stripchat' : 'Chaturbate'}</span>
+                    </div>
+                    <div className={styles.camInitials}>{name.slice(0, 2).toUpperCase()}</div>
+                    <div className={styles.camBottom}>
+                      <span>{name}</span>
+                      {index === 0 && <Icon name="speaker" size={12} />}
+                    </div>
+                  </div>
+                ) : (
+                  <div key={`empty-${index}`} className={styles.camEmpty}>
+                    Open slot
+                  </div>
+                ),
+              )}
+            </div>
+            <figcaption>
+              Layout diagram. Live streams replace the initials; the recording writes the
+              real file.
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function RenderSection() {
+  return (
+    <section className={clsx(styles.section, styles.bandSurface)}>
+      <div className={styles.container}>
+        <div className={styles.splitHead}>
+          <h2>What happens when a show ends.</h2>
+          <p>
+            Copy mode joins the fragments as they arrived. Re-encoding is optional and uses
+            the best hardware encoder available, with CPU fallback.
+          </p>
+        </div>
+        <div className={styles.compareGrid}>
+          <article>
+            <h3>Merge without re-encoding</h3>
+            <p>
+              Fast, lossless and works on any machine with no GPU. Keeps the original codec
+              and quality.
+            </p>
+            <ul className={styles.checkList}>
+              <li>
+                <Icon name="check" />
+                <span>Default for most recordings</span>
+              </li>
+              <li>
+                <Icon name="check" />
+                <span>Fixes timestamp resets and coherent gaps</span>
+              </li>
+            </ul>
+          </article>
+          <article>
+            <h3>Re-encode with GPU or CPU</h3>
+            <p>
+              Smaller files in H.264, HEVC or AV1 with NVENC, AMF, Quick Sync, VA-API or
+              VideoToolbox, falling back to CPU encoders when needed.
+            </p>
+            <ul className={styles.checkList}>
+              <li>
+                <Icon name="check" />
+                <span>Optional watermark and per-model overrides</span>
+              </li>
+              <li>
+                <Icon name="check" />
+                <span>GPU decoding when available</span>
+              </li>
+            </ul>
+          </article>
+        </div>
+        <div className={styles.filenameStrip}>
+          <span>Final video name</span>
+          <code>{'{model_username}-{platform}-{DateTime}.mp4'}</code>
+          <span className={styles.filenameNote}>
+            More details in the <Link to="/docs/rendering">rendering guide</Link>.
+          </span>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function RunAnywhereSection() {
+  return (
+    <section className={styles.section}>
+      <div className={styles.container}>
+        <div className={styles.splitHead}>
+          <h2>Desktop app or headless engine.</h2>
+          <p>
+            Use the native app for the Ledger workspace, the tray icon and automatic updates,
+            or run the same engine on a server and open the panel in a browser.
+          </p>
+        </div>
+        <div className={styles.compareGrid}>
+          <article>
+            <h3>Desktop app</h3>
+            <p>
+              Tauri + Svelte client for Windows, macOS and Linux. It starts the engine as a
+              sidecar, manages notifications and updates, and keeps models and settings in
+              your user data folder.
+            </p>
+            <Link className={styles.textLink} to="/docs/install">
+              Install the desktop app
+            </Link>
+          </article>
+          <article>
+            <h3>Headless engine</h3>
+            <p>
+              The Python engine exposes a local HTTP API and serves the full panel from a
+              single process. The repository includes a Dockerfile and docker-compose.yml
+              for a server with hardware acceleration support.
+            </p>
+            <Link className={styles.textLink} to="/docs/server">
+              Run it on a server
+            </Link>
+          </article>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function LocalBand() {
+  return (
+    <section className={styles.localBand}>
+      <div className={styles.container}>
+        <div className={styles.localInner}>
+          <div>
+            <h2>Private by default.</h2>
+            <p>
+              No account, no cloud service and no telemetry. Models, settings, logs and
+              recordings stay in folders you choose on your own machine.
+            </p>
+            <Link className={styles.darkLink} to="/docs/privacy">
+              Read the privacy notes
+            </Link>
+          </div>
+          <ul className={styles.localList}>
+            <li>
+              <strong>Your files</strong>
+              <span>
+                Videos remain plain MP4 files in your recordings folder; library metadata is
+                small JSON files you can back up.
+              </span>
+            </li>
+            <li>
+              <strong>Open source</strong>
+              <span>
+                GPL-3.0 source and prebuilt installers. The engine runs locally on
+                127.0.0.1.
+              </span>
+            </li>
+            <li>
+              <strong>English and Spanish</strong>
+              <span>
+                Interface, logs, notifications, tray menu and update notes follow the chosen
+                language.
+              </span>
+            </li>
+          </ul>
         </div>
       </div>
     </section>
@@ -161,19 +404,22 @@ function HowItWorks() {
 function FaqSection() {
   return (
     <section className={styles.section}>
-      <div className="container">
-        <div className={styles.sectionHead}>
-          <span className={styles.kicker}>Questions</span>
+      <div className={styles.container}>
+        <div className={styles.splitHead}>
           <h2>Before you install.</h2>
+          <p>
+            The short answers. The full reference covers recording, rendering, settings and
+            platform details.
+          </p>
         </div>
-        <div className={styles.steps}>
+        <ul className={styles.faqList}>
           {FAQ.map(({ q, a }) => (
-            <div className={styles.step} key={q}>
+            <li key={q}>
               <h3>{q}</h3>
               <p>{a}</p>
-            </div>
+            </li>
           ))}
-        </div>
+        </ul>
       </div>
     </section>
   );
@@ -191,20 +437,29 @@ export default function RecordLiveStreams() {
       <Hero />
       <main>
         <HowItWorks />
+        <ViewerSection />
+        <RenderSection />
+        <RunAnywhereSection />
+        <LocalBand />
         <FaqSection />
         <section className={styles.section}>
-          <div className="container">
-            <div className={styles.cta}>
+          <div className={styles.container}>
+            <div className={styles.closeInner}>
               <div>
-                <span className={styles.kicker}>Ready when you are</span>
                 <h2>Install it, add a model, press start.</h2>
                 <p>Windows, macOS and Linux. No account, no cloud, no telemetry.</p>
               </div>
-              <div className={styles.ctaActions}>
-                <Link className={clsx('button button--primary button--lg', styles.primary)} to="/docs/install">
+              <div className={styles.closeActions}>
+                <Link
+                  className={clsx('button button--primary button--lg', styles.primary)}
+                  to="/docs/install"
+                >
                   Install StreamRecorder
                 </Link>
-                <Link className={clsx('button button--secondary button--lg', styles.secondary)} href={REPO}>
+                <Link
+                  className={clsx('button button--secondary button--lg', styles.secondary)}
+                  href={REPO}
+                >
                   View on GitHub
                 </Link>
               </div>
