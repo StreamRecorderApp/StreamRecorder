@@ -3,6 +3,22 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.14.7 - 2026-12-28
+
+### Fixed
+- Live view thumbnails: active recordings could stay without a thumbnail because thumbnails that
+  were already fresh returned without marking the attempt, so the first sessions kept taking
+  both thumbnail slots on every state update. Fresh thumbnails now release their slot so new
+  sessions get theirs.
+- Active state performance: resolving the live resolution of every active session scanned all
+  segment files (tens of thousands in AmateurTV sessions) every 10 seconds. With many recordings
+  this made the engine take up to ~54 seconds to build the state, delaying state updates and
+  thumbnail scheduling. Resolution now uses a single lightweight directory scan and is cached
+  for 60 seconds.
+- Model thumbnails in the API are now URL paths (`/thumb/...`) instead of filesystem paths, and
+  `/api/state` always serializes safely instead of returning HTTP 500.
+- Render settings detection no longer runs on the engine event loop.
+
 ## 0.14.6 - 2026-12-27
 
 ### Changed
