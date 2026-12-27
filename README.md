@@ -14,13 +14,6 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases/latest"><img alt="Latest release" src="assets/readme/badge-release.svg" height="24"></a>
-  <a href="https://github.com/StreamRecorderApp/StreamRecorder/actions"><img alt="Build" src="assets/readme/badge-build.svg" height="24"></a>
-  <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases"><img alt="Downloads" src="assets/readme/badge-downloads.svg" height="24"></a>
-  <a href="LICENSE"><img alt="License: GPL-3.0" src="assets/readme/badge-license.svg" height="24"></a>
-</p>
-
-<p align="center">
   <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases/latest"><img alt="Download for Windows" src="assets/readme/button-windows.svg" height="40"></a>
   <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases/latest"><img alt="Download for macOS" src="assets/readme/button-macos.svg" height="40"></a>
   <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases/latest"><img alt="Download for Linux" src="assets/readme/button-linux.svg" height="40"></a>
