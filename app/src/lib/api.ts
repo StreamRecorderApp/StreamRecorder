@@ -1,7 +1,7 @@
 // Conexión con el motor (HTTP + eventos en directo).
 import { invoke } from "@tauri-apps/api/core";
 
-export type ActiveRec = { name: string; media: string; mb: number; age: number; thumb: string | null };
+export type ActiveRec = { name: string; media: string; mb: number; age: number; thumb: string | null; resolution?: string | null };
 export type Model = {
   key: string; platform: string; user: string; source: string; state: string;
   paused: boolean; notify: boolean; focus: boolean; priority: number; reason: string | null; thumb: string | null;

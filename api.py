@@ -448,7 +448,7 @@ def register_api(
         bucket = int(time.time() // 20)
 
         # Grabaciones en curso + miniaturas
-        rows = await asyncio.to_thread(wp._collect_active_sessions, temp_root, session_mgr)
+        rows = await asyncio.to_thread(wp._collect_active_sessions, temp_root, session_mgr, ffprobe_bin)
         # La miniatura se extrae en segundo plano y se usa la que ya exista: esperarla aquí
         # (una por sesión, cada una con ffmpeg) dejaba /api/state en más de un minuto con
         # muchas grabaciones, y la app parecía congelada.
@@ -465,6 +465,7 @@ def register_api(
             active.append({
                 "name": r["name"], "media": r["media"], "mb": float(r["mb"]),
                 "age": round(r["age"], 1), "thumb": url,
+                "resolution": r.get("resolution"),
             })
 
         # Modelos

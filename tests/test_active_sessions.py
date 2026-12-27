@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+from pathlib import Path
 import time
 from types import SimpleNamespace
 
@@ -47,6 +48,60 @@ def test_sin_sesiones_abiertas_no_lista_carpetas_viejas(tmp_path):
     mgr = SimpleNamespace(active_sessions={}, session_dirs={})
 
     assert wp._collect_active_sessions(old_root, mgr) == []
+
+
+def test_activas_incluyen_resolucion_real_de_la_grabacion(tmp_path, monkeypatch):
+    root = tmp_path / "temp"
+    sdir = _session(root, "Modelo-Chaturbate-2026-12-17T22_00_00+01_00")
+    probe = sdir / "video" / "000000_init.mp4"
+    probe.write_bytes(b"init")
+    mgr = SimpleNamespace(
+        active_sessions={"chaturbate::modelo": _RunningTask()},
+        session_dirs={"chaturbate::modelo": str(sdir)},
+    )
+    seen = []
+    monkeypatch.setattr(wp, "_RESOLUTION_CACHE", {})
+    monkeypatch.setattr(wp, "_probe_video_resolution",
+                        lambda ffprobe, media: seen.append(media) or "1080p")
+
+    rows = wp._collect_active_sessions(root, mgr, ffprobe_bin="ffprobe")
+
+    assert rows[0]["resolution"] == "1080p"
+    assert seen == [probe]
+
+
+def test_resolucion_se_lee_de_ffprobe_y_se_cachea(tmp_path, monkeypatch):
+    sdir = tmp_path / "Sesion"
+    (sdir / "video").mkdir(parents=True)
+    (sdir / "video" / "000001.ts").write_bytes(b"ts")
+    monkeypatch.setattr(wp, "_RESOLUTION_CACHE", {})
+    calls = []
+    monkeypatch.setattr(wp, "_probe_video_resolution",
+                        lambda ffprobe, media: calls.append(str(media)) or "720p")
+
+    assert wp._session_resolution("ffprobe", sdir) == "720p"
+    assert wp._session_resolution("ffprobe", sdir) == "720p"
+    assert len(calls) == 1
+
+
+def test_probe_video_resolution_parsea_ffprobe(monkeypatch):
+    class _Res:
+        returncode = 0
+        stdout = '{"streams":[{"width":1920,"height":1080}]}'
+    monkeypatch.setattr(wp.subprocess, "run", lambda *a, **k: _Res())
+    assert wp._probe_video_resolution("ffprobe", Path("x.mp4")) == "1080p"
+
+    class _Vertical:
+        returncode = 0
+        stdout = '{"streams":[{"width":1080,"height":1920}]}'
+    monkeypatch.setattr(wp.subprocess, "run", lambda *a, **k: _Vertical())
+    assert wp._probe_video_resolution("ffprobe", Path("x.mp4")) == "1080p"
+
+    class _Empty:
+        returncode = 1
+        stdout = ""
+    monkeypatch.setattr(wp.subprocess, "run", lambda *a, **k: _Empty())
+    assert wp._probe_video_resolution("ffprobe", Path("x.mp4")) is None
 
 
 def test_cambiar_temp_dir_conserva_las_uniones_pendientes(tmp_path):

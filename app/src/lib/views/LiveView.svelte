@@ -346,6 +346,7 @@
               <thead><tr>
                 <th>{t("live.tableModel")}</th>
                 <th>{t("live.tableState")}</th>
+                <th class="num">{t("live.tableQuality")}</th>
                 <th>{t("live.tableDetails")}</th>
                 <th>{t("live.tableLast")}</th>
                 <th class="n">{t("live.tableActions")}</th>
@@ -363,6 +364,9 @@
                       </div>
                     </td>
                     <td><span class="pill {rec ? 'live' : stateCls(m.state)}">{stateLabel(m.state)}</span></td>
+                    <td class="num small qual" title={rec?.resolution ? t("live.qualityHint") : ""}>
+                      {#if rec?.resolution}<span class="res">{rec.resolution}</span>{:else}<span class="muted">—</span>{/if}
+                    </td>
                     <td class="muted small det ellipsis" title={rec ? `${rec.media} · ${mbStr(rec.mb)}` : ""}>
                       {#if rec}<span class="age {ageLevel(rec.age)} num">{age(rec.age)}</span> · {rec.media} · {mbStr(rec.mb)}{:else if m.state === "No grabable"}{m.reason ?? t("live.cannotRecord")}{:else if m.state === "En espera (límite)"}{t("live.waitingLimit", { n: e.recording.limit })}{:else if m.paused && m.reason}{m.reason}{:else}{lastOf(m)}{/if}
                     </td>
@@ -405,7 +409,12 @@
                     <span class="grow"></span>
                     {#if m}<ModelMenu {m} />{/if}
                   </div>
-                  <div class="st num"><span>{r.media}</span><span>{mbStr(r.mb)}</span><span class="age {ageLevel(r.age)}" title={t("live.lastSegment")}>{age(r.age)}</span></div>
+                  <div class="st num">
+                    {#if r.resolution}<span class="res" title={t("live.qualityHint")}>{r.resolution}</span>{/if}
+                    <span title={t("live.segmentsHint")}>{r.media}</span>
+                    <span>{mbStr(r.mb)}</span>
+                    <span class="age {ageLevel(r.age)}" title={t("live.lastSegment")}>{age(r.age)}</span>
+                  </div>
                 </div>
               </article>
             {/each}
@@ -556,6 +565,8 @@
 .pick.on { background: var(--accent-2); border-color: var(--accent-2); }
   .viewseg button { gap: 5px; padding: 4px 8px; font-size: 11.5px; }
   .det { max-width: 260px; }
+  .qual { white-space: nowrap; }
+  .res { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: .01em; }
   .racts { display: inline-flex; align-items: center; gap: 2px; justify-content: flex-end; }
   .tbox { margin-bottom: 10px; }
   .tbox td { vertical-align: middle; }

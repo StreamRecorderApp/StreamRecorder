@@ -1786,7 +1786,67 @@ def schedule_session_thumb(temp_root: Path, session_name: str, ffmpeg_bin: str,
     _THUMB_TASKS[safe_name] = asyncio.create_task(run())
 
 
-def _collect_active_sessions(temp_root: Path, session_mgr: SessionManager) -> list[dict]:
+_RESOLUTION_CACHE: dict[str, tuple[float, str | None]] = {}
+_RESOLUTION_TTL = 10.0
+
+
+def _probe_video_resolution(ffprobe_bin: str, media_file: Path) -> str | None:
+    """Resolución real de un vídeo o segmento fMP4 con ffprobe: 1080p, 720p, 480p..."""
+    try:
+        res = subprocess.run(
+            [ffprobe_bin, "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=width,height", "-of", "json", str(media_file)],
+            capture_output=True, text=True, timeout=8,
+        )
+        if res.returncode != 0:
+            return None
+        data = json.loads(res.stdout or "{}")
+        stream = (data.get("streams") or [{}])[0]
+        w, h = stream.get("width"), stream.get("height")
+        if w is None or h is None:
+            return None
+        w, h = int(w), int(h)
+        if w > 0 and h > 0:
+            # Lado menor + p: 1920×1080 -> 1080p; también vale para vídeo vertical.
+            return f"{min(w, h)}p"
+    except (OSError, ValueError, TypeError):
+        pass
+    return None
+
+
+def _session_resolution(ffprobe_bin: str | None, session_dir: Path) -> str | None:
+    """Resolución actual de una grabación: la del init del último segmento (fMP4) o del TS."""
+    if not ffprobe_bin:
+        return None
+    cache_key = str(session_dir)
+    now = time.time()
+    cached = _RESOLUTION_CACHE.get(cache_key)
+    if cached and now - cached[0] < _RESOLUTION_TTL:
+        return cached[1]
+    v_dir = session_dir / "video"
+    target: Path | None = None
+    try:
+        segs = [f for f in _segment_files(v_dir) if f.stat().st_size > 0]
+        if segs:
+            latest = max(segs, key=lambda p: p.name)
+            init_seg, _key = _init_and_key_for_segment(v_dir, latest)
+            target = init_seg if init_seg is not None and init_seg.exists() else latest
+        else:
+            inits = [f for f in _segment_files(v_dir, include_init=True)
+                     if _is_init_segment(f) and f.stat().st_size > 0]
+            if inits:
+                target = max(inits, key=lambda p: p.name)
+        result = _probe_video_resolution(ffprobe_bin, target) if target else None
+    except OSError:
+        result = None
+    if len(_RESOLUTION_CACHE) > 2000:
+        _RESOLUTION_CACHE.clear()
+    _RESOLUTION_CACHE[cache_key] = (now, result)
+    return result
+
+
+def _collect_active_sessions(temp_root: Path, session_mgr: SessionManager,
+                             ffprobe_bin: str | None = None) -> list[dict]:
     active_keys = {k for k, t in session_mgr.active_sessions.items() if not t.done()}
     rows = []
     if not active_keys:
@@ -1822,6 +1882,7 @@ def _collect_active_sessions(temp_root: Path, session_mgr: SessionManager) -> li
             "dir": str(sdir),
             "media": f"{v_segs}v" + (f" / {a_segs}a" if a_segs else ""),
             "mb": f"{mb:.1f}",
+            "resolution": _session_resolution(ffprobe_bin, sdir),
             "has_video": v_segs > 0,
             "age": time.time() - newest,
         })
