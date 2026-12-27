@@ -270,3 +270,30 @@ def test_miniatura_reciente_no_ocupa_el_turno_para_siempre(tmp_path, monkeypatch
 
     assert name_a in wp._THUMB_ATTEMPTS
     assert calls == [name_b]
+
+
+def test_miniatura_fmp4_usa_ultimo_segmento_y_ultimo_fotograma(tmp_path, monkeypatch):
+    vdir = tmp_path / "video"
+    vdir.mkdir()
+    (vdir / "000000_init.mp4").write_bytes(b"INIT")
+    for i in range(1, 6):
+        (vdir / f"{i:06d}.mp4").write_bytes(f"SEG{i}".encode())
+    out_jpg = tmp_path / ".thumbs" / "Sesion.jpg"
+    seen = {}
+
+    class _Res:
+        returncode = 0
+
+    def fake_run(cmd, capture_output=False, timeout=None):
+        src = Path(cmd[cmd.index("-i") + 1])
+        seen["source"] = src.read_bytes()
+        seen["cmd"] = cmd
+        Path(cmd[-1]).write_bytes(b"jpg")
+        return _Res()
+
+    monkeypatch.setattr(wp.subprocess, "run", fake_run)
+
+    assert wp._extract_frame_sync("ffmpeg", vdir, out_jpg) is True
+    assert seen["source"] == b"INITSEG5"
+    assert "-update" in seen["cmd"] and "1" in seen["cmd"]
+    assert out_jpg.exists()

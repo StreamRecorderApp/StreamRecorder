@@ -10,6 +10,10 @@ offering an update).
   were already fresh returned without marking the attempt, so the first sessions kept taking
   both thumbnail slots on every state update. Fresh thumbnails now release their slot so new
   sessions get theirs.
+- Live view thumbnails on fMP4 streams (Chaturbate, Stripchat): the thumbnail merged the previous
+  40-120 segments (~40-120 MB) and took the first frame, so it could be around a minute behind
+  the live stream. It now extracts the last frame of the latest segment, falls back only if that
+  segment is still incomplete, and refreshes every ~30 seconds.
 - Active state performance: resolving the live resolution of every active session scanned all
   segment files (tens of thousands in AmateurTV sessions) every 10 seconds. With many recordings
   this made the engine take up to ~54 seconds to build the state, delaying state updates and

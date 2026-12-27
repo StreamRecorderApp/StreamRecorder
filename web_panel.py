@@ -1732,7 +1732,7 @@ def _extract_frame_sync(ffmpeg_bin: str, v_dir: Path, out_jpg: Path) -> bool:
         cmd = [
             ffmpeg_bin, "-y", "-loglevel", "error", *decrypt,
             "-i", str(source),
-            "-frames:v", "1", "-vf", "scale=320:-1", "-q:v", "5", str(tmp_jpg),
+            "-vf", "scale=320:-1", "-q:v", "5", "-update", "1", str(tmp_jpg),
         ]
         res = subprocess.run(cmd, capture_output=True, timeout=6)
         return res.returncode == 0 and tmp_jpg.exists() and tmp_jpg.stat().st_size > 0
@@ -1740,13 +1740,22 @@ def _extract_frame_sync(ffmpeg_bin: str, v_dir: Path, out_jpg: Path) -> bool:
     merged_ts: Path | None = None
     try:
         if init_seg is not None and init_seg.exists() and init_seg.stat().st_size > 0:
-            # Un fragmento fMP4 suelto suele ser un fotograma P: hacen falta varios hasta el
-            # siguiente fotograma clave. Se prueba con más y más si aún no hay ninguno.
+            # fMP4 (Chaturbate, Stripchat...): init + último fragmento basta para decodificar,
+            # y con `-update 1` ffmpeg deja en el JPG el ÚLTIMO fotograma (el más cercano al
+            # directo). Antes se unían 40-120 segmentos y se tomaba el primero: la miniatura
+            # llegaba a tener ~1 minuto de retraso y escribir decenas de MB por sesión.
+            # Solo si el último fragmento aún está a medio escribir se amplía la ventana.
             merged_ts = out_jpg.with_suffix(f".{token}.tmp" + latest_seg.suffix.lower())
-            for count in (40, 120):
+            windows = [segs[-1:], segs[-2:]]
+            if len(segs) >= 2:
+                windows.append(segs[-2:-1])
+            windows.extend([segs[-5:], segs[-20:]])
+            for window in windows:
+                if not window:
+                    continue
                 with merged_ts.open("wb") as dst:
                     dst.write(init_seg.read_bytes())
-                    for seg in segs[-count:]:
+                    for seg in window:
                         dst.write(seg.read_bytes())
                 if grab(merged_ts):
                     tmp_jpg.replace(out_jpg)
@@ -1819,7 +1828,7 @@ def session_thumb_path(temp_root: Path, session_name: str) -> Path | None:
 # Miniaturas en segundo plano: como mucho _THUMB_CONCURRENCY a la vez, un intento por sesión
 # cada _THUMB_RETRY_SECONDS, y nunca dos para la misma sesión.
 _THUMB_CONCURRENCY = 2
-_THUMB_RETRY_SECONDS = 60.0
+_THUMB_RETRY_SECONDS = 30.0
 _THUMB_ATTEMPTS: dict[str, float] = {}
 _THUMB_TASKS: dict[str, asyncio.Task] = {}
 
