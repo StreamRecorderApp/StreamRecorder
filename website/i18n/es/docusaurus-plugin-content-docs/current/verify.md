@@ -1,23 +1,20 @@
 ---
 title: Verificar descargas
 sidebar_position: 10
-description: Comprueba que un archivo publicado de StreamRecorder es auténtico cuando se proporcionan archivos de suma de comprobación o firma.
+description: Comprueba que un archivo publicado de StreamRecorder es auténtico con los archivos de suma de comprobación y firma OpenPGP publicados.
 ---
 
 # Verificar descargas
 
-Las versiones que incluyen los archivos de suma de comprobación y firma publican dos archivos
-adicionales:
+Cada versión publica dos archivos adicionales para verificarla:
 
 | Archivo | Qué es |
 | --- | --- |
 | `SHA256SUMS` | El SHA-256 de cada archivo descargable, uno por línea |
 | `SHA256SUMS.asc` | La firma OpenPGP separada de `SHA256SUMS` |
 
-Cuando esos archivos están presentes en la página de la versión, verifícalos como se describe a
-continuación. Si una versión no los incluye, compara el SHA-256 que se muestra en la página de la
-versión o calcúlalo localmente con `sha256sum` / `shasum -a 256`. El actualizador integrado en la
-aplicación siempre verifica automáticamente su propia firma minisign antes de instalar.
+Verifícalos como se describe a continuación. El actualizador integrado en la aplicación también
+verifica automáticamente su propia firma minisign antes de instalar.
 
 La clave de firma pertenece a `StreamRecorderApp <StreamRecorderApp@users.noreply.github.com>`:
 

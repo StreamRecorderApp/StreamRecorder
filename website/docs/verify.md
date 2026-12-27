@@ -1,21 +1,19 @@
 ---
 title: Verify downloads
 sidebar_position: 10
-description: Check that a StreamRecorder release asset is authentic when checksum or signature files are provided.
+description: Check that a StreamRecorder release asset is authentic using the published checksum and OpenPGP signature files.
 ---
 
 # Verify downloads
 
-Releases that include the checksum and signature files publish two extra assets:
+Every release publishes two extra assets for verification:
 
 | File | What it is |
 | --- | --- |
 | `SHA256SUMS` | The SHA-256 of each downloadable asset, one per line |
 | `SHA256SUMS.asc` | The detached OpenPGP signature of `SHA256SUMS` |
 
-When those files are present on the release page, verify them as described below. If a release
-does not include them, compare the SHA-256 shown on the release page or compute it locally with
-`sha256sum` / `shasum -a 256`. The in-app updater always verifies its own minisign signature
+Verify them as described below. The in-app updater also verifies its own minisign signature
 automatically before installing.
 
 The signing key belongs to `StreamRecorderApp <StreamRecorderApp@users.noreply.github.com>`:

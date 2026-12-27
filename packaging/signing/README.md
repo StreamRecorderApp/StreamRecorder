@@ -1,5 +1,23 @@
 # Code signing
 
+## Release checksums (GPG)
+
+Every published release includes `SHA256SUMS` and its detached OpenPGP signature
+`SHA256SUMS.asc`. They are generated from the release assets by `scripts/release_checksums.py`:
+
+- the `Sumas y firma` workflow runs when a release is published;
+- the `Paquete Arch` and `Firmar macOS` workflows regenerate them after uploading their assets.
+
+Add the private OpenPGP key of `StreamRecorderApp <StreamRecorderApp@users.noreply.github.com>` as
+the repository secret `GPG_PRIVATE_KEY`. The public key is `packaging/keys/StreamRecorderApp.asc`.
+To regenerate the files manually:
+
+```bash
+GPG_PRIVATE_KEY="$(cat key.asc)" GH_TOKEN=... python3 scripts/release_checksums.py --tag 0.14.7
+```
+
+## Platform signing
+
 The release builds are not signed today. This folder collects what each platform needs so the
 moment the accounts exist the pipeline can be switched on without redesigning it.
 

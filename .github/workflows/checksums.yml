@@ -1,0 +1,40 @@
+name: Sumas y firma
+
+# Genera SHA256SUMS y SHA256SUMS.asc para todos los assets descargables del release.
+# Se ejecuta al publicar el release y también lo vuelven a actualizar los workflows que
+# añaden assets después (macOS y Arch), para que el resultado final incluya todo.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag de la release (p. ej. 0.14.7)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: checksums-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  checksums:
+    name: Firmar sumas
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generar SHA256SUMS y firma GPG
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          if ! command -v gpg >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y gnupg
+          fi
+          python3 scripts/release_checksums.py --tag "$TAG" --repo "$REPO" --token "$GH_TOKEN"

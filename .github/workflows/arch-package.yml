@@ -31,7 +31,7 @@ jobs:
 
       - name: Herramientas
         run: |
-          pacman -Syu --noconfirm base-devel libarchive zstd curl github-cli
+          pacman -Syu --noconfirm base-devel libarchive zstd curl github-cli python gnupg
 
       - name: Descargar el .deb publicado
         run: |
@@ -60,3 +60,10 @@ jobs:
         run: |
           cd packaging/aur/streamrecorder-bin
           gh release upload "$TAG" ./*.pkg.tar.zst --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: Actualizar SHA256SUMS y su firma
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: python scripts/release_checksums.py --tag "$TAG" --token "$GH_TOKEN"
