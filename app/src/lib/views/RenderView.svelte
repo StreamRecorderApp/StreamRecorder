@@ -106,13 +106,13 @@
 </div>
 
 <style>
-  .banner { display: flex; gap: 10px; align-items: center; padding: 9px 14px; border-radius: var(--radius); margin-bottom: 14px; background: #151d36; border: 1px solid rgba(123, 155, 255, .35); color: #d5defc; font-size: 13.5px; }
+  .banner { display: flex; gap: 10px; align-items: center; padding: 9px 14px; border-radius: var(--radius); margin-bottom: 14px; background: var(--info-bg); border: 1px solid var(--accent-line); color: var(--info-text); font-size: 13.5px; }
   .banner :global(svg) { color: var(--accent); flex-shrink: 0; }
   .none { color: var(--muted); font-size: 13.5px; padding: 2px; }
   .jobs { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 14px; }
   .job { padding: 14px 16px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
   .job b { font-size: 15px; font-weight: 650; }
-  .label { font-size: 12.5px; font-weight: 600; color: #a9bcff; white-space: nowrap; }
+  .label { font-size: 12.5px; font-weight: 600; color: var(--accent); white-space: nowrap; }
   .file { font-size: 12px; }
   .bar { margin-top: 4px; }
   .indet { position: absolute; inset: 0; width: 35%; background: var(--accent); border-radius: 9px; animation: slide 1.2s infinite ease-in-out; }
@@ -122,5 +122,5 @@
   td.ellipsis { max-width: 320px; }
   .res { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; }
   .res.ok { color: var(--green); }
-  .res.bad { color: #ffb3bb; }
+  .res.bad { color: var(--danger-text); }
 </style>

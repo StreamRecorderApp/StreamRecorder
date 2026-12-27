@@ -7,12 +7,18 @@
   import { loadEngineInfo, ping, post, subscribe, get } from "$lib/api";
   import { checkUpdates, loadVersion, openUpdateDialog, shouldAutoOpenUpdateDialog, updates } from "$lib/updates.svelte";
   import { t, initLang } from "$lib/i18n.svelte";
+  import { ui, setTheme, setCorner, type Corner } from "$lib/theme.svelte";
   import { gb } from "$lib/format";
   import Icon from "$lib/Icon.svelte";
   import Dialogs from "$lib/Dialogs.svelte";
   import Palette from "$lib/Palette.svelte";
   import Player from "$lib/Player.svelte";
+  import OverviewView from "$lib/views/OverviewView.svelte";
   import LiveView from "$lib/views/LiveView.svelte";
+  import ViewerView from "$lib/views/ViewerView.svelte";
+  import ModelsView from "$lib/views/ModelsView.svelte";
+  import ActivityView from "$lib/views/ActivityView.svelte";
+  import ScheduleView from "$lib/views/ScheduleView.svelte";
   import RenderView from "$lib/views/RenderView.svelte";
   import LibraryView from "$lib/views/LibraryView.svelte";
   import StatsView from "$lib/views/StatsView.svelte";
@@ -20,15 +26,28 @@
   import SettingsView from "$lib/views/SettingsView.svelte";
   import ModelView from "$lib/views/ModelView.svelte";
 
-  const top = $derived<{ id: Section; label: string; icon: string }[]>([
+  const workspace = $derived<{ id: Section; label: string; icon: string }[]>([
+    { id: "overview", label: t("nav.overview"), icon: "home" },
     { id: "live", label: t("nav.live"), icon: "rec" },
+    { id: "viewer", label: t("nav.viewer"), icon: "eye" },
+    { id: "models", label: t("nav.models"), icon: "users" },
     { id: "library", label: t("nav.library"), icon: "library" },
+  ]);
+  const production = $derived<{ id: Section; label: string; icon: string }[]>([
     { id: "render", label: t("nav.render"), icon: "render" },
+    { id: "activity", label: t("nav.activity"), icon: "activity" },
+    { id: "schedule", label: t("nav.schedule"), icon: "calendar" },
     { id: "stats", label: t("nav.stats"), icon: "chart" },
   ]);
   const bottom = $derived<{ id: Section; label: string; icon: string }[]>([
     { id: "system", label: t("nav.system"), icon: "system" },
     { id: "settings", label: t("nav.settings"), icon: "settings" },
+  ]);
+  const corners = $derived<{ id: Corner; label: string }[]>([
+    { id: "tl", label: t("set.cornerTL") },
+    { id: "tr", label: t("set.cornerTR") },
+    { id: "bl", label: t("set.cornerBL") },
+    { id: "br", label: t("set.cornerBR") },
   ]);
 
   const e = $derived(app.engine);
@@ -150,88 +169,149 @@
   });
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydown={onKey} onclick={() => (ui.bellOpen = false)} />
 
-<div class="app" class:rail>
-  <aside class="side">
-    <div class="brand"><span class="logo"><span class="logo-dot"></span></span><span class="lbl">StreamRecorder</span></div>
-    <button class="find" title={t("nav.searchTitle")} onclick={() => (app.palette = true)}>
-      <Icon name="search" size={15} /><span class="lbl grow">{t("nav.search")}</span><kbd class="lbl">Ctrl K</kbd>
+<div class="app" class:rail class:horiz={ui.nav === "horizontal"}>
+  <header class="appbar">
+    <div class="brand" title="StreamRecorder">
+      <img src="/logo.png" alt="" />
+      <span class="lbl">StreamRecorder</span>
+    </div>
+    <button class="gsearch" title={t("nav.searchTitle")} onclick={() => (app.palette = true)}>
+      <Icon name="search" size={14} /><span class="grow">{t("nav.search")}</span><kbd>Ctrl K</kbd>
     </button>
-
-    {#each top as s (s.id)}
-      <button class="nav" class:on={current === s.id && !app.player} class:here={current === s.id && !!app.player} title={s.label} onclick={() => go(s.id)}>
-        <Icon name={s.icon} />
-        <span class="lbl grow">{s.label}</span>
-        {#if s.id === "live" && e?.recording.active_count}
-          <em class="b live lbl">{e.recording.active_count}</em>
-        {:else if s.id === "render" && working}
-          <em class="mini lbl" title="{working.pct != null ? Math.round(working.pct) + ' %' : working.label}"><i style:width="{working.pct ?? 30}%"></i></em>
-        {:else if s.id === "render" && e?.render.queue_count}
-          <em class="b lbl">{e.render.queue_count}</em>
-        {/if}
-      </button>
-    {/each}
-
     <div class="grow"></div>
 
-    {#each bottom as s (s.id)}
-      <button class="nav" class:on={current === s.id && !app.player} title={s.label} onclick={() => go(s.id)}>
-        <Icon name={s.icon} />
-        <span class="lbl grow">{s.label}</span>
-        {#if s.id === "system" && updates.available}
-          <span class="upd-dot" title={t("upd.availableBadge", { version: updates.available.version })} aria-label={t("upd.availableBadge", { version: updates.available.version })}></span>
-        {/if}
-        {#if s.id === "system" && e?.log_errors}<em class="b err lbl">{e.log_errors}</em>{/if}
-      </button>
-    {/each}
-
-    <div class="sep"></div>
     {#if e}
-      <button class="watch" class:on={e.recording.enabled} onclick={() => toggleRecording()}
-        title={e.recording.enabled ? t("nav.watchTitleOn") : t("nav.watchTitleOff")}>
-        <span class="d"></span>
-        <span class="lbl grow">{e.recording.enabled ? t("nav.watching") : t("nav.watchStopped")}</span>
-        {#if e.recording.enabled}<small class="lbl">{e.recording.total_models}</small>{/if}
+      <button class="watchpill" class:off={!e.recording.enabled} onclick={() => toggleRecording()}
+        title={e.recording.enabled ? t("nav.watchTitleOn") : t("nav.watchTitleOff")}
+        aria-pressed={e.recording.enabled}>
+        <span class="wd"></span>
+        <span class="wl">{e.recording.enabled ? t("nav.watching") : t("nav.watchStopped")}</span>
+        {#if e.recording.enabled}<small>{e.recording.total_models}</small>{/if}
+        <span class="tg"></span>
       </button>
     {/if}
-  </aside>
 
-  <main class:full={!!app.player || app.section === "live"}>
-    {#if app.engineError}
-      <div class="blocker">
-        <div class="card blocker-card">
-          <h2><Icon name="alert" /> {t("shell.engineUnavailable")}</h2>
-          <p class="muted">{engineErrorText(app.engineError)}</p>
-          <button class="primary" onclick={retryEngine}><Icon name="refresh" />{t("shell.retry")}</button>
+    <div class="themes" role="group" aria-label={t("shell.themeAria")}>
+      <button type="button" class:on={ui.theme === "oled"} onclick={() => setTheme("oled")} title={t("set.themeOledHint")}>
+        <Icon name="oled" size={12} /><span class="tl">{t("set.themeOled")}</span>
+      </button>
+      <button type="button" class:on={ui.theme === "dark"} onclick={() => setTheme("dark")} title={t("set.themeDarkHint")}>
+        <Icon name="moon" size={12} /><span class="tl">{t("set.themeDark")}</span>
+      </button>
+      <button type="button" class:on={ui.theme === "light"} onclick={() => setTheme("light")} title={t("set.themeLightHint")}>
+        <Icon name="sun" size={12} /><span class="tl">{t("set.themeLight")}</span>
+      </button>
+    </div>
+
+    <div class="bellwrap" role="presentation" onclick={(ev) => ev.stopPropagation()}>
+      <button class="ibtn" type="button" aria-label={t("shell.notifyCorner")} aria-haspopup="menu" aria-expanded={ui.bellOpen}
+        onclick={() => (ui.bellOpen = !ui.bellOpen)}>
+        <Icon name="bell" size={15} />
+        {#if e?.log_errors}<span class="ping"></span>{/if}
+      </button>
+      {#if ui.bellOpen}
+        <div class="menu bellmenu" role="menu" aria-label={t("shell.notifyCorner")}>
+          <div class="mhd">{t("shell.notifyCorner")}</div>
+          <div class="ctg">
+            {#each corners as c (c.id)}
+              <button type="button" class:on={ui.corner === c.id} onclick={() => { setCorner(c.id); ui.bellOpen = false; }}>{c.label}</button>
+            {/each}
+          </div>
+          <div class="sep"></div>
+          <button type="button" class="mi" role="menuitem" onclick={() => { ui.bellOpen = false; go("settings"); }}>
+            <Icon name="settings" size={14} />{t("set.appearance")}
+          </button>
         </div>
-      </div>
-    {:else if !app.engine}
-      <div class="blocker"><div class="spinner"></div><span class="muted">{booting ? t("shell.startingEngine") : t("shell.connecting")}</span></div>
-    {:else if app.player}
-      <Player />
-    {:else if app.section === "live"}<LiveView />
-    {:else if app.section === "library"}<LibraryView />
-    {:else if app.section === "render"}<RenderView />
-    {:else if app.section === "stats"}<StatsView />
-    {:else if app.section === "system"}<SystemView />
-    {:else if app.section === "model"}<ModelView />
-    {:else}<SettingsView />{/if}
-  </main>
+      {/if}
+    </div>
+  </header>
+
+  <div class="bodyrow">
+    <aside class="side" aria-label={t("shell.navAria")}>
+      <div class="glabel lbl">{t("nav.groupWorkspace")}</div>
+      {#each workspace as s (s.id)}
+        <button class="nav" class:on={current === s.id && !app.player} class:here={current === s.id && !!app.player} title={s.label} onclick={() => go(s.id)}>
+          <Icon name={s.icon} size={16} />
+          <span class="lbl grow">{s.label}</span>
+          {#if s.id === "live" && e?.recording.active_count}
+            <em class="b live lbl">{e.recording.active_count}</em>
+          {:else if s.id === "viewer" && e?.recording.active_count}
+            <em class="b lbl">{e.recording.active_count}</em>
+          {/if}
+        </button>
+      {/each}
+
+      <div class="glabel lbl">{t("nav.groupProduction")}</div>
+      {#each production as s (s.id)}
+        <button class="nav" class:on={current === s.id && !app.player} class:here={current === s.id && !!app.player} title={s.label} onclick={() => go(s.id)}>
+          <Icon name={s.icon} size={16} />
+          <span class="lbl grow">{s.label}</span>
+          {#if s.id === "render" && working}
+            <em class="mini lbl" title="{working.pct != null ? Math.round(working.pct) + ' %' : working.label}"><i style:width="{working.pct ?? 30}%"></i></em>
+          {:else if s.id === "render" && e?.render.queue_count}
+            <em class="b lbl">{e.render.queue_count}</em>
+          {/if}
+        </button>
+      {/each}
+
+      <div class="grow"></div>
+      <div class="glabel lbl">{t("nav.groupSystem")}</div>
+
+      {#each bottom as s (s.id)}
+        <button class="nav" class:on={current === s.id && !app.player} title={s.label} onclick={() => go(s.id)}>
+          <Icon name={s.icon} size={16} />
+          <span class="lbl grow">{s.label}</span>
+          {#if s.id === "system" && updates.available}
+            <span class="upd-dot" title={t("upd.availableBadge", { version: updates.available.version })} aria-label={t("upd.availableBadge", { version: updates.available.version })}></span>
+          {/if}
+          {#if s.id === "system" && e?.log_errors}<em class="b err lbl">{e.log_errors}</em>{/if}
+        </button>
+      {/each}
+    </aside>
+
+    <main class:full={!!app.player || app.section === "live" || app.section === "viewer"}>
+      {#if app.engineError}
+        <div class="blocker">
+          <div class="card blocker-card">
+            <h2><Icon name="alert" /> {t("shell.engineUnavailable")}</h2>
+            <p class="muted">{engineErrorText(app.engineError)}</p>
+            <button class="primary" onclick={retryEngine}><Icon name="refresh" />{t("shell.retry")}</button>
+          </div>
+        </div>
+      {:else if !app.engine}
+        <div class="blocker"><div class="spinner"></div><span class="muted">{booting ? t("shell.startingEngine") : t("shell.connecting")}</span></div>
+      {:else if app.player}
+        <Player />
+      {:else if app.section === "overview"}<OverviewView />
+      {:else if app.section === "live"}<LiveView />
+      {:else if app.section === "viewer"}<ViewerView />
+      {:else if app.section === "models"}<ModelsView />
+      {:else if app.section === "library"}<LibraryView />
+      {:else if app.section === "render"}<RenderView />
+      {:else if app.section === "activity"}<ActivityView />
+      {:else if app.section === "schedule"}<ScheduleView />
+      {:else if app.section === "stats"}<StatsView />
+      {:else if app.section === "system"}<SystemView />
+      {:else if app.section === "model"}<ModelView />
+      {:else}<SettingsView />{/if}
+    </main>
+  </div>
 
   <footer class="status">
     {#if e}
       <span class="s"><span class="d" class:rec={e.recording.active_count > 0}></span>{t("shell.recording", { n: e.recording.active_count })}{e.recording.waiting ? ` · ${t("shell.waiting", { n: e.recording.waiting })}` : ""}</span>
-      {#if e.recording.focus?.length}<span class="s focus"><Icon name="target" size={13} />{t("shell.focusMode")}</span>{/if}
+      {#if e.recording.focus?.length}<span class="s focus"><Icon name="target" size={12} />{t("shell.focusMode")}</span>{/if}
       {#if working}
         <span class="s">Render {working.pct != null ? Math.round(working.pct) + " %" : working.label}{e.render.queue_count > 1 ? ` · ${t("shell.queueOne", { n: e.render.queue_count - 1 })}` : ""}</span>
       {:else if e.render.queue_count}
         <span class="s">{t("shell.queue", { n: e.render.queue_count })}</span>
       {/if}
       {#each e.disks as d (d.drive)}
-        <span class="s disk {d.level}" title={d.label}><Icon name="disk" size={13} />{t("shell.free", { drive: d.drive, size: gb(d.free_gb) })}</span>
+        <span class="s disk {d.level}" title={d.label}><Icon name="disk" size={12} />{t("shell.free", { drive: d.drive, size: gb(d.free_gb) })}</span>
       {/each}
-      {#if e.recording.disk_warning}<span class="s warn"><Icon name="alert" size={13} />{e.recording.disk_warning}</span>{/if}
+      {#if e.recording.disk_warning}<span class="s warn"><Icon name="alert" size={12} />{e.recording.disk_warning}</span>{/if}
     {/if}
     <span class="s r"><span class="d" class:ok={app.connected}></span>{app.connected ? t("shell.engineConnected") : t("shell.engineConnecting")}</span>
   </footer>
@@ -241,56 +321,102 @@
 <Dialogs />
 
 <style>
-  .app { display: grid; grid-template-columns: 220px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 28px; height: 100vh; }
-  .app.rail { grid-template-columns: 64px minmax(0, 1fr); }
-  .side { background: var(--side); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 12px 10px; gap: 2px; min-height: 0; overflow: hidden; }
-  .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 14px; font-weight: 650; font-size: 15px; white-space: nowrap; }
-  .logo { width: 26px; height: 26px; border-radius: 8px; background: #1d222b; display: grid; place-items: center; flex-shrink: 0; }
-  .logo-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--live); box-shadow: 0 0 0 2.5px #fff; }
-  .find { display: flex; justify-content: flex-start; gap: 8px; padding: 7px 10px; border-radius: 8px; background: transparent; border: 1px solid var(--border); color: var(--faint); margin-bottom: 12px; font-weight: 500; }
-  .find:hover { border-color: #353c48; color: var(--muted); background: transparent; }
-  .find .grow { text-align: left; }
-  kbd { font: 500 11px "IBM Plex Sans", sans-serif; color: var(--muted); background: var(--hover); border: 1px solid #323844; border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; }
-  .nav { display: flex; justify-content: flex-start; gap: 11px; padding: 8px 10px; border-radius: 8px; background: transparent; border: 0; color: var(--muted); font-weight: 500; text-align: left; position: relative; }
-  .nav:hover { background: var(--panel); color: var(--text); }
-  .nav.on { background: var(--panel-2); color: var(--text); }
-  .nav.on :global(svg), .nav.here :global(svg) { color: var(--accent); }
-  .b { font-style: normal; font-size: 11.5px; font-weight: 700; padding: 0 7px; border-radius: 99px; background: #2b313c; color: #d6dbe3; }
-  .b.live { background: var(--live-bg); color: #fff; }
-  .b.err { background: #6f2430; color: #ffd5da; }
-  .upd-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px rgba(123, 155, 255, .18); flex-shrink: 0; }
-  .mini { width: 38px; height: 4px; border-radius: 9px; background: #2b313c; overflow: hidden; }
-  .mini i { display: block; height: 100%; background: var(--accent); transition: width .6s; }
-  .sep { height: 1px; background: var(--border); margin: 10px 6px; }
-  .watch { display: flex; justify-content: flex-start; text-align: left; gap: 10px; padding: 9px 12px; border-radius: 9px; border: 1px solid var(--border); background: var(--panel); color: var(--muted); font-weight: 600; }
-  .watch .d { width: 9px; height: 9px; border-radius: 50%; background: var(--faint); flex-shrink: 0; }
-  .watch .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .watch small { font-weight: 500; font-size: 12px; color: var(--faint); }
-  .watch.on { border-color: rgba(255, 90, 105, .4); background: rgba(255, 90, 105, .1); color: #ffd0d5; }
-  .watch.on:hover { background: rgba(255, 90, 105, .16); }
-  .watch.on .d { background: var(--live); animation: pulse 1.8s infinite; }
-  .watch.on small { color: #f3a8b1; }
-  @keyframes pulse { 50% { box-shadow: 0 0 0 5px rgba(255, 90, 105, .16); } }
-  .rail .lbl { display: none; }
-  .rail .nav, .rail .find, .rail .watch { justify-content: center; padding-left: 0; padding-right: 0; }
-  .rail .brand { justify-content: center; padding: 4px 0 14px; }
-  .rail .watch { background: transparent; border-color: transparent; }
+  .app { display: flex; flex-direction: column; height: 100vh; background: var(--bg); overflow: hidden; }
 
-  main { overflow: auto; min-width: 0; min-height: 0; position: relative; }
+  /* barra superior */
+  .appbar { height: 44px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 14px; border-bottom: 1px solid var(--line); background: var(--side); min-width: 0; }
+  .brand { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .brand img { width: 24px; height: 24px; border-radius: 7px; display: block; }
+  .brand .lbl { font-size: 12.5px; font-weight: 650; letter-spacing: -.005em; white-space: nowrap; }
+  .gsearch { display: flex; align-items: center; gap: 7px; width: 320px; height: 28px; margin-left: 8px; padding: 0 9px; border-radius: 7px; border: 1px solid var(--border); background: var(--panel); color: var(--faint); font-size: 11.5px; font-weight: 500; text-align: left; }
+  .gsearch:hover { border-color: var(--border-strong); color: var(--muted); background: var(--panel); }
+  .gsearch .grow { text-align: left; }
+  .gsearch kbd { font: 600 9px "IBM Plex Sans", sans-serif; color: var(--faint); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; margin-left: auto; }
+  .watchpill { display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 8px 0 9px; border-radius: 7px; border: 1px solid var(--border); background: var(--panel); font-size: 11px; font-weight: 600; color: var(--text); }
+  .watchpill:hover { border-color: var(--border-strong); background: var(--panel); }
+  .watchpill .wd { width: 6px; height: 6px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px rgba(61, 220, 151, .14); }
+  .watchpill.off .wd { background: var(--faint); box-shadow: none; }
+  .watchpill small { font-weight: 600; font-size: 10.5px; color: var(--faint); }
+  .watchpill .tg { width: 24px; height: 14px; border-radius: 99px; background: rgba(61, 220, 151, .2); border: 1px solid rgba(61, 220, 151, .45); position: relative; }
+  .watchpill .tg::after { content: ""; position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
+  .watchpill.off .tg { background: var(--panel-3); border-color: var(--border-strong); }
+  .watchpill.off .tg::after { right: auto; left: 2px; background: var(--faint); }
+  .themes { display: flex; gap: 2px; border: 1px solid var(--border); background: var(--panel); border-radius: 7px; padding: 2px; }
+  .themes button { display: flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px; border: 0; border-radius: 5px; background: transparent; color: var(--faint); font-size: 10.5px; font-weight: 550; }
+  .themes button:hover { background: transparent; color: var(--text); border: 0; }
+  .themes button.on { background: var(--panel-3); color: var(--text); box-shadow: inset 0 0 0 1px var(--border-strong); }
+  .ibtn { width: 28px; height: 28px; border-radius: 7px; border: 1px solid var(--border); background: var(--panel); display: grid; place-items: center; color: var(--muted); position: relative; padding: 0; }
+  .ibtn:hover { color: var(--text); border-color: var(--border-strong); background: var(--panel); }
+  .ibtn .ping { position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); border: 1px solid var(--panel); }
+  .bellwrap { position: relative; }
+  .bellmenu { right: 0; top: 34px; width: 236px; }
+  .bellmenu .mhd { font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); padding: 4px 8px 6px; }
+  .ctg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 0 4px 4px; }
+  .ctg button { height: 28px; justify-content: center; font-size: 11px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; color: var(--muted); font-weight: 550; }
+  .ctg button:hover { color: var(--text); border-color: var(--border-strong); background: var(--panel); }
+  .ctg button.on { border-color: var(--accent-line); color: var(--accent); background: var(--accent-soft); font-weight: 650; }
+
+  /* cuerpo: lateral + contenido */
+  .bodyrow { flex: 1; min-height: 0; display: flex; }
+  .side { width: 208px; flex: none; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 13px 10px 12px; overflow-y: auto; overflow-x: hidden; gap: 1px; }
+  .glabel { font-size: 9.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--faint); padding: 0 8px; margin: 6px 0 5px; }
+  .nav { display: flex; justify-content: flex-start; gap: 9px; height: 32px; padding: 0 8px; border-radius: 7px; background: transparent; border: 0; color: var(--muted); font-size: 12.5px; font-weight: 500; text-align: left; position: relative; flex-shrink: 0; }
+  .nav:hover { background: var(--hover); color: var(--text); border: 0; }
+  .nav.on { background: var(--accent-soft); color: var(--text); font-weight: 600; }
+  .nav.on :global(svg), .nav.here :global(svg) { color: var(--accent); }
+  .nav.on::before { content: ""; position: absolute; left: -10px; top: 7px; bottom: 7px; width: 2.5px; border-radius: 0 3px 3px 0; background: var(--accent); }
+  .b { font-style: normal; font-size: 9.5px; font-weight: 700; padding: 0 5px; min-width: 17px; height: 17px; display: grid; place-items: center; border-radius: 99px; background: var(--panel-2); color: var(--muted); }
+  .b.live { background: var(--accent-soft); color: var(--accent); }
+  .b.err { background: var(--danger-bg); color: var(--danger-text); }
+  .upd-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); flex-shrink: 0; }
+  .mini { width: 34px; height: 4px; border-radius: 9px; background: var(--bar-bg); overflow: hidden; }
+  .mini i { display: block; height: 100%; background: var(--accent); transition: width .6s; }
+
+  main { flex: 1; overflow: auto; min-width: 0; min-height: 0; position: relative; }
   main.full { overflow: hidden; }
   .blocker { height: 100%; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center; }
   .blocker-card { max-width: 520px; text-align: center; }
-  .blocker-card h2 { display: flex; gap: 8px; justify-content: center; align-items: center; color: #ffb3bb; }
-  .spinner { width: 34px; height: 34px; border-radius: 50%; border: 3px solid var(--border); border-top-color: var(--accent); animation: spin .9s linear infinite; }
+  .blocker-card h2 { display: flex; gap: 8px; justify-content: center; align-items: center; color: var(--danger-text); }
+  .spinner { width: 32px; height: 32px; border-radius: 50%; border: 3px solid var(--border); border-top-color: var(--accent); animation: spin .9s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
 
-  .status { grid-column: 1 / -1; display: flex; align-items: center; gap: 18px; padding: 0 12px; border-top: 1px solid var(--border); background: var(--side); font-size: 12px; color: var(--muted); min-width: 0; overflow: hidden; }
+  /* pestañas horizontales */
+  .horiz .bodyrow { flex-direction: column; }
+  .horiz .side { width: auto; flex-direction: row; align-items: center; height: 38px; padding: 0 12px; gap: 3px; border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; }
+  .horiz .side > .glabel, .horiz .side > .grow { display: none; }
+  .horiz .nav { width: auto; height: 27px; padding: 0 9px; gap: 7px; }
+  .horiz .nav .lbl { display: inline; }
+  .horiz .nav.on::before { left: 8px; right: 8px; top: auto; bottom: -6px; width: auto; height: 2px; border-radius: 2px 2px 0 0; }
+
+  /* con reproductor abierto: lateral compacto */
+  .rail .side { width: 54px; padding: 10px 6px; }
+  .rail .side .lbl { display: none; }
+  .rail .nav { justify-content: center; padding: 0; }
+  .rail .nav.on::before { left: -6px; }
+  .rail .gsearch .grow, .rail .gsearch kbd { display: none; }
+  .rail .gsearch { width: auto; }
+  .rail.horiz .side { width: auto; padding: 0 12px; }
+  .rail.horiz .nav { padding: 0 9px; }
+  .rail.horiz .side .lbl { display: inline; }
+
+  /* barra de estado */
+  .status { height: 26px; flex: none; display: flex; align-items: center; gap: 14px; padding: 0 14px; border-top: 1px solid var(--line); background: var(--side); font-size: 10.5px; color: var(--muted); min-width: 0; overflow: hidden; }
   .status .s { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .status .d { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+  .status .d { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
   .status .d.rec { background: var(--live); }
   .status .d.ok { background: var(--green); }
-  .status .focus { color: #a9bcff; }
-  .status .disk.warn, .status .warn { color: var(--amber); }
-  .status .disk.low { color: #ffb3bb; }
+  .status .focus { color: var(--accent); }
+  .status .disk.warn, .status .warn { color: var(--warn-text); }
+  .status .disk.low { color: var(--danger-text); }
   .status .r { margin-left: auto; }
+
+  @media (max-width: 980px) {
+    .gsearch { width: 180px; }
+    .themes .tl { display: none; }
+  }
+  @media (max-width: 760px) {
+    .gsearch .grow, .gsearch kbd { display: none; }
+    .gsearch { width: 30px; padding: 0; justify-content: center; }
+    .watchpill .wl { display: none; }
+  }
 </style>

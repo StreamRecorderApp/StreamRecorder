@@ -184,17 +184,17 @@
   .notes :global(ul), .notes :global(ol) { margin: 0 0 7px; padding-left: 18px; }
   .notes :global(li) { margin: 0 0 4px; }
   .notes :global(strong) { color: var(--text); }
-  .notes :global(code) { font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; background: #1e232c; border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
+  .notes :global(code) { font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
   .notes :global(a) { color: var(--accent); }
-  .notes :global(a.issue) { display: inline-block; font-size: 11px; border: 1px solid rgba(123,155,255,.3); border-radius: 99px; padding: 0 6px; text-decoration: none; }
-  .prog { margin-top: 14px; height: 6px; border-radius: 9px; background: #2a303a; overflow: hidden; }
+  .notes :global(a.issue) { display: inline-block; font-size: 11px; border: 1px solid var(--accent-line); border-radius: 99px; padding: 0 6px; text-decoration: none; }
+  .prog { margin-top: 14px; height: 6px; border-radius: 9px; background: var(--bar-bg); overflow: hidden; }
   .prog span { display: block; height: 100%; background: var(--accent); transition: width .3s; }
   .disk { display: grid; grid-template-columns: 1fr auto auto; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; }
   .disk:last-of-type { border-bottom: 0; }
   .disk .dl { color: var(--muted); } .disk .dl b { color: var(--text); }
   .disk .st { font-size: 12px; font-weight: 600; color: var(--green); }
   .disk.warn .st { color: var(--amber); }
-  .disk.low .st { color: #ffb3bb; }
+  .disk.low .st { color: var(--danger-text); }
   .warn { color: var(--amber); margin-top: 8px; }
   .loghead { margin: 26px 0 10px; }
   .loghead h2 { margin: 0; }
@@ -204,7 +204,7 @@
   .t { color: var(--faint); }
   .lv { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: var(--faint); }
   .warn .lv, .line.warn .lv { color: var(--amber); }
-  .line.error .lv { color: #ffb3bb; }
-  .line.error .tx { color: #ffd0d5; }
-  .tx { white-space: pre-wrap; word-break: break-word; color: #c9d0db; }
+  .line.error .lv { color: var(--danger-text); }
+  .line.error .tx { color: var(--danger-text); }
+  .tx { white-space: pre-wrap; word-break: break-word; color: var(--text); }
 </style>

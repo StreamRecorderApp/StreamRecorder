@@ -492,11 +492,11 @@
   .full .stage { border-radius: 0; }
   .cover { padding: 20px; text-align: center; }
   video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
-  .err { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; padding: 30px; background: #0b0e13; color: #ffd38a; }
+  .err { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; padding: 30px; background: var(--panel); color: var(--warn-text); }
 
   .pbar { background: var(--panel); border: 1px solid var(--border); border-top: 0; border-radius: 0 0 10px 10px; padding: 4px 10px 6px; }
   .tl { position: relative; height: 20px; display: flex; align-items: center; cursor: pointer; touch-action: none; }
-  .track { position: relative; width: 100%; height: 5px; border-radius: 9px; background: #2a303a; transition: height .1s; }
+  .track { position: relative; width: 100%; height: 5px; border-radius: 9px; background: var(--bar-bg); transition: height .1s; }
   .tl:hover .track { height: 7px; }
   .done { position: absolute; inset: 0 auto 0 0; background: var(--live); border-radius: 9px; }
   .trange { position: absolute; top: -3px; bottom: -3px; background: rgba(242, 178, 69, .35); border-left: 2px solid var(--amber); border-right: 2px solid var(--amber); }
@@ -516,7 +516,7 @@
   .vol { width: 90px; accent-color: var(--text); margin: 0 6px 0 2px; }
   .on-trim { color: var(--amber) !important; background: var(--hover) !important; }
 
-  .trim { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; padding: 8px 10px; border-radius: 10px; background: #221b0c; border: 1px solid rgba(242, 178, 69, .4); }
+  .trim { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; padding: 8px 10px; border-radius: 10px; background: var(--warn-bg); border: 1px solid rgba(242, 178, 69, .4); }
   .trim b { font-weight: 600; }
 
   .meta { display: flex; align-items: flex-start; gap: 14px; margin-top: 12px; }
@@ -528,7 +528,7 @@
   .tginput { width: 100px; padding: 2px 8px; border-radius: 99px; border: 1px dashed var(--border); background: transparent; color: var(--text); font-size: 12px; }
   .tginput:focus { border-style: solid; border-color: var(--accent); outline: none; }
   .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
-  .fav-on { color: #fbbf24 !important; border-color: rgba(251, 191, 36, .45) !important; }
+  .fav-on { color: var(--amber) !important; border-color: rgba(251, 191, 36, .45) !important; }
 
   .side { border-left: 1px solid var(--border); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
   .tabs { display: flex; padding: 0 10px; border-bottom: 1px solid var(--border); }
@@ -540,7 +540,7 @@
   .un { width: 100%; display: grid; grid-template-columns: 124px minmax(0, 1fr); gap: 10px; padding: 6px; border-radius: 8px; background: transparent; border: 0; text-align: left; justify-items: start; align-items: start; font-weight: 400; }
   .un:hover { background: var(--panel-2); }
   .un.cur { background: var(--panel-2); }
-  .im { position: relative; width: 124px; aspect-ratio: 16/9; border-radius: 6px; overflow: hidden; background: #07090d; }
+  .im { position: relative; width: 124px; aspect-ratio: 16/9; border-radius: 6px; overflow: hidden; background: var(--thumb-bg); }
   .im img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .dur { position: absolute; right: 4px; bottom: 4px; font-size: 11px; font-weight: 600; padding: 0 4px; border-radius: 4px; background: rgba(0,0,0,.75); }
   .tx { display: flex; flex-direction: column; min-width: 0; width: 100%; }

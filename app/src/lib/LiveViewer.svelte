@@ -158,11 +158,12 @@
     if (isHls && !video.canPlayType("application/vnd.apple.mpegurl") && Hls.isSupported()) {
       const hls = new Hls({
         enableWorker: true,
-        // The proxy serves plain HLS (no LL-HLS blocking), so keep low-latency mode off
-        // and stay close to the live edge to avoid requesting expired segments (HTTP 410).
+        // The proxy serves plain HLS (no LL-HLS blocking) and prefetches fresh segments.
+        // Stay close to the live edge: Chaturbate segments expire in ~10 s, and starting
+        // 3 target durations (~6 s) behind was requesting them right as they expired.
         lowLatencyMode: false,
-        liveSyncDurationCount: 3,
-        liveMaxLatencyDurationCount: 10,
+        liveSyncDurationCount: 2,
+        liveMaxLatencyDurationCount: 5,
         // La red y la plataforma fallan de vez en cuando: dejar que hls.js reintente antes de
         // dar la casilla por perdida (y, si aun así falla, se reabre con un enlace nuevo).
         manifestLoadingMaxRetry: 6,
@@ -429,6 +430,14 @@
           {#if ordered.length > 1}
             <span class="grip" title={t("viewer.moveTile")} aria-hidden="true"><Icon name="grip" size={14} /></span>
           {/if}
+          <button
+            class="tile-x"
+            type="button"
+            title={t("viewer.removeTile")}
+            aria-label={t("viewer.removeTile")}
+            onpointerdown={(ev) => ev.stopPropagation()}
+            onclick={(ev) => { ev.stopPropagation(); close(c.name); }}
+          ><Icon name="close" size={12} /></button>
           <div class="mpv">
             {#if c.status === "playing"}
               <video
@@ -534,18 +543,22 @@
   .cell.over { outline: 2px dashed var(--accent); outline-offset: -4px; }
   .grip { position: absolute; top: 6px; left: 6px; z-index: 3; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; background: rgba(0, 0, 0, 0.55); color: #fff; opacity: 0.45; pointer-events: none; transition: opacity 0.15s; }
   .cell:hover .grip, .cell.dragging .grip { opacity: 0.95; }
+  .tile-x { position: absolute; top: 6px; right: 6px; z-index: 4; width: 22px; height: 22px; padding: 0; display: grid; place-items: center; border-radius: 6px; background: rgba(0, 0, 0, .55); border: 1px solid rgba(255, 255, 255, .12); color: #fff; opacity: .5; transition: opacity .15s, background .15s; }
+  .cell:hover .tile-x, .tile-x:focus-visible { opacity: 1; }
+  .tile-x:hover { background: rgba(0, 0, 0, .8); border-color: rgba(255, 255, 255, .3); }
+  .viewer.full .tile-x { display: none; }
   .mpv { flex: 1; min-height: 0; position: relative; margin: 2px; display: flex; }
   .mpv video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
   .state { position: absolute; inset: 0; display: grid; place-items: center; align-content: center; gap: 10px; text-align: center; padding: 10px; color: var(--muted); }
   .state.frozen { background: rgba(0, 0, 0, 0.55); color: #fff; z-index: 2; }
   .again { padding: 5px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font-size: 12.5px; }
   .again:hover { border-color: var(--accent); }
-  .empty-slot { display: grid; place-items: center; color: var(--faint); font-size: 13px; text-align: center; padding: 10px; background: #07080a; }
+  .empty-slot { display: grid; place-items: center; color: var(--faint); font-size: 13px; text-align: center; padding: 10px; background: var(--thumb-bg); }
   .ctrl { display: flex; align-items: center; gap: 6px; padding: 9px 12px; background: var(--panel); border: 1px solid var(--border); border-top: 0; border-radius: 0 0 var(--radius) var(--radius); }
   .full .ctrl { border-radius: 0; border: 0; border-top: 1px solid var(--border); }
   .who b { font-weight: 650; }
   .who small { display: block; font-size: 12.5px; }
-  .age.ok { color: var(--green); } .age.warn { color: var(--amber); } .age.bad { color: #ffb3bb; font-weight: 600; }
+  .age.ok { color: var(--green); } .age.warn { color: var(--amber); } .age.bad { color: var(--danger-text); font-weight: 600; }
   .vol { display: flex; align-items: center; gap: 4px; margin-right: 4px; }
   .qual { padding: 4px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font-size: 12.5px; }
   .vol input { width: 96px; accent-color: var(--text); }

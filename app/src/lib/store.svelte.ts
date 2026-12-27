@@ -9,13 +9,15 @@ export type PlayItem = {
   fav?: boolean; tags?: string[];
 };
 
-export type Section = "live" | "library" | "render" | "stats" | "system" | "settings" | "model";
-const SECTIONS: Section[] = ["live", "library", "render", "stats", "system", "settings"];
+export type Section =
+  | "overview" | "live" | "viewer" | "models" | "library" | "render"
+  | "activity" | "schedule" | "stats" | "system" | "settings" | "model";
+const SECTIONS: Section[] = ["overview", "live", "viewer", "models", "library", "render", "activity", "schedule", "stats", "system", "settings"];
 const fromHash = (): Section => {
   const h = location.hash.slice(1);
   // nombres antiguos (por si quedaron guardados)
-  const old: Record<string, Section> = { rec: "live", log: "system" };
-  return (SECTIONS as string[]).includes(h) ? (h as Section) : old[h] ?? "live";
+  const old: Record<string, Section> = { rec: "live", log: "system", rendering: "render", resumen: "overview" };
+  return (SECTIONS as string[]).includes(h) ? (h as Section) : old[h] ?? "overview";
 };
 
 export const app = $state({
@@ -73,7 +75,7 @@ export function openPlayer(list: PlayItem[], idx: number, onChange?: () => void)
 /** Abre un directo en el visor de Directo. */
 export function watchLive(name: string) {
   app.watchRequest = name;
-  go("live");
+  go("viewer");
 }
 
 let toastId = 0;

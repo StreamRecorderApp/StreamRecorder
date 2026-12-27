@@ -64,7 +64,7 @@
 
 <style>
   .plm { position: relative; display: inline-flex; }
-  .on { color: #93c5fd !important; }
+  .on { color: var(--blue) !important; }
   .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 50; width: 260px; padding: 6px; display: flex; flex-direction: column; gap: 2px; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
   .menu.up { top: auto; bottom: calc(100% + 6px); }
   .hdr { padding: 4px 6px; }

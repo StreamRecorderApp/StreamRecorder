@@ -6,6 +6,7 @@
   import { get, post } from "../api";
   import { i18n, LANGS, setLang, t } from "../i18n.svelte";
   import Icon from "../Icon.svelte";
+  import { ui, setTheme, setNav, setCorner, type Theme, type Corner } from "../theme.svelte";
 
   type S = Record<string, any>;
   let s = $state<S | null>(null);
@@ -17,6 +18,7 @@
   const dirty = $derived(!!s && snapshot !== JSON.stringify([s, autostart]));
   const SECTIONS = $derived([
     { id: "lang", label: t("set.general") },
+    { id: "app", label: t("set.appearance") },
     { id: "rec", label: t("set.rec") },
     { id: "video", label: t("set.video") },
     { id: "notify", label: t("set.notify") },
@@ -31,6 +33,18 @@
   }
   let preview = $state<{ count: number; gb: number; examples: string[] } | null>(null);
   let previewTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const themes = $derived<{ id: Theme; label: string; hint: string }[]>([
+    { id: "oled", label: t("set.themeOled"), hint: t("set.themeOledHint") },
+    { id: "dark", label: t("set.themeDark"), hint: t("set.themeDarkHint") },
+    { id: "light", label: t("set.themeLight"), hint: t("set.themeLightHint") },
+  ]);
+  const corners = $derived<{ id: Corner; label: string }[]>([
+    { id: "tl", label: t("set.cornerTL") },
+    { id: "tr", label: t("set.cornerTR") },
+    { id: "bl", label: t("set.cornerBL") },
+    { id: "br", label: t("set.cornerBR") },
+  ]);
 
   const codecs = $derived([
     { id: "h264", label: t("set.codecH264") },
@@ -135,6 +149,41 @@
       </nav>
 
       <form class="body" onsubmit={save}>
+        <section id="set-app">
+          <h2>{t("set.appearance")}</h2>
+          <p class="lead">{t("set.appearanceLead")}</p>
+          <div class="fld col">
+            <div><b>{t("set.theme")}</b><small>{t("set.themeHint")}</small></div>
+            <div class="themesgrid" role="group" aria-label={t("set.theme")}>
+              {#each themes as th (th.id)}
+                <button type="button" class="themecard" class:on={ui.theme === th.id} aria-pressed={ui.theme === th.id} onclick={() => setTheme(th.id)}>
+                  <span class="swatch {th.id}" aria-hidden="true"><i></i><i></i><i></i></span>
+                  <span class="tn">{th.label}</span>
+                  <small>{th.hint}</small>
+                </button>
+              {/each}
+            </div>
+          </div>
+          <div class="fld col">
+            <div><b>{t("set.navPosition")}</b><small>{t("set.navPositionHint")}</small></div>
+            <div class="seg" role="group" aria-label={t("set.navPosition")}>
+              <button type="button" class:on={ui.nav === "vertical"} aria-pressed={ui.nav === "vertical"} onclick={() => setNav("vertical")}>{t("set.navVertical")}</button>
+              <button type="button" class:on={ui.nav === "horizontal"} aria-pressed={ui.nav === "horizontal"} onclick={() => setNav("horizontal")}>{t("set.navHorizontal")}</button>
+            </div>
+          </div>
+          <div class="fld col">
+            <div><b>{t("set.notifyCorner")}</b><small>{t("set.notifyCornerHint")}</small></div>
+            <div class="corners" role="group" aria-label={t("set.notifyCorner")}>
+              {#each corners as c (c.id)}
+                <button type="button" class="cornerbtn" class:on={ui.corner === c.id} aria-pressed={ui.corner === c.id} onclick={() => setCorner(c.id)}>
+                  <span class="cw" aria-hidden="true"><i class="cdot {c.id}"></i></span>
+                  <span>{c.label}</span>
+                </button>
+              {/each}
+            </div>
+          </div>
+        </section>
+
         <section id="set-lang">
           <h2>{t("set.general")}</h2>
           <p class="lead">{t("set.langHint")}</p>
@@ -379,7 +428,7 @@
   section { margin-bottom: 34px; scroll-margin-top: 16px; }
   section h2 { font-size: 18px; margin: 0 0 2px; font-weight: 650; }
   .lead { color: var(--muted); font-size: 13px; margin: 0 0 6px; }
-  .warnlead { color: #ffd38a; }
+  .warnlead { color: var(--warn-text); }
   .warnlead code { font-size: 12px; }
   .fld { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 20px; align-items: center; padding: 13px 0; border-bottom: 1px solid var(--line); }
   .fld b { font-weight: 550; display: block; }
@@ -394,6 +443,34 @@
   .lang { padding: 6px 14px; border-radius: 8px; background: var(--panel); border: 1px solid var(--border); color: var(--muted); }
   .lang.on { border-color: var(--accent); color: var(--text); background: var(--panel-2); font-weight: 600; }
   .preview { margin-top: 12px; font-size: 13px; color: var(--muted); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 9px 12px; line-height: 1.5; }
-  .preview.danger { color: #ffb3bb; border-color: #7f1d2a; background: #1d1012; }
-  .savebar { position: sticky; bottom: 12px; display: flex; align-items: center; gap: 8px; padding: 10px 12px 10px 16px; border-radius: var(--radius); background: #172142; border: 1px solid var(--accent); box-shadow: 0 12px 32px rgba(0,0,0,.45); }
+  .preview.danger { color: var(--danger-text); border-color: var(--danger-line); background: var(--danger-bg); }
+
+  .fld .seg { justify-self: start; }
+  .themesgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; max-width: 560px; }
+  .themecard { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 9px; border-radius: 8px; background: var(--panel); border: 1px solid var(--border); color: var(--text); white-space: normal; }
+  .themecard:hover { border-color: var(--border-strong); background: var(--panel); }
+  .themecard.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .themecard .tn { font-size: 12.5px; font-weight: 600; margin-top: 7px; }
+  .themecard small { font-size: 11px; color: var(--faint); margin: 0; }
+  .swatch { display: flex; flex-direction: column; gap: 4px; width: 100%; height: 54px; border-radius: 5px; border: 1px solid #242a33; padding: 7px 7px 7px 18px; position: relative; }
+  .swatch::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 12px; background: rgba(255, 255, 255, .05); }
+  .swatch i { display: block; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .14); }
+  .swatch i:first-child { width: 55%; background: #f5a524; }
+  .swatch i:nth-child(2) { width: 85%; }
+  .swatch i:nth-child(3) { width: 68%; }
+  .swatch.oled { background: #000000; border-color: #1a1d22; }
+  .swatch.dark { background: #14171c; border-color: #242a33; }
+  .swatch.light { background: #ffffff; border-color: #e1e5eb; }
+  .swatch.light::before { background: #f5f6f8; }
+  .swatch.light i { background: #dfe3ea; }
+  .swatch.light i:first-child { background: #b86e00; }
+  .corners { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; max-width: 340px; width: 100%; }
+  .cornerbtn { justify-content: flex-start; gap: 8px; background: var(--panel); border: 1px solid var(--border); color: var(--muted); font-weight: 550; font-size: 12px; padding: 6px 9px; }
+  .cornerbtn:hover { color: var(--text); border-color: var(--border-strong); background: var(--panel); }
+  .cornerbtn.on { border-color: var(--accent); color: var(--text); background: var(--accent-soft); }
+  .cw { display: block; width: 22px; height: 16px; border-radius: 3px; border: 1px solid var(--border-strong); position: relative; flex-shrink: 0; }
+  .cdot { position: absolute; width: 6px; height: 6px; border-radius: 2px; background: var(--accent); }
+  .cdot.tl { top: 2px; left: 2px; } .cdot.tr { top: 2px; right: 2px; }
+  .cdot.bl { bottom: 2px; left: 2px; } .cdot.br { bottom: 2px; right: 2px; }
+  .savebar { position: sticky; bottom: 12px; display: flex; align-items: center; gap: 8px; padding: 10px 12px 10px 16px; border-radius: var(--radius); background: var(--panel-2); border: 1px solid var(--accent); box-shadow: var(--shadow); }
 </style>

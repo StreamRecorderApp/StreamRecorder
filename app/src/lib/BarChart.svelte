@@ -49,10 +49,10 @@
   .grid span { border-top: 1px dashed rgba(139, 151, 170, .12); }
   .col { flex: 1; height: 100%; display: flex; align-items: flex-end; position: relative; cursor: default; }
   .bar { width: 100%; background: var(--accent); border-radius: 4px 4px 0 0; opacity: .85; transition: opacity .1s; }
-  .col.hl .bar { opacity: 1; background: #60a5fa; }
+  .col.hl .bar { opacity: 1; background: var(--blue); }
   .col.hl { background: rgba(255, 255, 255, .03); border-radius: 4px 4px 0 0; }
   .tip { position: absolute; top: 2px; left: 50%; transform: translateX(-50%); z-index: 5; white-space: nowrap;
-    background: #0b0e13; border: 1px solid var(--border); border-radius: 7px; padding: 5px 9px; font-size: .75rem;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 7px; padding: 5px 9px; font-size: .75rem;
     display: flex; flex-direction: column; gap: 1px; box-shadow: 0 6px 20px rgba(0, 0, 0, .4); pointer-events: none; }
   .tip.right { left: auto; right: 0; transform: none; }
   .tip.left { left: 0; transform: none; }

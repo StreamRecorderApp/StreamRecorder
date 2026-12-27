@@ -3,6 +3,7 @@
   import { t } from "./i18n.svelte";
   import Icon from "./Icon.svelte";
   import UpdateDialog from "./UpdateDialog.svelte";
+  import { ui } from "./theme.svelte";
 
   function openToast(target?: string | null) {
     if (!target) return;
@@ -40,7 +41,7 @@
 
 <UpdateDialog />
 
-<div class="toasts">
+<div class="toasts corner-{ui.corner}">
   {#each app.toasts as t (t.id)}
     <button type="button" class="toast {t.kind}" class:clickable={!!t.target} onclick={() => openToast(t.target)}>
       <Icon name={t.kind === "ok" ? "check" : "alert"} size={16} />
@@ -54,7 +55,11 @@
   .dialog { width: min(460px, 92vw); box-shadow: 0 20px 60px rgba(0,0,0,.5); }
   .dialog p { line-height: 1.5; margin: 0 0 18px; }
   .actions { display: flex; justify-content: flex-end; gap: 8px; }
-  .toasts { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 300; width: min(440px, calc(100vw - 36px)); }
+  .toasts { position: fixed; display: flex; flex-direction: column; gap: 8px; z-index: 300; width: min(420px, calc(100vw - 28px)); }
+  .toasts.corner-br { right: 14px; bottom: 36px; }
+  .toasts.corner-bl { left: 14px; bottom: 36px; }
+  .toasts.corner-tr { right: 14px; top: 54px; }
+  .toasts.corner-tl { left: 14px; top: 54px; }
   .toast { display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--border); box-shadow: 0 10px 30px rgba(0,0,0,.45); line-height: 1.4; animation: slide .18s ease-out; text-align: left; color: var(--text); font: inherit; max-width: 100%; }
   .toast.clickable { cursor: pointer; }
   .toast.clickable:hover { border-color: var(--accent); }

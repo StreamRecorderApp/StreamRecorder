@@ -33,6 +33,15 @@ export function mb(v: number | null): string {
 export const platformName = (p: string) =>
   ({ chaturbate: "Chaturbate", stripchat: "Stripchat", amateurtv: "AmateurTV", camsoda: "CamSoda" })[p.toLowerCase()] ?? p;
 
+/** Orden fijo de plataformas: Chaturbate, Stripchat, AmateurTV, CamSoda; el resto alfabético. */
+export const PLATFORM_ORDER = ["Chaturbate", "Stripchat", "AmateurTV", "CamSoda"];
+export function platformRank(name: string): number {
+  const i = PLATFORM_ORDER.indexOf(platformName(name || ""));
+  return i < 0 ? PLATFORM_ORDER.length : i;
+}
+export const comparePlatforms = (a: string, b: string) =>
+  platformRank(a) - platformRank(b) || platformName(a).localeCompare(platformName(b), "es", { sensitivity: "base" });
+
 /** Segundos -> "2 h 15 min", "35 min", "0 min" */
 export function hm(sec: number): string {
   const m = Math.round(sec / 60);
