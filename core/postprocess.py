@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -353,12 +354,16 @@ class PostProcessor:
                 while dest.exists():
                     dest = dest_dir / f"{target.stem}-{n}{target.suffix}"
                     n += 1
-                target.replace(dest)
+                # La carpeta temporal puede estar en otra unidad que la de grabaciones:
+                # shutil.move copia y borra el original cuando no se puede renombrar.
+                shutil.move(str(target), str(dest))
                 moved = dest
             except OSError as exc:
                 print(i18n.tr("[!] No se pudo apartar el descartado {name}: {exc}",
                               name=target.name, exc=exc))
-                target.unlink(missing_ok=True)
+            if moved is None:
+                # Si no se pudo apartar, el vídeo se queda donde estaba: nunca se borra.
+                return None
             try:
                 filenames.remove_output(out_dir, target)
             except OSError:

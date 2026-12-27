@@ -196,3 +196,58 @@ def test_short_final_video_is_moved_aside_not_deleted(tmp_path):
     saved = list((tmp_path / "Descartados").glob("*.mp4"))
     assert len(saved) == 1 and saved[0].read_bytes() == b"x"
     assert alerts and "Descartados" in alerts[0][1]
+
+
+def test_short_final_video_moves_across_drives_without_deleting(tmp_path, monkeypatch):
+    """WinError 17 (otra unidad) no puede impedir apartar el descartado ni borrarlo."""
+    import os
+
+    cfg = SimpleNamespace(data={
+        "paths": {"temp_dir": str(tmp_path), "output_dir": str(tmp_path), "ffmpeg_path": "ffmpeg"},
+        "settings": {"merge_gap_minutes": 10, "min_recording_seconds": 60},
+    })
+    post = PostProcessor(cfg)
+    alerts = []
+    post.notifier = lambda title, msg: alerts.append((title, msg))
+    video = tmp_path / "UserA-AmateurTV-2026-12-22T10_00_00+01_00.mp4"
+    video.write_bytes(b"cross-drive")
+    (tmp_path / ".render_candidates.json").write_text(json.dumps([{
+        "path": str(video), "model": "amateurtv::usera", "start": 1000, "duration": 10.0,
+        "w": 1280, "h": 720, "codec": "h264", "session": video.stem,
+    }]), encoding="utf-8")
+
+    def refuse_rename(src, dst):
+        raise OSError(17, "El sistema no puede mover el archivo a otra unidad de disco")
+
+    monkeypatch.setattr(os, "rename", refuse_rename)
+    post.finalize(set(), force=True)
+
+    saved = list((tmp_path / "Descartados").glob("*.mp4"))
+    assert len(saved) == 1 and saved[0].read_bytes() == b"cross-drive"
+    assert not video.exists()
+    assert alerts and "Descartados" in alerts[0][1]
+
+
+def test_short_final_video_is_kept_if_it_cannot_be_moved_aside(tmp_path, monkeypatch):
+    """Si apartar el vídeo falla del todo, se conserva en su sitio (no se borra)."""
+    import core.postprocess as postprocess
+
+    cfg = SimpleNamespace(data={
+        "paths": {"temp_dir": str(tmp_path), "output_dir": str(tmp_path), "ffmpeg_path": "ffmpeg"},
+        "settings": {"merge_gap_minutes": 10, "min_recording_seconds": 60},
+    })
+    post = PostProcessor(cfg)
+    video = tmp_path / "UserA-AmateurTV-2026-12-22T10_00_00+01_00.mp4"
+    video.write_bytes(b"keep-me")
+    (tmp_path / ".render_candidates.json").write_text(json.dumps([{
+        "path": str(video), "model": "amateurtv::usera", "start": 1000, "duration": 10.0,
+        "w": 1280, "h": 720, "codec": "h264", "session": video.stem,
+    }]), encoding="utf-8")
+
+    def boom(src, dst):
+        raise OSError(17, "disco lleno")
+
+    monkeypatch.setattr(postprocess.shutil, "move", boom)
+    post.finalize(set(), force=True)
+
+    assert video.exists() and video.read_bytes() == b"keep-me"
