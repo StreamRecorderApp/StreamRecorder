@@ -1,6 +1,6 @@
 # Maintainer: StreamRecorderApp <StreamRecorderApp@users.noreply.github.com>
 pkgname=streamrecorder-bin
-pkgver=0.14.2
+pkgver=0.14.3
 pkgrel=1
 pkgdesc='Record Chaturbate, Stripchat, AmateurTV and CamSoda live streams with a desktop app and a local engine.'
 arch=('x86_64')
@@ -10,7 +10,7 @@ depends=('ffmpeg' 'gtk3' 'webkit2gtk-4.1' 'libayatana-appindicator')
 options=('!strip' '!debug')
 install="${pkgname}.install"
 source_x86_64=("StreamRecorder_${pkgver}_amd64.deb::https://github.com/StreamRecorderApp/StreamRecorder/releases/download/${pkgver}/StreamRecorder_${pkgver}_amd64.deb")
-sha256sums_x86_64=('8c5c735417096811b8cce2f87f0f2c7405796068589be9e052174707c6af4e0f')
+sha256sums_x86_64=('e0cf5e0e84d4b3e4ac72484ffbc850c8b6c9899481ba8b12f6a3287bb2eebb84')
 
 package() {
   # El .deb trae la app y el motor en /usr/bin, el icono y el lanzador de escritorio.
