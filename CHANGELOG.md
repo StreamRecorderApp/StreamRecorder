@@ -3,6 +3,26 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.14.5 - 2026-12-27
+
+### Added
+- Live view: the table now shows the actual recording quality of each live stream (`1080p`,
+  `720p`, `480p`...) read from the video being recorded, and the recording cards show it too
+  (issue #21).
+- Live view: segment counters now use readable labels (`Video 167 · Audio 167`) instead of
+  `167v / 167a`, with a tooltip explaining they are the downloaded video and audio segments
+  (issue #21).
+- Viewer: the "Live now" list can be sorted by name (A-Z) or by platform (then by name).
+
+### Fixed
+- Short discarded videos: moving them to the `Descartados` folder across different drives no
+  longer fails with `WinError 17`; if the move fails, the video is kept instead of being deleted.
+- Live viewer: cached audio playlist URLs are validated together with video before reuse, and
+  expired URLs (HTTP 4xx) fail fast instead of retrying for 15 seconds, so the player gets a
+  fresh link sooner and the log is not flooded.
+- AmateurTV: fixed a crash during capture (`tr() got multiple values for argument 'text'`) caused
+  by a translation placeholder name collision.
+
 ## 0.14.4 - 2026-12-27
 
 ### Added
