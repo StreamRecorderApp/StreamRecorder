@@ -315,7 +315,7 @@ async def nvenc_consumer(
             if config_mgr:
                 parsed = parse_session_name(formatted_name)
                 overrides = models_store.get_store().get_settings(parsed[0]) if parsed else {}
-                worker.apply_settings(config_mgr.data, overrides)
+                await asyncio.to_thread(worker.apply_settings, config_mgr.data, overrides)
             def on_progress(info: dict, name: str = formatted_name) -> None:
                 if session_mgr and name in session_mgr.render_progress:
                     session_mgr.render_progress[name].update(info)

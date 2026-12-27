@@ -486,7 +486,8 @@ def register_api(
             thumb = None
             if state == "Grabando":
                 latest = wp._find_latest_session_for_model(rows, m.platform, m.username)
-                thumb = thumb_by_session.get(latest) if latest else None
+                if latest and thumb_by_session.get(latest) is not None:
+                    thumb = f"/thumb/{wp.quote(latest)}?t={bucket}"
             models.append({
                 "key": key, "platform": m.platform, "user": m.username, "source": "models.yaml",
                 "state": state, "paused": not m.enabled, "notify": m.notify,
@@ -593,7 +594,10 @@ def register_api(
                 return
 
     async def get_state(request: web.Request) -> web.Response:
-        return web.json_response(await build_state())
+        return web.json_response(
+            await build_state(),
+            dumps=lambda data: json.dumps(data, ensure_ascii=False, default=str),
+        )
 
     async def events(request: web.Request) -> web.StreamResponse:
         """Eventos en directo: 'state' cuando cambia algo y 'notify' para los avisos."""

@@ -1,4 +1,5 @@
 import asyncio
+import heapq
 import json
 import os
 from html import escape
@@ -1241,14 +1242,71 @@ def _is_init_segment(f: Path) -> bool:
     return "_init." in f.name
 
 
-def _init_and_key_for_segment(v_dir: Path, seg: Path) -> tuple[Path | None, Path | None]:
+def _scan_segment_dir_fast(v_dir: Path, keep: int = 120) -> tuple[list[Path], list[Path]]:
+    """Últimos `keep` segmentos (sin init, por nombre) e inits, en un solo barrido de os.scandir.
+
+    Evita crear una ruta y consultar el tamaño de decenas de miles de ficheros solo para
+    quedarse con los más recientes (AmateurTV llega a generar >100k segmentos por sesión).
+    """
+    recent: list[tuple[str, Path]] = []
+    inits: list[Path] = []
+    try:
+        with os.scandir(v_dir) as it:
+            for entry in it:
+                name = entry.name
+                dot = name.rfind(".")
+                if dot < 0 or name[dot:].lower() not in _SEGMENT_SUFFIXES:
+                    continue
+                if "_init." in name:
+                    try:
+                        if entry.stat().st_size > 0:
+                            inits.append(Path(entry.path))
+                    except OSError:
+                        pass
+                    continue
+                if len(recent) < keep:
+                    heapq.heappush(recent, (name, Path(entry.path)))
+                elif name > recent[0][0]:
+                    heapq.heapreplace(recent, (name, Path(entry.path)))
+    except OSError:
+        return [], []
+    recent.sort(key=lambda item: item[0])
+    segments: list[Path] = []
+    for _name, path in recent:
+        try:
+            if path.stat().st_size > 0:
+                segments.append(path)
+        except OSError:
+            pass
+    inits.sort(key=lambda p: p.name)
+    return segments, inits
+
+
+def _init_and_key_for_segment(
+    v_dir: Path, seg: Path, inits: list[Path] | None = None
+) -> tuple[Path | None, Path | None]:
     """Inicio y clave que corresponden a un fragmento (la emisión pudo cambiar de formato).
 
     Con `parts.json`, cada tramo tiene su propio `init` y, si cambió la clave, su propio
     `key`. Sin manifiesto se usa el inicio único de siempre.
     """
-    inits = sorted((f for f in _segment_files(v_dir, include_init=True) if _is_init_segment(f)),
-                   key=lambda f: f.name)
+    if inits is None:
+        inits = []
+        try:
+            with os.scandir(v_dir) as it:
+                for entry in it:
+                    name = entry.name
+                    dot = name.rfind(".")
+                    if dot < 0 or name[dot:].lower() not in _SEGMENT_SUFFIXES or "_init." not in name:
+                        continue
+                    try:
+                        if entry.stat().st_size > 0:
+                            inits.append(Path(entry.path))
+                    except OSError:
+                        pass
+            inits.sort(key=lambda p: p.name)
+        except OSError:
+            pass
     default_init = inits[0] if inits else None
     default_key = v_dir / "000000_key.bin"
     manifest = v_dir / "parts.json"
@@ -1653,15 +1711,12 @@ def _estimate_session_duration_unsafe(ffprobe_bin: str, session_dir: Path | None
 def _extract_frame_sync(ffmpeg_bin: str, v_dir: Path, out_jpg: Path) -> bool:
     if not v_dir.exists():
         return False
-    segs = sorted(
-        [f for f in _segment_files(v_dir) if f.stat().st_size > 0],
-        key=lambda p: p.stat().st_mtime,
-    )
+    segs, inits = _scan_segment_dir_fast(v_dir, keep=120)
     if not segs:
         return False
 
     latest_seg = segs[-1]
-    init_seg, key_file = _init_and_key_for_segment(v_dir, latest_seg)
+    init_seg, key_file = _init_and_key_for_segment(v_dir, latest_seg, inits=inits)
     # Emisiones cifradas (SAMPLE-AES/ClearKey): la clave hex va junto a los fragmentos
     k = key_file.read_text().strip() if key_file and key_file.exists() else ""
     decrypt = ["-decryption_key", k] if len(k) == 32 else []
@@ -1793,6 +1848,7 @@ def schedule_session_thumb(temp_root: Path, session_name: str, ffmpeg_bin: str,
                 return False
 
         if await asyncio.to_thread(_fresh):
+            _THUMB_ATTEMPTS[safe_name] = time.time()
             return
         _THUMB_ATTEMPTS[safe_name] = time.time()
         await _ensure_session_thumb(temp_root, session_name, ffmpeg_bin, min_age_sec=0,
@@ -1802,7 +1858,7 @@ def schedule_session_thumb(temp_root: Path, session_name: str, ffmpeg_bin: str,
 
 
 _RESOLUTION_CACHE: dict[str, tuple[float, str | None]] = {}
-_RESOLUTION_TTL = 10.0
+_RESOLUTION_TTL = 60.0
 
 
 def _probe_video_resolution(ffprobe_bin: str, media_file: Path) -> str | None:
@@ -1841,16 +1897,13 @@ def _session_resolution(ffprobe_bin: str | None, session_dir: Path) -> str | Non
     v_dir = session_dir / "video"
     target: Path | None = None
     try:
-        segs = [f for f in _segment_files(v_dir) if f.stat().st_size > 0]
+        segs, inits = _scan_segment_dir_fast(v_dir, keep=4)
         if segs:
-            latest = max(segs, key=lambda p: p.name)
-            init_seg, _key = _init_and_key_for_segment(v_dir, latest)
+            latest = segs[-1]
+            init_seg, _key = _init_and_key_for_segment(v_dir, latest, inits=inits)
             target = init_seg if init_seg is not None and init_seg.exists() else latest
-        else:
-            inits = [f for f in _segment_files(v_dir, include_init=True)
-                     if _is_init_segment(f) and f.stat().st_size > 0]
-            if inits:
-                target = max(inits, key=lambda p: p.name)
+        elif inits:
+            target = inits[-1]
         result = _probe_video_resolution(ffprobe_bin, target) if target else None
     except OSError:
         result = None

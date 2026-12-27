@@ -223,3 +223,50 @@ def test_recupera_la_antigua_aunque_el_modelo_este_grabando_de_nuevo(tmp_path):
     added = asyncio.run(wp.recover_orphan_temp_sessions(cm, mgr, q, idle_seconds=5.0))
 
     assert added == [legacy_dir.name]
+
+
+def test_scan_segment_dir_fast_limita_recientes_y_separa_inits(tmp_path):
+    vdir = tmp_path / "video"
+    vdir.mkdir()
+    (vdir / "000000_init.mp4").write_bytes(b"init")
+    for i in range(1, 150):
+        (vdir / f"{i:06d}.mp4").write_bytes(b"x")
+    (vdir / "notes.txt").write_text("ignore", encoding="utf-8")
+
+    segs, inits = wp._scan_segment_dir_fast(vdir, keep=5)
+
+    assert [p.name for p in inits] == ["000000_init.mp4"]
+    assert [p.name for p in segs] == [
+        "000145.mp4", "000146.mp4", "000147.mp4", "000148.mp4", "000149.mp4",
+    ]
+    assert wp._scan_segment_dir_fast(tmp_path / "missing") == ([], [])
+
+
+def test_miniatura_reciente_no_ocupa_el_turno_para_siempre(tmp_path, monkeypatch):
+    """Una miniatura ya fresca debe marcar intento para dejar pasar a las demás sesiones."""
+    thumbs = tmp_path / ".thumbs"
+    thumbs.mkdir()
+    name_a = "Alfa-Chaturbate-2026-12-27T22_00_00+01_00"
+    name_b = "Beta-Chaturbate-2026-12-27T22_00_00+01_00"
+    (thumbs / f"{name_a}.jpg").write_bytes(b"jpg")
+    calls = []
+
+    async def fake_ensure(*args, **kwargs):
+        calls.append(args[1])
+        return None
+
+    monkeypatch.setattr(wp, "_ensure_session_thumb", fake_ensure)
+    monkeypatch.setattr(wp, "_THUMB_ATTEMPTS", {})
+    monkeypatch.setattr(wp, "_THUMB_TASKS", {})
+
+    async def run():
+        wp.schedule_session_thumb(tmp_path, name_a, "ffmpeg")
+        await asyncio.sleep(0.05)
+        wp.schedule_session_thumb(tmp_path, name_a, "ffmpeg")
+        wp.schedule_session_thumb(tmp_path, name_b, "ffmpeg")
+        await asyncio.sleep(0.05)
+
+    asyncio.run(run())
+
+    assert name_a in wp._THUMB_ATTEMPTS
+    assert calls == [name_b]
