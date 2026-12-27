@@ -29,6 +29,41 @@ def output_candidates(output_dir: Path, formatted_name: str) -> list[Path]:
     ]
 
 
+_MEDIA_CHUNK_SUFFIXES = (".ts", ".mp4", ".m4s")
+
+
+def _list_media_chunks(seg_dir: Path) -> list[Path]:
+    """Lista ordenada de fragmentos de una carpeta (se ejecuta en un hilo: puede haber miles)."""
+    try:
+        if not seg_dir.exists():
+            return []
+        return sorted(
+            f for f in seg_dir.iterdir()
+            if f.is_file() and f.suffix.lower() in _MEDIA_CHUNK_SUFFIXES
+        )
+    except OSError:
+        return []
+
+
+def _numbered_video_chunks(video_dir: Path) -> list[tuple[int, Path]]:
+    """Fragmentos numerados de una sesión partida (sin el init), ordenados por número."""
+    try:
+        numbered: list[tuple[int, Path]] = []
+        for f in video_dir.iterdir():
+            if not f.is_file() or f.suffix.lower() not in _MEDIA_CHUNK_SUFFIXES:
+                continue
+            if "_init." in f.name:
+                continue
+            try:
+                numbered.append((int(f.stem), f))
+            except ValueError:
+                continue
+        numbered.sort(key=lambda item: item[0])
+        return numbered
+    except OSError:
+        return []
+
+
 class NvencWorker:
     def __init__(self, config: dict):
         self._procs: set = set()  # procesos ffmpeg en marcha (para cortarlos al cerrar la app)
@@ -681,20 +716,7 @@ class NvencWorker:
         normal cambia de resolución a mitad.
         """
         video_dir = session_dir / "video"
-        try:
-            numbered = []
-            for f in video_dir.iterdir():
-                if not f.is_file() or f.suffix.lower() not in (".ts", ".mp4", ".m4s"):
-                    continue
-                if "_init." in f.name:
-                    continue
-                try:
-                    numbered.append((int(f.stem), f))
-                except ValueError:
-                    continue
-            numbered.sort(key=lambda item: item[0])
-        except OSError:
-            return False
+        numbered = await asyncio.to_thread(_numbered_video_chunks, video_dir)
         if not numbered:
             return False
 
@@ -706,7 +728,8 @@ class NvencWorker:
         # renderizados se saltan solos), pero no para siempre.
         attempts_file = video_dir / ".parts_attempts"
         try:
-            attempts = int(attempts_file.read_text(encoding="utf-8").strip() or 0)
+            attempts = int((await asyncio.to_thread(
+                attempts_file.read_text, encoding="utf-8")).strip() or 0)
         except (OSError, ValueError):
             attempts = 0
         if attempts >= 3:
@@ -715,7 +738,7 @@ class NvencWorker:
             await asyncio.to_thread(self._cleanup_session, session_dir, formatted_name)
             return False
         try:
-            attempts_file.write_text(str(attempts + 1), encoding="utf-8")
+            await asyncio.to_thread(attempts_file.write_text, str(attempts + 1), encoding="utf-8")
         except OSError:
             pass
         work = self.temp_dir / f"partes_{uuid.uuid4().hex}"
@@ -730,7 +753,8 @@ class NvencWorker:
                 if not selected:
                     continue
                 try:
-                    if not has_video(part["init"].read_bytes()):
+                    init_bytes = await asyncio.to_thread(part["init"].read_bytes)
+                    if not has_video(init_bytes):
                         # Inicio solo de audio (cámara apagada un rato): no hay pista de vídeo
                         # que unir. Se salta en vez de tumbar toda la sesión.
                         print(i18n.tr("[i] {name}: tramo {i} solo de audio; se salta",
@@ -740,10 +764,10 @@ class NvencWorker:
                     continue
                 part_dir = work / f"p{i:03d}"
                 part_video = part_dir / "video"
-                part_video.mkdir(parents=True)
+                await asyncio.to_thread(part_video.mkdir, parents=True, exist_ok=True)
                 await asyncio.to_thread(shutil.copyfile, part["init"], part_video / "000000_init.mp4")
                 key_path = part.get("key_path")
-                if key_path and key_path.exists():
+                if key_path and await asyncio.to_thread(key_path.exists):
                     await asyncio.to_thread(shutil.copyfile, key_path, part_video / "000000_key.bin")
                 for j, frag in enumerate(selected, 1):
                     dst = part_video / f"{j:06d}.m4s"
@@ -805,15 +829,10 @@ class NvencWorker:
 
             video_dir = session_dir / "video"
             audio_dir = session_dir / "audio"
-
-            video_chunks = sorted(
-                [f for f in video_dir.iterdir()
-                 if f.is_file() and f.suffix.lower() in (".ts", ".mp4", ".m4s")]
-            ) if video_dir.exists() else []
-            audio_chunks = sorted(
-                [f for f in audio_dir.iterdir()
-                 if f.is_file() and f.suffix.lower() in (".ts", ".mp4", ".m4s")]
-            ) if audio_dir.exists() else []
+            video_chunks, audio_chunks = await asyncio.gather(
+                asyncio.to_thread(_list_media_chunks, video_dir),
+                asyncio.to_thread(_list_media_chunks, audio_dir),
+            )
 
             real_chunks = [f for f in video_chunks if "_init." not in f.name]
             if not real_chunks:

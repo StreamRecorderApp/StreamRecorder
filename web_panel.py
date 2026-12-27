@@ -1732,14 +1732,19 @@ async def _ensure_session_thumb(
     v_dir = sdir / "video"
     thumb_path = temp_root / ".thumbs" / f"{safe_name}.jpg"
 
-    now = time.time()
-    if thumb_path.exists() and now - thumb_path.stat().st_mtime < min_age_sec:
+    def _thumb_fresh() -> bool:
+        try:
+            return thumb_path.exists() and time.time() - thumb_path.stat().st_mtime < min_age_sec
+        except OSError:
+            return False
+
+    if await asyncio.to_thread(_thumb_fresh):
         return thumb_path
 
     ok = await asyncio.to_thread(_extract_frame_sync, ffmpeg_bin, v_dir, thumb_path)
-    if ok and thumb_path.exists():
+    if ok and await asyncio.to_thread(thumb_path.exists):
         return thumb_path
-    if thumb_path.exists():
+    if await asyncio.to_thread(thumb_path.exists):
         return thumb_path
     return None
 
@@ -1772,11 +1777,6 @@ def schedule_session_thumb(temp_root: Path, session_name: str, ffmpeg_bin: str,
         return
     thumb = temp_root / ".thumbs" / f"{safe_name}.jpg"
     now = time.time()
-    try:
-        if thumb.exists() and now - thumb.stat().st_mtime < min_age_sec:
-            return
-    except OSError:
-        return
     if now - _THUMB_ATTEMPTS.get(safe_name, 0.0) < _THUMB_RETRY_SECONDS:
         return
     task = _THUMB_TASKS.get(safe_name)
@@ -1784,9 +1784,17 @@ def schedule_session_thumb(temp_root: Path, session_name: str, ffmpeg_bin: str,
         return
     if sum(1 for t in _THUMB_TASKS.values() if not t.done()) >= _THUMB_CONCURRENCY:
         return  # las demás esperan a la siguiente consulta del estado
-    _THUMB_ATTEMPTS[safe_name] = now
 
     async def run() -> None:
+        def _fresh() -> bool:
+            try:
+                return thumb.exists() and time.time() - thumb.stat().st_mtime < min_age_sec
+            except OSError:
+                return False
+
+        if await asyncio.to_thread(_fresh):
+            return
+        _THUMB_ATTEMPTS[safe_name] = time.time()
         await _ensure_session_thumb(temp_root, session_name, ffmpeg_bin, min_age_sec=0,
                                     session_dir=session_dir)
 

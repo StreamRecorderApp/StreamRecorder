@@ -67,13 +67,25 @@ def run() -> int:
     data_dir.mkdir(parents=True, exist_ok=True)
     os.chdir(data_dir)  # main.py usa rutas relativas (config.yaml, urls.txt...)
 
-    # Sin consola: todo al log
+    # Sin consola: todo al log. Con búfer grande (y un volcado periódico) para que una
+    # escritura lenta en disco no bloquee el bucle de asyncio y abra huecos al grabar.
     logs = data_dir / "logs"
     logs.mkdir(exist_ok=True)
     if sys.stdout is None or sys.stderr is None or getattr(sys, "frozen", False):
-        log = open(logs / "engine.log", "a", encoding="utf-8", buffering=1)
+        log = open(logs / "engine.log", "a", encoding="utf-8", buffering=64 * 1024)
         sys.stdout = log
         sys.stderr = log
+        import threading
+
+        def _flush_log() -> None:
+            while True:
+                time.sleep(1.0)
+                try:
+                    log.flush()
+                except (OSError, ValueError):
+                    return
+
+        threading.Thread(target=_flush_log, name="log-flush", daemon=True).start()
 
     from core.winproc import hide_child_console_windows
     hide_child_console_windows()

@@ -103,6 +103,23 @@ def load_targets() -> list[dict]:
     return [model.to_target() for model in store.enabled()]
 
 
+def _count_recording_segments(session_dir: Path) -> int:
+    """Cuenta los fragmentos reales de una sesión (se ejecuta en otro hilo)."""
+    if not session_dir.exists():
+        return 0
+    count = 0
+    try:
+        for _root, _dirs, files in _os.walk(session_dir):
+            for name in files:
+                if "_init." in name:
+                    continue
+                if name.lower().endswith((".ts", ".mp4", ".m4s")):
+                    count += 1
+    except OSError:
+        return 0
+    return count
+
+
 async def record_worker(
     platform_connector,
     model: dict,
@@ -159,24 +176,20 @@ async def record_worker(
         # Volver a comprobar ya los canales: si sigue en directo se reabre sin esperar al intervalo
         session_mgr.wake_event.set()
 
-    valid_segs = [
-        f for f in session_dir.rglob("*")
-        if f.is_file()
-        and f.suffix.lower() in (".ts", ".mp4", ".m4s")
-        and "_init." not in f.name
-    ] if session_dir.exists() else []
+    # El barrido de miles de fragmentos va en otro hilo: hacerlo aquí congelaba el motor
+    # varios segundos y abría huecos en todas las grabaciones a la vez.
+    valid_count = await asyncio.to_thread(_count_recording_segments, session_dir)
 
-    if valid_segs:
+    if valid_count:
         print(i18n.tr("[>] Captura finalizada ({n} segs) -> Cola de render: {name}",
-                      n=len(valid_segs), name=formatted_name))
+                      n=valid_count, name=formatted_name))
         await session_mgr.enqueue_render(session_dir, formatted_name)
     else:
         # Nada grabado: no reintentar en bucle (enlace caducado, CDN que rechaza...); se da
         # un respiro a este modelo y se vuelve a probar en unos minutos.
         session_mgr.check_backoff[key] = time.time() + 120
         print(i18n.tr("[i] Sin segmentos reales en {name}, limpiando temporal.", name=formatted_name))
-        if session_dir.exists():
-            await asyncio.to_thread(shutil.rmtree, session_dir, ignore_errors=True)
+        await asyncio.to_thread(shutil.rmtree, session_dir, ignore_errors=True)
 
 
 def interleave_platforms(models: list[dict]) -> list[dict]:
@@ -262,7 +275,7 @@ async def run_postprocess(post: PostProcessor, session_mgr: SessionManager, rend
 async def _run_postprocess(post: PostProcessor, session_mgr: SessionManager, render_queue: asyncio.Queue, config_mgr: ConfigManager) -> None:
     try:
         temp_root = Path(config_mgr.data["paths"]["temp_dir"])
-        busy = busy_models(session_mgr, render_queue, temp_root)
+        busy = await asyncio.to_thread(busy_models, session_mgr, render_queue, temp_root)
         watching = bool(getattr(session_mgr, "recording_enabled", True))
         finished = await asyncio.to_thread(post.finalize, busy, watching=watching)
         if finished and config_mgr.data["settings"].get("notify_on_render", False):
@@ -295,8 +308,8 @@ async def nvenc_consumer(
 
         try:
             sdir_path = Path(session_dir) if session_dir else None
-            if sdir_path and sdir_path.exists():
-                cleanup_partial_renders(sdir_path)
+            if sdir_path:
+                await asyncio.to_thread(cleanup_partial_renders, sdir_path)
             if session_mgr:
                 session_mgr.mark_rendering(session_dir, formatted_name)
             if config_mgr:
@@ -327,7 +340,7 @@ async def nvenc_consumer(
                     "size_mb": size_mb,
                     "path": str(out_path) if ok else None,
                 })
-                session_mgr.save_render_history()
+                await asyncio.to_thread(session_mgr.save_render_history)
             out_file = await asyncio.to_thread(worker.output_path_for, formatted_name)
             if ok and post and await asyncio.to_thread(out_file.exists):
                 await asyncio.to_thread(post.register, out_file, formatted_name)
@@ -349,7 +362,7 @@ async def nvenc_consumer(
                         "path": str(extra_path),
                     })
             if ok and session_mgr:
-                session_mgr.save_render_history()
+                await asyncio.to_thread(session_mgr.save_render_history)
         except Exception as exc:
             # Un archivo bloqueado o desaparecido no debe matar el puesto de render:
             # la sesión queda en temporal y la recuperación de huérfanos la reintenta.
@@ -646,23 +659,35 @@ async def stall_watchdog(session_mgr: SessionManager, config_mgr: ConfigManager,
         if limit <= 0:
             continue
         now = time.time()
-        for key, task in list(session_mgr.active_sessions.items()):
-            if task.done():
+        active = [
+            (key, session_mgr.session_started.get(key, now), session_mgr.session_dirs.get(key))
+            for key, task in list(session_mgr.active_sessions.items())
+            if not task.done()
+        ]
+
+        def _last_activity(items: list[tuple[str, float, Path | None]]) -> dict[str, float]:
+            result: dict[str, float] = {}
+            for key, last, sdir in items:
+                if sdir:
+                    for sub in ("video", "audio"):
+                        try:
+                            last = max(last, (sdir / sub).stat().st_mtime)
+                        except OSError:
+                            pass
+                result[key] = last
+            return result
+
+        last_by_key = await asyncio.to_thread(_last_activity, active)
+        for key, last in last_by_key.items():
+            if now - last <= limit:
                 continue
-            last = session_mgr.session_started.get(key, now)
-            sdir = session_mgr.session_dirs.get(key)
-            for sub in ("video", "audio"):
-                d = sdir / sub if sdir else None
-                if d is not None and d.exists():
-                    try:
-                        last = max(last, d.stat().st_mtime)
-                    except OSError:
-                        pass
-            if now - last > limit:
-                print(i18n.tr("[!] Vigilante: {key} lleva {secs}s sin segmentos nuevos",
-                              key=key.replace("::", " @ "), secs=f"{now - last:.0f}"))
-                session_mgr.stalled_keys.add(key)
-                task.cancel()
+            task = session_mgr.active_sessions.get(key)
+            if task is None or task.done():
+                continue
+            print(i18n.tr("[!] Vigilante: {key} lleva {secs}s sin segmentos nuevos",
+                          key=key.replace("::", " @ "), secs=f"{now - last:.0f}"))
+            session_mgr.stalled_keys.add(key)
+            task.cancel()
 
 
 async def _wait_poll_interval(session_mgr: SessionManager, stop_event: asyncio.Event, interval: float) -> None:
@@ -691,11 +716,16 @@ async def poll_loop(
 
         if session_mgr.recording_enabled:
             min_free = float(config_mgr.data["settings"].get("min_free_gb", 20))
-            low = []
-            for label, path in (("grabaciones", config_mgr.data["paths"]["output_dir"]), ("temporales", config_mgr.data["paths"]["temp_dir"])):
-                gb = free_gb(path)
-                if gb is not None and min_free > 0 and gb < min_free:
-                    low.append(f"{drive_label(path)} ({label}): {gb:.1f} GB libres")
+
+            def _low_disks() -> list[str]:
+                lows = []
+                for label, path in (("grabaciones", config_mgr.data["paths"]["output_dir"]), ("temporales", config_mgr.data["paths"]["temp_dir"])):
+                    gb = free_gb(path)
+                    if gb is not None and min_free > 0 and gb < min_free:
+                        lows.append(f"{drive_label(path)} ({label}): {gb:.1f} GB libres")
+                return lows
+
+            low = await asyncio.to_thread(_low_disks)
             if low:
                 session_mgr.stop_recording(remember=False)
                 session_mgr.disk_warning = (

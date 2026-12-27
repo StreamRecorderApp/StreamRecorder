@@ -442,8 +442,12 @@ def register_api(
         temp_root = Path(paths["temp_dir"])
         output_dir = Path(paths["output_dir"])
         wp._OUTPUT_DIR_FOR_HISTORY[:] = [output_dir]
-        ffmpeg_bin = wp._resolve_ffmpeg_bin(config_mgr)
-        ffprobe_bin = wp._resolve_ffprobe_bin(ffmpeg_bin)
+
+        def _resolve_bins() -> tuple[str, str]:
+            ff = wp._resolve_ffmpeg_bin(config_mgr)
+            return ff, wp._resolve_ffprobe_bin(ff)
+
+        ffmpeg_bin, ffprobe_bin = await asyncio.to_thread(_resolve_bins)
         active_keys = [k for k, t in session_mgr.active_sessions.items() if not t.done()]
         bucket = int(time.time() // 20)
 
@@ -452,16 +456,16 @@ def register_api(
         # La miniatura se extrae en segundo plano y se usa la que ya exista: esperarla aquí
         # (una por sesión, cada una con ffmpeg) dejaba /api/state en más de un minuto con
         # muchas grabaciones, y la app parecía congelada.
+        thumb_by_session = await asyncio.to_thread(
+            lambda: {r["name"]: wp.session_thumb_path(temp_root, r["name"]) for r in rows}
+        )
         for r in rows:
             wp.schedule_session_thumb(temp_root, r["name"], ffmpeg_bin,
                                       session_dir=Path(r["dir"]) if r.get("dir") else None)
         active = []
-        thumb_by_session = {}
         for r in rows:
-            t = wp.session_thumb_path(temp_root, r["name"])
+            t = thumb_by_session.get(r["name"])
             url = f"/thumb/{wp.quote(r['name'])}?t={bucket}" if t is not None else None
-            if url:
-                thumb_by_session[r["name"]] = url
             active.append({
                 "name": r["name"], "media": r["media"], "mb": float(r["mb"]),
                 "age": round(r["age"], 1), "thumb": url,
@@ -469,9 +473,12 @@ def register_api(
             })
 
         # Modelos
-        store = models_store.get_store()
-        store.reload_if_changed()
-        auto = auto_tags.load()
+        def _load_store() -> tuple[Any, dict]:
+            store = models_store.get_store()
+            store.reload_if_changed()
+            return store, auto_tags.load()
+
+        store, auto = await asyncio.to_thread(_load_store)
         models = []
         for m in store.all():
             key = m.key
@@ -786,7 +793,7 @@ def register_api(
 
     async def get_settings(request: web.Request) -> web.Response:
         config_mgr.reload()
-        ffmpeg = wp._resolve_ffmpeg_bin(config_mgr)
+        ffmpeg = await asyncio.to_thread(wp._resolve_ffmpeg_bin, config_mgr)
         gpu = dict(await asyncio.to_thread(hwaccel.describe, ffmpeg))
         try:
             codec = str(config_mgr.data["settings"].get("video_codec", "h264")).lower()
