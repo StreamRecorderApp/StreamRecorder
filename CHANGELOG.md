@@ -3,6 +3,20 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.14.6 - 2026-12-27
+
+### Changed
+- Live view: the page now shows only the active recordings ("Recording") and the live models that
+  are not being recorded ("Online, not recording"). Disconnected and paused models are managed
+  only in the Models section, with no duplicated cards or state chips in Live.
+
+### Fixed
+- Recording stability: some synchronous disk operations (scanning thousands of segments when
+  finishing or rendering a session, checking free space and active sessions, resolving tools and
+  reading thumbnails) ran on the engine's event loop and could block it for 3-4 seconds. During
+  those stalls no segments were downloaded and many recordings lost segments at once. Those scans
+  now run in worker threads, and the engine log uses buffered writes with a periodic flush.
+
 ## 0.14.5 - 2026-12-27
 
 ### Added
