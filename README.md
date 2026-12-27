@@ -21,15 +21,28 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases/latest"><strong>Download the latest release</strong></a>
+  <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases/latest"><img alt="Download for Windows" src="https://img.shields.io/badge/Windows-Download-9a5c00?style=for-the-badge&amp;logo=windows&amp;logoColor=white&amp;labelColor=14171c"></a>
+  <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases/latest"><img alt="Download for macOS" src="https://img.shields.io/badge/macOS-Download-9a5c00?style=for-the-badge&amp;logo=apple&amp;logoColor=white&amp;labelColor=14171c"></a>
+  <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases/latest"><img alt="Download for Linux" src="https://img.shields.io/badge/Linux-Download-9a5c00?style=for-the-badge&amp;logo=linux&amp;logoColor=white&amp;labelColor=14171c"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases/latest"><strong>All downloads &amp; checksums</strong></a>
+  &nbsp;·&nbsp; <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/install">Install guide</a>
   &nbsp;·&nbsp; <a href="https://streamrecorderapp.github.io/StreamRecorder/">Documentation</a>
   &nbsp;·&nbsp; <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 <p align="center">
-  <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/install#windows">Windows</a>
-  · <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/install#macos">macOS</a>
-  · <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/install#linux">Linux</a>
+  <a href="https://github.com/StreamRecorderApp/StreamRecorder"><strong>★ Star on GitHub</strong></a>
+  &nbsp;·&nbsp; <a href="https://github.com/StreamRecorderApp/StreamRecorder/issues/new/choose"><strong>Report a bug</strong></a>
+  &nbsp;·&nbsp; <a href="https://github.com/StreamRecorderApp/StreamRecorder/discussions"><strong>Share an idea</strong></a>
+</p>
+
+<p align="center">
+  <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/install#windows">Windows guide</a>
+  · <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/install#macos">macOS guide</a>
+  · <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/install#linux">Linux guide</a>
   · <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/server">Docker</a>
   · <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/verify">Verify a download</a>
 </p>
@@ -38,11 +51,22 @@ https://github.com/user-attachments/assets/a7b242ad-2ad6-422b-beda-665ef067acf2
 
 <p align="center"><sub>A 42-second tour: the Ledger workspace, recording from the first segment, model search by link, the nine-camera viewer and the library.</sub></p>
 
+## Quick start
+
+1. **Install** the build for your system: Windows `.exe`, macOS `.zip` (Apple Silicon) or Linux `.AppImage` / `.deb` / `.rpm`. Pick it from the [latest release](https://github.com/StreamRecorderApp/StreamRecorder/releases/latest).
+2. **Add a model:** open **Live → Add model** and paste the room link or type the username.
+3. **Start watching:** choose your folders in **Settings → Paths**, press **Watching stopped** in the top bar, and find finished videos in **Library** after they render.
+
 ## One app, from live room to finished file
 
 StreamRecorder is built for following many models over weeks without babysitting them. Add a room once; the engine checks your list, starts recording when a stream goes live and public, survives stalls and reconnects, and renders each session to a single MP4. Thumbnails, tags, favorites, playlists, clips, stats and a nine-camera viewer live in the same desktop app.
 
-> **Local by design.** Models, settings, logs and videos stay in folders you choose. No account, no cloud and no telemetry.
+## Local, open source, yours
+
+- **Local by design.** Models, settings, logs and videos stay in folders you choose. No account, no cloud and no telemetry.
+- **Open source.** GPL-3.0 code, public issues and builds you can inspect and reproduce.
+- **No lock-in.** Every recording is a standard MP4 file you can play, move or edit anywhere.
+- **Responsible recording.** Public streams only: private, password-protected, geo-blocked or deleted rooms cannot be recorded.
 
 ## The Ledger workspace
 
@@ -265,8 +289,11 @@ python -m pytest
 
 ## Community
 
+If StreamRecorder is useful to you, **star the repo**, share it with someone who records live streams, and tell us what to improve.
+
 - **Questions and ideas:** [GitHub Discussions](https://github.com/StreamRecorderApp/StreamRecorder/discussions)
-- **Bugs and feature requests:** [Issues](https://github.com/StreamRecorderApp/StreamRecorder/issues)
+- **Bugs and feature requests:** [Issues](https://github.com/StreamRecorderApp/StreamRecorder/issues/new/choose)
+- **Contributing:** [Contributing guide](https://streamrecorderapp.github.io/StreamRecorder/docs/contributing)
 - **Documentation:** [streamrecorderapp.github.io/StreamRecorder](https://streamrecorderapp.github.io/StreamRecorder/)
 - **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
