@@ -15,6 +15,10 @@
     "message": "Guías por plataforma",
     "description": "The label for category 'Platform guides' in sidebar 'docs'"
   },
+  "sidebar.docs.category.Guides": {
+    "message": "Guías prácticas",
+    "description": "The label for category 'Guides' in sidebar 'docs'"
+  },
   "sidebar.docs.category.Reference": {
     "message": "Referencia",
     "description": "The label for category 'Reference' in sidebar 'docs'"

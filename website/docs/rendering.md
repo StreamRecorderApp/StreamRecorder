@@ -44,7 +44,8 @@ Both cases are logged with the session and track:
 During recording, a segment that cannot be downloaded and leaves the playlist window is logged as
 `hueco de continuidad en ...: falta el segmento N`, with the session, track, approximate duration
 and the last error. Those entries point to the exact recording and fragment if a video still
-shows a pause or missing frames.
+shows a pause or missing frames. See [Continuity gaps](/docs/guides/continuity-gaps) and
+[Audio and video out of sync](/docs/guides/audio-video-desync) for practical checklists.
 
 ### Re-encode with the GPU
 

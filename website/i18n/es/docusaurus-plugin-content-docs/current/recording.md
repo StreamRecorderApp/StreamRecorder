@@ -21,7 +21,8 @@ Cada `check_interval_seconds` (30 de forma predeterminada), el motor:
 
 Los modelos de prioridad alta se comprueban primero. Un intervalo más corto detecta las emisiones antes, pero aumenta
 la probabilidad de límites de peticiones, especialmente en Chaturbate (HTTP 429). Si sigues muchos modelos, mantén
-el intervalo en 30 segundos o más.
+el intervalo en 30 segundos o más. Para capturar una emisión lo antes posible, consulta
+[Cómo grabar un directo desde el primer segmento](/docs/guides/record-from-first-segment).
 
 ## Iniciar y detener
 

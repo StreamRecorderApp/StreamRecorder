@@ -13,6 +13,9 @@ keywords:
 
 # Instalar StreamRecorder
 
+Para una guía paso a paso que termina con la primera grabación, consulta
+[Cómo instalar StreamRecorder en Windows, macOS y Linux](/docs/guides/install-streamrecorder).
+
 ## Instaladores precompilados
 
 Descarga la última versión desde

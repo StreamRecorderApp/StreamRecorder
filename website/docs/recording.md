@@ -21,7 +21,8 @@ Every `check_interval_seconds` (30 by default) the engine:
 
 High-priority models are checked first. A shorter interval detects streams sooner but increases
 the chance of rate limits, especially on Chaturbate (HTTP 429). If you follow many models, keep
-the interval at 30 seconds or more.
+the interval at 30 seconds or more. To capture a stream as soon as possible, see
+[How to record from the first segment](/docs/guides/record-from-first-segment).
 
 ## Starting and stopping
 

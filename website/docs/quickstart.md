@@ -108,6 +108,9 @@ Then open the desktop app pointed at the same data folder, or use the local API.
 
 ## Next steps
 
+- [How to install StreamRecorder](/docs/guides/install-streamrecorder)
+- [Record from the first segment](/docs/guides/record-from-first-segment)
+- [Use the live viewer](/docs/guides/live-viewer)
 - [Workspace and interface](/docs/workspace)
 - [Models and platforms](/docs/models)
 - [Recording behaviour](/docs/recording)

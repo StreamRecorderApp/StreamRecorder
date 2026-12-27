@@ -103,4 +103,6 @@ ffmpeg/ffprobe. The Windows build bundles ffmpeg; macOS and Linux use the system
 - [Tour the Ledger workspace](/docs/workspace): sections, themes, search and languages.
 - [Add your first model](/docs/quickstart) and start watching.
 - [Understand the settings](/docs/settings) before leaving it running for days.
+- [Follow the practical guides](/docs/guides/install-streamrecorder): install, first segment,
+  viewer, HTTP 403/410 errors, continuity gaps and A/V sync.
 - [Fix a problem](/docs/troubleshooting) if a recording or render does not behave as expected.

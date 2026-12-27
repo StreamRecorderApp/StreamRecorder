@@ -108,6 +108,9 @@ Después, abre la aplicación de escritorio apuntando a la misma carpeta de dato
 
 ## Siguientes pasos
 
+- [Cómo instalar StreamRecorder](/docs/guides/install-streamrecorder)
+- [Grabar desde el primer segmento](/docs/guides/record-from-first-segment)
+- [Usar el visor en directo](/docs/guides/live-viewer)
 - [Espacio de trabajo e interfaz](/docs/workspace)
 - [Modelos y plataformas](/docs/models)
 - [Comportamiento de la grabación](/docs/recording)

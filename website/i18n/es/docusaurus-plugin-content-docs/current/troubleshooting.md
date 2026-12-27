@@ -9,7 +9,13 @@ description: Soluciona problemas comunes de instalación, grabación, renderizad
 Empieza por **Actividad** (últimos eventos y renderizados terminados) o **Sistema → Registro**. La mayoría de los problemas
 dejan una línea allí con la plataforma, el archivo o el error de ffmpeg.
 
-## La aplicación no se abre
+Guías prácticas: [instalar paso a paso](/docs/guides/install-streamrecorder),
+[grabar desde el primer segmento](/docs/guides/record-from-first-segment),
+[visor en directo](/docs/guides/live-viewer), [errores HTTP 403 y 410](/docs/guides/http-403-410),
+[huecos de continuidad](/docs/guides/continuity-gaps) y
+[sincronización de audio y vídeo](/docs/guides/audio-video-desync).
+
+## La aplicación no se abre {#the-app-does-not-open}
 
 ### Windows
 
@@ -56,7 +62,7 @@ chmod +x StreamRecorder_*.AppImage
 
 - Si la aplicación necesita una glibc más reciente, usa el paquete de tu distribución o compílala desde el código fuente.
 
-## No se encuentra ffmpeg
+## No se encuentra ffmpeg {#ffmpeg-is-not-found}
 
 Síntomas: las grabaciones nunca empiezan, los renderizados fallan de inmediato o el registro indica que falta `ffmpeg`.
 
@@ -138,7 +144,8 @@ exactamente qué ocurrió y en qué sesión:
 
 Si el registro muestra varios segmentos perdidos de un mismo modelo, el problema suele estar en que la plataforma
 o su CDN descarta fragmentos; prueba una calidad de grabación menor o revisa la conexión. Un único
-hueco suele causar solo un salto breve y el resto de la grabación está intacto.
+hueco suele causar solo un salto breve y el resto de la grabación está intacto. Consulta
+[Huecos de continuidad](/docs/guides/continuity-gaps) y [Audio y vídeo desincronizados](/docs/guides/audio-video-desync).
 
 ## Un renderizado falla
 
@@ -177,7 +184,7 @@ ffmpeg -hide_banner -encoders | grep -E "nvenc|amf|qsv|vaapi"
 - El disco de salida se quedó sin espacio.
 - El renderizado se interrumpió; usa **Buscar temporales**.
 
-## El visor en directo no funciona
+## El visor en directo no funciona {#the-live-viewer-does-not-work}
 
 ### Casilla en negro
 

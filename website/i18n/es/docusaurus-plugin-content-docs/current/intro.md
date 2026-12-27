@@ -107,5 +107,7 @@ del sistema.
 - [Recorre el espacio de trabajo Ledger](/docs/workspace): secciones, temas, búsqueda e idiomas.
 - [Añade tu primer modelo](/docs/quickstart) y empieza a vigilar.
 - [Entiende los ajustes](/docs/settings) antes de dejarlo funcionando durante días.
+- [Sigue las guías prácticas](/docs/guides/install-streamrecorder): instalar, primer segmento,
+  visor, errores HTTP 403/410, huecos de continuidad y sincronización de audio y vídeo.
 - [Soluciona un problema](/docs/troubleshooting) si una grabación o un renderizado no se comporta
   como esperas.

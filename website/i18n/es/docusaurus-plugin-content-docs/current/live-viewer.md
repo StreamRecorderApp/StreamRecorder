@@ -7,7 +7,8 @@ description: Mira hasta nueve emisiones en una cuadrícula mientras las grabacio
 # Visor en directo
 
 El visor en directo reproduce emisiones dentro de la aplicación sin abrir un navegador. Usa el mismo motor
-que graba, así que puedes ver a un modelo mientras la grabación continúa en segundo plano.
+que graba, así que puedes ver a un modelo mientras la grabación continúa en segundo plano. Para una guía
+práctica, consulta [Cómo usar el visor en directo](/docs/guides/live-viewer).
 
 ## Abrir el visor
 

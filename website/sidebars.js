@@ -26,6 +26,19 @@ const sidebars = {
     },
     {
       type: 'category',
+      label: 'Guides',
+      collapsed: false,
+      items: [
+        'guides/install-streamrecorder',
+        'guides/record-from-the-first-segment',
+        'guides/live-viewer',
+        'guides/http-403-410',
+        'guides/continuity-gaps',
+        'guides/audio-video-desync',
+      ],
+    },
+    {
+      type: 'category',
       label: 'Reference',
       collapsed: false,
       items: ['configuration', 'cli', 'troubleshooting'],

@@ -8,8 +8,9 @@ body:
       value: |
         Thanks for taking the time to report this. A clear report gets fixed much faster.
 
-        Before you continue: check the [troubleshooting page](https://streamrecorderapp.github.io/StreamRecorder/docs/troubleshooting)
-        and search existing issues.
+        Before you continue: check the [troubleshooting page](https://streamrecorderapp.github.io/StreamRecorder/docs/troubleshooting),
+        the [practical guides](https://streamrecorderapp.github.io/StreamRecorder/docs/guides/install-streamrecorder)
+        (HTTP 403/410 errors, continuity gaps, A/V sync, live viewer) and search existing issues.
 
   - type: textarea
     id: what-happened

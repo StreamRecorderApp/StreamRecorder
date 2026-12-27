@@ -7,7 +7,9 @@ description: Watch up to nine streams in a grid while recordings continue.
 # Live viewer
 
 The live viewer plays streams inside the app without opening a browser. It uses the same engine
-that records, so you can watch a model while the recording continues in the background.
+that records, so you can watch a model while the recording continues in the background. For a
+practical walkthrough, see
+[How to use the live viewer](/docs/guides/live-viewer).
 
 ## Opening the viewer
 

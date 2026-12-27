@@ -3,6 +3,9 @@ contact_links:
   - name: Documentation
     url: https://streamrecorderapp.github.io/StreamRecorder/
     about: Install, settings, recording, rendering and troubleshooting.
+  - name: Practical guides
+    url: https://streamrecorderapp.github.io/StreamRecorder/docs/guides/install-streamrecorder
+    about: Install step by step, record from the first segment, live viewer, HTTP 403/410, continuity gaps and A/V sync.
   - name: Questions and discussions
     url: https://github.com/StreamRecorderApp/StreamRecorder/discussions
     about: Ask how something works or discuss a change before opening an issue.

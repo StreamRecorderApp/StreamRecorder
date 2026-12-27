@@ -50,6 +50,8 @@ https://github.com/user-attachments/assets/a7b242ad-2ad6-422b-beda-665ef067acf2
 2. **Add a model:** open **Live → Add model** and paste the room link or type the username.
 3. **Start watching:** choose your folders in **Settings → Paths**, press **Watching stopped** in the top bar, and find finished videos in **Library** after they render.
 
+**Practical guides:** [Install step by step](https://streamrecorderapp.github.io/StreamRecorder/docs/guides/install-streamrecorder) · [Record from the first segment](https://streamrecorderapp.github.io/StreamRecorder/docs/guides/record-from-first-segment) · [Use the live viewer](https://streamrecorderapp.github.io/StreamRecorder/docs/guides/live-viewer) · [HTTP 403 and 410 errors](https://streamrecorderapp.github.io/StreamRecorder/docs/guides/http-403-410) · [Continuity gaps](https://streamrecorderapp.github.io/StreamRecorder/docs/guides/continuity-gaps) · [Audio and video sync](https://streamrecorderapp.github.io/StreamRecorder/docs/guides/audio-video-desync) · [Guías en español](https://streamrecorderapp.github.io/StreamRecorder/es/docs/guides/install-streamrecorder)
+
 ## One app, from live room to finished file
 
 StreamRecorder is built for following many models over weeks without babysitting them. Add a room once; the engine checks your list, starts recording when a stream goes live and public, survives stalls and reconnects, and renders each session to a single MP4. Thumbnails, tags, favorites, playlists, clips, stats and a nine-camera viewer live in the same desktop app.

@@ -9,6 +9,12 @@ description: Fix common install, recording, rendering, viewer and update problem
 Start with **Activity** (latest events and finished renders) or **System → Log**. Most problems
 leave a line there with the platform, the file or the ffmpeg error.
 
+Practical guides: [install step by step](/docs/guides/install-streamrecorder),
+[record from the first segment](/docs/guides/record-from-first-segment),
+[live viewer](/docs/guides/live-viewer), [HTTP 403 and 410 errors](/docs/guides/http-403-410),
+[continuity gaps](/docs/guides/continuity-gaps) and
+[audio/video sync](/docs/guides/audio-video-desync).
+
 ## The app does not open
 
 ### Windows
@@ -138,7 +144,8 @@ you exactly what happened and to which session:
 
 If the log shows several missing segments for one model, the problem is usually that the platform
 or its CDN is dropping fragments; try a lower recording quality or check the connection. A single
-gap usually only causes a short jump and the rest of the recording is intact.
+gap usually only causes a short jump and the rest of the recording is intact. See
+[Continuity gaps](/docs/guides/continuity-gaps) and [Audio and video out of sync](/docs/guides/audio-video-desync).
 
 ## A render fails
 

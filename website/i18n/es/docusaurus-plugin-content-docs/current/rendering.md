@@ -24,7 +24,7 @@ y en la **Biblioteca**.
 
 Es la mejor opción para la mayoría de la gente. La salida es la emisión tal como llegó.
 
-### Huecos de marcas de tiempo y reinicios de emisión
+### Huecos de marcas de tiempo y reinicios de emisión {#timestamp-gaps-and-stream-restarts}
 
 Cuando la plataforma reinicia una emisión, las marcas de tiempo de los fragmentos pueden volver a cero. El modo copia
 lo detecta por pista y desplaza los fragmentos siguientes para que la grabación continúe donde
@@ -44,7 +44,8 @@ Ambos casos se registran con la sesión y la pista:
 Durante la grabación, un segmento que no se puede descargar y sale de la ventana de la lista de reproducción se registra como
 `hueco de continuidad en ...: falta el segmento N`, con la sesión, la pista, la duración aproximada
 y el último error. Esas entradas señalan la grabación y el fragmento exactos si un vídeo todavía
-muestra una pausa o fotogramas perdidos.
+muestra una pausa o fotogramas perdidos. Consulta [Huecos de continuidad](/docs/guides/continuity-gaps)
+y [Audio y vídeo desincronizados](/docs/guides/audio-video-desync) para ver listas de comprobación prácticas.
 
 ### Recodificar con la GPU
 
