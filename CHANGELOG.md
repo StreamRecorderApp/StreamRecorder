@@ -3,6 +3,37 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.14.0 - 2026-12-27
+
+### Added
+- New **Ledger** interface: a graphite and amber look with three themes (OLED pure black, Dark and
+  Light), an option to show the main tabs in a vertical sidebar or a horizontal bar, and a
+  configurable corner for notifications (Settings → Appearance, saved on this device).
+- New **Overview** section: recordings in progress, live streams with thumbnails, render queue,
+  library totals, disks and recent renders at a glance.
+- New **Viewer** section: the multi-camera live viewer moves here, with a camera picker, search and
+  a close (×) button on each tile as well as on the tabs. Watch actions from Live, Models, Overview
+  and profiles open the stream here.
+- New **Models** section: compact cards grouped by platform (Chaturbate, Stripchat, AmateurTV,
+  CamSoda; alphabetical inside each one, A–Z or Z–A), filters by state and platform, search,
+  add model and YAML import/export to keep the list in sync across devices.
+- New **Activity** section: live engine log feed with level filters and search, session summary and
+  the list of finished renders.
+- New **Schedule** section: enable the recording window, edit start/end times with a 24-hour
+  timeline, see whether recording is allowed right now and when the next change happens.
+- Live section: switch between **Thumbnails** and a compact **Table** view; the table shows state,
+  recording details, last recorded video and quick actions, and supports multi-selection.
+- Library keeps all its views and filters (Everything, Continue watching, Unseen, Favorites, Junk
+  videos, playlists, models, sort, platform, duration, size, date, seen, tag) in the new interface.
+
+### Fixed
+- Live viewer: audio and video could drift out of sync on Chaturbate LL-HLS streams even when the
+  final recorded files were aligned (issue #18). Chaturbate segments now get prefetched and cached
+  by the engine proxy as soon as they appear in the playlist, so the player receives them before the
+  CDN expires them (HTTP 410), and the player starts closer to the live edge (2 target durations
+  instead of 3). This avoids the missing segments on one track that shifted audio relative to video
+  while watching.
+
 ## 0.13.5 - 2026-12-26
 
 ### Added
