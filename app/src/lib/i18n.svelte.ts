@@ -1,64 +1,56 @@
-// Idioma de la interfaz: castellano o inglés.
-// Por defecto, el del sistema: castellano si el SO está en español; si no, inglés.
-import { en } from "./locales/en";
-import { es } from "./locales/es";
+// Idioma de la interfaz: los idiomas disponibles viven en ./locales.
+// Por defecto, el del sistema si está soportado; si no, inglés.
 import { post, syncLang } from "./api";
 import { invoke } from "@tauri-apps/api/core";
+import {
+  DEFAULT_LANG, LANGS, detectLang, messagesFor, normalizeLang, type Lang,
+} from "./locales";
 
-export type Lang = "es" | "en";
-export const LANGS: { id: Lang; label: string }[] = [
-  { id: "es", label: "Castellano" },
-  { id: "en", label: "English" },
-];
+export type { Lang };
+export { LANGS };
 
-function detect(): Lang {
-  let stored: string | null = null;
-  try {
-    stored = localStorage.getItem("sr_lang");
-  } catch {
-    /* sin almacenamiento */
-  }
-  if (stored === "es" || stored === "en") return stored;
-  return (navigator.language || "").toLowerCase().startsWith("es") ? "es" : "en";
-}
-
-export const i18n = $state({ lang: detect() });
+export const i18n = $state({ lang: detectLang() });
 try {
   document.documentElement.lang = i18n.lang;
 } catch {
   /* fuera del navegador */
 }
 
+function trayLabels(): string[] {
+  return [t("tray.open"), t("tray.toggle"), t("tray.quit")];
+}
+
 export function setLang(lang: Lang): void {
-  i18n.lang = lang;
+  i18n.lang = normalizeLang(lang);
   try {
-    localStorage.setItem("sr_lang", lang);
+    localStorage.setItem("sr_lang", i18n.lang);
   } catch {
     /* sin almacenamiento */
   }
   try {
-    document.documentElement.lang = lang;
+    document.documentElement.lang = i18n.lang;
   } catch {
     /* fuera del navegador */
   }
-  syncLang(lang);
+  syncLang(i18n.lang);
   // El motor también lo necesita (avisos, motivos de plataforma, panel web)
-  post("/api/lang", { lang }).catch(() => {});
-  // Y la bandeja del sistema, que dibuja Rust
-  invoke("set_language", { lang }).catch(() => {});
+  post("/api/lang", { lang: i18n.lang }).catch(() => {});
+  // Y la bandeja del sistema, que dibuja Rust (le pasamos los textos ya traducidos)
+  invoke("set_language", { lang: i18n.lang, labels: trayLabels() }).catch(() => {});
 }
 
 /** Al arrancar (ya con el motor en marcha): que el motor use el mismo idioma. */
 export function initLang(): void {
   syncLang(i18n.lang);
   post("/api/lang", { lang: i18n.lang }).catch(() => {});
-  invoke("set_language", { lang: i18n.lang }).catch(() => {});
+  invoke("set_language", { lang: i18n.lang, labels: trayLabels() }).catch(() => {});
 }
 
 /** Texto traducido. `vars` sustituye los marcadores {nombre} del texto. */
 export function t(key: string, vars?: Record<string, string | number>): string {
-  const table = i18n.lang === "es" ? es : en;
-  let text = table[key] ?? en[key] ?? es[key] ?? key;
+  const table = messagesFor(i18n.lang);
+  const fallback = messagesFor(DEFAULT_LANG);
+  let text = table[key] ?? fallback[key] ?? key;
   if (vars) {
     for (const [name, value] of Object.entries(vars)) text = text.split(`{${name}}`).join(String(value));
   }

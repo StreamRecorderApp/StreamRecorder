@@ -183,7 +183,7 @@ class ModelsStore:
     def save(self) -> None:
         with self._lock:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            text = HEADER + yaml.safe_dump(
+            text = tr(HEADER) + yaml.safe_dump(
                 {"models": [m.to_yaml() for m in self._models]},
                 sort_keys=False,
                 allow_unicode=True,

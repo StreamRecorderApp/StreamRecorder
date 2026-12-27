@@ -92,7 +92,7 @@ class AmateurTVPlatform(BasePlatform):
     @staticmethod
     def _error_text(error: Exception | None) -> str:
         if error is None:
-            return "respuesta no válida"
+            return i18n.tr("respuesta no válida")
         text = str(error).strip()
         return f"{type(error).__name__}: {text}" if text else type(error).__name__
 
@@ -107,11 +107,13 @@ class AmateurTVPlatform(BasePlatform):
         if status != 200 or not isinstance(data, dict):
             self.unrecordable.pop(clean_user.lower(), None)
             if status is not None and status != 200 and status != 0:
-                self._diag(clean_user, f"[!] AmateurTV respondió HTTP {status} al comprobar {clean_user}; "
-                                       "no se puede saber si está en directo")
+                self._diag(clean_user, i18n.tr(
+                    "[!] AmateurTV respondió HTTP {status} al comprobar {user}; no se puede saber si está en directo",
+                    status=status, user=clean_user))
             else:
-                self._diag(clean_user, f"[!] No se pudo consultar AmateurTV para {clean_user}: "
-                                       f"{self._error_text(error)}")
+                self._diag(clean_user, i18n.tr(
+                    "[!] No se pudo consultar AmateurTV para {user}: {error}",
+                    user=clean_user, error=self._error_text(error)))
             return None
 
         if not isinstance(data, dict) or str(data.get("status", "")).lower() != "online":
@@ -182,7 +184,7 @@ class AmateurTVPlatform(BasePlatform):
             return
         if message:
             self._diag_state[key] = message
-            print(i18n.tr(message))
+            print(message)
         else:
             self._diag_state.pop(key, None)
 
@@ -245,12 +247,12 @@ class AmateurTVPlatform(BasePlatform):
         status, data, error = await self._get_json(VIEWER_TOKEN_URL, headers)
         if status != 200 or not isinstance(data, dict):
             detail = f"HTTP {status}" if status not in (None, 0, 200) else self._error_text(error)
-            raise EasyStreamError(f"viewer-token devolvió {detail}")
+            raise EasyStreamError(i18n.tr("viewer-token devolvió {detail}", detail=detail))
         body = (data or {}).get("body") or {}
         token = str(body.get("token") or "")
         edges = [e for e in body.get("edges") or [] if isinstance(e, dict) and e.get("url")]
         if not token or not edges:
-            raise EasyStreamError("viewer-token sin token o sin servidores")
+            raise EasyStreamError(i18n.tr("viewer-token sin token o sin servidores"))
         edge = max(edges, key=lambda e: float(e.get("weight") or 0))
         return str(edge["url"]), token
 
@@ -341,7 +343,7 @@ class AmateurTVPlatform(BasePlatform):
                 client = EasyStreamClient(self.session, edge_url, token, sub, headers, media_timeout=grace)
                 access = await client.connect()
                 if not access.recordable:
-                    why = access.reason or access.media or "sin acceso"
+                    why = access.reason or access.media or i18n.tr("sin acceso")
                     if str(access.media or "").lower() in ("", "none"):
                         self.unrecordable[username.lower()] = (
                             f"En directo, pero la emisión no está disponible ahora mismo ({why})"
@@ -371,7 +373,10 @@ class AmateurTVPlatform(BasePlatform):
                     await asyncio.to_thread((video / f"{n:06d}.m4s").write_bytes, data)
             except EasyStreamError as exc:
                 text = str(exc)
-                if any(w in text for w in ("stream_unavailable", "emisión terminó", "not available")):
+                if any(w in text for w in (
+                    "stream_unavailable", "emisión terminó", "not available",
+                    "stream ended before",
+                )):
                     # La sala figura en directo pero el servidor no ofrece la emisión (show
                     # terminado, reinicio del codificador o privado): no es un fallo de la app.
                     print(i18n.tr("[i] {user}: AmateurTV no ofrece la emisión ahora mismo ({text}); se reintenta",

@@ -3,7 +3,8 @@
   import { app, modelKey, openSheet, parseSession, report, toast, watchLive } from "../store.svelte";
   import { get, post, url, type Model, type StatsResponse } from "../api";
   import { comparePlatforms, platformName, since } from "../format";
-  import { stateLabel, t } from "../i18n.svelte";
+  import { i18n, stateLabel, t } from "../i18n.svelte";
+  import { localeTag } from "../locales";
   import Icon from "../Icon.svelte";
   import ModelMenu from "../ModelMenu.svelte";
 
@@ -60,7 +61,7 @@
       .sort((a, b) => comparePlatforms(a[0], b[0]))
       .map(([platform, items]) => ({
         platform,
-        items: items.sort((a, b) => dir * a.user.localeCompare(b.user, "es", { sensitivity: "base" })),
+        items: items.sort((a, b) => dir * a.user.localeCompare(b.user, localeTag(i18n.lang), { sensitivity: "base" })),
       }));
   });
   const shown = $derived(groups.reduce((n, g) => n + g.items.length, 0));

@@ -4,7 +4,8 @@
   import { app, confirmDialog, modelKey, openSheet, parseSession, report, samePlatform, sameUser, toast, watchLive } from "../store.svelte";
   import { get, post, url, type ActiveRec, type Model, type StatsResponse } from "../api";
   import { age, ageLevel, comparePlatforms, platformName, since } from "../format";
-  import { stateLabel, t } from "../i18n.svelte";
+  import { i18n, stateLabel, t } from "../i18n.svelte";
+  import { localeTag } from "../locales";
   import Icon from "../Icon.svelte";
   import ModelMenu from "../ModelMenu.svelte";
 
@@ -27,12 +28,14 @@
 
   const match = (m: { user: string; platform: string }) =>
     (!q.trim() || m.user.toLowerCase().includes(q.trim().toLowerCase())) && (!plat || m.platform.toLowerCase() === plat);
-  const byOrder = (a: Model, b: Model) =>
-    order === "platform"
+  const byOrder = (a: Model, b: Model) => {
+    const loc = localeTag(i18n.lang);
+    return order === "platform"
       ? comparePlatforms(a.platform, b.platform)
-        || a.user.localeCompare(b.user, "es", { sensitivity: "base" })
-      : order === "name" ? a.user.localeCompare(b.user, "es", { sensitivity: "base" })
-        : (b.priority ?? 1) - (a.priority ?? 1) || a.user.localeCompare(b.user, "es", { sensitivity: "base" });
+        || a.user.localeCompare(b.user, loc, { sensitivity: "base" })
+      : order === "name" ? a.user.localeCompare(b.user, loc, { sensitivity: "base" })
+        : (b.priority ?? 1) - (a.priority ?? 1) || a.user.localeCompare(b.user, loc, { sensitivity: "base" });
+  };
 
   const modelOf = (name: string) => {
     const s = parseSession(name);
@@ -51,8 +54,8 @@
   const recList = $derived(
     recAll.filter((x) => match({ user: x.s.user, platform: x.s.platform }))
       .sort((a, b) => (order === "prio" ? (b.m?.priority ?? 1) - (a.m?.priority ?? 1) : 0)
-        || (order === "platform" ? a.s.platform.localeCompare(b.s.platform, "es", { sensitivity: "base" }) : 0)
-        || a.s.user.localeCompare(b.s.user, "es", { sensitivity: "base" })),
+        || (order === "platform" ? a.s.platform.localeCompare(b.s.platform, localeTag(i18n.lang), { sensitivity: "base" }) : 0)
+        || a.s.user.localeCompare(b.s.user, localeTag(i18n.lang), { sensitivity: "base" })),
   );
   const onlineList = $derived(onlineAll.filter(match).sort(byOrder));
   const offlineList = $derived(offlineAll.filter(match).sort(byOrder));

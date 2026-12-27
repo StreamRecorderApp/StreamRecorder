@@ -346,7 +346,7 @@
           <p class="lead">{t("set.networkLead")}</p>
           <div class="fld col">
             <div><b>{t("set.proxy")}</b><small>{t("set.proxyHint")}</small></div>
-            <input type="text" bind:value={s.proxy_url} placeholder="http://usuario:clave@proxy:8080" />
+            <input type="text" bind:value={s.proxy_url} placeholder={t("set.proxyPlaceholder")} />
           </div>
           <div class="fld col">
             <div><b>{t("set.dns")}</b><small>{t("set.dnsHint")}</small></div>
@@ -372,7 +372,7 @@
 
         <section id="set-clean">
           <h2>{t("set.clean")}</h2>
-          <p class="lead warnlead">{t("set.cleanLeadA")}<code>modelo-Plataforma-fecha.mp4</code>{t("set.cleanLeadB")}</p>
+          <p class="lead warnlead">{t("set.cleanLeadA")}<code>{t("set.cleanLeadFile")}</code>{t("set.cleanLeadB")}</p>
           <div class="fld">
             <div><b>{t("set.cleanDays")}</b></div>
             <div class="in"><input type="number" min="0" max="3650" bind:value={s.cleanup_max_age_days} oninput={schedulePreview} /><span class="u">{t("set.days")}</span></div>

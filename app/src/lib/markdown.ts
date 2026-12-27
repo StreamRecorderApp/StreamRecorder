@@ -127,15 +127,20 @@ export function renderMarkdown(source: string): string {
   return html.join("\n");
 }
 
-// Marcas de idioma en las notas: `<!-- lang:es -->` o una cabecera `## Español` / `## English`.
-const COMMENT_MARK = /^<!--\s*lang:(es|en)\s*-->$/i;
-const HEADING_MARK = /^#{2,3}\s+(english|español|espanol|spanish)\s*$/i;
+// Marcas de idioma en las notas: `<!-- lang:es -->` o una cabecera `## English`, `## Español`...
+import { LANGS, DEFAULT_LANG } from "./locales";
 
-function langOfHeading(heading: string): "es" | "en" | null {
-  const label = heading.toLowerCase();
-  if (label === "english") return "en";
-  if (label === "español" || label === "espanol" || label === "spanish") return "es";
-  return null;
+const COMMENT_MARK = /^<!--\s*lang:([a-z]{2}(?:-[a-z0-9]+)?)\s*-->$/i;
+const HEADING_MARK = /^#{2,3}\s+(.+?)\s*$/;
+const HEADING_ALIASES: Record<string, string> = {
+  english: "en", español: "es", espanol: "es", spanish: "es",
+};
+
+function langOfHeading(heading: string): string | null {
+  const label = heading.trim().toLowerCase();
+  if (HEADING_ALIASES[label]) return HEADING_ALIASES[label];
+  const hit = LANGS.find((l) => l.id.toLowerCase() === label || l.label.toLowerCase() === label);
+  return hit ? hit.id : null;
 }
 
 /** Elige la sección de notas del idioma indicado; si no viene marcada, devuelve el texto tal cual. */
@@ -160,7 +165,8 @@ export function pickLocalizedNotes(raw: string, lang: string): string {
     if (current) sections[current].push(line);
   }
   if (!marked) return raw.trim();
-  const want = lang.toLowerCase();
-  const chosen = sections[want] ?? sections.en ?? Object.values(sections)[0] ?? [];
+  const want = lang.toLowerCase().split("-", 1)[0];
+  const chosen = sections[want] ?? sections[DEFAULT_LANG] ?? sections.en
+    ?? Object.values(sections)[0] ?? [];
   return chosen.join("\n").trim();
 }

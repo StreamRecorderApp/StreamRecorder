@@ -13,6 +13,8 @@ from dataclasses import dataclass
 
 import aiohttp
 
+from core import i18n
+
 
 class EasyStreamError(Exception):
     """La sesión EasyStream no se pudo abrir o el servidor la rechazó."""
@@ -141,14 +143,14 @@ def license_key(payload: str, kid: bytes) -> str:
     try:
         doc = json.loads(base64.b64decode(payload))
     except (ValueError, TypeError) as exc:
-        raise EasyStreamError(f"licencia no válida: {exc}") from exc
+        raise EasyStreamError(i18n.tr("licencia no válida: {exc}", exc=exc)) from exc
     for entry in doc.get("keys") or []:
         if entry.get("kid") in (b64url(kid), kid.hex()):
             try:
                 return b64url_decode(entry["k"]).hex()
             except (KeyError, ValueError) as exc:
-                raise EasyStreamError(f"clave no válida en la licencia: {exc}") from exc
-    raise EasyStreamError("la licencia no trae la clave pedida")
+                raise EasyStreamError(i18n.tr("clave no válida en la licencia: {exc}", exc=exc)) from exc
+    raise EasyStreamError(i18n.tr("la licencia no trae la clave pedida"))
 
 
 class EasyStreamClient:
@@ -175,7 +177,7 @@ class EasyStreamClient:
 
     async def _send(self, doc: dict) -> None:
         if self.ws is None:
-            raise EasyStreamError("WebSocket sin abrir")
+            raise EasyStreamError(i18n.tr("WebSocket sin abrir"))
         await self.ws.send_str(json.dumps(doc, separators=(",", ":")))
 
     @staticmethod
@@ -183,7 +185,7 @@ class EasyStreamClient:
         try:
             doc = json.loads(msg.data)
         except ValueError as exc:
-            raise EasyStreamError(f"mensaje de control no válido: {exc}") from exc
+            raise EasyStreamError(i18n.tr("mensaje de control no válido: {exc}", exc=exc)) from exc
         return doc if isinstance(doc, dict) else {}
 
     @staticmethod
@@ -198,11 +200,11 @@ class EasyStreamClient:
             try:
                 msg = await self.ws.receive(timeout=timeout)
             except asyncio.TimeoutError as exc:
-                raise EasyStreamError("sin respuesta al suscribirse") from exc
+                raise EasyStreamError(i18n.tr("sin respuesta al suscribirse")) from exc
             if msg.type == aiohttp.WSMsgType.BINARY:
                 continue  # el vídeo puede empezar antes de la respuesta de acceso
             if msg.type != aiohttp.WSMsgType.TEXT:
-                raise EasyStreamError(f"WebSocket cerrado ({msg.type.name})")
+                raise EasyStreamError(i18n.tr("WebSocket cerrado ({state})", state=msg.type.name))
             doc = self._decode(msg)
             kind = doc.get("type")
             if kind == "subscribed":
@@ -213,14 +215,14 @@ class EasyStreamClient:
             elif kind == "error":
                 raise self._control_error(doc)
             elif kind == "end":
-                raise EasyStreamError("la emisión terminó antes de conceder acceso")
+                raise EasyStreamError(i18n.tr("la emisión terminó antes de conceder acceso"))
 
     async def _on_subscribed(self, doc: dict) -> None:
         self.stream = str(doc.get("stream") or "")
         self.layers = [int(n) for n in doc.get("layers") or []]
         self.selected_layer = max(self.layers) if self.layers else 0
         if not self.stream:
-            raise EasyStreamError("respuesta `subscribed` sin identificador de emisión")
+            raise EasyStreamError(i18n.tr("respuesta `subscribed` sin identificador de emisión"))
         default_layer = int(doc.get("layer") or 0)
         self.layer_confirmed = self.selected_layer == default_layer
         await self._send({"type": "select", "stream": self.stream, "layer": self.selected_layer})
@@ -234,7 +236,7 @@ class EasyStreamClient:
             try:
                 msg = await self.ws.receive(timeout=max(0.1, deadline - loop.time()))
             except asyncio.TimeoutError as exc:
-                raise EasyStreamError("sin segmento de inicio de la capa elegida") from exc
+                raise EasyStreamError(i18n.tr("sin segmento de inicio de la capa elegida")) from exc
             if msg.type == aiohttp.WSMsgType.TEXT:
                 doc = self._decode(msg)
                 kind = doc.get("type")
@@ -243,10 +245,10 @@ class EasyStreamClient:
                 elif kind == "error":
                     raise self._control_error(doc)
                 elif kind == "end":
-                    raise EasyStreamError("la emisión terminó antes del primer segmento")
+                    raise EasyStreamError(i18n.tr("la emisión terminó antes del primer segmento"))
                 continue
             if msg.type != aiohttp.WSMsgType.BINARY:
-                raise EasyStreamError(f"WebSocket cerrado ({msg.type.name})")
+                raise EasyStreamError(i18n.tr("WebSocket cerrado ({state})", state=msg.type.name))
             if not self.layer_confirmed:
                 continue  # aún llega la capa por defecto
             data = bytes(msg.data)
@@ -256,7 +258,7 @@ class EasyStreamClient:
             kid = kid_from_init(data)
             key = await self._request_key(kid) if kid else None
             return data, key
-        raise EasyStreamError("sin segmento de inicio de la capa elegida")
+        raise EasyStreamError(i18n.tr("sin segmento de inicio de la capa elegida"))
 
     async def _request_key(self, kid: bytes, timeout: float = 15.0) -> str:
         payload = base64.b64encode(
@@ -270,10 +272,10 @@ class EasyStreamClient:
             try:
                 msg = await self.ws.receive(timeout=max(0.1, deadline - loop.time()))
             except asyncio.TimeoutError as exc:
-                raise EasyStreamError("sin clave de descifrado") from exc
+                raise EasyStreamError(i18n.tr("sin clave de descifrado")) from exc
             if msg.type != aiohttp.WSMsgType.TEXT:
                 if msg.type != aiohttp.WSMsgType.BINARY:
-                    raise EasyStreamError(f"WebSocket cerrado ({msg.type.name})")
+                    raise EasyStreamError(i18n.tr("WebSocket cerrado ({state})", state=msg.type.name))
                 continue
             doc = self._decode(msg)
             kind = doc.get("type")
@@ -282,8 +284,8 @@ class EasyStreamClient:
             if kind == "error":
                 raise self._control_error(doc)
             if kind == "end":
-                raise EasyStreamError("la emisión terminó antes de la clave")
-        raise EasyStreamError("sin clave de descifrado")
+                raise EasyStreamError(i18n.tr("la emisión terminó antes de la clave"))
+        raise EasyStreamError(i18n.tr("sin clave de descifrado"))
 
     async def frames(self, stop_event: asyncio.Event | None = None, on_init=None):
         """Fragmentos multimedia posteriores al inicio, hasta `stop_event`, cierre o cambio de capa.

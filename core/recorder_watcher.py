@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from core import i18n
+
 
 @dataclass
 class RecorderState:
@@ -13,7 +15,7 @@ class RecorderState:
     source_url: str = ""
     current_recording: str | None = None
     recorded_count: int = 0
-    last_message: str = "Vigilancia detenida."
+    last_message: str = ""
     logs: list[str] = field(default_factory=list)
 
     def push_log(self, msg: str) -> None:
@@ -49,7 +51,7 @@ class RecorderWatcher:
     async def _record_once(self) -> Path | None:
         """Graba un segmento/sesión desde source_url hacia raw_output_dir usando ffmpeg."""
         if not self.source_url:
-            self.state.push_log("Configura una URL o fuente de grabación antes de vigilar.")
+            self.state.push_log(i18n.tr("Configura una URL o fuente de grabación antes de vigilar."))
             await asyncio.sleep(self.poll_interval)
             return None
 
@@ -59,7 +61,7 @@ class RecorderWatcher:
 
         self.state.recording = True
         self.state.current_recording = out_file.name
-        self.state.push_log(f"Grabando en bruto: {out_file.name}")
+        self.state.push_log(i18n.tr("Grabando en bruto: {name}", name=out_file.name))
 
         cmd = [
             "ffmpeg",
@@ -89,20 +91,21 @@ class RecorderWatcher:
 
         if out_file.exists() and out_file.stat().st_size > 0:
             self.state.recorded_count += 1
-            self.state.push_log(f"Grabación lista para renderizar: {out_file.name}")
+            self.state.push_log(i18n.tr("Grabación lista para renderizar: {name}", name=out_file.name))
             if callable(self.on_recording_finished):
                 await self.on_recording_finished(out_file)
             return out_file
 
         if rc != 0 and not self._stop_event.is_set():
             err_tail = stderr.decode(errors="ignore").strip()[-200:]
-            self.state.push_log(f"Fuente no disponible o corte en grabación: {err_tail or 'sin señal'}")
+            detail = err_tail or i18n.tr("sin señal")
+            self.state.push_log(i18n.tr("Fuente no disponible o corte en grabación: {detail}", detail=detail))
         return None
 
     async def _watch_loop(self) -> None:
         self.state.watching = True
         self._stop_event.clear()
-        self.state.push_log("Vigilancia y grabación iniciadas.")
+        self.state.push_log(i18n.tr("Vigilancia y grabación iniciadas."))
         try:
             while not self._stop_event.is_set():
                 await self._record_once()
@@ -113,7 +116,7 @@ class RecorderWatcher:
             self.state.watching = False
             self.state.recording = False
             self.state.current_recording = None
-            self.state.push_log("Vigilancia y grabación detenidas.")
+            self.state.push_log(i18n.tr("Vigilancia y grabación detenidas."))
 
     async def start(self) -> None:
         if self._task and not self._task.done():

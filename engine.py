@@ -81,6 +81,8 @@ def run() -> int:
     import main as core_main
 
     from core import i18n
+    # Idioma antes de cualquier línea de inicio (guardado por la app o, si no, del sistema)
+    i18n.init_language()
     print(i18n.tr("\n=== Motor iniciado {time} · datos: {data} · puerto {port} ===",
                   time=time.strftime('%Y-%m-%d %H:%M:%S'), data=data_dir, port=args.port))
 

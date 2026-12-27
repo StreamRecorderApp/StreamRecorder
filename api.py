@@ -285,13 +285,13 @@ def _remux_tail(r: dict, limit: int = 240) -> str:
     log = r.get("log")
     path = Path(str(getattr(log, "name", "") or ""))
     if not path.is_file():
-        return "sin registro de ffmpeg"
+        return i18n.tr("sin registro de ffmpeg")
     try:
         data = path.read_bytes()[-4096:]
     except OSError:
-        return "sin registro de ffmpeg"
+        return i18n.tr("sin registro de ffmpeg")
     text = " ".join(data.decode("utf-8", errors="replace").split())
-    return text[-limit:] if text else "sin errores en el registro de ffmpeg"
+    return text[-limit:] if text else i18n.tr("sin errores en el registro de ffmpeg")
 
 
 @web.middleware
@@ -1368,13 +1368,14 @@ def register_api(
             if proc is None or proc.returncode is not None:
                 rc = "?" if proc is None else proc.returncode
                 _live_diag(e, "conversión", False,
-                           f"ffmpeg terminó con código {rc} antes de crear la lista: "
-                           f"{_remux_tail(r)}")
+                           i18n.tr("ffmpeg terminó con código {code} antes de crear la lista: {tail}",
+                                   code=rc, tail=_remux_tail(r)))
                 raise web.HTTPServiceUnavailable()
             await asyncio.sleep(0.25)
         else:
             _live_diag(e, "conversión", False,
-                       "ffmpeg no creó la lista en 15 s: " + _remux_tail(r))
+                       i18n.tr("ffmpeg no creó la lista en 15 s: {tail}",
+                               tail=_remux_tail(r)))
             raise web.HTTPServiceUnavailable()
         r["last_seen"] = time.time()
         text = await asyncio.to_thread(playlist.read_text, errors="ignore")

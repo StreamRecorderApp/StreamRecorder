@@ -886,8 +886,7 @@ async def main(start_recording: bool = False, port: int = 8085, host: str = "127
     # idioma aunque el motor se reinicie (actualizaciones, «Reiniciar motor»...). En el
     # primer arranque se deduce del idioma del sistema.
     try:
-        saved_lang = AppState("app_state.json").language
-        i18n.set_language(saved_lang or i18n.system_language())
+        i18n.init_language()
     except Exception:
         pass
     config_mgr = ConfigManager("config.yaml")
@@ -897,7 +896,7 @@ async def main(start_recording: bool = False, port: int = 8085, host: str = "127
         applied = lower_process_priority()
         if applied:
             print(i18n.tr("[i] Prioridad del motor bajada ({applied}) para no quitar fps a otros programas",
-                          applied=applied))
+                          applied=i18n.tr(applied)))
     nvenc_worker = NvencWorker(config_mgr.data)
     render_queue = asyncio.Queue()
     session_mgr = SessionManager(render_queue)

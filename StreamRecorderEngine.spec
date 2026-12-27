@@ -20,6 +20,8 @@ datas += tmp[0]; binaries += tmp[1]; hiddenimports += tmp[2]
 # ...y certifi, porque curl_cffi toma de ahí el almacén de certificados TLS
 tmp = collect_all('certifi')
 datas += tmp[0]; binaries += tmp[1]; hiddenimports += tmp[2]
+# Catálogos de idiomas del motor (core/locales/*.json): se añaden sin tocar el código
+datas += [('core/locales', 'core/locales')]
 
 a = Analysis(['engine.py'], pathex=['.'], binaries=binaries, datas=datas, hiddenimports=hiddenimports,
              excludes=['webview', 'pystray', 'PIL', 'tkinter'], noarchive=False, optimize=0)

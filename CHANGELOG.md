@@ -3,6 +3,30 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.14.3 - 2026-12-27
+
+### Added
+- Multi-language infrastructure designed for adding languages without touching the code:
+  - Engine: every `core/locales/<code>.json` is loaded automatically (Spanish is the source and
+    English is the fallback), with per-language templates, HTML/JS translation and a documented
+    format for placeholders. Adding a language only requires adding its JSON catalog.
+  - Desktop UI: languages are registered in `app/src/lib/locales/index.ts` (catalog, label and
+    regional format). Language detection, the settings selector, number/date formatting and the
+    tray menu labels are driven by that registry. The tray menu texts are now translated by the
+    UI and sent to Rust, so Rust does not need per-language code.
+  - Tests now validate catalog key/placeholder parity, duplicate keys, every literal engine
+    message, legacy panel output in English and frontend translation keys.
+
+### Fixed
+- Startup logs still in Spanish on the first run or right after an update: the engine now sets
+  the language (saved by the app, or the system language if none is saved) before printing the
+  engine header and startup lines, so lines such as "Model list", "Web panel", "Engine priority
+  lowered" and "StreamRecorder started" are in English (issue #19).
+- Remaining untranslated engine messages: legacy web panel generated HTML/JS strings, AmateurTV
+  and EasyStream diagnostics/errors, live viewer conversion errors, disk warnings and the
+  priority label embedded in logs are now translated to English (issue #19).
+- The new-video filename example and proxy placeholder in Settings are localized too.
+
 ## 0.14.2 - 2026-12-27
 
 ### Fixed

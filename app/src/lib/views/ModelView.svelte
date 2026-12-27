@@ -6,6 +6,7 @@
   import { age, ageLevel, hm, platformName, since } from "../format";
   import BarChart from "../BarChart.svelte";
   import { i18n, stateLabel, t } from "../i18n.svelte";
+  import { localeTag } from "../locales";
   import Icon from "../Icon.svelte";
   import ModelMenu from "../ModelMenu.svelte";
 
@@ -63,7 +64,7 @@
   const avatarSrc = $derived(prof?.ok && prof.fetched_at ? url(`/api/profile/avatar?model=${encodeURIComponent(key)}&user=${encodeURIComponent(m?.user ?? userKey ?? "")}&t=${Math.floor(prof.fetched_at)}`) : null);
   let avatarFailed = $state(false);
   $effect(() => { void avatarSrc; avatarFailed = false; });
-  const fmtNum = (n: number) => n.toLocaleString(i18n.lang === "es" ? "es-ES" : "en-GB");
+  const fmtNum = (n: number) => n.toLocaleString(localeTag(i18n.lang));
   const extraLabel = (key: string) => {
     const text = t(`model.extra.${key}`);
     return text === `model.extra.${key}` ? key : text;
@@ -92,7 +93,7 @@
     const v = prof?.last_broadcast;
     if (!v) return null;
     const d = new Date(v);
-    return isNaN(d.getTime()) ? null : d.toLocaleString(i18n.lang === "es" ? "es-ES" : "en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    return isNaN(d.getTime()) ? null : d.toLocaleString(localeTag(i18n.lang), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   });
 
   // ---------- ajustes solo para esta modelo

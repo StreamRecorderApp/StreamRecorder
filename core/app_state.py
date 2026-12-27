@@ -31,8 +31,8 @@ class AppState:
             return
         self.focus_models = set(data.get("focus_models", []))
         self.recording_was_on = bool(data.get("recording_was_on", False))
-        lang = str(data.get("language") or "").strip().lower()
-        self.language = lang if lang in ("es", "en") else None
+        from core import i18n
+        self.language = i18n.normalize_lang(data.get("language"))
 
     def save(self) -> None:
         data = {
@@ -80,8 +80,9 @@ class AppState:
             self.save()
 
     def set_language(self, value: str) -> None:
-        code = str(value or "").strip().lower()
-        if code not in ("es", "en"):
+        from core import i18n
+        code = i18n.normalize_lang(value)
+        if code is None:
             return
         if self.language != code:
             self.language = code

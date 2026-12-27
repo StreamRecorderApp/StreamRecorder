@@ -169,7 +169,8 @@ class BasePlatform(ABC):
                             await asyncio.sleep(backoff)
                             backoff *= 2
                             continue
-                        raise RateLimited(f"{self.name} bloquea por exceso de peticiones (429)")
+                        raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
+                                                  platform=self.name))
                     if resp.status != 200:
                         # El cuerpo del error suele traer el motivo («sala baneada»...)
                         try:
@@ -186,7 +187,8 @@ class BasePlatform(ABC):
                         return 200, None
             except zlib.error as exc:
                 # Respuesta con la codificación mal puesta: se trata como bloqueo y se descansa
-                raise RateLimited(f"{self.name} devolvió una respuesta ilegible ({exc})") from exc
+                raise RateLimited(i18n.tr("{platform} devolvió una respuesta ilegible ({exc})",
+                                          platform=self.name, exc=exc)) from exc
         return 429, None
 
     def _browser(self, required: bool = False):
@@ -1003,10 +1005,10 @@ class BasePlatform(ABC):
         if not (stop_event and stop_event.is_set()):
             for seq, st in list(states.items()):
                 if st["state"] == "pending":
-                    why = st.get("last_error") or (
+                    why = st.get("last_error") or i18n.tr(
                         "no se llegó a intentar" if not st.get("attempts") else "desconocido"
                     )
-                    declare_missing(seq, f"sin descargar al cerrar la sesión: {why}")
+                    declare_missing(seq, i18n.tr("sin descargar al cerrar la sesión: {why}", why=why))
             if init_url and not init_done:
                 print(i18n.tr("[!] {session}: no se pudo descargar el segmento de inicio de "
                               "{track} ({reason}): el vídeo no se podrá unir",

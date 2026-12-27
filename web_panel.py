@@ -1573,10 +1573,12 @@ def _render_history_html(session_mgr: SessionManager) -> str:
         if rel:
             play = (f'<button type="button" class="icon-btn hist-play" data-play-p="{escape(rel)}" '
                     f'data-name="{escape(h["name"])}" title="Reproducir">&#9654;</button>')
+        durations = i18n.tr("{vid} de vídeo en {ren}{speed}",
+                            vid=_format_duration(vid), ren=_format_duration(ren), speed=speed)
         rows.append(
             f"<tr><td>{mark}{play}</td>"
             f'<td class="session-cell" title="{escape(h["name"])}">{escape(h["name"])}</td>'
-            f'<td class="num-col">{_format_duration(vid)} de vídeo en {_format_duration(ren)}{speed}</td>'
+            f'<td class="num-col">{escape(durations)}</td>'
             f'<td class="num-col">{escape(size)}</td>'
             f'<td class="num-col">{escape(str(h.get("codec", "")).upper())}</td>'
             f'<td class="num-col">{escape(h.get("finished", ""))}</td></tr>'
@@ -2033,7 +2035,7 @@ def _log_lines_html() -> str:
     rows = []
     for stamp, level, text in reversed(log_buffer.recent()):
         rows.append(f'<div class="log-line lv-{level}"><span class="log-t">{stamp}</span>{escape(text)}</div>')
-    return "".join(rows) or '<div class="muted">No messages yet.</div>'
+    return "".join(rows) or f'<div class="muted">{escape(i18n.tr("No hay mensajes todavía."))}</div>'
 
 
 def _model_state(session_mgr: SessionManager, key: str, active_sessions: list[str]) -> str:
@@ -2072,7 +2074,9 @@ def _disk_pills_html(config_mgr: ConfigManager) -> str:
             continue
         txt = f"{gb / 1024:.2f} TB" if gb >= 1024 else f"{gb:.0f} GB"
         cls = "disk-pill low" if min_free > 0 and gb < min_free else ("disk-pill warn" if gb < min_free * 2 else "disk-pill")
-        parts.append(f'<span class="{cls}" title="{escape(label)}: {escape(str(path))}">{escape(drive)} {txt} libres</span>')
+        title = f"{i18n.tr(label)}: {path}"
+        free = i18n.tr("{drive} {size} libres", drive=drive, size=txt)
+        parts.append(f'<span class="{cls}" title="{escape(title)}">{escape(free)}</span>')
     return "".join(parts)
 
 
@@ -2620,18 +2624,20 @@ def create_web_app(
                         f'<input type="hidden" name="platform" value="{escape(p)}" />'
                         f'<input type="hidden" name="username" value="{escape(u)}" />'
                     )
+                    remove_confirm = i18n.tr("¿Quitar {user} ({platform}) de la lista? No borra vídeos.",
+                                             user=u, platform=p)
                     actions_html = (
                         '<div class="model-actions">'
                         f'<form method="post" action="/model/notify">{hidden}'
                         f'<button type="submit" class="icon-btn{" on" if wants_bell else ""}" '
-                        f'title="{"Quitar aviso" if wants_bell else "Avisarme cuando se conecte"}">{_ICON_BELL}</button></form>'
+                        f'title="{escape(i18n.tr("Quitar aviso" if wants_bell else "Avisarme cuando se conecte"))}">{_ICON_BELL}</button></form>'
                         f'<form method="post" action="/model/pause">{hidden}'
                         f'<button type="submit" class="icon-btn" '
-                        f'title="{"Reanudar vigilancia de este modelo" if is_paused else "Pausar solo este modelo"}">'
+                        f'title="{escape(i18n.tr("Reanudar vigilancia de este modelo" if is_paused else "Pausar solo este modelo"))}">'
                         f'{_ICON_PLAY if is_paused else _ICON_PAUSE}</button></form>'
                         f'<form method="post" action="/model/remove" '
-                        f'onsubmit="return confirm(\'¿Quitar {escape(u)} ({escape(p)}) de la lista? No borra vídeos.\');">{hidden}'
-                        f'<button type="submit" class="icon-btn danger" title="Quitar de la lista">{_ICON_TRASH}</button></form>'
+                        f'data-confirm="{escape(remove_confirm)}" onsubmit="return confirm(this.dataset.confirm);">{hidden}'
+                        f'<button type="submit" class="icon-btn danger" title="{escape(i18n.tr("Quitar de la lista"))}">{_ICON_TRASH}</button></form>'
                         "</div>"
                     )
                     cards_parts.append(
@@ -3514,33 +3520,48 @@ def _merge_info_html(config_mgr: ConfigManager) -> str:
     cand = Path(config_mgr.data["paths"]["temp_dir"]) / ".render_candidates.json"
     n = count_pending_merge_candidates(cand, busy_models=set(), gap_minutes=gap)
     parts = []
-    parts.append(f"Une cortes separados menos de {gap:g} min" if gap > 0 else "Unir cortes: desactivado")
-    parts.append(f"descarta vídeos de menos de {min_s:g} s" if min_s > 0 else "no descarta vídeos cortos")
-    pend = f" · <b>{n}</b> vídeo(s) renderizado(s) esperando a ver si llega otro trozo" if n else ""
-    return f'<p class="muted" style="margin: 0 0 10px 0;">{escape(", ".join(parts))}{pend}. Se cambia en <b>Ajustes</b>.</p>'
+    if gap > 0:
+        parts.append(i18n.tr("Une cortes separados menos de {gap} min", gap=f"{gap:g}"))
+    else:
+        parts.append(i18n.tr("Unir cortes: desactivado"))
+    if min_s > 0:
+        parts.append(i18n.tr("descarta vídeos de menos de {min} s", min=f"{min_s:g}"))
+    else:
+        parts.append(i18n.tr("no descarta vídeos cortos"))
+    pend = ""
+    if n:
+        pend = " · " + i18n.tr("{n} vídeo(s) renderizado(s) esperando a ver si llega otro trozo", n=n)
+    tail = i18n.tr("Se cambia en")
+    settings_label = i18n.tr("Ajustes")
+    return (f'<p class="muted" style="margin: 0 0 10px 0;">{escape(", ".join(parts))}'
+            f'{escape(pend)}. {escape(tail)} <b>{escape(settings_label)}</b>.</p>')
 
 
 def _render_rec_control(session_mgr: SessionManager, total_models: int) -> str:
     enabled = bool(getattr(session_mgr, "recording_enabled", True))
     active = session_mgr.active_count() if hasattr(session_mgr, "active_count") else 0
     if enabled:
+        sub = i18n.tr("Comprobando {n} canal(es) · {active} grabando ahora",
+                      n=total_models, active=active)
+        stop_confirm = i18n.tr("¿Detener la vigilancia? Las grabaciones en curso se cerrarán y pasarán a renderizar.")
         return (
             '<div class="card rec-control on">'
-            '  <div><div class="rec-state"><span class="rec-dot"></span>Vigilancia y grabación activas</div>'
-            f'  <div class="rec-sub">Comprobando {total_models} canal(es) · {active} grabando ahora</div></div>'
+            f'  <div><div class="rec-state"><span class="rec-dot"></span>{escape(i18n.tr("Vigilancia y grabación activas"))}</div>'
+            f'  <div class="rec-sub">{escape(sub)}</div></div>'
             '  <form method="post" action="/recording/stop" style="margin:0;" '
-            'onsubmit="return confirm(\'¿Detener la vigilancia? Las grabaciones en curso se cerrarán y pasarán a renderizar.\');">'
-            '    <button type="submit" class="btn-stop">Detener vigilancia y grabación</button>'
+            f'data-confirm="{escape(stop_confirm)}" onsubmit="return confirm(this.dataset.confirm);">'
+            f'    <button type="submit" class="btn-stop">{escape(i18n.tr("Detener vigilancia y grabación"))}</button>'
             "  </form>"
             "</div>"
         )
-    closing = f" · {active} grabación(es) cerrándose" if active else ""
+    closing = i18n.tr(" · {n} grabación(es) cerrándose", n=active) if active else ""
+    sub = i18n.tr("No se comprueba ningún canal. El renderizado sigue funcionando") + closing + "."
     return (
         '<div class="card rec-control off">'
-        '  <div><div class="rec-state"><span class="rec-dot"></span>Vigilancia y grabación detenidas</div>'
-        f'  <div class="rec-sub">No se comprueba ningún canal. El renderizado sigue funcionando{closing}.</div></div>'
+        f'  <div><div class="rec-state"><span class="rec-dot"></span>{escape(i18n.tr("Vigilancia y grabación detenidas"))}</div>'
+        f'  <div class="rec-sub">{escape(sub)}</div></div>'
         '  <form method="post" action="/recording/start" style="margin:0;">'
-        '    <button type="submit" class="btn-start">Iniciar vigilancia y grabación</button>'
+        f'    <button type="submit" class="btn-start">{escape(i18n.tr("Iniciar vigilancia y grabación"))}</button>'
         "  </form>"
         "</div>"
     )

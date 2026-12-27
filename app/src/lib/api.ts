@@ -76,21 +76,13 @@ export const url = (path: string) => {
 };
 
 // Idioma de la interfaz para el motor: se manda en cada petición (X-SR-Lang). Los eventos
-// SSE usan el idioma general del motor (POST /api/lang), no uno por conexión. Se lee igual
-// que i18n.svelte.ts (sin importarlo, para no crear un ciclo).
-function storedLang(): string {
-  try {
-    const v = localStorage.getItem("sr_lang");
-    if (v === "es" || v === "en") return v;
-  } catch { /* sin almacenamiento */ }
-  const nav = typeof navigator === "undefined" ? "" : navigator.language || "";
-  return nav.toLowerCase().startsWith("es") ? "es" : "en";
-}
-let lang = storedLang();
+// SSE usan el idioma general del motor (POST /api/lang), no uno por conexión.
+import { detectLang, normalizeLang } from "./locales";
+let lang = detectLang();
 
 /** La app avisa al motor del idioma elegido (al arrancar y al cambiarlo en Ajustes). */
 export function syncLang(next: string): void {
-  lang = next === "es" ? "es" : "en";
+  lang = normalizeLang(next);
 }
 
 function headers(extra: Record<string, string> = {}): Record<string, string> {

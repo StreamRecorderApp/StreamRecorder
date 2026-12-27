@@ -1,4 +1,5 @@
-import { t, tp } from "./i18n.svelte";
+import { i18n, t, tp } from "./i18n.svelte";
+import { localeTag } from "./locales";
 
 export function duration(sec: number | null | undefined): string {
   if (sec == null || !isFinite(sec) || sec < 0) return "--:--";
@@ -40,7 +41,7 @@ export function platformRank(name: string): number {
   return i < 0 ? PLATFORM_ORDER.length : i;
 }
 export const comparePlatforms = (a: string, b: string) =>
-  platformRank(a) - platformRank(b) || platformName(a).localeCompare(platformName(b), "es", { sensitivity: "base" });
+  platformRank(a) - platformRank(b) || platformName(a).localeCompare(platformName(b), localeTag(i18n.lang), { sensitivity: "base" });
 
 /** Segundos -> "2 h 15 min", "35 min", "0 min" */
 export function hm(sec: number): string {

@@ -374,8 +374,16 @@ fn tray_labels(lang: &str) -> [&'static str; 3] {
     }
 }
 
-fn build_tray_menu(app: &AppHandle, lang: &str) -> tauri::Result<Menu<tauri::Wry>> {
-    let [open_text, toggle_text, quit_text] = tray_labels(lang);
+fn build_tray_menu(app: &AppHandle, lang: &str, labels: Option<Vec<String>>) -> tauri::Result<Menu<tauri::Wry>> {
+    let fallback = tray_labels(lang);
+    let owned: Vec<String> = labels
+        .filter(|items| items.len() == 3)
+        .unwrap_or_else(|| fallback.iter().map(|s| s.to_string()).collect());
+    let [open_text, toggle_text, quit_text] = [
+        owned[0].as_str(),
+        owned[1].as_str(),
+        owned[2].as_str(),
+    ];
     let open = MenuItem::with_id(app, "open", open_text, true, None::<&str>)?;
     let toggle = MenuItem::with_id(app, "toggle", toggle_text, true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
@@ -384,10 +392,11 @@ fn build_tray_menu(app: &AppHandle, lang: &str) -> tauri::Result<Menu<tauri::Wry
 }
 
 /// Cambia el idioma de la bandeja del sistema (lo llama la interfaz al cambiar Ajustes).
+/// Los textos llegan ya traducidos desde la interfaz para que añadir idiomas no toque Rust.
 #[tauri::command]
-fn set_language(app: AppHandle, lang: String) {
+fn set_language(app: AppHandle, lang: String, labels: Option<Vec<String>>) {
     let code = if lang == "en" { "en" } else { "es" };
-    if let Ok(menu) = build_tray_menu(&app, code) {
+    if let Ok(menu) = build_tray_menu(&app, code, labels) {
         if let Some(tray) = app.tray_by_id("main") {
             let _ = tray.set_menu(Some(menu));
         }
@@ -419,7 +428,7 @@ pub fn run() {
             let handle = app.handle().clone();
 
             // Bandeja del sistema
-            let menu = build_tray_menu(app.handle(), "es")?;
+            let menu = build_tray_menu(app.handle(), "es", None)?;
             TrayIconBuilder::with_id("main")
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("StreamRecorder")
