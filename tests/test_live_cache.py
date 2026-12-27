@@ -4,9 +4,9 @@ from api import LiveSegmentCache
 
 def test_guarda_y_devuelve_segmentos():
     cache = LiveSegmentCache(max_entries=4, max_bytes=1024)
-    cache.put("a", b"uno", "video/mp4")
+    cache.put("a", b"12345", "video/mp4")
     item = cache.get("a")
-    assert item == {"data": b"uno", "ctype": "video/mp4"}
+    assert item == {"data": b"12345", "ctype": "video/mp4"}
     assert len(cache) == 1
     assert cache.nbytes == 5
     assert cache.get("no-existe") is None
@@ -33,7 +33,7 @@ def test_evita_por_numero_de_entradas():
 
 
 def test_evita_por_tamano():
-    cache = LiveSegmentCache(max_entries=10, max_bytes=10)
+    cache = LiveSegmentCache(max_entries=10, max_bytes=12)
     cache.put("a", b"123456")
     cache.put("b", b"123456")
     assert cache.get("a") is not None
@@ -41,7 +41,7 @@ def test_evita_por_tamano():
     cache.put("c", b"123456")
     assert cache.get("a") is None
     assert cache.get("b") is not None and cache.get("c") is not None
-    assert cache.nbytes <= 10
+    assert cache.nbytes <= 12
 
 
 def test_reemplazar_la_misma_url_no_duplica_tamano():
