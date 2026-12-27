@@ -1,0 +1,30 @@
+{
+  "title": {
+    "message": "StreamRecorder",
+    "description": "The title in the navbar"
+  },
+  "item.label.Docs": {
+    "message": "Documentación",
+    "description": "Navbar item with label Docs"
+  },
+  "item.label.Install": {
+    "message": "Instalar",
+    "description": "Navbar item with label Install"
+  },
+  "item.label.Troubleshooting": {
+    "message": "Solución de problemas",
+    "description": "Navbar item with label Troubleshooting"
+  },
+  "item.label.News": {
+    "message": "Noticias",
+    "description": "Navbar item with label News"
+  },
+  "item.label.GitHub": {
+    "message": "GitHub",
+    "description": "Navbar item with label GitHub"
+  },
+  "item.label.Releases": {
+    "message": "Versiones",
+    "description": "Navbar item with label Releases"
+  }
+}

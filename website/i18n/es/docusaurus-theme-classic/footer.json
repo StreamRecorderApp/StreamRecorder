@@ -1,0 +1,74 @@
+{
+  "link.title.Documentation": {
+    "message": "Documentación",
+    "description": "The title of the footer links column with title=Documentation in the footer"
+  },
+  "link.title.Project": {
+    "message": "Proyecto",
+    "description": "The title of the footer links column with title=Project in the footer"
+  },
+  "link.title.Development": {
+    "message": "Desarrollo",
+    "description": "The title of the footer links column with title=Development in the footer"
+  },
+  "link.item.label.Getting started": {
+    "message": "Primeros pasos",
+    "description": "The label of footer link with label=Getting started linking to /docs/"
+  },
+  "link.item.label.Install": {
+    "message": "Instalar",
+    "description": "The label of footer link with label=Install linking to /docs/install"
+  },
+  "link.item.label.Record live streams": {
+    "message": "Grabar directos",
+    "description": "The label of footer link with label=Record live streams linking to /record-live-streams"
+  },
+  "link.item.label.Configuration": {
+    "message": "Configuración",
+    "description": "The label of footer link with label=Configuration linking to /docs/configuration"
+  },
+  "link.item.label.Troubleshooting": {
+    "message": "Solución de problemas",
+    "description": "The label of footer link with label=Troubleshooting linking to /docs/troubleshooting"
+  },
+  "link.item.label.News": {
+    "message": "Noticias",
+    "description": "The label of footer link with label=News linking to /blog"
+  },
+  "link.item.label.GitHub": {
+    "message": "GitHub",
+    "description": "The label of footer link with label=GitHub linking to https://github.com/StreamRecorderApp/StreamRecorder"
+  },
+  "link.item.label.Releases": {
+    "message": "Versiones",
+    "description": "The label of footer link with label=Releases linking to https://github.com/StreamRecorderApp/StreamRecorder/releases"
+  },
+  "link.item.label.Changelog": {
+    "message": "Cambios",
+    "description": "The label of footer link with label=Changelog linking to https://github.com/StreamRecorderApp/StreamRecorder/blob/main/CHANGELOG.md"
+  },
+  "link.item.label.License (GPL-3.0)": {
+    "message": "Licencia (GPL-3.0)",
+    "description": "The label of footer link with label=License (GPL-3.0) linking to https://github.com/StreamRecorderApp/StreamRecorder/blob/main/LICENSE"
+  },
+  "link.item.label.Build from source": {
+    "message": "Compilar desde el código",
+    "description": "The label of footer link with label=Build from source linking to /docs/build"
+  },
+  "link.item.label.Architecture": {
+    "message": "Arquitectura",
+    "description": "The label of footer link with label=Architecture linking to /docs/architecture"
+  },
+  "link.item.label.Contributing": {
+    "message": "Contribuir",
+    "description": "The label of footer link with label=Contributing linking to /docs/contributing"
+  },
+  "link.item.label.Issues": {
+    "message": "Incidencias",
+    "description": "The label of footer link with label=Issues linking to https://github.com/StreamRecorderApp/StreamRecorder/issues"
+  },
+  "copyright": {
+    "message": "Copyright © 2026 StreamRecorder. Creado con Docusaurus.",
+    "description": "The footer copyright"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "version.label": {
+    "message": "Siguiente",
+    "description": "The label for version current"
+  },
+  "sidebar.docs.category.Getting started": {
+    "message": "Primeros pasos",
+    "description": "The label for category 'Getting started' in sidebar 'docs'"
+  },
+  "sidebar.docs.category.Using StreamRecorder": {
+    "message": "Uso de StreamRecorder",
+    "description": "The label for category 'Using StreamRecorder' in sidebar 'docs'"
+  },
+  "sidebar.docs.category.Platform guides": {
+    "message": "Guías por plataforma",
+    "description": "The label for category 'Platform guides' in sidebar 'docs'"
+  },
+  "sidebar.docs.category.Reference": {
+    "message": "Referencia",
+    "description": "The label for category 'Reference' in sidebar 'docs'"
+  },
+  "sidebar.docs.category.Development": {
+    "message": "Desarrollo",
+    "description": "The label for category 'Development' in sidebar 'docs'"
+  }
+}

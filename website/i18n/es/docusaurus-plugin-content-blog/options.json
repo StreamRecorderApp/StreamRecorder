@@ -1,0 +1,14 @@
+{
+  "title": {
+    "message": "Noticias",
+    "description": "The title for the blog used in SEO"
+  },
+  "description": {
+    "message": "Notas de versión y avances de StreamRecorder.",
+    "description": "The description for the blog used in SEO"
+  },
+  "sidebar.title": {
+    "message": "Todas las entradas",
+    "description": "The label for the left sidebar"
+  }
+}

@@ -43,7 +43,11 @@ const config = {
 
   i18n: {
     defaultLocale: 'en',
-    locales: ['en'],
+    locales: ['en', 'es'],
+    localeConfigs: {
+      en: { label: 'English', direction: 'ltr', htmlLang: 'en' },
+      es: { label: 'Español', direction: 'ltr', htmlLang: 'es' },
+    },
   },
 
   presets: [
@@ -78,7 +82,7 @@ const config = {
       require.resolve('@easyops-cn/docusaurus-search-local'),
       {
         hashed: true,
-        language: ['en'],
+        language: ['en', 'es'],
         highlightSearchTermsOnTargetPage: true,
         explicitSearchResultPath: true,
         docsRouteBasePath: '/docs',
@@ -152,6 +156,7 @@ const config = {
           { to: '/blog', label: 'News', position: 'left' },
           { href: repo, label: 'GitHub', position: 'right' },
           { href: `${repo}/releases`, label: 'Releases', position: 'right' },
+          { type: 'localeDropdown', position: 'right' },
         ],
       },
       footer: {
