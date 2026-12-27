@@ -8,7 +8,7 @@ import shutil
 from urllib.parse import urlparse
 import aiohttp
 
-from core.config_manager import ConfigManager
+from core.config_manager import ConfigManager, proxy_url
 from core.names import valid_username
 from core.nvenc_worker import NvencWorker
 from platforms import (

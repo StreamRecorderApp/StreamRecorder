@@ -1,10 +1,10 @@
-"""Genera assets/app.ico (icono del .exe y de la bandeja). Ejecutar: python make_icon.py"""
+"""Genera assets/app.ico (icono del .exe y de la bandeja). Ejecutar: python scripts/make_icon.py"""
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter
 
 S = 1024  # se dibuja grande y se reduce para que quede nítido
-OUT = Path(__file__).resolve().parent / "assets"
+OUT = Path(__file__).resolve().parent.parent / "assets"
 
 
 def draw_icon() -> Image.Image:

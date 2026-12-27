@@ -161,6 +161,18 @@ example `0.10.0-beta.1`): the release is marked as a pre-release, so the app's u
 the latest stable release) does not offer it; beta installers are downloaded manually from the
 release.
 
+## Repository layout
+
+- `engine.py`, `main.py`, `api.py`, `web_panel.py`, `record_url.py`: headless engine, watch loop,
+  JSON API, shared helpers and direct URL recorder.
+- `core/`: shared engine modules (config, models, sessions, rendering, library, translations).
+- `platforms/`: platform adapters for Chaturbate, Stripchat, AmateurTV and CamSoda.
+- `app/`: Tauri + Svelte desktop client.
+- `website/`: Docusaurus documentation site.
+- `packaging/`: installers, signing helpers and Homebrew, Scoop, winget and AUR manifests.
+- `scripts/`: developer utilities such as `scripts/make_icon.py`.
+- `tests/`: pytest suite.
+
 ## Community
 
 - **Questions and ideas:** [GitHub Discussions](https://github.com/StreamRecorderApp/StreamRecorder/discussions)

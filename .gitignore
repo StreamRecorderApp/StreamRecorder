@@ -30,6 +30,10 @@ backup_rewrite/
 backup_before_autopilot/
 app/src-tauri/resources/ffmpeg/
 
+# Restos de pruebas manuales en la raíz (no se suben)
+/*.m4s
+/*.mp4
+
 # Pruebas y restos locales (no se suben)
 _*/
 _*.*

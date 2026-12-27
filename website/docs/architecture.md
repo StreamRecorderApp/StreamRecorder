@@ -40,6 +40,7 @@ and does all media work; the app is a local client.
 | `main.py` | Watch loop, recording workers, render slots, post-processing, startup recovery. |
 | `api.py` | Local JSON API, SSE events, live HLS proxy, settings and model actions. |
 | `web_panel.py` | Shared helpers used by the API and the legacy web panel. |
+| `record_url.py` | Direct URL recorder CLI and shared room URL parser. |
 | `platforms/` | One adapter per platform plus the shared base class. |
 | `core/session_manager.py` | Active sessions, focus mode, recording state, render queue. |
 | `core/config_manager.py` | `config.yaml` defaults, path resolution, ffmpeg resolution. |
@@ -53,6 +54,9 @@ and does all media work; the app is a local client.
 | `core/recorder_watcher.py` | Watches segment folders for progress and stalls. |
 | `app/` | Tauri + Svelte desktop client. |
 | `website/` | This documentation site (Docusaurus). |
+| `packaging/` | Build scripts, signing helpers and package manager manifests. |
+| `scripts/` | Developer utilities such as icon generation. |
+| `tests/` | Python test suite (pytest). |
 
 ## Recording lifecycle
 
