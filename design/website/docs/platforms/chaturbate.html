@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How to record a Chaturbate stream · StreamRecorder Docs</title>
+<meta name="description" content="Record a Chaturbate stream automatically with StreamRecorder. Add the model once, and the app records every public show as a single MP4 with sound.">
+<meta name="theme-color" content="#0e1116">
+<link rel="icon" href="../../img/icon.png">
+<link rel="stylesheet" href="../../assets/css/site.css">
+<script>document.documentElement.dataset.theme=localStorage.getItem('sr-theme')||'dark';</script>
+</head>
+<body data-base="../">
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../../index.html"><img src="../../img/icon.png" alt="" width="26" height="26">StreamRecorder</a>
+    <button class="nav-burger" data-nav-toggle type="button" aria-label="Open menu" aria-expanded="false" aria-controls="nav-links"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="nav-links" id="nav-links" aria-label="Main">
+      <a href="../../index.html">Home</a>
+      <a href="../intro.html" class="">Overview</a>
+      <a href="../install.html" class="">Install</a>
+      <a href="../quickstart.html" class="">Quick start</a>
+      <a href="../configuration.html" class="">Configuration</a>
+      <a href="../troubleshooting.html" class="">Troubleshooting</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases" target="_blank" rel="noopener">Releases</a>
+    </nav>
+    <div class="nav-grow"></div>
+    <div class="nav-actions">
+      <button class="search-btn" data-search-open type="button" title="Search docs (Ctrl K)" aria-haspopup="dialog" aria-label="Search documentation"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg><span>Search docs</span><kbd>/</kbd></button>
+      <button class="icon-btn" data-theme-toggle type="button" title="Switch theme" aria-label="Switch to light theme"><span class="theme-moon"><svg class="ic" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg></span><span class="theme-sun"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></span></button>
+      <a class="icon-btn" href="https://github.com/StreamRecorderApp/StreamRecorder" target="_blank" rel="noopener" title="GitHub" aria-label="StreamRecorder on GitHub"><svg class="ic" viewBox="0 0 24 24"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 6v-3.9c0-1.1.1-1.5-.5-2.1 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2.1V22"/></svg></a>
+    </div>
+  </div>
+</header>
+<div class="docs-shell">
+  <aside class="docs-side" id="docs-side">
+    <nav class="side-nav" aria-label="Documentation"><details open><summary>🚀 Getting started</summary><ul><li><a href="../intro.html" class="">Overview</a></li><li><a href="../install.html" class="">Install</a></li><li><a href="../quickstart.html" class="">Quick start</a></li><li><a href="../server.html" class="">Run on a server (Docker)</a></li></ul></details><details open><summary>🎛️ Using StreamRecorder</summary><ul><li><a href="../models.html" class="">Models and platforms</a></li><li><a href="../recording.html" class="">Recording</a></li><li><a href="../rendering.html" class="">Rendering</a></li><li><a href="../live-viewer.html" class="">Live viewer</a></li><li><a href="../library.html" class="">Library and stats</a></li><li><a href="../settings.html" class="">Settings</a></li><li><a href="../updates.html" class="">Updates</a></li></ul></details><details open><summary>🌐 Platform guides</summary><ul><li><a href="../platforms/chaturbate.html" class="active" aria-current="page">How to record a Chaturbate stream</a></li><li><a href="../platforms/stripchat.html" class="">How to record a Stripchat stream</a></li><li><a href="../platforms/amateurtv.html" class="">How to record an AmateurTV stream</a></li><li><a href="../platforms/camsoda.html" class="">How to record a CamSoda stream</a></li></ul></details><details open><summary>📚 Reference</summary><ul><li><a href="../configuration.html" class="">Configuration</a></li><li><a href="../cli.html" class="">CLI and API</a></li><li><a href="../troubleshooting.html" class="">Troubleshooting</a></li></ul></details><details><summary>🛠️ Development</summary><ul><li><a href="../build.html" class="">Build from source</a></li><li><a href="../architecture.html" class="">Architecture</a></li><li><a href="../contributing.html" class="">Contributing</a></li></ul></details></nav>
+  </aside>
+  <div class="docs-main">
+    <div class="docs-crumb"><button class="side-toggle" data-side-toggle type="button" aria-expanded="false" aria-controls="docs-side">☰ Menu</button><a href="../intro.html">Docs</a> / Platform guides / How to record a Chaturbate stream</div>
+    <article class="prose" id="main">
+      <h1 class="doc-title">How to record a Chaturbate stream</h1>
+      <p class="doc-desc">Record a Chaturbate stream automatically with StreamRecorder. Add the model once, and the app records every public show as a single MP4 with sound.</p>
+      
+      <p>StreamRecorder records Chaturbate rooms automatically while they are <strong>live and public</strong>. You add
+the model once; from then on the app checks the room in the background and starts recording by
+itself when the show begins, without any command to type.</p>
+<p>Each session ends up as <strong>one MP4 file with video and audio</strong>, not a folder of fragments.</p>
+<h2 id="what-you-need">What you need<a class="anchor" href="#what-you-need" aria-hidden="true" tabindex="-1">#</a></h2>
+<ul>
+<li>The desktop app for <a href="../install.html">Windows, macOS or Linux</a>, or the engine run from source.</li>
+<li>The model&#39;s username, for example <code>modelname</code> from <code>https://chaturbate.com/modelname/</code>.</li>
+<li>Enough disk space: a long show at 1080p can take several gigabytes.</li>
+</ul>
+<h2 id="step-by-step">Step by step<a class="anchor" href="#step-by-step" aria-hidden="true" tabindex="-1">#</a></h2>
+<ol>
+<li>Open the <strong>Live</strong> view and choose <strong>Add model</strong>.</li>
+<li>Paste the room URL or just the username and pick <strong>Chaturbate</strong> as the platform.</li>
+<li>Leave the model enabled. The app shows <em>offline</em>, <em>live</em> or <em>recording</em> next to the name.</li>
+<li>When the model goes public, recording starts on its own and the card shows the elapsed time
+and the current bitrate.</li>
+<li>When the show ends, the fragments are merged into an MP4 in your recordings folder and the
+video appears in the <strong>Library</strong>.</li>
+</ol>
+<p>You can also start a recording by hand from the model&#39;s menu, and pause watching a single model
+without removing it.</p>
+<h2 id="how-recording-works-on-chaturbate">How recording works on Chaturbate<a class="anchor" href="#how-recording-works-on-chaturbate" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>Chaturbate serves an HLS playlist (<code>m3u8</code>) that is only valid while the room is public. The engine:</p>
+<ul>
+<li>asks the public room API for the current stream URL;</li>
+<li>writes the segments to a temporary folder as they arrive;</li>
+<li>merges them at the end, either remuxing without re-encoding or re-encoding with the GPU.</li>
+</ul>
+<p>Because the stream URL is <strong>single-use</strong>, the app requests a fresh one for the <strong>Live viewer</strong>, so
+watching a room in the grid does not break an ongoing recording.</p>
+<p><div class="callout note"><div class="callout-title">Note</div><p>Chaturbate rate-limits its API. Checking models too often returns HTTP 429, so the engine spaces
+the checks and keeps going; a busy check does not mark the model as offline.</p>
+</div></p>
+<h2 id="what-cannot-be-recorded">What cannot be recorded<a class="anchor" href="#what-cannot-be-recorded" aria-hidden="true" tabindex="-1">#</a></h2>
+<ul>
+<li><strong>Private shows, group shows and ticket shows.</strong> The recorder only handles public rooms.</li>
+<li><strong>Password-protected or geo-blocked rooms.</strong></li>
+<li><strong>Deleted or renamed accounts.</strong></li>
+</ul>
+<p>This is deliberate: StreamRecorder records what the platform publishes publicly.</p>
+<h2 id="quality-and-size">Quality and size<a class="anchor" href="#quality-and-size" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>If the room offers several HLS variants, the quality selector in the live viewer lets you pick
+one per tile, or leave it on <strong>Auto</strong>. For recordings, the engine takes the best variant the
+platform offers, and <strong>Settings → Rendering</strong> decides whether the result is remuxed (fast, same
+quality) or re-encoded with the GPU (smaller, with CPU fallback if no GPU encoder is available).</p>
+<h2 id="faq">FAQ<a class="anchor" href="#faq" aria-hidden="true" tabindex="-1">#</a></h2>
+<p><strong>Does it record the chat?</strong> No. Only the video and audio of the stream.</p>
+<p><strong>Can it record several models at once?</strong> Yes. The number of simultaneous recordings is set in
+<strong>Settings → Recording</strong>; each model has its own priority so the important ones start first.</p>
+<p><strong>What happens if the connection drops?</strong> The engine keeps the session and reconnects. You get one
+file per session, not one per interruption.</p>
+<p><strong>Where are the files saved?</strong> In the recordings folder from <code>config.yaml</code>, grouped by model and
+date. You can change it in <strong>Settings → General</strong>.</p>
+<h2 id="related">Related<a class="anchor" href="#related" aria-hidden="true" tabindex="-1">#</a></h2>
+<ul>
+<li><a href="../models.html">Add and manage models</a></li>
+<li><a href="../recording.html">Recording settings</a></li>
+<li><a href="../rendering.html">Rendering and GPU encoding</a></li>
+<li><a href="../platforms/stripchat.html">Record a Stripchat stream</a> · <a href="../platforms/amateurtv.html">AmateurTV</a> · <a href="../platforms/camsoda.html">CamSoda</a></li>
+</ul>
+<p><div class="callout note"><div class="callout-title">Note</div><p>Record only content you are allowed to keep. Respect the platform terms and the law in your
+country.</p>
+</div></p>
+
+    </article>
+    <nav class="prevnext">
+    <a href="../updates.html" class="prev"><span>← Previous</span>Updates</a>
+    <a href="../platforms/stripchat.html" class="next"><span>Next →</span>How to record a Stripchat stream</a>
+  </nav>
+    <div class="edit-link">Found an error? <a href="https://github.com/StreamRecorderApp/StreamRecorder/edit/main/website/docs/platforms/chaturbate.md" target="_blank" rel="noopener">Edit this page on GitHub</a></div>
+  </div>
+  <aside class="toc" aria-label="On this page">
+    <div class="toc-title">On this page</div>
+    <ul><li class="toc-h2"><a href="#what-you-need">What you need</a></li><li class="toc-h2"><a href="#step-by-step">Step by step</a></li><li class="toc-h2"><a href="#how-recording-works-on-chaturbate">How recording works on Chaturbate</a></li><li class="toc-h2"><a href="#what-cannot-be-recorded">What cannot be recorded</a></li><li class="toc-h2"><a href="#quality-and-size">Quality and size</a></li><li class="toc-h2"><a href="#faq">FAQ</a></li><li class="toc-h2"><a href="#related">Related</a></li></ul>
+  </aside>
+</div>
+<footer class="site-footer">
+  <div class="footer-inner">
+    <div class="footer-col">
+      <div class="footer-brand"><img src="../../img/icon.png" alt="" width="24" height="24">StreamRecorder</div>
+      <p>Open-source live stream recorder for Chaturbate, Stripchat, AmateurTV and CamSoda. Watches, records and renders to a local library. GPL-3.0, no account, no cloud.</p>
+    </div>
+    <div class="footer-col">
+      <h4>Documentation</h4>
+      <a href="../intro.html">Overview</a>
+      <a href="../install.html">Install</a>
+      <a href="../quickstart.html">Quick start</a>
+      <a href="../recording.html">Recording</a>
+      <a href="../live-viewer.html">Live viewer</a>
+      <a href="../configuration.html">Configuration</a>
+    </div>
+    <div class="footer-col">
+      <h4>Platform guides</h4>
+      <a href="../platforms/chaturbate.html">Chaturbate</a>
+      <a href="../platforms/stripchat.html">Stripchat</a>
+      <a href="../platforms/amateurtv.html">AmateurTV</a>
+      <a href="../platforms/camsoda.html">CamSoda</a>
+      <a href="../server.html">Server / Docker</a>
+    </div>
+    <div class="footer-col">
+      <h4>Project</h4>
+      <a href="../../index.html">Home</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases" target="_blank" rel="noopener">Releases</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/issues" target="_blank" rel="noopener">Issues</a>
+    </div>
+  </div>
+  <div class="footer-bottom"><span>© 2026 StreamRecorder · GPL-3.0</span><span>Website prototype — built with Docusaurus in production</span></div>
+</footer>
+<div class="search-overlay" id="search-overlay" role="dialog" aria-modal="true" aria-labelledby="search-title" aria-hidden="true">
+  <div class="search-dialog">
+    <h2 class="sr-only" id="search-title">Search documentation</h2>
+    <div class="search-top"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg><input type="search" name="q" placeholder="Search the wiki…" aria-label="Search documentation" autocomplete="off" spellcheck="false"><kbd>Esc</kbd></div>
+    <div class="search-results"></div>
+    <div class="sr-only" id="search-live" aria-live="polite"></div>
+    <div class="search-foot"><span><kbd>↑</kbd><kbd>↓</kbd> navigate</span><span><kbd>↵</kbd> open</span><span><kbd>/</kbd> or <kbd>Ctrl K</kbd> search</span></div>
+  </div>
+</div>
+<script src="../../assets/js/search-index.js"></script>
+<script src="../../assets/js/site.js"></script>
+</body>
+</html>

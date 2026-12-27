@@ -1,0 +1,499 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configuration · StreamRecorder Docs</title>
+<meta name="description" content="Full reference for config.yaml and the data folder.">
+<meta name="theme-color" content="#0e1116">
+<link rel="icon" href="../img/icon.png">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script>document.documentElement.dataset.theme=localStorage.getItem('sr-theme')||'dark';</script>
+</head>
+<body data-base="">
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html"><img src="../img/icon.png" alt="" width="26" height="26">StreamRecorder</a>
+    <button class="nav-burger" data-nav-toggle type="button" aria-label="Open menu" aria-expanded="false" aria-controls="nav-links"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="nav-links" id="nav-links" aria-label="Main">
+      <a href="../index.html">Home</a>
+      <a href="intro.html" class="">Overview</a>
+      <a href="install.html" class="">Install</a>
+      <a href="quickstart.html" class="">Quick start</a>
+      <a href="configuration.html" class="active">Configuration</a>
+      <a href="troubleshooting.html" class="">Troubleshooting</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases" target="_blank" rel="noopener">Releases</a>
+    </nav>
+    <div class="nav-grow"></div>
+    <div class="nav-actions">
+      <button class="search-btn" data-search-open type="button" title="Search docs (Ctrl K)" aria-haspopup="dialog" aria-label="Search documentation"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg><span>Search docs</span><kbd>/</kbd></button>
+      <button class="icon-btn" data-theme-toggle type="button" title="Switch theme" aria-label="Switch to light theme"><span class="theme-moon"><svg class="ic" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg></span><span class="theme-sun"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></span></button>
+      <a class="icon-btn" href="https://github.com/StreamRecorderApp/StreamRecorder" target="_blank" rel="noopener" title="GitHub" aria-label="StreamRecorder on GitHub"><svg class="ic" viewBox="0 0 24 24"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 6v-3.9c0-1.1.1-1.5-.5-2.1 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2.1V22"/></svg></a>
+    </div>
+  </div>
+</header>
+<div class="docs-shell">
+  <aside class="docs-side" id="docs-side">
+    <nav class="side-nav" aria-label="Documentation"><details open><summary>🚀 Getting started</summary><ul><li><a href="intro.html" class="">Overview</a></li><li><a href="install.html" class="">Install</a></li><li><a href="quickstart.html" class="">Quick start</a></li><li><a href="server.html" class="">Run on a server (Docker)</a></li></ul></details><details open><summary>🎛️ Using StreamRecorder</summary><ul><li><a href="models.html" class="">Models and platforms</a></li><li><a href="recording.html" class="">Recording</a></li><li><a href="rendering.html" class="">Rendering</a></li><li><a href="live-viewer.html" class="">Live viewer</a></li><li><a href="library.html" class="">Library and stats</a></li><li><a href="settings.html" class="">Settings</a></li><li><a href="updates.html" class="">Updates</a></li></ul></details><details open><summary>🌐 Platform guides</summary><ul><li><a href="platforms/chaturbate.html" class="">How to record a Chaturbate stream</a></li><li><a href="platforms/stripchat.html" class="">How to record a Stripchat stream</a></li><li><a href="platforms/amateurtv.html" class="">How to record an AmateurTV stream</a></li><li><a href="platforms/camsoda.html" class="">How to record a CamSoda stream</a></li></ul></details><details open><summary>📚 Reference</summary><ul><li><a href="configuration.html" class="active" aria-current="page">Configuration</a></li><li><a href="cli.html" class="">CLI and API</a></li><li><a href="troubleshooting.html" class="">Troubleshooting</a></li></ul></details><details><summary>🛠️ Development</summary><ul><li><a href="build.html" class="">Build from source</a></li><li><a href="architecture.html" class="">Architecture</a></li><li><a href="contributing.html" class="">Contributing</a></li></ul></details></nav>
+  </aside>
+  <div class="docs-main">
+    <div class="docs-crumb"><button class="side-toggle" data-side-toggle type="button" aria-expanded="false" aria-controls="docs-side">☰ Menu</button><a href="intro.html">Docs</a> / Reference / Configuration</div>
+    <article class="prose" id="main">
+      <h1 class="doc-title">Configuration</h1>
+      <p class="doc-desc">Full reference for config.yaml and the data folder.</p>
+      
+      <p>StreamRecorder keeps its configuration in <code>config.yaml</code> in the data folder. The desktop app
+creates a default file on first launch; you can also copy <code>config.example.yaml</code> from the
+repository.</p>
+<pre><code class="language-yaml">paths:
+  temp_dir: &quot;&quot;
+  output_dir: &quot;&quot;
+  ffmpeg_path: &quot;ffmpeg&quot;
+
+settings:
+  check_interval_seconds: 30
+  max_concurrent_renders: 2
+  max_concurrent_recordings: 0
+  recording_quality: &quot;best&quot;
+  render_mode: &quot;copy&quot;
+  grace_period_seconds: 40
+  segment_poll_seconds: 2.0
+  nvenc_preset: &quot;p4&quot;
+  nvenc_cq: 23
+  audio_bitrate: &quot;128k&quot;
+  timezone_offset_hours: 1
+  timezone_label: &quot;+01_00&quot;
+  filename_template: &quot;{model_username}-{platform}-{DateTime}&quot;
+  merge_gap_minutes: 10
+  min_recording_seconds: 0
+  min_free_gb: 20
+  recording_on_launch: &quot;off&quot;
+  notify_on_live: true
+  notify_on_render: false
+  close_to_tray: true
+  focus_new_models: false
+  stall_seconds: 90
+  video_codec: &quot;h264&quot;
+  folder_per_model: true
+  cleanup_max_age_days: 0
+  cleanup_max_gb_per_model: 0
+  update_channel: &quot;stable&quot;
+  proxy_url: &quot;&quot;
+  webhook_url: &quot;&quot;
+  webhook_template: &#39;{&quot;content&quot;: &quot;{title}: {message}&quot;}&#39;
+
+models: []
+</code></pre>
+<p><code>models</code> is a legacy key. The model list lives in <code>models.yaml</code>; see
+<a href="models.html">Models and platforms</a>.</p>
+<h2 id="paths">Paths<a class="anchor" href="#paths" aria-hidden="true" tabindex="-1">#</a></h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>temp_dir</code></td>
+<td>Per-system cache folder</td>
+<td>Where segments are written while recording and while rendering.</td>
+</tr>
+<tr>
+<td><code>output_dir</code></td>
+<td>Per-system Videos folder</td>
+<td>Where final MP4 files are saved.</td>
+</tr>
+<tr>
+<td><code>ffmpeg_path</code></td>
+<td><code>ffmpeg</code> or bundled</td>
+<td>ffmpeg binary. Leave empty to use the bundled Windows build.</td>
+</tr>
+</tbody></table></div>
+<h3 id="default-paths">Default paths<a class="anchor" href="#default-paths" aria-hidden="true" tabindex="-1">#</a></h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>System</th>
+<th><code>temp_dir</code></th>
+<th><code>output_dir</code></th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Windows</td>
+<td><code>%LOCALAPPDATA%\StreamRecorder\temp</code></td>
+<td><code>%USERPROFILE%\Videos\StreamRecorder</code></td>
+</tr>
+<tr>
+<td>macOS</td>
+<td><code>~/Library/Caches/StreamRecorder/temp</code></td>
+<td><code>~/Movies/StreamRecorder</code></td>
+</tr>
+<tr>
+<td>Linux</td>
+<td><code>~/.cache/StreamRecorder/temp</code></td>
+<td><code>~/Videos/StreamRecorder</code></td>
+</tr>
+</tbody></table></div>
+<p>If a path is empty or belongs to another operating system, the engine replaces it with the default
+for the current system. A path copied from Windows to macOS (or the reverse) does not break the
+app.</p>
+<p>The data folder itself is chosen by the desktop app, not by <code>config.yaml</code>:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>System</th>
+<th>Data folder</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Windows</td>
+<td><code>%APPDATA%\StreamRecorder</code></td>
+</tr>
+<tr>
+<td>macOS</td>
+<td><code>~/Library/Application Support/StreamRecorder</code></td>
+</tr>
+<tr>
+<td>Linux</td>
+<td><code>~/.local/share/StreamRecorder</code></td>
+</tr>
+</tbody></table></div>
+<p>Override it with <code>STREAMRECORDER_DATA</code>, or use portable mode by putting <code>config.yaml</code> next to the
+executable.</p>
+<h2 id="settings-reference">Settings reference<a class="anchor" href="#settings-reference" aria-hidden="true" tabindex="-1">#</a></h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>check_interval_seconds</code></td>
+<td>number</td>
+<td><code>30</code></td>
+<td>Seconds between model checks.</td>
+</tr>
+<tr>
+<td><code>max_concurrent_renders</code></td>
+<td>number</td>
+<td><code>2</code></td>
+<td>Renders running at the same time.</td>
+</tr>
+<tr>
+<td><code>max_concurrent_recordings</code></td>
+<td>number</td>
+<td><code>0</code></td>
+<td>Recordings at the same time. <code>0</code> = no limit.</td>
+</tr>
+<tr>
+<td><code>recording_quality</code></td>
+<td>string</td>
+<td><code>best</code></td>
+<td><code>best</code> (highest resolution), <code>bitrate</code> (highest advertised), or a height cap such as <code>720p</code>.</td>
+</tr>
+<tr>
+<td><code>render_mode</code></td>
+<td>string</td>
+<td><code>copy</code></td>
+<td><code>copy</code> (remux) or <code>nvenc</code> (re-encode with the GPU, falling back to the CPU).</td>
+</tr>
+<tr>
+<td><code>grace_period_seconds</code></td>
+<td>number</td>
+<td><code>40</code></td>
+<td>Seconds without new segments before the stream is considered finished.</td>
+</tr>
+<tr>
+<td><code>segment_poll_seconds</code></td>
+<td>number</td>
+<td><code>2.0</code></td>
+<td>How often the recorder checks for new segments.</td>
+</tr>
+<tr>
+<td><code>nvenc_preset</code></td>
+<td>string</td>
+<td><code>p4</code></td>
+<td>GPU encoder preset (<code>p1</code> fastest to <code>p7</code> slowest/best quality; mapped to each GPU family).</td>
+</tr>
+<tr>
+<td><code>nvenc_cq</code></td>
+<td>number</td>
+<td><code>23</code></td>
+<td>GPU encoder quality. Lower = better and larger.</td>
+</tr>
+<tr>
+<td><code>audio_bitrate</code></td>
+<td>string</td>
+<td><code>128k</code></td>
+<td>Audio bitrate for re-encoded renders.</td>
+</tr>
+<tr>
+<td><code>timezone_offset_hours</code></td>
+<td>number</td>
+<td><code>1</code></td>
+<td>Offset used in session names.</td>
+</tr>
+<tr>
+<td><code>timezone_label</code></td>
+<td>string</td>
+<td><code>+01_00</code></td>
+<td>Label appended to session names.</td>
+</tr>
+<tr>
+<td><code>filename_template</code></td>
+<td>string</td>
+<td><code>{model_username}-{platform}-{DateTime}</code></td>
+<td>Name template of the final video. Placeholders: <code>{model_username}</code>, <code>{Platform}</code>, <code>{platform}</code>, <code>{DateTime}</code>, <code>{Date}</code>, <code>{Time}</code>. <code>.mp4</code> is added automatically.</td>
+</tr>
+<tr>
+<td><code>merge_gap_minutes</code></td>
+<td>number</td>
+<td><code>10</code></td>
+<td>Merge clips of the same model less than this apart. <code>0</code> = never.</td>
+</tr>
+<tr>
+<td><code>min_recording_seconds</code></td>
+<td>number</td>
+<td><code>0</code></td>
+<td>Move final videos shorter than this (after merging) to the <code>Descartados</code> folder. <code>0</code> = never.</td>
+</tr>
+<tr>
+<td><code>min_free_gb</code></td>
+<td>number</td>
+<td><code>20</code></td>
+<td>Pause new recordings below this free space. <code>0</code> = disabled.</td>
+</tr>
+<tr>
+<td><code>recording_on_launch</code></td>
+<td>string</td>
+<td><code>off</code></td>
+<td><code>off</code>, <code>on</code> or <code>last</code>.</td>
+</tr>
+<tr>
+<td><code>notify_on_live</code></td>
+<td>boolean</td>
+<td><code>true</code></td>
+<td>Notify when a model with a bell goes live.</td>
+</tr>
+<tr>
+<td><code>focus_new_models</code></td>
+<td>boolean</td>
+<td><code>false</code></td>
+<td>Adding a model while focus mode is active also adds it to focus mode.</td>
+</tr>
+<tr>
+<td><code>notify_on_render</code></td>
+<td>boolean</td>
+<td><code>false</code></td>
+<td>Notify when a render finishes.</td>
+</tr>
+<tr>
+<td><code>close_to_tray</code></td>
+<td>boolean</td>
+<td><code>true</code></td>
+<td>The window&#39;s X minimizes to the tray.</td>
+</tr>
+<tr>
+<td><code>stall_seconds</code></td>
+<td>number</td>
+<td><code>90</code></td>
+<td>Restart a recording after this many seconds without new segments. <code>0</code> = disabled.</td>
+</tr>
+<tr>
+<td><code>video_codec</code></td>
+<td>string</td>
+<td><code>h264</code></td>
+<td><code>h264</code>, <code>hevc</code> or <code>av1</code> for GPU/CPU re-encoding.</td>
+</tr>
+<tr>
+<td><code>folder_per_model</code></td>
+<td>boolean</td>
+<td><code>true</code></td>
+<td>Save each model&#39;s videos in its own folder.</td>
+</tr>
+<tr>
+<td><code>cleanup_max_age_days</code></td>
+<td>number</td>
+<td><code>0</code></td>
+<td>Delete videos older than this. <code>0</code> = never.</td>
+</tr>
+<tr>
+<td><code>cleanup_max_gb_per_model</code></td>
+<td>number</td>
+<td><code>0</code></td>
+<td>Max GB per model. <code>0</code> = no limit.</td>
+</tr>
+<tr>
+<td><code>update_channel</code></td>
+<td>string</td>
+<td><code>stable</code></td>
+<td><code>stable</code> or <code>beta</code>.</td>
+</tr>
+<tr>
+<td><code>proxy_url</code></td>
+<td>string</td>
+<td><code>&quot;&quot;</code></td>
+<td>HTTP/HTTPS proxy for outgoing connections. Empty = direct. Applies after the engine restarts.</td>
+</tr>
+<tr>
+<td><code>webhook_url</code></td>
+<td>string</td>
+<td><code>&quot;&quot;</code></td>
+<td>URL that receives the app notices as JSON. Empty = disabled.</td>
+</tr>
+<tr>
+<td><code>webhook_template</code></td>
+<td>string</td>
+<td>Discord format</td>
+<td>JSON body with <code>{title}</code>, <code>{message}</code>, <code>{target}</code>, <code>{model}</code>, <code>{platform}</code>, <code>{time}</code> placeholders.</td>
+</tr>
+</tbody></table></div>
+<h3 id="proxy">Proxy<a class="anchor" href="#proxy" aria-hidden="true" tabindex="-1">#</a></h3>
+<p><code>proxy_url</code> is used by every outgoing connection: the platform requests, the online profile
+search, the live viewer and the downloads. ffmpeg gets it as <code>-http_proxy</code>, so recording also goes
+through it. Only HTTP and HTTPS proxies are supported (<code>http://user:pass@host:port</code>).</p>
+<h3 id="webhooks">Webhooks<a class="anchor" href="#webhooks" aria-hidden="true" tabindex="-1">#</a></h3>
+<p>Every notice the app shows (model live, video ready, low disk, the test notice) is also sent to
+<code>webhook_url</code> with a POST of <code>webhook_template</code> rendered as JSON:</p>
+<pre><code class="language-yaml">webhook_url: &quot;https://discord.com/api/webhooks/123/abc&quot;
+webhook_template: &#39;{&quot;content&quot;: &quot;{title}: {message}&quot;}&#39;   # Discord (default)
+
+webhook_url: &quot;https://ntfy.sh/mi-tema&quot;
+webhook_template: &#39;{&quot;title&quot;: &quot;{title}&quot;, &quot;message&quot;: &quot;{message}&quot;}&#39;   # ntfy
+
+webhook_url: &quot;https://api.telegram.org/bot&lt;TOKEN&gt;/sendMessage&quot;
+webhook_template: &#39;{&quot;chat_id&quot;: 123456, &quot;text&quot;: &quot;{title}: {message}&quot;}&#39;   # Telegram
+</code></pre>
+<p>Values are escaped as JSON before replacing the placeholders, so quotes and line breaks in the
+message do not break the body.</p>
+<h2 id="environment-variables">Environment variables<a class="anchor" href="#environment-variables" aria-hidden="true" tabindex="-1">#</a></h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Used by</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>STREAMRECORDER_DATA</code></td>
+<td>Desktop app</td>
+<td>Data folder with <code>config.yaml</code>, <code>models.yaml</code> and state files.</td>
+</tr>
+<tr>
+<td><code>STREAMRECORDER_PORT</code></td>
+<td>Desktop app</td>
+<td>Engine port. Default <code>8085</code>.</td>
+</tr>
+<tr>
+<td><code>STREAMRECORDER_ENGINE_PY</code></td>
+<td>Desktop app</td>
+<td>Run <code>engine.py</code> directly instead of the packaged sidecar (development).</td>
+</tr>
+<tr>
+<td><code>SR_FFMPEG_DIR</code></td>
+<td>Engine</td>
+<td>Folder containing the bundled <code>ffmpeg</code>/<code>ffprobe</code>. Set by the app.</td>
+</tr>
+<tr>
+<td><code>SR_ENGINE_TOKEN</code></td>
+<td>Engine</td>
+<td>Fixed engine token instead of the generated <code>.engine_token</code> (Docker/server).</td>
+</tr>
+</tbody></table></div>
+<h2 id="how-reloading-works">How reloading works<a class="anchor" href="#how-reloading-works" aria-hidden="true" tabindex="-1">#</a></h2>
+<ul>
+<li>The engine reloads <code>config.yaml</code> before each render and before each watch cycle.</li>
+<li><code>models.yaml</code> is reloaded when its modification time changes.</li>
+<li>Settings changed in the app are written to disk immediately after <strong>Save</strong>.</li>
+<li>Settings changed by hand are picked up on the next reload; the app may show stale values until
+you reopen the view.</li>
+</ul>
+<h2 id="yaml-notes">YAML notes<a class="anchor" href="#yaml-notes" aria-hidden="true" tabindex="-1">#</a></h2>
+<ul>
+<li>Use spaces, not tabs.</li>
+<li>Quote usernames that YAML could read as booleans or numbers, such as <code>&quot;no&quot;</code>, <code>&quot;on&quot;</code> or <code>&quot;123&quot;</code>.
+The app quotes them automatically when it writes the file.</li>
+<li>Paths with backslashes on Windows can use forward slashes (<code>C:/Users/me/Videos</code>) to avoid
+escaping issues.</li>
+<li>Keep <code>models.yaml</code> as the only model list. Do not put models in <code>config.yaml</code>.</li>
+</ul>
+<h2 id="backups">Backups<a class="anchor" href="#backups" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>Back up the whole data folder to keep:</p>
+<ul>
+<li>settings;</li>
+<li>models;</li>
+<li>favorites;</li>
+<li>playlists;</li>
+<li>watched state;</li>
+<li>video tags;</li>
+<li>the old <code>urls.txt.bak</code> migration copy.</li>
+</ul>
+<p>The recordings folder is separate and can be backed up independently. Favorites and playlists
+store paths relative to the recordings folder, so keep the same structure when restoring.</p>
+
+    </article>
+    <nav class="prevnext">
+    <a href="platforms/camsoda.html" class="prev"><span>← Previous</span>How to record a CamSoda stream</a>
+    <a href="cli.html" class="next"><span>Next →</span>CLI and API</a>
+  </nav>
+    <div class="edit-link">Found an error? <a href="https://github.com/StreamRecorderApp/StreamRecorder/edit/main/website/docs/configuration.md" target="_blank" rel="noopener">Edit this page on GitHub</a></div>
+  </div>
+  <aside class="toc" aria-label="On this page">
+    <div class="toc-title">On this page</div>
+    <ul><li class="toc-h2"><a href="#paths">Paths</a></li><li class="toc-h3"><a href="#default-paths">Default paths</a></li><li class="toc-h2"><a href="#settings-reference">Settings reference</a></li><li class="toc-h3"><a href="#proxy">Proxy</a></li><li class="toc-h3"><a href="#webhooks">Webhooks</a></li><li class="toc-h2"><a href="#environment-variables">Environment variables</a></li><li class="toc-h2"><a href="#how-reloading-works">How reloading works</a></li><li class="toc-h2"><a href="#yaml-notes">YAML notes</a></li><li class="toc-h2"><a href="#backups">Backups</a></li></ul>
+  </aside>
+</div>
+<footer class="site-footer">
+  <div class="footer-inner">
+    <div class="footer-col">
+      <div class="footer-brand"><img src="../img/icon.png" alt="" width="24" height="24">StreamRecorder</div>
+      <p>Open-source live stream recorder for Chaturbate, Stripchat, AmateurTV and CamSoda. Watches, records and renders to a local library. GPL-3.0, no account, no cloud.</p>
+    </div>
+    <div class="footer-col">
+      <h4>Documentation</h4>
+      <a href="intro.html">Overview</a>
+      <a href="install.html">Install</a>
+      <a href="quickstart.html">Quick start</a>
+      <a href="recording.html">Recording</a>
+      <a href="live-viewer.html">Live viewer</a>
+      <a href="configuration.html">Configuration</a>
+    </div>
+    <div class="footer-col">
+      <h4>Platform guides</h4>
+      <a href="platforms/chaturbate.html">Chaturbate</a>
+      <a href="platforms/stripchat.html">Stripchat</a>
+      <a href="platforms/amateurtv.html">AmateurTV</a>
+      <a href="platforms/camsoda.html">CamSoda</a>
+      <a href="server.html">Server / Docker</a>
+    </div>
+    <div class="footer-col">
+      <h4>Project</h4>
+      <a href="../index.html">Home</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases" target="_blank" rel="noopener">Releases</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/issues" target="_blank" rel="noopener">Issues</a>
+    </div>
+  </div>
+  <div class="footer-bottom"><span>© 2026 StreamRecorder · GPL-3.0</span><span>Website prototype — built with Docusaurus in production</span></div>
+</footer>
+<div class="search-overlay" id="search-overlay" role="dialog" aria-modal="true" aria-labelledby="search-title" aria-hidden="true">
+  <div class="search-dialog">
+    <h2 class="sr-only" id="search-title">Search documentation</h2>
+    <div class="search-top"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg><input type="search" name="q" placeholder="Search the wiki…" aria-label="Search documentation" autocomplete="off" spellcheck="false"><kbd>Esc</kbd></div>
+    <div class="search-results"></div>
+    <div class="sr-only" id="search-live" aria-live="polite"></div>
+    <div class="search-foot"><span><kbd>↑</kbd><kbd>↓</kbd> navigate</span><span><kbd>↵</kbd> open</span><span><kbd>/</kbd> or <kbd>Ctrl K</kbd> search</span></div>
+  </div>
+</div>
+<script src="../assets/js/search-index.js"></script>
+<script src="../assets/js/site.js"></script>
+</body>
+</html>

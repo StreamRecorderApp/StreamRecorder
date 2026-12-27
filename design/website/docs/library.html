@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Library and stats · StreamRecorder Docs</title>
+<meta name="description" content="Play, filter, favorite and organize your recordings, and see when models are usually live.">
+<meta name="theme-color" content="#0e1116">
+<link rel="icon" href="../img/icon.png">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script>document.documentElement.dataset.theme=localStorage.getItem('sr-theme')||'dark';</script>
+</head>
+<body data-base="">
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html"><img src="../img/icon.png" alt="" width="26" height="26">StreamRecorder</a>
+    <button class="nav-burger" data-nav-toggle type="button" aria-label="Open menu" aria-expanded="false" aria-controls="nav-links"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="nav-links" id="nav-links" aria-label="Main">
+      <a href="../index.html">Home</a>
+      <a href="intro.html" class="">Overview</a>
+      <a href="install.html" class="">Install</a>
+      <a href="quickstart.html" class="">Quick start</a>
+      <a href="configuration.html" class="">Configuration</a>
+      <a href="troubleshooting.html" class="">Troubleshooting</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases" target="_blank" rel="noopener">Releases</a>
+    </nav>
+    <div class="nav-grow"></div>
+    <div class="nav-actions">
+      <button class="search-btn" data-search-open type="button" title="Search docs (Ctrl K)" aria-haspopup="dialog" aria-label="Search documentation"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg><span>Search docs</span><kbd>/</kbd></button>
+      <button class="icon-btn" data-theme-toggle type="button" title="Switch theme" aria-label="Switch to light theme"><span class="theme-moon"><svg class="ic" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg></span><span class="theme-sun"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></span></button>
+      <a class="icon-btn" href="https://github.com/StreamRecorderApp/StreamRecorder" target="_blank" rel="noopener" title="GitHub" aria-label="StreamRecorder on GitHub"><svg class="ic" viewBox="0 0 24 24"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 6v-3.9c0-1.1.1-1.5-.5-2.1 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2.1V22"/></svg></a>
+    </div>
+  </div>
+</header>
+<div class="docs-shell">
+  <aside class="docs-side" id="docs-side">
+    <nav class="side-nav" aria-label="Documentation"><details open><summary>🚀 Getting started</summary><ul><li><a href="intro.html" class="">Overview</a></li><li><a href="install.html" class="">Install</a></li><li><a href="quickstart.html" class="">Quick start</a></li><li><a href="server.html" class="">Run on a server (Docker)</a></li></ul></details><details open><summary>🎛️ Using StreamRecorder</summary><ul><li><a href="models.html" class="">Models and platforms</a></li><li><a href="recording.html" class="">Recording</a></li><li><a href="rendering.html" class="">Rendering</a></li><li><a href="live-viewer.html" class="">Live viewer</a></li><li><a href="library.html" class="active" aria-current="page">Library and stats</a></li><li><a href="settings.html" class="">Settings</a></li><li><a href="updates.html" class="">Updates</a></li></ul></details><details open><summary>🌐 Platform guides</summary><ul><li><a href="platforms/chaturbate.html" class="">How to record a Chaturbate stream</a></li><li><a href="platforms/stripchat.html" class="">How to record a Stripchat stream</a></li><li><a href="platforms/amateurtv.html" class="">How to record an AmateurTV stream</a></li><li><a href="platforms/camsoda.html" class="">How to record a CamSoda stream</a></li></ul></details><details open><summary>📚 Reference</summary><ul><li><a href="configuration.html" class="">Configuration</a></li><li><a href="cli.html" class="">CLI and API</a></li><li><a href="troubleshooting.html" class="">Troubleshooting</a></li></ul></details><details><summary>🛠️ Development</summary><ul><li><a href="build.html" class="">Build from source</a></li><li><a href="architecture.html" class="">Architecture</a></li><li><a href="contributing.html" class="">Contributing</a></li></ul></details></nav>
+  </aside>
+  <div class="docs-main">
+    <div class="docs-crumb"><button class="side-toggle" data-side-toggle type="button" aria-expanded="false" aria-controls="docs-side">☰ Menu</button><a href="intro.html">Docs</a> / Using StreamRecorder / Library and stats</div>
+    <article class="prose" id="main">
+      <h1 class="doc-title">Library and stats</h1>
+      <p class="doc-desc">Play, filter, favorite and organize your recordings, and see when models are usually live.</p>
+      
+      <p>The <strong>Library</strong> scans the recordings folder and turns it into a browsable collection. It does not
+move or rename your files; it reads them and stores metadata separately.</p>
+<h2 id="views">Views<a class="anchor" href="#views" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>The left sidebar has these views:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>View</th>
+<th>What it shows</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Everything</strong></td>
+<td>Every video in the recordings folder.</td>
+</tr>
+<tr>
+<td><strong>Continue watching</strong></td>
+<td>Videos you started but did not finish.</td>
+</tr>
+<tr>
+<td><strong>Favorites</strong></td>
+<td>Videos marked with the heart.</td>
+</tr>
+<tr>
+<td><strong>Junk videos</strong></td>
+<td>Short, silent, black or damaged videos found by the check.</td>
+</tr>
+<tr>
+<td><strong>Playlists</strong></td>
+<td>Your custom lists, played in order.</td>
+</tr>
+<tr>
+<td><strong>Models</strong></td>
+<td>Videos grouped by model.</td>
+</tr>
+</tbody></table></div>
+<h2 id="filters-and-sorting">Filters and sorting<a class="anchor" href="#filters-and-sorting" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>Above the grid you can filter by:</p>
+<ul>
+<li>platform;</li>
+<li>duration (under 5 min, 5–30 min, 30–60 min, over 1 hour);</li>
+<li>size (under 100 MB, 100 MB–1 GB, 1–5 GB, over 5 GB);</li>
+<li>date (last 24 hours, 7 days, 30 days);</li>
+<li>seen/unseen.</li>
+</ul>
+<p>Sort by newest, oldest, longest, shortest, largest, smallest, name, model or random. The random
+order has a <strong>Shuffle</strong> button to draw another one.</p>
+<p>Search matches the model name, the file name, the date or the size. Filters combine, and
+<strong>Clear filters</strong> resets them.</p>
+<h2 id="playing-a-video">Playing a video<a class="anchor" href="#playing-a-video" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>The built-in player supports:</p>
+<ul>
+<li>play/pause, seek, volume and mute;</li>
+<li>playback speed (0.5× to 2×);</li>
+<li>fullscreen;</li>
+<li>resume where you left off;</li>
+<li>saving a clip without re-encoding.</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>Space</code></td>
+<td>Play or pause.</td>
+</tr>
+<tr>
+<td><code>←</code> / <code>→</code></td>
+<td>Seek back or forward 10 seconds.</td>
+</tr>
+<tr>
+<td><code>↑</code> / <code>↓</code></td>
+<td>Volume up or down.</td>
+</tr>
+<tr>
+<td><code>M</code></td>
+<td>Mute or unmute.</td>
+</tr>
+<tr>
+<td><code>F</code></td>
+<td>Enter or leave full screen.</td>
+</tr>
+<tr>
+<td><code>N</code> / <code>P</code></td>
+<td>Next or previous video in the current list.</td>
+</tr>
+<tr>
+<td><code>I</code> / <code>O</code></td>
+<td>Set the clip start or end while trimming.</td>
+</tr>
+<tr>
+<td><code>Esc</code></td>
+<td>Leave full screen, or close the player.</td>
+</tr>
+</tbody></table></div>
+<p>A video is marked <strong>seen</strong> after you watch a reasonable part of it. You can also mark videos as
+seen or unseen manually from the selection bar.</p>
+<p><strong>Continue watching</strong> uses the saved position. If you finish a video, it leaves the list. Use
+<strong>Remove from Continue watching</strong> to forget the position without marking it seen.</p>
+<h2 id="clips">Clips<a class="anchor" href="#clips" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>To keep only part of a video:</p>
+<ol>
+<li>Open the video and press the scissors button (<strong>Trim a clip</strong>).</li>
+<li>Set the start and end with <strong>I</strong> and <strong>O</strong>, or with the trim controls.</li>
+<li>Press <strong>Preview</strong> to check the range.</li>
+<li>Press <strong>Save clip</strong>.</li>
+</ol>
+<p>The clip is written as a new MP4 next to the original, without re-encoding, so it is fast and
+lossless. The original is untouched. The new file appears in the Library; its name ends in
+<code>-recorte</code> and keeps the real time of the clip&#39;s start so sorting stays correct.</p>
+<p>Trimming needs a video whose name follows StreamRecorder&#39;s session pattern. If you renamed a file by
+hand, the trim action can reject it.</p>
+<h2 id="selecting-videos">Selecting videos<a class="anchor" href="#selecting-videos" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>Press <strong>Select</strong> to enter selection mode. Then you can:</p>
+<ul>
+<li>select all visible videos (or Ctrl+click to pick individual ones);</li>
+<li>add the selection to a playlist;</li>
+<li>mark as seen or unseen;</li>
+<li>compress the files (re-encode them to HEVC to save space);</li>
+<li>delete the files;</li>
+<li>show the file in the system folder;</li>
+<li>open it in the system player.</li>
+</ul>
+<p>Deleting a video removes the file from disk. It does not delete the model or the playlist entry
+metadata beyond removing the item.</p>
+<h3 id="compress">Compress<a class="anchor" href="#compress" aria-hidden="true" tabindex="-1">#</a></h3>
+<p><strong>Compress</strong> re-encodes the selected videos with the available GPU encoder (NVENC, AMF, Quick
+Sync, VA-API or VideoToolbox) or the CPU fallback, usually to HEVC so files take half or less of
+the space. Each video is replaced only when the new file is smaller and keeps the same duration
+(checked with ffprobe); otherwise the original stays. It runs one video at a time and the
+progress bar shows how much has been saved. Videos waiting to be merged and files changed in the
+last minutes are skipped.</p>
+<h2 id="favorites">Favorites<a class="anchor" href="#favorites" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>The heart marks a favorite. Favorites are stored in <code>favorites.json</code> in the data folder, as paths
+relative to the recordings folder.</p>
+<p>Favorites are protected from:</p>
+<ul>
+<li>automatic cleanup;</li>
+<li>the junk-video check.</li>
+</ul>
+<p>They are not protected from manual deletion.</p>
+<h2 id="playlists">Playlists<a class="anchor" href="#playlists" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>Playlists are ordered lists of videos, stored in <code>playlists.json</code> in the data folder.</p>
+<ul>
+<li>Select videos and choose <strong>Add to playlist</strong>.</li>
+<li>Create a new playlist or add to an existing one.</li>
+<li>Reorder items with <strong>Move up</strong> and <strong>Move down</strong>.</li>
+<li>Rename or delete the playlist. Deleting a playlist does not delete the videos.</li>
+<li><strong>Play the playlist</strong> starts at the first item and continues in order.</li>
+<li><strong>Export as M3U</strong> writes an <code>.m3u8</code> file next to your recordings with the same name as the
+playlist. Open it in VLC or another player.</li>
+</ul>
+<p>If a video is deleted outside the app, the playlist keeps the entry but cannot play it. Remove it
+from the playlist to clean up.</p>
+<h2 id="tags">Tags<a class="anchor" href="#tags" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>Tags are free labels for your videos, for example a performer, a topic or a quality.</p>
+<ul>
+<li>Open a video and type a tag under its title. Press Enter to add it.</li>
+<li>Press the × on a tag to remove it.</li>
+<li>In the Library, the tag selector filters by tag, and clicking a tag on a card filters by it too.</li>
+</ul>
+<p>Tags are stored in <code>tags.json</code> in the data folder, as paths relative to the recordings folder. They
+survive moving the recordings folder as long as the relative structure is kept.</p>
+<h2 id="junk-videos">Junk videos<a class="anchor" href="#junk-videos" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>The junk check looks for videos that are likely unusable:</p>
+<ul>
+<li>under 1 minute;</li>
+<li>no audio;</li>
+<li>almost black frames;</li>
+<li>damaged or unreadable.</li>
+</ul>
+<p>Favorites are skipped. The check runs on demand and caches results, so later runs are faster.
+You can delete the found videos from the selection bar.</p>
+<h2 id="stats">Stats<a class="anchor" href="#stats" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>The <strong>Stats</strong> view is computed from the library videos:</p>
+<ul>
+<li>total recorded time;</li>
+<li>number of videos;</li>
+<li>disk usage;</li>
+<li>models with videos;</li>
+<li>time recorded per hour of day;</li>
+<li>time recorded per weekday;</li>
+<li>models with the most hours.</li>
+</ul>
+<p>The first calculation measures every video with ffprobe, so it can take a while. Later refreshes
+use the cached durations. Use <strong>Refresh</strong> after adding or deleting files outside the app.</p>
+<p>Stats are a good way to see when a model is usually live. The per-model page also shows a
+summary and the model&#39;s videos.</p>
+<h2 id="automatic-cleanup">Automatic cleanup<a class="anchor" href="#automatic-cleanup" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>Cleanup is configured in <strong>Settings → Automatic cleanup</strong>:</p>
+<ul>
+<li><strong>Delete videos older than N days</strong> (<code>cleanup_max_age_days</code>, <code>0</code> = never).</li>
+<li><strong>Max per model</strong> (<code>cleanup_max_gb_per_model</code>, <code>0</code> = no limit). When a model exceeds the limit,
+its oldest videos are deleted first.</li>
+</ul>
+<p>Cleanup runs every 10 minutes. It only deletes final videos in the recordings folder that belong
+to the app: classic session names and custom-named videos listed in the hidden index. Favorites
+are never deleted.</p>
+<p>The settings page previews how many videos and how much space would be deleted before you save.</p>
+<h2 id="metadata-files">Metadata files<a class="anchor" href="#metadata-files" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>The library stores metadata in the data folder, not next to the videos:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>File</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>favorites.json</code></td>
+<td>Relative paths of favorite videos.</td>
+</tr>
+<tr>
+<td><code>playlists.json</code></td>
+<td>Playlist names and ordered relative paths.</td>
+</tr>
+<tr>
+<td><code>watched.json</code></td>
+<td>Relative paths marked as seen.</td>
+</tr>
+<tr>
+<td><code>tags.json</code></td>
+<td>Tags for each video, by relative path.</td>
+</tr>
+</tbody></table></div>
+<p>Back up these files if you want to keep your organization when moving to another machine. The
+video paths are relative to the recordings folder, so keep the same folder structure.</p>
+<p>The recordings folder also keeps a hidden <code>.streamrecorder_index.json</code> with the model, platform and
+start time of each final video. That index is what keeps custom file names working across the
+Library, search, cleanup and compression: do not delete it. A video renamed or moved by hand falls
+back to the classic name pattern.</p>
+<h2 id="library-is-empty">Library is empty<a class="anchor" href="#library-is-empty" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>If the Library shows no videos:</p>
+<ol>
+<li>Check <strong>Settings → Paths → Recordings folder</strong>.</li>
+<li>Confirm the folder contains <code>.mp4</code> files.</li>
+<li>Press <strong>Refresh</strong> in the Library.</li>
+<li>Check the system log for permission errors.</li>
+<li>Remember that only files recorded by the app (classic names or custom names in the hidden
+index) are treated as recordings for cleanup; the Library itself lists videos in the folder.</li>
+</ol>
+<p>If you moved the recordings folder, update the path in Settings and refresh.</p>
+
+    </article>
+    <nav class="prevnext">
+    <a href="live-viewer.html" class="prev"><span>← Previous</span>Live viewer</a>
+    <a href="settings.html" class="next"><span>Next →</span>Settings</a>
+  </nav>
+    <div class="edit-link">Found an error? <a href="https://github.com/StreamRecorderApp/StreamRecorder/edit/main/website/docs/library.md" target="_blank" rel="noopener">Edit this page on GitHub</a></div>
+  </div>
+  <aside class="toc" aria-label="On this page">
+    <div class="toc-title">On this page</div>
+    <ul><li class="toc-h2"><a href="#views">Views</a></li><li class="toc-h2"><a href="#filters-and-sorting">Filters and sorting</a></li><li class="toc-h2"><a href="#playing-a-video">Playing a video</a></li><li class="toc-h2"><a href="#clips">Clips</a></li><li class="toc-h2"><a href="#selecting-videos">Selecting videos</a></li><li class="toc-h3"><a href="#compress">Compress</a></li><li class="toc-h2"><a href="#favorites">Favorites</a></li><li class="toc-h2"><a href="#playlists">Playlists</a></li><li class="toc-h2"><a href="#tags">Tags</a></li><li class="toc-h2"><a href="#junk-videos">Junk videos</a></li><li class="toc-h2"><a href="#stats">Stats</a></li><li class="toc-h2"><a href="#automatic-cleanup">Automatic cleanup</a></li><li class="toc-h2"><a href="#metadata-files">Metadata files</a></li><li class="toc-h2"><a href="#library-is-empty">Library is empty</a></li></ul>
+  </aside>
+</div>
+<footer class="site-footer">
+  <div class="footer-inner">
+    <div class="footer-col">
+      <div class="footer-brand"><img src="../img/icon.png" alt="" width="24" height="24">StreamRecorder</div>
+      <p>Open-source live stream recorder for Chaturbate, Stripchat, AmateurTV and CamSoda. Watches, records and renders to a local library. GPL-3.0, no account, no cloud.</p>
+    </div>
+    <div class="footer-col">
+      <h4>Documentation</h4>
+      <a href="intro.html">Overview</a>
+      <a href="install.html">Install</a>
+      <a href="quickstart.html">Quick start</a>
+      <a href="recording.html">Recording</a>
+      <a href="live-viewer.html">Live viewer</a>
+      <a href="configuration.html">Configuration</a>
+    </div>
+    <div class="footer-col">
+      <h4>Platform guides</h4>
+      <a href="platforms/chaturbate.html">Chaturbate</a>
+      <a href="platforms/stripchat.html">Stripchat</a>
+      <a href="platforms/amateurtv.html">AmateurTV</a>
+      <a href="platforms/camsoda.html">CamSoda</a>
+      <a href="server.html">Server / Docker</a>
+    </div>
+    <div class="footer-col">
+      <h4>Project</h4>
+      <a href="../index.html">Home</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases" target="_blank" rel="noopener">Releases</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/issues" target="_blank" rel="noopener">Issues</a>
+    </div>
+  </div>
+  <div class="footer-bottom"><span>© 2026 StreamRecorder · GPL-3.0</span><span>Website prototype — built with Docusaurus in production</span></div>
+</footer>
+<div class="search-overlay" id="search-overlay" role="dialog" aria-modal="true" aria-labelledby="search-title" aria-hidden="true">
+  <div class="search-dialog">
+    <h2 class="sr-only" id="search-title">Search documentation</h2>
+    <div class="search-top"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg><input type="search" name="q" placeholder="Search the wiki…" aria-label="Search documentation" autocomplete="off" spellcheck="false"><kbd>Esc</kbd></div>
+    <div class="search-results"></div>
+    <div class="sr-only" id="search-live" aria-live="polite"></div>
+    <div class="search-foot"><span><kbd>↑</kbd><kbd>↓</kbd> navigate</span><span><kbd>↵</kbd> open</span><span><kbd>/</kbd> or <kbd>Ctrl K</kbd> search</span></div>
+  </div>
+</div>
+<script src="../assets/js/search-index.js"></script>
+<script src="../assets/js/site.js"></script>
+</body>
+</html>

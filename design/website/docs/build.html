@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build from source · StreamRecorder Docs</title>
+<meta name="description" content="Build the engine, the desktop app and this documentation site.">
+<meta name="theme-color" content="#0e1116">
+<link rel="icon" href="../img/icon.png">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script>document.documentElement.dataset.theme=localStorage.getItem('sr-theme')||'dark';</script>
+</head>
+<body data-base="">
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html"><img src="../img/icon.png" alt="" width="26" height="26">StreamRecorder</a>
+    <button class="nav-burger" data-nav-toggle type="button" aria-label="Open menu" aria-expanded="false" aria-controls="nav-links"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="nav-links" id="nav-links" aria-label="Main">
+      <a href="../index.html">Home</a>
+      <a href="intro.html" class="">Overview</a>
+      <a href="install.html" class="">Install</a>
+      <a href="quickstart.html" class="">Quick start</a>
+      <a href="configuration.html" class="">Configuration</a>
+      <a href="troubleshooting.html" class="">Troubleshooting</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases" target="_blank" rel="noopener">Releases</a>
+    </nav>
+    <div class="nav-grow"></div>
+    <div class="nav-actions">
+      <button class="search-btn" data-search-open type="button" title="Search docs (Ctrl K)" aria-haspopup="dialog" aria-label="Search documentation"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg><span>Search docs</span><kbd>/</kbd></button>
+      <button class="icon-btn" data-theme-toggle type="button" title="Switch theme" aria-label="Switch to light theme"><span class="theme-moon"><svg class="ic" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg></span><span class="theme-sun"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></span></button>
+      <a class="icon-btn" href="https://github.com/StreamRecorderApp/StreamRecorder" target="_blank" rel="noopener" title="GitHub" aria-label="StreamRecorder on GitHub"><svg class="ic" viewBox="0 0 24 24"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 6v-3.9c0-1.1.1-1.5-.5-2.1 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2.1V22"/></svg></a>
+    </div>
+  </div>
+</header>
+<div class="docs-shell">
+  <aside class="docs-side" id="docs-side">
+    <nav class="side-nav" aria-label="Documentation"><details open><summary>🚀 Getting started</summary><ul><li><a href="intro.html" class="">Overview</a></li><li><a href="install.html" class="">Install</a></li><li><a href="quickstart.html" class="">Quick start</a></li><li><a href="server.html" class="">Run on a server (Docker)</a></li></ul></details><details open><summary>🎛️ Using StreamRecorder</summary><ul><li><a href="models.html" class="">Models and platforms</a></li><li><a href="recording.html" class="">Recording</a></li><li><a href="rendering.html" class="">Rendering</a></li><li><a href="live-viewer.html" class="">Live viewer</a></li><li><a href="library.html" class="">Library and stats</a></li><li><a href="settings.html" class="">Settings</a></li><li><a href="updates.html" class="">Updates</a></li></ul></details><details open><summary>🌐 Platform guides</summary><ul><li><a href="platforms/chaturbate.html" class="">How to record a Chaturbate stream</a></li><li><a href="platforms/stripchat.html" class="">How to record a Stripchat stream</a></li><li><a href="platforms/amateurtv.html" class="">How to record an AmateurTV stream</a></li><li><a href="platforms/camsoda.html" class="">How to record a CamSoda stream</a></li></ul></details><details open><summary>📚 Reference</summary><ul><li><a href="configuration.html" class="">Configuration</a></li><li><a href="cli.html" class="">CLI and API</a></li><li><a href="troubleshooting.html" class="">Troubleshooting</a></li></ul></details><details open><summary>🛠️ Development</summary><ul><li><a href="build.html" class="active" aria-current="page">Build from source</a></li><li><a href="architecture.html" class="">Architecture</a></li><li><a href="contributing.html" class="">Contributing</a></li></ul></details></nav>
+  </aside>
+  <div class="docs-main">
+    <div class="docs-crumb"><button class="side-toggle" data-side-toggle type="button" aria-expanded="false" aria-controls="docs-side">☰ Menu</button><a href="intro.html">Docs</a> / Development / Build from source</div>
+    <article class="prose" id="main">
+      <h1 class="doc-title">Build from source</h1>
+      <p class="doc-desc">Build the engine, the desktop app and this documentation site.</p>
+      
+      <h2 id="requirements">Requirements<a class="anchor" href="#requirements" aria-hidden="true" tabindex="-1">#</a></h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Tool</th>
+<th>Version</th>
+<th>Used for</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Python</td>
+<td>3.12+</td>
+<td>Engine and PyInstaller sidecar.</td>
+</tr>
+<tr>
+<td>Node.js</td>
+<td>20+</td>
+<td>Svelte app and docs site.</td>
+</tr>
+<tr>
+<td>Rust</td>
+<td>Stable</td>
+<td>Tauri desktop app.</td>
+</tr>
+<tr>
+<td>ffmpeg / ffprobe</td>
+<td>Recent</td>
+<td>Recording, rendering and thumbnails.</td>
+</tr>
+</tbody></table></div>
+<p>Platform build dependencies for Tauri are the usual ones:</p>
+<ul>
+<li><strong>Windows:</strong> WebView2 (installed on current Windows) and the C++ build tools.</li>
+<li><strong>macOS:</strong> Xcode Command Line Tools.</li>
+<li><strong>Linux:</strong> <code>libwebkit2gtk-4.1-dev</code>, <code>libappindicator3-dev</code>, <code>librsvg2-dev</code>, <code>patchelf</code> and the
+usual build tools.</li>
+</ul>
+<h2 id="clone">Clone<a class="anchor" href="#clone" aria-hidden="true" tabindex="-1">#</a></h2>
+<pre><code class="language-bash">git clone https://github.com/StreamRecorderApp/StreamRecorder.git
+cd StreamRecorder
+</code></pre>
+<h2 id="run-the-engine">Run the engine<a class="anchor" href="#run-the-engine" aria-hidden="true" tabindex="-1">#</a></h2>
+<pre><code class="language-bash">python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+cp config.example.yaml config.yaml
+cp models.example.yaml models.yaml
+python engine.py --data-dir . --port 8085
+</code></pre>
+<p><code>config.yaml</code> and <code>models.yaml</code> are ignored by git, so your local setup stays out of the
+repository.</p>
+<h2 id="run-the-desktop-app">Run the desktop app<a class="anchor" href="#run-the-desktop-app" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>In another terminal:</p>
+<pre><code class="language-bash">cd app
+npm install
+npm run tauri dev
+</code></pre>
+<h2 id="macos-installer-from-a-mac">macOS installer from a Mac<a class="anchor" href="#macos-installer-from-a-mac" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>GitHub Actions builds Windows and Linux only: the macOS installer is built on an Apple Silicon
+Mac. From the repository root:</p>
+<pre><code class="language-bash">git checkout 0.10.12          # the version you are publishing
+bash packaging/macos/build.sh
+</code></pre>
+<p>The script checks the tools (Xcode Command Line Tools, Node, Rust, Python), builds the engine
+with PyInstaller, places it next to the app and runs <code>npm run tauri build</code>. Everything is copied
+to <code>dist-macos/</code>: the <code>.app</code>, a <code>.zip</code> and, if <code>TAURI_SIGNING_PRIVATE_KEY</code> is exported, the
+updater <code>.app.tar.gz</code> with its <code>.sig</code>. Then attach it to the draft release:</p>
+<pre><code class="language-bash">gh release upload 0.10.12 dist-macos/* --repo StreamRecorderApp/StreamRecorder
+</code></pre>
+<p>The app starts the engine sidecar. For development you can run the Python engine instead:</p>
+<pre><code class="language-powershell">$env:STREAMRECORDER_ENGINE_PY = &quot;C:\path\to\StreamRecorder\engine.py&quot;
+$env:STREAMRECORDER_DATA = &quot;C:\path\to\StreamRecorder&quot;
+$env:STREAMRECORDER_PORT = &quot;8085&quot;
+npm run tauri dev
+</code></pre>
+<pre><code class="language-bash">export STREAMRECORDER_ENGINE_PY=&quot;$PWD/../engine.py&quot;
+export STREAMRECORDER_DATA=&quot;$PWD/..&quot;
+export STREAMRECORDER_PORT=8085
+npm run tauri dev
+</code></pre>
+<h2 id="build-the-engine-sidecar">Build the engine sidecar<a class="anchor" href="#build-the-engine-sidecar" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>The desktop app expects a binary named <code>StreamRecorderEngine</code> in
+<code>app/src-tauri/binaries/</code>, with the target triple appended:</p>
+<pre><code class="language-bash">pip install pyinstaller
+pyinstaller --noconfirm --distpath dist StreamRecorderEngine.spec
+mkdir -p app/src-tauri/binaries
+cp &quot;dist/StreamRecorderEngine&quot; &quot;app/src-tauri/binaries/StreamRecorderEngine-$(rustc -vV | sed -n &#39;s/^host: //p&#39;)&quot;
+</code></pre>
+<p>On Windows the binary is <code>StreamRecorderEngine.exe</code>. The GitHub workflow does this for each
+platform.</p>
+<h2 id="build-the-desktop-installers">Build the desktop installers<a class="anchor" href="#build-the-desktop-installers" aria-hidden="true" tabindex="-1">#</a></h2>
+<pre><code class="language-bash">cd app
+npm run tauri build
+</code></pre>
+<p>The output is in <code>app/src-tauri/target/release/bundle/</code>:</p>
+<ul>
+<li>Windows: <code>.exe</code> (NSIS) and <code>.msi</code> depending on the configuration;</li>
+<li>macOS: <code>.app</code> and <code>.dmg</code>;</li>
+<li>Linux: <code>.deb</code>, <code>.rpm</code> and <code>.AppImage</code>.</li>
+</ul>
+<p>The Windows build copies <code>ffmpeg.exe</code> and <code>ffprobe.exe</code> into
+<code>app/src-tauri/resources/ffmpeg/</code>. The app sets <code>SR_FFMPEG_DIR</code> so the engine uses them. On macOS
+and Linux the system ffmpeg is used.</p>
+<h2 id="build-this-documentation-site">Build this documentation site<a class="anchor" href="#build-this-documentation-site" aria-hidden="true" tabindex="-1">#</a></h2>
+<pre><code class="language-bash">cd website
+npm ci
+npm run build
+npm run serve
+</code></pre>
+<p>The static site is written to <code>website/build/</code>. The <code>Docs</code> GitHub Actions workflow deploys it to
+GitHub Pages on every push to <code>main</code> that touches <code>website/</code>.</p>
+<p>To preview with hot reload:</p>
+<pre><code class="language-bash">npm run start
+</code></pre>
+<h2 id="versioning">Versioning<a class="anchor" href="#versioning" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>Keep the version in sync before a release:</p>
+<ul>
+<li><code>app/package.json</code></li>
+<li><code>app/package-lock.json</code> (two places)</li>
+<li><code>app/src-tauri/tauri.conf.json</code></li>
+</ul>
+<p>Tag the commit with the same version. A hyphenated tag is a pre-release:</p>
+<pre><code class="language-bash">git tag 0.10.0-beta.1
+git push origin 0.10.0-beta.1
+</code></pre>
+<p>A plain tag is a stable release:</p>
+<pre><code class="language-bash">git tag 0.10.0
+git push origin 0.10.0
+</code></pre>
+<p>The build workflow creates a draft release with the installers and the update manifest.</p>
+<h2 id="branches">Branches<a class="anchor" href="#branches" aria-hidden="true" tabindex="-1">#</a></h2>
+<ul>
+<li><code>main</code> is stable.</li>
+<li><code>dev</code> is where changes land first.</li>
+<li>Every push to either branch builds the installers as workflow artifacts.</li>
+<li>Docs are deployed from <code>main</code>.</li>
+</ul>
+<h2 id="checks">Checks<a class="anchor" href="#checks" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>Install the test dependencies and run the suite:</p>
+<pre><code class="language-bash">pip install -r requirements-dev.txt
+python -m pytest
+</code></pre>
+<p>The <code>Checks</code> workflow runs the tests on Python 3.12 and <code>svelte-check</code> for the app on every push
+to <code>main</code> or <code>dev</code> and on pull requests.</p>
+<p>Other useful checks:</p>
+<pre><code class="language-bash">python -m compileall -q main.py engine.py web_panel.py api.py core platforms tests
+cd app &amp;&amp; npm run check
+cd website &amp;&amp; npm run build
+</code></pre>
+<p>Run the engine and exercise a recording before opening a pull request that changes the recording
+or rendering path.</p>
+
+    </article>
+    <nav class="prevnext">
+    <a href="troubleshooting.html" class="prev"><span>← Previous</span>Troubleshooting</a>
+    <a href="architecture.html" class="next"><span>Next →</span>Architecture</a>
+  </nav>
+    <div class="edit-link">Found an error? <a href="https://github.com/StreamRecorderApp/StreamRecorder/edit/main/website/docs/build.md" target="_blank" rel="noopener">Edit this page on GitHub</a></div>
+  </div>
+  <aside class="toc" aria-label="On this page">
+    <div class="toc-title">On this page</div>
+    <ul><li class="toc-h2"><a href="#requirements">Requirements</a></li><li class="toc-h2"><a href="#clone">Clone</a></li><li class="toc-h2"><a href="#run-the-engine">Run the engine</a></li><li class="toc-h2"><a href="#run-the-desktop-app">Run the desktop app</a></li><li class="toc-h2"><a href="#macos-installer-from-a-mac">macOS installer from a Mac</a></li><li class="toc-h2"><a href="#build-the-engine-sidecar">Build the engine sidecar</a></li><li class="toc-h2"><a href="#build-the-desktop-installers">Build the desktop installers</a></li><li class="toc-h2"><a href="#build-this-documentation-site">Build this documentation site</a></li><li class="toc-h2"><a href="#versioning">Versioning</a></li><li class="toc-h2"><a href="#branches">Branches</a></li><li class="toc-h2"><a href="#checks">Checks</a></li></ul>
+  </aside>
+</div>
+<footer class="site-footer">
+  <div class="footer-inner">
+    <div class="footer-col">
+      <div class="footer-brand"><img src="../img/icon.png" alt="" width="24" height="24">StreamRecorder</div>
+      <p>Open-source live stream recorder for Chaturbate, Stripchat, AmateurTV and CamSoda. Watches, records and renders to a local library. GPL-3.0, no account, no cloud.</p>
+    </div>
+    <div class="footer-col">
+      <h4>Documentation</h4>
+      <a href="intro.html">Overview</a>
+      <a href="install.html">Install</a>
+      <a href="quickstart.html">Quick start</a>
+      <a href="recording.html">Recording</a>
+      <a href="live-viewer.html">Live viewer</a>
+      <a href="configuration.html">Configuration</a>
+    </div>
+    <div class="footer-col">
+      <h4>Platform guides</h4>
+      <a href="platforms/chaturbate.html">Chaturbate</a>
+      <a href="platforms/stripchat.html">Stripchat</a>
+      <a href="platforms/amateurtv.html">AmateurTV</a>
+      <a href="platforms/camsoda.html">CamSoda</a>
+      <a href="server.html">Server / Docker</a>
+    </div>
+    <div class="footer-col">
+      <h4>Project</h4>
+      <a href="../index.html">Home</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases" target="_blank" rel="noopener">Releases</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/issues" target="_blank" rel="noopener">Issues</a>
+    </div>
+  </div>
+  <div class="footer-bottom"><span>© 2026 StreamRecorder · GPL-3.0</span><span>Website prototype — built with Docusaurus in production</span></div>
+</footer>
+<div class="search-overlay" id="search-overlay" role="dialog" aria-modal="true" aria-labelledby="search-title" aria-hidden="true">
+  <div class="search-dialog">
+    <h2 class="sr-only" id="search-title">Search documentation</h2>
+    <div class="search-top"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg><input type="search" name="q" placeholder="Search the wiki…" aria-label="Search documentation" autocomplete="off" spellcheck="false"><kbd>Esc</kbd></div>
+    <div class="search-results"></div>
+    <div class="sr-only" id="search-live" aria-live="polite"></div>
+    <div class="search-foot"><span><kbd>↑</kbd><kbd>↓</kbd> navigate</span><span><kbd>↵</kbd> open</span><span><kbd>/</kbd> or <kbd>Ctrl K</kbd> search</span></div>
+  </div>
+</div>
+<script src="../assets/js/search-index.js"></script>
+<script src="../assets/js/site.js"></script>
+</body>
+</html>

@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run on a server (Docker) · StreamRecorder Docs</title>
+<meta name="description" content="Install StreamRecorder with Docker on a server and use the web panel from any browser.">
+<meta name="theme-color" content="#0e1116">
+<link rel="icon" href="../img/icon.png">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script>document.documentElement.dataset.theme=localStorage.getItem('sr-theme')||'dark';</script>
+</head>
+<body data-base="">
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html"><img src="../img/icon.png" alt="" width="26" height="26">StreamRecorder</a>
+    <button class="nav-burger" data-nav-toggle type="button" aria-label="Open menu" aria-expanded="false" aria-controls="nav-links"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="nav-links" id="nav-links" aria-label="Main">
+      <a href="../index.html">Home</a>
+      <a href="intro.html" class="">Overview</a>
+      <a href="install.html" class="">Install</a>
+      <a href="quickstart.html" class="">Quick start</a>
+      <a href="configuration.html" class="">Configuration</a>
+      <a href="troubleshooting.html" class="">Troubleshooting</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases" target="_blank" rel="noopener">Releases</a>
+    </nav>
+    <div class="nav-grow"></div>
+    <div class="nav-actions">
+      <button class="search-btn" data-search-open type="button" title="Search docs (Ctrl K)" aria-haspopup="dialog" aria-label="Search documentation"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg><span>Search docs</span><kbd>/</kbd></button>
+      <button class="icon-btn" data-theme-toggle type="button" title="Switch theme" aria-label="Switch to light theme"><span class="theme-moon"><svg class="ic" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg></span><span class="theme-sun"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></span></button>
+      <a class="icon-btn" href="https://github.com/StreamRecorderApp/StreamRecorder" target="_blank" rel="noopener" title="GitHub" aria-label="StreamRecorder on GitHub"><svg class="ic" viewBox="0 0 24 24"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 6v-3.9c0-1.1.1-1.5-.5-2.1 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2.1V22"/></svg></a>
+    </div>
+  </div>
+</header>
+<div class="docs-shell">
+  <aside class="docs-side" id="docs-side">
+    <nav class="side-nav" aria-label="Documentation"><details open><summary>🚀 Getting started</summary><ul><li><a href="intro.html" class="">Overview</a></li><li><a href="install.html" class="">Install</a></li><li><a href="quickstart.html" class="">Quick start</a></li><li><a href="server.html" class="active" aria-current="page">Run on a server (Docker)</a></li></ul></details><details open><summary>🎛️ Using StreamRecorder</summary><ul><li><a href="models.html" class="">Models and platforms</a></li><li><a href="recording.html" class="">Recording</a></li><li><a href="rendering.html" class="">Rendering</a></li><li><a href="live-viewer.html" class="">Live viewer</a></li><li><a href="library.html" class="">Library and stats</a></li><li><a href="settings.html" class="">Settings</a></li><li><a href="updates.html" class="">Updates</a></li></ul></details><details open><summary>🌐 Platform guides</summary><ul><li><a href="platforms/chaturbate.html" class="">How to record a Chaturbate stream</a></li><li><a href="platforms/stripchat.html" class="">How to record a Stripchat stream</a></li><li><a href="platforms/amateurtv.html" class="">How to record an AmateurTV stream</a></li><li><a href="platforms/camsoda.html" class="">How to record a CamSoda stream</a></li></ul></details><details open><summary>📚 Reference</summary><ul><li><a href="configuration.html" class="">Configuration</a></li><li><a href="cli.html" class="">CLI and API</a></li><li><a href="troubleshooting.html" class="">Troubleshooting</a></li></ul></details><details><summary>🛠️ Development</summary><ul><li><a href="build.html" class="">Build from source</a></li><li><a href="architecture.html" class="">Architecture</a></li><li><a href="contributing.html" class="">Contributing</a></li></ul></details></nav>
+  </aside>
+  <div class="docs-main">
+    <div class="docs-crumb"><button class="side-toggle" data-side-toggle type="button" aria-expanded="false" aria-controls="docs-side">☰ Menu</button><a href="intro.html">Docs</a> / Getting started / Run on a server (Docker)</div>
+    <article class="prose" id="main">
+      <h1 class="doc-title">Run on a server (Docker)</h1>
+      <p class="doc-desc">Install StreamRecorder with Docker on a server and use the web panel from any browser.</p>
+      
+      <p>The engine is the same program the desktop app uses. It serves the whole interface as a web page,
+so it can run headless on a server and you open it from any browser on your network.</p>
+<p>The repository ships a <code>Dockerfile</code> and a <code>docker-compose.yml</code> ready to use.</p>
+<h2 id="start-it">Start it<a class="anchor" href="#start-it" aria-hidden="true" tabindex="-1">#</a></h2>
+<pre><code class="language-bash">git clone https://github.com/StreamRecorderApp/StreamRecorder.git
+cd StreamRecorder
+docker compose up -d --build
+</code></pre>
+<p>Or use the published image instead of building it:</p>
+<pre><code class="language-bash">docker compose pull
+docker compose up -d
+</code></pre>
+<p>The panel listens on port <code>8085</code>:</p>
+<ul>
+<li>From the server: <code>http://127.0.0.1:8085</code></li>
+<li>From another machine: <code>http://&lt;server-ip&gt;:8085</code></li>
+</ul>
+<p>The first visit from another machine asks for the <strong>engine token</strong>. If you did not set
+<code>SR_ENGINE_TOKEN</code>, it is generated in the data volume:</p>
+<pre><code class="language-bash">docker compose exec streamrecorder cat /data/.engine_token
+</code></pre>
+<p>Paste it in the form (or open <code>http://&lt;server-ip&gt;:8085/?token=&lt;token&gt;</code> once) and the browser keeps
+a cookie. From the panel you can add models, start recording, watch the live viewer, browse the
+library and change settings exactly like in the desktop app.</p>
+<p>Recording does not start by itself on a server. Press <strong>Iniciar</strong> in the panel, or set
+<strong>Settings → Recording on launch</strong> to <code>on</code> (or <code>last</code>, to remember the previous state) so it
+resumes after a restart.</p>
+<h2 id="volumes">Volumes<a class="anchor" href="#volumes" aria-hidden="true" tabindex="-1">#</a></h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Volume</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>./data</code></td>
+<td><code>config.yaml</code>, <code>models.yaml</code>, engine token, temporary segments and logs.</td>
+</tr>
+<tr>
+<td><code>./recordings</code></td>
+<td>Finished videos (<code>/recordings/StreamRecorder</code>).</td>
+</tr>
+</tbody></table></div>
+<p>Back up <code>./data</code> to keep your model list and settings, and <code>./recordings</code> for the videos.</p>
+<h2 id="without-docker">Without Docker<a class="anchor" href="#without-docker" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>On any Linux machine with Python 3.12+, ffmpeg and the requirements installed:</p>
+<pre><code class="language-bash">pip install -r requirements.txt
+python engine.py --data-dir ~/streamrecorder-data --host 0.0.0.0 --port 8085
+</code></pre>
+<p><code>--host 0.0.0.0</code> makes the panel reachable from other machines. Without it the engine only
+listens on <code>127.0.0.1</code>, like the desktop app.</p>
+<h2 id="security">Security<a class="anchor" href="#security" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>The panel can start recordings, delete files and change every setting, so treat access as full
+access:</p>
+<ul>
+<li>A token is required. Requests from other machines need it; from <code>127.0.0.1</code> the panel opens
+directly.</li>
+<li>Do not expose port <code>8085</code> to the internet as is: the traffic is plain HTTP and the token would
+travel in clear text. If you need remote access, put it behind a reverse proxy with HTTPS and
+authentication (Caddy, nginx, Traefik…), or use a VPN such as WireGuard or Tailscale.</li>
+<li>Use a long random token. Set it with <code>SR_ENGINE_TOKEN</code> in <code>docker-compose.yml</code> instead of
+relying on the generated one if you prefer to manage it yourself.</li>
+</ul>
+<h2 id="hardware-acceleration-optional">Hardware acceleration (optional)<a class="anchor" href="#hardware-acceleration-optional" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>By default videos are merged without re-encoding (<code>render_mode: copy</code>), which works on any CPU.
+If your server has a compatible GPU and you want GPU re-encoding, install the matching container
+toolkit on the host (NVIDIA Container Toolkit for NVENC; for Intel/AMD use VA-API or Quick Sync)
+and give the container access to the GPU, for example:</p>
+<pre><code class="language-yaml">    gpus: all
+</code></pre>
+<p>You also need the matching driver inside the container; see the
+<a target="_blank" rel="noopener" href="https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/">NVIDIA Container Toolkit documentation</a>.
+If no GPU encoder is usable, the engine falls back to the CPU.</p>
+<h2 id="updating">Updating<a class="anchor" href="#updating" aria-hidden="true" tabindex="-1">#</a></h2>
+<pre><code class="language-bash">git pull
+docker compose up -d --build
+</code></pre>
+<p>Your data stays in the volumes.</p>
+
+    </article>
+    <nav class="prevnext">
+    <a href="quickstart.html" class="prev"><span>← Previous</span>Quick start</a>
+    <a href="models.html" class="next"><span>Next →</span>Models and platforms</a>
+  </nav>
+    <div class="edit-link">Found an error? <a href="https://github.com/StreamRecorderApp/StreamRecorder/edit/main/website/docs/server.md" target="_blank" rel="noopener">Edit this page on GitHub</a></div>
+  </div>
+  <aside class="toc" aria-label="On this page">
+    <div class="toc-title">On this page</div>
+    <ul><li class="toc-h2"><a href="#start-it">Start it</a></li><li class="toc-h2"><a href="#volumes">Volumes</a></li><li class="toc-h2"><a href="#without-docker">Without Docker</a></li><li class="toc-h2"><a href="#security">Security</a></li><li class="toc-h2"><a href="#hardware-acceleration-optional">Hardware acceleration (optional)</a></li><li class="toc-h2"><a href="#updating">Updating</a></li></ul>
+  </aside>
+</div>
+<footer class="site-footer">
+  <div class="footer-inner">
+    <div class="footer-col">
+      <div class="footer-brand"><img src="../img/icon.png" alt="" width="24" height="24">StreamRecorder</div>
+      <p>Open-source live stream recorder for Chaturbate, Stripchat, AmateurTV and CamSoda. Watches, records and renders to a local library. GPL-3.0, no account, no cloud.</p>
+    </div>
+    <div class="footer-col">
+      <h4>Documentation</h4>
+      <a href="intro.html">Overview</a>
+      <a href="install.html">Install</a>
+      <a href="quickstart.html">Quick start</a>
+      <a href="recording.html">Recording</a>
+      <a href="live-viewer.html">Live viewer</a>
+      <a href="configuration.html">Configuration</a>
+    </div>
+    <div class="footer-col">
+      <h4>Platform guides</h4>
+      <a href="platforms/chaturbate.html">Chaturbate</a>
+      <a href="platforms/stripchat.html">Stripchat</a>
+      <a href="platforms/amateurtv.html">AmateurTV</a>
+      <a href="platforms/camsoda.html">CamSoda</a>
+      <a href="server.html">Server / Docker</a>
+    </div>
+    <div class="footer-col">
+      <h4>Project</h4>
+      <a href="../index.html">Home</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases" target="_blank" rel="noopener">Releases</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/issues" target="_blank" rel="noopener">Issues</a>
+    </div>
+  </div>
+  <div class="footer-bottom"><span>© 2026 StreamRecorder · GPL-3.0</span><span>Website prototype — built with Docusaurus in production</span></div>
+</footer>
+<div class="search-overlay" id="search-overlay" role="dialog" aria-modal="true" aria-labelledby="search-title" aria-hidden="true">
+  <div class="search-dialog">
+    <h2 class="sr-only" id="search-title">Search documentation</h2>
+    <div class="search-top"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg><input type="search" name="q" placeholder="Search the wiki…" aria-label="Search documentation" autocomplete="off" spellcheck="false"><kbd>Esc</kbd></div>
+    <div class="search-results"></div>
+    <div class="sr-only" id="search-live" aria-live="polite"></div>
+    <div class="search-foot"><span><kbd>↑</kbd><kbd>↓</kbd> navigate</span><span><kbd>↵</kbd> open</span><span><kbd>/</kbd> or <kbd>Ctrl K</kbd> search</span></div>
+  </div>
+</div>
+<script src="../assets/js/search-index.js"></script>
+<script src="../assets/js/site.js"></script>
+</body>
+</html>

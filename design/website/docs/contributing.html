@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contributing · StreamRecorder Docs</title>
+<meta name="description" content="How to report bugs, propose changes and contribute code or docs.">
+<meta name="theme-color" content="#0e1116">
+<link rel="icon" href="../img/icon.png">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script>document.documentElement.dataset.theme=localStorage.getItem('sr-theme')||'dark';</script>
+</head>
+<body data-base="">
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html"><img src="../img/icon.png" alt="" width="26" height="26">StreamRecorder</a>
+    <button class="nav-burger" data-nav-toggle type="button" aria-label="Open menu" aria-expanded="false" aria-controls="nav-links"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="nav-links" id="nav-links" aria-label="Main">
+      <a href="../index.html">Home</a>
+      <a href="intro.html" class="">Overview</a>
+      <a href="install.html" class="">Install</a>
+      <a href="quickstart.html" class="">Quick start</a>
+      <a href="configuration.html" class="">Configuration</a>
+      <a href="troubleshooting.html" class="">Troubleshooting</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases" target="_blank" rel="noopener">Releases</a>
+    </nav>
+    <div class="nav-grow"></div>
+    <div class="nav-actions">
+      <button class="search-btn" data-search-open type="button" title="Search docs (Ctrl K)" aria-haspopup="dialog" aria-label="Search documentation"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg><span>Search docs</span><kbd>/</kbd></button>
+      <button class="icon-btn" data-theme-toggle type="button" title="Switch theme" aria-label="Switch to light theme"><span class="theme-moon"><svg class="ic" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg></span><span class="theme-sun"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></span></button>
+      <a class="icon-btn" href="https://github.com/StreamRecorderApp/StreamRecorder" target="_blank" rel="noopener" title="GitHub" aria-label="StreamRecorder on GitHub"><svg class="ic" viewBox="0 0 24 24"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 6v-3.9c0-1.1.1-1.5-.5-2.1 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2.1V22"/></svg></a>
+    </div>
+  </div>
+</header>
+<div class="docs-shell">
+  <aside class="docs-side" id="docs-side">
+    <nav class="side-nav" aria-label="Documentation"><details open><summary>🚀 Getting started</summary><ul><li><a href="intro.html" class="">Overview</a></li><li><a href="install.html" class="">Install</a></li><li><a href="quickstart.html" class="">Quick start</a></li><li><a href="server.html" class="">Run on a server (Docker)</a></li></ul></details><details open><summary>🎛️ Using StreamRecorder</summary><ul><li><a href="models.html" class="">Models and platforms</a></li><li><a href="recording.html" class="">Recording</a></li><li><a href="rendering.html" class="">Rendering</a></li><li><a href="live-viewer.html" class="">Live viewer</a></li><li><a href="library.html" class="">Library and stats</a></li><li><a href="settings.html" class="">Settings</a></li><li><a href="updates.html" class="">Updates</a></li></ul></details><details open><summary>🌐 Platform guides</summary><ul><li><a href="platforms/chaturbate.html" class="">How to record a Chaturbate stream</a></li><li><a href="platforms/stripchat.html" class="">How to record a Stripchat stream</a></li><li><a href="platforms/amateurtv.html" class="">How to record an AmateurTV stream</a></li><li><a href="platforms/camsoda.html" class="">How to record a CamSoda stream</a></li></ul></details><details open><summary>📚 Reference</summary><ul><li><a href="configuration.html" class="">Configuration</a></li><li><a href="cli.html" class="">CLI and API</a></li><li><a href="troubleshooting.html" class="">Troubleshooting</a></li></ul></details><details open><summary>🛠️ Development</summary><ul><li><a href="build.html" class="">Build from source</a></li><li><a href="architecture.html" class="">Architecture</a></li><li><a href="contributing.html" class="active" aria-current="page">Contributing</a></li></ul></details></nav>
+  </aside>
+  <div class="docs-main">
+    <div class="docs-crumb"><button class="side-toggle" data-side-toggle type="button" aria-expanded="false" aria-controls="docs-side">☰ Menu</button><a href="intro.html">Docs</a> / Development / Contributing</div>
+    <article class="prose" id="main">
+      <h1 class="doc-title">Contributing</h1>
+      <p class="doc-desc">How to report bugs, propose changes and contribute code or docs.</p>
+      
+      <p>StreamRecorder is GPL-3.0 and developed in the open. Bug reports, platform fixes, translations
+and documentation improvements are welcome.</p>
+<h2 id="before-you-start">Before you start<a class="anchor" href="#before-you-start" aria-hidden="true" tabindex="-1">#</a></h2>
+<ul>
+<li>Search <a href="https://github.com/StreamRecorderApp/StreamRecorder/issues">existing issues</a> to avoid
+duplicates.</li>
+<li>For a large change, open an issue first so the approach can be discussed.</li>
+<li>Do not include stream URLs with tokens, cookies or private data in issues or logs.</li>
+</ul>
+<h2 id="branch-model">Branch model<a class="anchor" href="#branch-model" aria-hidden="true" tabindex="-1">#</a></h2>
+<ul>
+<li><code>main</code> is stable.</li>
+<li><code>dev</code> is where changes land first.</li>
+<li>Create a topic branch from <code>dev</code>:</li>
+</ul>
+<pre><code class="language-bash">git checkout dev
+git pull
+git checkout -b fix/live-viewer-audio
+</code></pre>
+<p>Open the pull request against <code>dev</code>. <code>main</code> is updated from <code>dev</code> for releases.</p>
+<h2 id="reporting-a-bug">Reporting a bug<a class="anchor" href="#reporting-a-bug" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>Include:</p>
+<ul>
+<li>StreamRecorder version (System view);</li>
+<li>operating system and version;</li>
+<li>steps to reproduce;</li>
+<li>expected and actual behaviour;</li>
+<li>relevant log lines from <strong>System → System and log</strong>;</li>
+<li>whether the problem is install, recording, rendering, live viewer or library.</li>
+</ul>
+<p>A screenshot or a short screen recording helps for UI problems.</p>
+<h2 id="code-style">Code style<a class="anchor" href="#code-style" aria-hidden="true" tabindex="-1">#</a></h2>
+<h3 id="python">Python<a class="anchor" href="#python" aria-hidden="true" tabindex="-1">#</a></h3>
+<ul>
+<li>Python 3.12+, type hints where they clarify.</li>
+<li>Keep blocking I/O out of the event loop; use <code>asyncio.to_thread</code> for disk and subprocess work.</li>
+<li>Prefer small functions and explicit names.</li>
+<li>Comments and user-facing strings are currently in Spanish in the engine and translated in the
+app. Follow the surrounding file.</li>
+<li>Do not add a dependency unless it is necessary.</li>
+</ul>
+<h3 id="svelte-typescript">Svelte / TypeScript<a class="anchor" href="#svelte-typescript" aria-hidden="true" tabindex="-1">#</a></h3>
+<ul>
+<li>Svelte 5 runes and the existing component patterns.</li>
+<li>Keep strings in <code>app/src/lib/locales/en.ts</code> and <code>es.ts</code>; do not hard-code UI text.</li>
+<li>Match the app&#39;s design tokens in <code>app/src/app.css</code> (<code>--bg</code>, <code>--panel</code>, <code>--accent</code>, etc.).</li>
+<li>Run <code>npm run check</code> before opening the pull request.</li>
+</ul>
+<h3 id="docs">Docs<a class="anchor" href="#docs" aria-hidden="true" tabindex="-1">#</a></h3>
+<ul>
+<li>This site is in <code>website/</code> and uses Docusaurus.</li>
+<li>Write in English, like the README and release notes.</li>
+<li>Use fenced code blocks with a language.</li>
+<li>Keep instructions testable: name the menu, the setting and the default.</li>
+<li>Run <code>npm run build</code> in <code>website/</code> to catch broken links.</li>
+</ul>
+<h2 id="checks">Checks<a class="anchor" href="#checks" aria-hidden="true" tabindex="-1">#</a></h2>
+<pre><code class="language-bash">pip install -r requirements-dev.txt
+python -m pytest
+cd app &amp;&amp; npm run check
+cd website &amp;&amp; npm run build
+</code></pre>
+<p>The <code>Checks</code> workflow runs the tests and the app check on every push and pull request. For changes
+to recording or rendering, also run a real recording and a render before opening the pull request.
+Mention what you tested and on which platform.</p>
+<h2 id="commits">Commits<a class="anchor" href="#commits" aria-hidden="true" tabindex="-1">#</a></h2>
+<ul>
+<li>Keep commits focused.</li>
+<li>Use a short imperative subject, for example <code>Fix live viewer audio on Chaturbate</code>.</li>
+<li>Explain the why in the body when it is not obvious.</li>
+<li>Do not commit <code>config.yaml</code>, <code>models.yaml</code>, logs, recordings or personal data.</li>
+</ul>
+<h2 id="platform-adapters">Platform adapters<a class="anchor" href="#platform-adapters" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>Platform changes are the most common source of breakage. When fixing an adapter:</p>
+<ul>
+<li>log the HTTP status and the platform response when it is safe to do so;</li>
+<li>handle offline, private, rate-limited and changed-format cases separately;</li>
+<li>avoid retry loops that make rate limits worse;</li>
+<li>test the live viewer and the recorder, because they may use different URLs.</li>
+</ul>
+<h2 id="translations">Translations<a class="anchor" href="#translations" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>The app has English and Spanish locales:</p>
+<pre><code class="language-text">app/src/lib/locales/en.ts
+app/src/lib/locales/es.ts
+</code></pre>
+<p>Add the key to both files, keep placeholders such as <code>{n}</code> intact, and check the layout with long
+strings.</p>
+<h2 id="documentation-site">Documentation site<a class="anchor" href="#documentation-site" aria-hidden="true" tabindex="-1">#</a></h2>
+<pre><code class="language-bash">cd website
+npm install
+npm run start
+</code></pre>
+<p>The site is deployed by <code>.github/workflows/docs.yml</code> on pushes to <code>main</code> that touch <code>website/</code>.
+Pull requests can build it locally with <code>npm run build</code>.</p>
+<h2 id="license">License<a class="anchor" href="#license" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>By contributing, you agree that your contribution is licensed under GPL-3.0. See <code>LICENSE</code>.</p>
+
+    </article>
+    <nav class="prevnext">
+    <a href="architecture.html" class="prev"><span>← Previous</span>Architecture</a>
+    
+  </nav>
+    <div class="edit-link">Found an error? <a href="https://github.com/StreamRecorderApp/StreamRecorder/edit/main/website/docs/contributing.md" target="_blank" rel="noopener">Edit this page on GitHub</a></div>
+  </div>
+  <aside class="toc" aria-label="On this page">
+    <div class="toc-title">On this page</div>
+    <ul><li class="toc-h2"><a href="#before-you-start">Before you start</a></li><li class="toc-h2"><a href="#branch-model">Branch model</a></li><li class="toc-h2"><a href="#reporting-a-bug">Reporting a bug</a></li><li class="toc-h2"><a href="#code-style">Code style</a></li><li class="toc-h3"><a href="#python">Python</a></li><li class="toc-h3"><a href="#svelte-typescript">Svelte / TypeScript</a></li><li class="toc-h3"><a href="#docs">Docs</a></li><li class="toc-h2"><a href="#checks">Checks</a></li><li class="toc-h2"><a href="#commits">Commits</a></li><li class="toc-h2"><a href="#platform-adapters">Platform adapters</a></li><li class="toc-h2"><a href="#translations">Translations</a></li><li class="toc-h2"><a href="#documentation-site">Documentation site</a></li><li class="toc-h2"><a href="#license">License</a></li></ul>
+  </aside>
+</div>
+<footer class="site-footer">
+  <div class="footer-inner">
+    <div class="footer-col">
+      <div class="footer-brand"><img src="../img/icon.png" alt="" width="24" height="24">StreamRecorder</div>
+      <p>Open-source live stream recorder for Chaturbate, Stripchat, AmateurTV and CamSoda. Watches, records and renders to a local library. GPL-3.0, no account, no cloud.</p>
+    </div>
+    <div class="footer-col">
+      <h4>Documentation</h4>
+      <a href="intro.html">Overview</a>
+      <a href="install.html">Install</a>
+      <a href="quickstart.html">Quick start</a>
+      <a href="recording.html">Recording</a>
+      <a href="live-viewer.html">Live viewer</a>
+      <a href="configuration.html">Configuration</a>
+    </div>
+    <div class="footer-col">
+      <h4>Platform guides</h4>
+      <a href="platforms/chaturbate.html">Chaturbate</a>
+      <a href="platforms/stripchat.html">Stripchat</a>
+      <a href="platforms/amateurtv.html">AmateurTV</a>
+      <a href="platforms/camsoda.html">CamSoda</a>
+      <a href="server.html">Server / Docker</a>
+    </div>
+    <div class="footer-col">
+      <h4>Project</h4>
+      <a href="../index.html">Home</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases" target="_blank" rel="noopener">Releases</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/issues" target="_blank" rel="noopener">Issues</a>
+    </div>
+  </div>
+  <div class="footer-bottom"><span>© 2026 StreamRecorder · GPL-3.0</span><span>Website prototype — built with Docusaurus in production</span></div>
+</footer>
+<div class="search-overlay" id="search-overlay" role="dialog" aria-modal="true" aria-labelledby="search-title" aria-hidden="true">
+  <div class="search-dialog">
+    <h2 class="sr-only" id="search-title">Search documentation</h2>
+    <div class="search-top"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg><input type="search" name="q" placeholder="Search the wiki…" aria-label="Search documentation" autocomplete="off" spellcheck="false"><kbd>Esc</kbd></div>
+    <div class="search-results"></div>
+    <div class="sr-only" id="search-live" aria-live="polite"></div>
+    <div class="search-foot"><span><kbd>↑</kbd><kbd>↓</kbd> navigate</span><span><kbd>↵</kbd> open</span><span><kbd>/</kbd> or <kbd>Ctrl K</kbd> search</span></div>
+  </div>
+</div>
+<script src="../assets/js/search-index.js"></script>
+<script src="../assets/js/site.js"></script>
+</body>
+</html>

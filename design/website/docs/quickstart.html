@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quick start · StreamRecorder Docs</title>
+<meta name="description" content="Add a model, start watching, and find the first recording.">
+<meta name="theme-color" content="#0e1116">
+<link rel="icon" href="../img/icon.png">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script>document.documentElement.dataset.theme=localStorage.getItem('sr-theme')||'dark';</script>
+</head>
+<body data-base="">
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html"><img src="../img/icon.png" alt="" width="26" height="26">StreamRecorder</a>
+    <button class="nav-burger" data-nav-toggle type="button" aria-label="Open menu" aria-expanded="false" aria-controls="nav-links"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="nav-links" id="nav-links" aria-label="Main">
+      <a href="../index.html">Home</a>
+      <a href="intro.html" class="">Overview</a>
+      <a href="install.html" class="">Install</a>
+      <a href="quickstart.html" class="active">Quick start</a>
+      <a href="configuration.html" class="">Configuration</a>
+      <a href="troubleshooting.html" class="">Troubleshooting</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases" target="_blank" rel="noopener">Releases</a>
+    </nav>
+    <div class="nav-grow"></div>
+    <div class="nav-actions">
+      <button class="search-btn" data-search-open type="button" title="Search docs (Ctrl K)" aria-haspopup="dialog" aria-label="Search documentation"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg><span>Search docs</span><kbd>/</kbd></button>
+      <button class="icon-btn" data-theme-toggle type="button" title="Switch theme" aria-label="Switch to light theme"><span class="theme-moon"><svg class="ic" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg></span><span class="theme-sun"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></span></button>
+      <a class="icon-btn" href="https://github.com/StreamRecorderApp/StreamRecorder" target="_blank" rel="noopener" title="GitHub" aria-label="StreamRecorder on GitHub"><svg class="ic" viewBox="0 0 24 24"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 6v-3.9c0-1.1.1-1.5-.5-2.1 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2.1V22"/></svg></a>
+    </div>
+  </div>
+</header>
+<div class="docs-shell">
+  <aside class="docs-side" id="docs-side">
+    <nav class="side-nav" aria-label="Documentation"><details open><summary>🚀 Getting started</summary><ul><li><a href="intro.html" class="">Overview</a></li><li><a href="install.html" class="">Install</a></li><li><a href="quickstart.html" class="active" aria-current="page">Quick start</a></li><li><a href="server.html" class="">Run on a server (Docker)</a></li></ul></details><details open><summary>🎛️ Using StreamRecorder</summary><ul><li><a href="models.html" class="">Models and platforms</a></li><li><a href="recording.html" class="">Recording</a></li><li><a href="rendering.html" class="">Rendering</a></li><li><a href="live-viewer.html" class="">Live viewer</a></li><li><a href="library.html" class="">Library and stats</a></li><li><a href="settings.html" class="">Settings</a></li><li><a href="updates.html" class="">Updates</a></li></ul></details><details open><summary>🌐 Platform guides</summary><ul><li><a href="platforms/chaturbate.html" class="">How to record a Chaturbate stream</a></li><li><a href="platforms/stripchat.html" class="">How to record a Stripchat stream</a></li><li><a href="platforms/amateurtv.html" class="">How to record an AmateurTV stream</a></li><li><a href="platforms/camsoda.html" class="">How to record a CamSoda stream</a></li></ul></details><details open><summary>📚 Reference</summary><ul><li><a href="configuration.html" class="">Configuration</a></li><li><a href="cli.html" class="">CLI and API</a></li><li><a href="troubleshooting.html" class="">Troubleshooting</a></li></ul></details><details><summary>🛠️ Development</summary><ul><li><a href="build.html" class="">Build from source</a></li><li><a href="architecture.html" class="">Architecture</a></li><li><a href="contributing.html" class="">Contributing</a></li></ul></details></nav>
+  </aside>
+  <div class="docs-main">
+    <div class="docs-crumb"><button class="side-toggle" data-side-toggle type="button" aria-expanded="false" aria-controls="docs-side">☰ Menu</button><a href="intro.html">Docs</a> / Getting started / Quick start</div>
+    <article class="prose" id="main">
+      <h1 class="doc-title">Quick start</h1>
+      <p class="doc-desc">Add a model, start watching, and find the first recording.</p>
+      
+      <p>This is the shortest path from a fresh install to a finished MP4.</p>
+<h2 id="1-open-the-live-view">1. Open the Live view<a class="anchor" href="#1-open-the-live-view" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>The app opens on <strong>Live</strong>. If watching is stopped, the bottom-left button says
+<strong>Watching stopped</strong>. Do not start it yet; add a model first.</p>
+<h2 id="2-add-a-model">2. Add a model<a class="anchor" href="#2-add-a-model" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>Press <strong>Add model</strong> and either:</p>
+<ul>
+<li>paste the room URL, for example <code>https://chaturbate.com/example_model/</code>; or</li>
+<li>type the username and choose the platform from the selector.</li>
+</ul>
+<p>The supported URL shapes are:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Platform</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Chaturbate</td>
+<td><code>https://chaturbate.com/example_model/</code></td>
+</tr>
+<tr>
+<td>Stripchat</td>
+<td><code>https://stripchat.com/example_model</code></td>
+</tr>
+<tr>
+<td>AmateurTV</td>
+<td><code>https://www.amateur.tv/example_model</code></td>
+</tr>
+<tr>
+<td>CamSoda</td>
+<td><code>https://www.camsoda.com/example_model</code></td>
+</tr>
+</tbody></table></div>
+<p>Language prefixes such as <code>https://stripchat.com/es/example_model</code> and
+<code>https://www.amateur.tv/es/example_model</code> are accepted too.</p>
+<p>The model appears in the list with its platform, priority and notification state. The list is
+grouped by platform by default; the order selector also offers priority and name.</p>
+<h2 id="3-choose-what-matters">3. Choose what matters<a class="anchor" href="#3-choose-what-matters" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>Open the model menu to:</p>
+<ul>
+<li><strong>Pause</strong> a model without deleting it.</li>
+<li>Set <strong>high</strong> or <strong>low</strong> priority. With a recording limit, high-priority models go first.</li>
+<li>Turn on <strong>Notify me</strong> to get a system notification when the model goes live.</li>
+<li>Choose <strong>Add to focus mode</strong> to record only this model for a while. The rest are skipped until
+you press <strong>Back to all</strong>.</li>
+</ul>
+<p>Open the model page and press <strong>Watch live</strong> to preview the stream without stopping the recorder.</p>
+<h2 id="4-start-watching">4. Start watching<a class="anchor" href="#4-start-watching" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>Press <strong>Watching stopped</strong> in the bottom-left corner. It changes to <strong>Watching</strong> and the engine
+begins checking the enabled models.</p>
+<p>When a model goes live and is public, the row changes to <strong>Recording</strong>. The <strong>Rendering</strong> view
+shows the active session and its progress.</p>
+<p>Watching can be stopped at any time. Renders that are already queued keep working.</p>
+<h2 id="5-wait-for-the-render">5. Wait for the render<a class="anchor" href="#5-wait-for-the-render" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>When the stream ends, the engine joins the segments. The default mode is <strong>Merge without
+re-encoding</strong>, which is fast and lossless.</p>
+<p>The finished video appears in:</p>
+<ul>
+<li><strong>Rendering → Finished</strong>, with its duration, size, codec and how long the render took.</li>
+<li><strong>Library</strong>, where it can be played, favorited or added to a playlist.</li>
+</ul>
+<p>The default file name looks like:</p>
+<pre><code class="language-text">example_model-Chaturbate-2026-12-07T21_14_08+01_00.mp4
+</code></pre>
+<p>With <strong>One folder per model</strong> enabled, it is stored under a folder named after the model.</p>
+<h2 id="run-the-engine-without-the-app">Run the engine without the app<a class="anchor" href="#run-the-engine-without-the-app" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>If you prefer the command line:</p>
+<pre><code class="language-bash">pip install -r requirements.txt
+cp config.example.yaml config.yaml
+cp models.example.yaml models.yaml
+python engine.py --data-dir . --port 8085
+</code></pre>
+<p>Then open the desktop app pointed at the same data folder, or use the local API. See
+<a href="cli.html">CLI and API</a> for the endpoints.</p>
+<h2 id="first-run-checklist">First-run checklist<a class="anchor" href="#first-run-checklist" aria-hidden="true" tabindex="-1">#</a></h2>
+<ul>
+<li><input disabled="" type="checkbox"> The recordings folder is on a disk with enough free space.</li>
+<li><input disabled="" type="checkbox"> The temporary folder is on a fast disk (SSD/NVMe is ideal).</li>
+<li><input disabled="" type="checkbox"> <code>ffmpeg</code> is found, or the bundled Windows build is in use.</li>
+<li><input disabled="" type="checkbox"> The check interval is reasonable for the number of models (30 seconds is a good start).</li>
+<li><input disabled="" type="checkbox"> A maximum number of simultaneous recordings is set if bandwidth or disk is limited.</li>
+<li><input disabled="" type="checkbox"> Notifications work (Settings → Notifications &amp; window → <strong>Test notification</strong>).</li>
+<li><input disabled="" type="checkbox"> The update channel is <strong>Stable</strong> unless you want test builds.</li>
+</ul>
+<h2 id="next-steps">Next steps<a class="anchor" href="#next-steps" aria-hidden="true" tabindex="-1">#</a></h2>
+<ul>
+<li><a href="models.html">Models and platforms</a></li>
+<li><a href="recording.html">Recording behaviour</a></li>
+<li><a href="rendering.html">Rendering and codecs</a></li>
+<li><a href="settings.html">Settings reference</a></li>
+</ul>
+
+    </article>
+    <nav class="prevnext">
+    <a href="install.html" class="prev"><span>← Previous</span>Install</a>
+    <a href="server.html" class="next"><span>Next →</span>Run on a server (Docker)</a>
+  </nav>
+    <div class="edit-link">Found an error? <a href="https://github.com/StreamRecorderApp/StreamRecorder/edit/main/website/docs/quickstart.md" target="_blank" rel="noopener">Edit this page on GitHub</a></div>
+  </div>
+  <aside class="toc" aria-label="On this page">
+    <div class="toc-title">On this page</div>
+    <ul><li class="toc-h2"><a href="#1-open-the-live-view">1. Open the Live view</a></li><li class="toc-h2"><a href="#2-add-a-model">2. Add a model</a></li><li class="toc-h2"><a href="#3-choose-what-matters">3. Choose what matters</a></li><li class="toc-h2"><a href="#4-start-watching">4. Start watching</a></li><li class="toc-h2"><a href="#5-wait-for-the-render">5. Wait for the render</a></li><li class="toc-h2"><a href="#run-the-engine-without-the-app">Run the engine without the app</a></li><li class="toc-h2"><a href="#first-run-checklist">First-run checklist</a></li><li class="toc-h2"><a href="#next-steps">Next steps</a></li></ul>
+  </aside>
+</div>
+<footer class="site-footer">
+  <div class="footer-inner">
+    <div class="footer-col">
+      <div class="footer-brand"><img src="../img/icon.png" alt="" width="24" height="24">StreamRecorder</div>
+      <p>Open-source live stream recorder for Chaturbate, Stripchat, AmateurTV and CamSoda. Watches, records and renders to a local library. GPL-3.0, no account, no cloud.</p>
+    </div>
+    <div class="footer-col">
+      <h4>Documentation</h4>
+      <a href="intro.html">Overview</a>
+      <a href="install.html">Install</a>
+      <a href="quickstart.html">Quick start</a>
+      <a href="recording.html">Recording</a>
+      <a href="live-viewer.html">Live viewer</a>
+      <a href="configuration.html">Configuration</a>
+    </div>
+    <div class="footer-col">
+      <h4>Platform guides</h4>
+      <a href="platforms/chaturbate.html">Chaturbate</a>
+      <a href="platforms/stripchat.html">Stripchat</a>
+      <a href="platforms/amateurtv.html">AmateurTV</a>
+      <a href="platforms/camsoda.html">CamSoda</a>
+      <a href="server.html">Server / Docker</a>
+    </div>
+    <div class="footer-col">
+      <h4>Project</h4>
+      <a href="../index.html">Home</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases" target="_blank" rel="noopener">Releases</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/issues" target="_blank" rel="noopener">Issues</a>
+    </div>
+  </div>
+  <div class="footer-bottom"><span>© 2026 StreamRecorder · GPL-3.0</span><span>Website prototype — built with Docusaurus in production</span></div>
+</footer>
+<div class="search-overlay" id="search-overlay" role="dialog" aria-modal="true" aria-labelledby="search-title" aria-hidden="true">
+  <div class="search-dialog">
+    <h2 class="sr-only" id="search-title">Search documentation</h2>
+    <div class="search-top"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg><input type="search" name="q" placeholder="Search the wiki…" aria-label="Search documentation" autocomplete="off" spellcheck="false"><kbd>Esc</kbd></div>
+    <div class="search-results"></div>
+    <div class="sr-only" id="search-live" aria-live="polite"></div>
+    <div class="search-foot"><span><kbd>↑</kbd><kbd>↓</kbd> navigate</span><span><kbd>↵</kbd> open</span><span><kbd>/</kbd> or <kbd>Ctrl K</kbd> search</span></div>
+  </div>
+</div>
+<script src="../assets/js/search-index.js"></script>
+<script src="../assets/js/site.js"></script>
+</body>
+</html>

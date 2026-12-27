@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Updates · StreamRecorder Docs</title>
+<meta name="description" content="Stable and beta channels, signed updates and platform-specific behaviour.">
+<meta name="theme-color" content="#0e1116">
+<link rel="icon" href="../img/icon.png">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script>document.documentElement.dataset.theme=localStorage.getItem('sr-theme')||'dark';</script>
+</head>
+<body data-base="">
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html"><img src="../img/icon.png" alt="" width="26" height="26">StreamRecorder</a>
+    <button class="nav-burger" data-nav-toggle type="button" aria-label="Open menu" aria-expanded="false" aria-controls="nav-links"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="nav-links" id="nav-links" aria-label="Main">
+      <a href="../index.html">Home</a>
+      <a href="intro.html" class="">Overview</a>
+      <a href="install.html" class="">Install</a>
+      <a href="quickstart.html" class="">Quick start</a>
+      <a href="configuration.html" class="">Configuration</a>
+      <a href="troubleshooting.html" class="">Troubleshooting</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases" target="_blank" rel="noopener">Releases</a>
+    </nav>
+    <div class="nav-grow"></div>
+    <div class="nav-actions">
+      <button class="search-btn" data-search-open type="button" title="Search docs (Ctrl K)" aria-haspopup="dialog" aria-label="Search documentation"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg><span>Search docs</span><kbd>/</kbd></button>
+      <button class="icon-btn" data-theme-toggle type="button" title="Switch theme" aria-label="Switch to light theme"><span class="theme-moon"><svg class="ic" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg></span><span class="theme-sun"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></span></button>
+      <a class="icon-btn" href="https://github.com/StreamRecorderApp/StreamRecorder" target="_blank" rel="noopener" title="GitHub" aria-label="StreamRecorder on GitHub"><svg class="ic" viewBox="0 0 24 24"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 6v-3.9c0-1.1.1-1.5-.5-2.1 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2.1V22"/></svg></a>
+    </div>
+  </div>
+</header>
+<div class="docs-shell">
+  <aside class="docs-side" id="docs-side">
+    <nav class="side-nav" aria-label="Documentation"><details open><summary>🚀 Getting started</summary><ul><li><a href="intro.html" class="">Overview</a></li><li><a href="install.html" class="">Install</a></li><li><a href="quickstart.html" class="">Quick start</a></li><li><a href="server.html" class="">Run on a server (Docker)</a></li></ul></details><details open><summary>🎛️ Using StreamRecorder</summary><ul><li><a href="models.html" class="">Models and platforms</a></li><li><a href="recording.html" class="">Recording</a></li><li><a href="rendering.html" class="">Rendering</a></li><li><a href="live-viewer.html" class="">Live viewer</a></li><li><a href="library.html" class="">Library and stats</a></li><li><a href="settings.html" class="">Settings</a></li><li><a href="updates.html" class="active" aria-current="page">Updates</a></li></ul></details><details open><summary>🌐 Platform guides</summary><ul><li><a href="platforms/chaturbate.html" class="">How to record a Chaturbate stream</a></li><li><a href="platforms/stripchat.html" class="">How to record a Stripchat stream</a></li><li><a href="platforms/amateurtv.html" class="">How to record an AmateurTV stream</a></li><li><a href="platforms/camsoda.html" class="">How to record a CamSoda stream</a></li></ul></details><details open><summary>📚 Reference</summary><ul><li><a href="configuration.html" class="">Configuration</a></li><li><a href="cli.html" class="">CLI and API</a></li><li><a href="troubleshooting.html" class="">Troubleshooting</a></li></ul></details><details><summary>🛠️ Development</summary><ul><li><a href="build.html" class="">Build from source</a></li><li><a href="architecture.html" class="">Architecture</a></li><li><a href="contributing.html" class="">Contributing</a></li></ul></details></nav>
+  </aside>
+  <div class="docs-main">
+    <div class="docs-crumb"><button class="side-toggle" data-side-toggle type="button" aria-expanded="false" aria-controls="docs-side">☰ Menu</button><a href="intro.html">Docs</a> / Using StreamRecorder / Updates</div>
+    <article class="prose" id="main">
+      <h1 class="doc-title">Updates</h1>
+      <p class="doc-desc">Stable and beta channels, signed updates and platform-specific behaviour.</p>
+      
+      <p>StreamRecorder updates itself from inside the app. The <strong>System</strong> view shows the installed
+version, the latest available version and a button to download and install it.</p>
+<h2 id="checking-for-updates">Checking for updates<a class="anchor" href="#checking-for-updates" aria-hidden="true" tabindex="-1">#</a></h2>
+<ol>
+<li>Open <strong>System</strong>.</li>
+<li>The app checks the latest published release and shows one of:<ul>
+<li><strong>Up to date</strong>;</li>
+<li><strong>New version</strong> with the version number;</li>
+<li><strong>Downloading…</strong> with a percentage;</li>
+<li><strong>Ready to install</strong> with a <strong>Restart now</strong> button.</li>
+</ul>
+</li>
+<li>Press <strong>Check for updates</strong> to force a check.</li>
+</ol>
+<p>The engine serves the update manifest at:</p>
+<pre><code class="language-text">/api/updates/latest.json
+</code></pre>
+<p>The manifest and the signatures are produced by the build workflow. The app verifies the
+signature before installing.</p>
+<h2 id="channels">Channels<a class="anchor" href="#channels" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>Choose the channel in <strong>Settings → General → Update channel</strong>.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Channel</th>
+<th>What it offers</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Stable</strong></td>
+<td>The latest final release.</td>
+</tr>
+<tr>
+<td><strong>Beta</strong></td>
+<td>The latest pre-release, including test builds.</td>
+</tr>
+</tbody></table></div>
+<p>Releases with a hyphen in the tag (for example <code>0.10.0-beta.1</code>) are marked as pre-releases. The
+stable channel ignores them; the beta channel offers them.</p>
+<p>Changing the channel does not downgrade an installed version. It only changes what future checks
+offer.</p>
+<h2 id="what-happens-during-an-update">What happens during an update<a class="anchor" href="#what-happens-during-an-update" aria-hidden="true" tabindex="-1">#</a></h2>
+<ol>
+<li>The app downloads the new package in the background.</li>
+<li>The signature is verified.</li>
+<li>The app asks to restart.</li>
+<li>On restart, the installer replaces the program files.</li>
+<li>Your data folder, settings, models and recordings are kept.</li>
+</ol>
+<p>On Windows the app may need to close the engine before replacing <code>StreamRecorderEngine.exe</code>. The
+app handles this automatically. If an antivirus blocks the replacement, close the app, run the
+installer manually from the release page, and reopen it.</p>
+<h2 id="linux">Linux<a class="anchor" href="#linux" aria-hidden="true" tabindex="-1">#</a></h2>
+<ul>
+<li><strong>AppImage</strong> updates itself.</li>
+<li><strong><code>.deb</code></strong> and <strong><code>.rpm</code></strong> packages are not replaced in place. Download the new package and
+reinstall it with your package manager.</li>
+</ul>
+<p>Your data folder is not touched by either method.</p>
+<h2 id="manual-update">Manual update<a class="anchor" href="#manual-update" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>If the in-app update fails:</p>
+<ol>
+<li>Download the installer for your system from
+<a href="https://github.com/StreamRecorderApp/StreamRecorder/releases/latest">GitHub Releases</a>.</li>
+<li>Close StreamRecorder completely, including the tray icon.</li>
+<li>Run the installer.</li>
+<li>Open the app and confirm the version in <strong>System</strong>.</li>
+</ol>
+<p>Your configuration and recordings remain in the data folder.</p>
+<h2 id="for-maintainers">For maintainers<a class="anchor" href="#for-maintainers" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>The build workflow (<code>.github/workflows/build.yml</code>) runs on every push to <code>main</code> or <code>dev</code> and
+produces installers as artifacts. A pushed tag creates a release:</p>
+<ul>
+<li>a tag with a hyphen (<code>0.10.0-beta.1</code>) creates a <strong>pre-release</strong>;</li>
+<li>a plain tag (<code>0.10.0</code>) creates a <strong>stable release</strong>.</li>
+</ul>
+<p>Before publishing, keep the version in sync in:</p>
+<ul>
+<li><code>app/package.json</code></li>
+<li><code>app/package-lock.json</code> (two places)</li>
+<li><code>app/src-tauri/tauri.conf.json</code></li>
+</ul>
+<p>The private signing key is stored as the <code>TAURI_SIGNING_PRIVATE_KEY</code> secret. The public key is in
+the Tauri configuration.</p>
+<h2 id="troubleshooting">Troubleshooting<a class="anchor" href="#troubleshooting" aria-hidden="true" tabindex="-1">#</a></h2>
+<h3 id="update-available-never-appears">“Update available” never appears<a class="anchor" href="#update-available-never-appears" aria-hidden="true" tabindex="-1">#</a></h3>
+<ul>
+<li>Check that the app can reach GitHub.</li>
+<li>Try <strong>Check for updates</strong> in <strong>System</strong>.</li>
+<li>Switch between Stable and Beta and check again.</li>
+<li>Confirm the installed version is lower than the latest release.</li>
+</ul>
+<h3 id="the-download-finishes-but-the-install-fails">The download finishes but the install fails<a class="anchor" href="#the-download-finishes-but-the-install-fails" aria-hidden="true" tabindex="-1">#</a></h3>
+<ul>
+<li>Close the app and the tray icon, then run the installer manually.</li>
+<li>On Windows, check antivirus quarantine.</li>
+<li>On Linux, use the package for your distribution instead of the AppImage.</li>
+</ul>
+<h3 id="the-app-says-the-signature-is-invalid">The app says the signature is invalid<a class="anchor" href="#the-app-says-the-signature-is-invalid" aria-hidden="true" tabindex="-1">#</a></h3>
+<p>Do not install that file. Download it again from the official release page. If the problem
+persists, open an issue with the version, operating system and the log.</p>
+
+    </article>
+    <nav class="prevnext">
+    <a href="settings.html" class="prev"><span>← Previous</span>Settings</a>
+    <a href="platforms/chaturbate.html" class="next"><span>Next →</span>How to record a Chaturbate stream</a>
+  </nav>
+    <div class="edit-link">Found an error? <a href="https://github.com/StreamRecorderApp/StreamRecorder/edit/main/website/docs/updates.md" target="_blank" rel="noopener">Edit this page on GitHub</a></div>
+  </div>
+  <aside class="toc" aria-label="On this page">
+    <div class="toc-title">On this page</div>
+    <ul><li class="toc-h2"><a href="#checking-for-updates">Checking for updates</a></li><li class="toc-h2"><a href="#channels">Channels</a></li><li class="toc-h2"><a href="#what-happens-during-an-update">What happens during an update</a></li><li class="toc-h2"><a href="#linux">Linux</a></li><li class="toc-h2"><a href="#manual-update">Manual update</a></li><li class="toc-h2"><a href="#for-maintainers">For maintainers</a></li><li class="toc-h2"><a href="#troubleshooting">Troubleshooting</a></li><li class="toc-h3"><a href="#update-available-never-appears">“Update available” never appears</a></li><li class="toc-h3"><a href="#the-download-finishes-but-the-install-fails">The download finishes but the install fails</a></li><li class="toc-h3"><a href="#the-app-says-the-signature-is-invalid">The app says the signature is invalid</a></li></ul>
+  </aside>
+</div>
+<footer class="site-footer">
+  <div class="footer-inner">
+    <div class="footer-col">
+      <div class="footer-brand"><img src="../img/icon.png" alt="" width="24" height="24">StreamRecorder</div>
+      <p>Open-source live stream recorder for Chaturbate, Stripchat, AmateurTV and CamSoda. Watches, records and renders to a local library. GPL-3.0, no account, no cloud.</p>
+    </div>
+    <div class="footer-col">
+      <h4>Documentation</h4>
+      <a href="intro.html">Overview</a>
+      <a href="install.html">Install</a>
+      <a href="quickstart.html">Quick start</a>
+      <a href="recording.html">Recording</a>
+      <a href="live-viewer.html">Live viewer</a>
+      <a href="configuration.html">Configuration</a>
+    </div>
+    <div class="footer-col">
+      <h4>Platform guides</h4>
+      <a href="platforms/chaturbate.html">Chaturbate</a>
+      <a href="platforms/stripchat.html">Stripchat</a>
+      <a href="platforms/amateurtv.html">AmateurTV</a>
+      <a href="platforms/camsoda.html">CamSoda</a>
+      <a href="server.html">Server / Docker</a>
+    </div>
+    <div class="footer-col">
+      <h4>Project</h4>
+      <a href="../index.html">Home</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases" target="_blank" rel="noopener">Releases</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+      <a href="https://github.com/StreamRecorderApp/StreamRecorder/issues" target="_blank" rel="noopener">Issues</a>
+    </div>
+  </div>
+  <div class="footer-bottom"><span>© 2026 StreamRecorder · GPL-3.0</span><span>Website prototype — built with Docusaurus in production</span></div>
+</footer>
+<div class="search-overlay" id="search-overlay" role="dialog" aria-modal="true" aria-labelledby="search-title" aria-hidden="true">
+  <div class="search-dialog">
+    <h2 class="sr-only" id="search-title">Search documentation</h2>
+    <div class="search-top"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg><input type="search" name="q" placeholder="Search the wiki…" aria-label="Search documentation" autocomplete="off" spellcheck="false"><kbd>Esc</kbd></div>
+    <div class="search-results"></div>
+    <div class="sr-only" id="search-live" aria-live="polite"></div>
+    <div class="search-foot"><span><kbd>↑</kbd><kbd>↓</kbd> navigate</span><span><kbd>↵</kbd> open</span><span><kbd>/</kbd> or <kbd>Ctrl K</kbd> search</span></div>
+  </div>
+</div>
+<script src="../assets/js/search-index.js"></script>
+<script src="../assets/js/site.js"></script>
+</body>
+</html>
