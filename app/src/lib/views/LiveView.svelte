@@ -13,15 +13,12 @@
   const e = $derived(app.engine!);
 
   // ---------- filtros
-  type F = "all" | "rec" | "online" | "offline" | "paused";
-  let filter = $state<F>((sessionStorage.getItem("sr_live_f") as F) ?? "all");
   let q = $state(sessionStorage.getItem("sr_filter") ?? "");
   let plat = $state(sessionStorage.getItem("sr_live_p") ?? "");
   let order = $state<"prio" | "name" | "platform">((sessionStorage.getItem("sr_live_o") as "prio" | "name" | "platform") ?? "platform");
   let view = $state<"cards" | "table">((() => { try { return localStorage.getItem("sr_live_view") === "table" ? "table" : "cards"; } catch { return "cards"; } })());
   function setView(v: "cards" | "table") { view = v; try { localStorage.setItem("sr_live_view", v); } catch { /* sin almacenamiento */ } }
   $effect(() => {
-    sessionStorage.setItem("sr_live_f", filter);
     sessionStorage.setItem("sr_filter", q);
     sessionStorage.setItem("sr_live_p", plat);
     sessionStorage.setItem("sr_live_o", order);
@@ -53,8 +50,6 @@
   })));
   const recAll = $derived(e.active.map((r) => ({ r, s: parseSession(r.name), m: modelOf(r.name) })));
   const onlineAll = $derived(e.models.filter((m) => ONLINE.includes(m.state)));
-  const offlineAll = $derived(e.models.filter((m) => !m.paused && m.state !== "Grabando" && !ONLINE.includes(m.state)));
-  const pausedAll = $derived(e.models.filter((m) => m.paused));
 
   const recList = $derived(
     recAll.filter((x) => match({ user: x.s.user, platform: x.s.platform }))
@@ -63,27 +58,15 @@
         || a.s.user.localeCompare(b.s.user, localeTag(i18n.lang), { sensitivity: "base" })),
   );
   const onlineList = $derived(onlineAll.filter(match).sort(byOrder));
-  const offlineList = $derived(offlineAll.filter(match).sort(byOrder));
-  const pausedList = $derived(pausedAll.filter(match).sort(byOrder));
-  const show = (g: F) => filter === "all" || filter === g;
   const recOf = (m: Model) => activeByModel.get(modelKey(m.platform, m.user)) ?? null;
   const isRec = (m: Model) => !!recOf(m) || m.state === "Grabando";
   const isOnline = (m: Model) => ONLINE.includes(m.state);
-  const isOffline = (m: Model) => !m.paused && !isRec(m) && !isOnline(m);
   const stateCls = (s: string) => ({ Grabando: "live", "En espera (límite)": "wait", "No grabable": "blocked", Pausado: "paused" })[s] ?? "";
 
   type TableRow = { m: Model; rec: ActiveRec | null };
-  const tableRows = $derived.by(() => {
-    const list = e.models.filter((m) => {
-      if (!match(m)) return false;
-      if (filter === "rec") return isRec(m);
-      if (filter === "online") return isOnline(m);
-      if (filter === "offline") return isOffline(m);
-      if (filter === "paused") return m.paused;
-      return true;
-    });
-    return list.sort(byOrder).map((m) => ({ m, rec: recOf(m) }));
-  });
+  const tableRows = $derived.by(() =>
+    e.models.filter((m) => (isRec(m) || isOnline(m)) && match(m)).sort(byOrder).map((m) => ({ m, rec: recOf(m) })),
+  );
 
   // Con "Orden: plataforma" cada lista se parte en secciones con el nombre de la plataforma
   type Group<T> = { platform: string; items: T[] };
@@ -102,8 +85,6 @@
   };
   const recGroups = $derived(grouped(recList, (x) => platformName(x.s.platform || "—")));
   const onlineGroups = $derived(grouped(onlineList, (m) => platformName(m.platform)));
-  const offlineGroups = $derived(grouped(offlineList, (m) => platformName(m.platform)));
-  const pausedGroups = $derived(grouped(pausedList, (m) => platformName(m.platform)));
   const tableGroups = $derived(grouped(tableRows, (x) => platformName(x.m.platform)));
 
   // ---------- fotos de perfil guardadas (se descargan al abrir la ficha de cada una)
@@ -200,7 +181,7 @@
   function pickAll() {
     const all = view === "table"
       ? tableRows.map((x) => x.m.key)
-      : [...onlineList, ...offlineList, ...pausedList].map((m) => m.key);
+      : onlineList.map((m) => m.key);
     if (all.length && all.every((k) => picked.has(k))) all.forEach((k) => picked.delete(k));
     else all.forEach((k) => picked.add(k));
   }
@@ -242,7 +223,6 @@
     const when = lastSeen[m.key.toLowerCase()];
     return when ? t("live.recordedAgo", { when: since(when) }) : t("live.noVideosYet");
   };
-  const counts = $derived({ all: e.models.length, rec: e.active.length, online: onlineAll.length, offline: offlineAll.length, paused: pausedAll.length });
 </script>
 
 <div class="liveview">
@@ -302,12 +282,6 @@
     {/if}
 
     <div class="chips">
-      <button class="chip" class:on={filter === "all"} onclick={() => (filter = "all")}>{t("live.all")} <span class="c">{counts.all}</span></button>
-      <button class="chip" class:on={filter === "rec"} onclick={() => (filter = "rec")}><span class="sd" style:background="var(--live)"></span>{t("live.recording")} <span class="c">{counts.rec}</span></button>
-      <button class="chip" class:on={filter === "online"} onclick={() => (filter = "online")}><span class="sd" style:background="var(--amber)"></span>{t("live.onlineNotRecording")} <span class="c">{counts.online}</span></button>
-      <button class="chip" class:on={filter === "offline"} onclick={() => (filter = "offline")}><span class="sd" style:background="var(--faint)"></span>{t("live.offline")} <span class="c">{counts.offline}</span></button>
-      <button class="chip" class:on={filter === "paused"} onclick={() => (filter = "paused")}>{t("live.paused")} <span class="c">{counts.paused}</span></button>
-      <span class="vs"></span>
       <select bind:value={plat} class:on={plat} aria-label={t("live.platformAria")}>
         <option value="">{t("live.allPlatforms")}</option>
         {#each ["chaturbate", "stripchat", "amateurtv", "camsoda"] as p}<option value={p}>{platformName(p)}</option>{/each}
@@ -385,10 +359,9 @@
           </div>
         {/each}
         {#if !tableRows.length}
-          <div class="none">{e.models.length ? t("models.noMatch") : t("live.noModels")}</div>
+          <div class="none">{!e.active.length ? (e.recording.enabled ? t("live.noneNow") : t("live.watchStoppedHint")) : t("models.noMatch")}</div>
         {/if}
       {:else}
-      {#if show("rec")}
         <h2 class="sec">{t("live.recording")} <span class="c">{recList.length}</span><span class="line"></span></h2>
         {#if recList.length}
           {#each recGroups as g (g.platform)}
@@ -420,87 +393,32 @@
             {/each}
             </div>
           {/each}
-        {:else}
-          <div class="none">{e.recording.enabled ? t("live.noneNow") : t("live.watchStoppedHint")}</div>
+        {:else if !onlineList.length}
+          <div class="none">{e.active.length ? t("models.noMatch") : (e.recording.enabled ? t("live.noneNow") : t("live.watchStoppedHint"))}</div>
         {/if}
-      {/if}
 
-      {#if show("online") && onlineList.length}
-        <h2 class="sec">{t("live.onlineNotRecording")} <span class="c">{onlineList.length}</span><span class="line"></span></h2>
-        {#each onlineGroups as g (g.platform)}
-          {#if g.platform}<h3 class="sec plat-sec">{g.platform} <span class="c">{g.items.length}</span><span class="line"></span></h3>{/if}
-          <div class="rows">
-          {#each g.items as m (m.key)}
-            <div class="orow">
-              {#if selecting}<button class="pick" class:on={picked.has(m.key)} onclick={() => togglePick(m.key)} aria-label={t("live.select")}>{#if picked.has(m.key)}<Icon name="check" size={12} />{/if}</button>{/if}
-              {#if avatars.has(m.key.toLowerCase())}<img class="av" src={avatarUrl(m)} alt="" loading="lazy" />{:else}<span class="av" style:--h={hue(m.user)}>{initials(m.user)}</span>{/if}
-              <div class="grow">
-                <div class="row"><button class="link nm ellipsis" onclick={() => openSheet(m.key)}>{m.user}</button><span class="plat-tag {m.platform.toLowerCase()}">{platformName(m.platform)}</span></div>
-                <div class="why">{m.state === "No grabable" ? (m.reason ?? t("live.cannotRecord")) : t("live.waitingLimit", { n: e.recording.limit })}</div>
-              </div>
-              {#if m.state === "En espera (límite)" && (m.priority ?? 1) < 2}
-                <button class="sm" title={t("live.priorityHint")} onclick={() => setPriority(m, 2)}><Icon name="prio-high" size={14} />{t("live.givePriority")}</button>
-              {/if}
-              <ModelMenu {m} />
-            </div>
-          {/each}
-          </div>
-        {/each}
-      {/if}
-
-      {#if show("offline")}
-        <h2 class="sec">{t("live.offline")} <span class="c">{offlineList.length}</span><span class="line"></span></h2>
-        {#if offlineList.length}
-          {#each offlineGroups as g (g.platform)}
+        {#if onlineList.length}
+          <h2 class="sec">{t("live.onlineNotRecording")} <span class="c">{onlineList.length}</span><span class="line"></span></h2>
+          {#each onlineGroups as g (g.platform)}
             {#if g.platform}<h3 class="sec plat-sec">{g.platform} <span class="c">{g.items.length}</span><span class="line"></span></h3>{/if}
-            <div class="off-grid">
+            <div class="rows">
             {#each g.items as m (m.key)}
-              <div class="oc" class:out={m.state === "Fuera del modo solo"}>
+              <div class="orow">
                 {#if selecting}<button class="pick" class:on={picked.has(m.key)} onclick={() => togglePick(m.key)} aria-label={t("live.select")}>{#if picked.has(m.key)}<Icon name="check" size={12} />{/if}</button>{/if}
                 {#if avatars.has(m.key.toLowerCase())}<img class="av" src={avatarUrl(m)} alt="" loading="lazy" />{:else}<span class="av" style:--h={hue(m.user)}>{initials(m.user)}</span>{/if}
-                <div class="t">
-                  <button class="link nm ellipsis" onclick={() => openSheet(m.key)}>{m.user}</button>
-                  <small><span class="plat-tag {m.platform.toLowerCase()}">{platformName(m.platform)}</span> <span class="ellipsis">{m.state === "Fuera del modo solo" ? t("live.outOfFocus") : lastOf(m)}</span></small>
+                <div class="grow">
+                  <div class="row"><button class="link nm ellipsis" onclick={() => openSheet(m.key)}>{m.user}</button><span class="plat-tag {m.platform.toLowerCase()}">{platformName(m.platform)}</span></div>
+                  <div class="why">{m.state === "No grabable" ? (m.reason ?? t("live.cannotRecord")) : t("live.waitingLimit", { n: e.recording.limit })}</div>
                 </div>
-                <span class="mk">
-                  {#if m.priority === 2}<span class="prio-hi" title={t("live.highPriority")}><Icon name="prio-high" size={14} /></span>{/if}
-                  {#if m.priority === 0}<span title={t("live.lowPriority")}><Icon name="prio-low" size={14} /></span>{/if}
-                  {#if m.notify}<span title={t("live.notifies")}><Icon name="bell" size={14} /></span>{/if}
-                </span>
+                {#if m.state === "En espera (límite)" && (m.priority ?? 1) < 2}
+                  <button class="sm" title={t("live.priorityHint")} onclick={() => setPriority(m, 2)}><Icon name="prio-high" size={14} />{t("live.givePriority")}</button>
+                {/if}
                 <ModelMenu {m} />
               </div>
             {/each}
             </div>
           {/each}
-        {:else}
-          <div class="none">{t("live.none")}</div>
         {/if}
-      {/if}
-
-      {#if show("paused") && pausedList.length}
-        <h2 class="sec">{t("live.paused")} <span class="c">{pausedList.length}</span><span class="line"></span></h2>
-        {#each pausedGroups as g (g.platform)}
-          {#if g.platform}<h3 class="sec plat-sec">{g.platform} <span class="c">{g.items.length}</span><span class="line"></span></h3>{/if}
-          <div class="off-grid paused">
-          {#each g.items as m (m.key)}
-            <div class="oc">
-              {#if selecting}<button class="pick" class:on={picked.has(m.key)} onclick={() => togglePick(m.key)} aria-label={t("live.select")}>{#if picked.has(m.key)}<Icon name="check" size={12} />{/if}</button>{/if}
-              {#if avatars.has(m.key.toLowerCase())}<img class="av" src={avatarUrl(m)} alt="" loading="lazy" />{:else}<span class="av" style:--h={hue(m.user)}>{initials(m.user)}</span>{/if}
-              <div class="t">
-                <button class="link nm ellipsis" onclick={() => openSheet(m.key)}>{m.user}</button>
-                <small><span class="plat-tag {m.platform.toLowerCase()}">{platformName(m.platform)}</span> {lastOf(m)}</small>
-              </div>
-              <button class="ghost" title={t("live.resume")} onclick={async () => report(await post("/api/model", { action: "pause", platform: m.platform, username: m.user }))}><Icon name="play" size={15} /></button>
-              <ModelMenu {m} />
-            </div>
-          {/each}
-          </div>
-        {/each}
-      {/if}
-
-      {#if !e.models.length}
-        <div class="none">{t("live.noModels")}</div>
-      {/if}
       {/if}
     </div>
   </div>
@@ -531,7 +449,6 @@
 
   .rec-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; }
   .rc { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
-  .rc.on { border-color: var(--accent); }
   .shot { all: unset; cursor: pointer; display: block; position: relative; aspect-ratio: 16/9; width: 100%; background: var(--thumb-bg); }
   .shot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .nothumb { position: absolute; inset: 0; display: grid; place-items: center; color: #8b95a3; font-size: 12px; }
@@ -546,19 +463,8 @@
   .rows { display: flex; flex-direction: column; gap: 6px; }
   .orow { display: flex; align-items: center; gap: 12px; padding: 9px 10px 9px 12px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--border); }
   .why { color: var(--muted); font-size: 13px; }
-
-  .av { width: 32px; height: 32px; border-radius: 50%; flex-shrink: 0; display: grid; place-items: center; font-size: 11.5px; font-weight: 700; letter-spacing: .02em;
-    color: hsl(var(--h) 45% 82%); background: hsl(var(--h) 28% 22%); }
-  .off-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
-  .oc { display: flex; align-items: center; gap: 10px; padding: 7px 4px 7px 10px; border-radius: var(--radius); border: 1px solid var(--line); background: rgba(20, 23, 28, .55); min-width: 0; }
-  .oc:hover { background: var(--panel); border-color: var(--border); }
+  .av { width: 32px; height: 32px; border-radius: 50%; flex-shrink: 0; display: grid; place-items: center; font-size: 11.5px; font-weight: 700; letter-spacing: .02em; color: hsl(var(--h) 45% 82%); background: hsl(var(--h) 28% 22%); }
   img.av { object-fit: cover; background: var(--thumb-bg); }
-  .oc .av { filter: saturate(.4); opacity: .85; }
-  .oc.out > :not(.menu) { opacity: .55; }
-  .oc .t { flex: 1; min-width: 0; }
-  .oc .t small { display: flex; align-items: center; gap: 6px; color: var(--faint); font-size: 12px; white-space: nowrap; overflow: hidden; }
-  .mk { display: flex; gap: 3px; color: var(--faint); }
-  .off-grid.paused .oc > :not(.menu) { opacity: .7; }
 .bulkbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 10px; padding: 8px 10px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--accent); }
 .bulkbar b { font-size: 13px; }
 .pick { width: 18px; height: 18px; flex-shrink: 0; padding: 0; border-radius: 5px; border: 1px solid var(--border); background: transparent; color: #fff; display: grid; place-items: center; }
