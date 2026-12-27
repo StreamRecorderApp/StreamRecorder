@@ -100,12 +100,38 @@ const config = {
         {
           name: 'description',
           content:
-            'Documentation for StreamRecorder 0.14: a live stream recorder for Chaturbate, Stripchat, AmateurTV and CamSoda, with the Ledger workspace, a nine-camera live viewer, a local library and GPU rendering.',
+            'Documentation for StreamRecorder: an open-source live stream recorder for Chaturbate, Stripchat, AmateurTV and CamSoda, with the Ledger workspace, a nine-camera live viewer, a local library and GPU rendering.',
         },
         {
           name: 'keywords',
           content:
-            'StreamRecorder, live stream recorder, Chaturbate recorder, Stripchat recorder, AmateurTV, CamSoda, NVENC, AMF, Quick Sync, VA-API, VideoToolbox, Tauri, Ledger, live viewer, English, Spanish',
+            'StreamRecorder, live stream recorder, automatic stream recorder, record live streams, Chaturbate recorder, Stripchat recorder, AmateurTV recorder, CamSoda recorder, open source, self-hosted, local, Windows, macOS, Linux, NVENC, AMF, Quick Sync, VA-API, VideoToolbox, Tauri, Ledger, live viewer, English, Spanish',
+        },
+        {
+          property: 'og:type',
+          content: 'website',
+        },
+        {
+          property: 'og:site_name',
+          content: 'StreamRecorder',
+        },
+        {
+          property: 'og:image:alt',
+          content:
+            'StreamRecorder — open-source live stream recorder for Chaturbate, Stripchat, AmateurTV and CamSoda',
+        },
+        {
+          property: 'og:image:width',
+          content: '1920',
+        },
+        {
+          property: 'og:image:height',
+          content: '1080',
+        },
+        {
+          name: 'twitter:image:alt',
+          content:
+            'StreamRecorder — open-source live stream recorder for Chaturbate, Stripchat, AmateurTV and CamSoda',
         },
       ],
       colorMode: {

@@ -16,8 +16,9 @@ const STRUCTURED_DATA = {
   downloadUrl: `${REPO}/releases/latest`,
   applicationCategory: 'MultimediaApplication',
   operatingSystem: 'Windows, macOS, Linux',
+  screenshot: 'https://streamrecorderapp.github.io/StreamRecorder/img/showreel-poster.jpg',
   description:
-    'Open-source desktop app that records live streams from Chaturbate, Stripchat, AmateurTV and CamSoda, with a Ledger workspace, a nine-camera live viewer, a local library and GPU rendering.',
+    'Open-source desktop app that records public live streams from Chaturbate, Stripchat, AmateurTV and CamSoda, with a Ledger workspace, a nine-camera live viewer, a local library and GPU rendering.',
   license: 'https://www.gnu.org/licenses/gpl-3.0.html',
   offers: {
     '@type': 'Offer',
@@ -1035,8 +1036,8 @@ function Closing() {
 export default function Home() {
   return (
     <Layout
-      title="Every live stream, kept."
-      description="StreamRecorder is a free, open-source desktop app that records public live streams from Chaturbate, Stripchat, AmateurTV and CamSoda into a local library."
+      title="Open-source live stream recorder"
+      description="Free open-source desktop app that records public Chaturbate, Stripchat, AmateurTV and CamSoda live streams automatically into a local MP4 library."
     >
       <Head>
         <script type="application/ld+json">{JSON.stringify(STRUCTURED_DATA)}</script>

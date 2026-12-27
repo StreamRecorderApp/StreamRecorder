@@ -44,6 +44,7 @@ const STRUCTURED_DATA = {
       downloadUrl: `${REPO}/releases/latest`,
       applicationCategory: 'MultimediaApplication',
       operatingSystem: 'Windows, macOS, Linux',
+      screenshot: 'https://streamrecorderapp.github.io/StreamRecorder/img/showreel-poster.jpg',
       description:
         'Free open-source app that automatically records public live streams from Chaturbate, Stripchat, AmateurTV and CamSoda and saves them as MP4.',
       license: 'https://www.gnu.org/licenses/gpl-3.0.html',
@@ -428,8 +429,8 @@ function FaqSection() {
 export default function RecordLiveStreams() {
   return (
     <Layout
-      title="Record Chaturbate, Stripchat and AmateurTV live streams"
-      description="Free open-source app that automatically records public live streams from Chaturbate, Stripchat, AmateurTV and CamSoda as MP4 files, with a local library and a player."
+      title="Record Chaturbate, Stripchat, AmateurTV & CamSoda"
+      description="Free open-source app that automatically records public streams from Chaturbate, Stripchat, AmateurTV and CamSoda as MP4 files in a local library."
     >
       <Head>
         <script type="application/ld+json">{JSON.stringify(STRUCTURED_DATA)}</script>

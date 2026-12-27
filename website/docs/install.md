@@ -1,10 +1,17 @@
 ---
-title: Install
+title: Install guide
+sidebar_label: Install
 sidebar_position: 2
-description: Install StreamRecorder on Windows, macOS or Linux, and find the folders it uses.
+description: Download and install StreamRecorder on Windows, macOS or Linux, including first launch, package managers and data folders.
+keywords:
+  - install StreamRecorder
+  - StreamRecorder download
+  - StreamRecorder Windows
+  - StreamRecorder macOS
+  - StreamRecorder Linux
 ---
 
-# Install
+# Install StreamRecorder
 
 ## Prebuilt installers
 
