@@ -1,6 +1,8 @@
-from core.postprocess import SESSION_RE, PostProcessor, clean_model_key, parse_session_name
+from core.postprocess import SESSION_RE, PostProcessor, clean_model_key, format_session_time, parse_session_name
 import asyncio
+from datetime import datetime, timedelta, timezone
 import json
+import time
 from types import SimpleNamespace
 
 
@@ -36,6 +38,69 @@ def _post(tmp_path):
         "settings": {"merge_gap_minutes": 10, "min_recording_seconds": 0},
     })
     return PostProcessor(cfg)
+
+
+def test_parse_session_name_uses_the_embedded_timezone_offset():
+    """El sufijo +01_00 manda aunque el sistema esté en otra zona horaria (issue #19)."""
+    parsed = parse_session_name("Modelo-Chaturbate-2026-12-27T00_29_19+01_00.mp4")
+    assert parsed is not None
+    expected = datetime(2026, 12, 27, 0, 29, 19, tzinfo=timezone(timedelta(hours=1))).timestamp()
+    assert parsed[1] == expected
+    negative = parse_session_name("Modelo-Stripchat-2026-12-26T19_29_19-05_00")
+    assert negative is not None
+    assert negative[1] == datetime(2026, 12, 26, 19, 29, 19,
+                                   tzinfo=timezone(timedelta(hours=-5))).timestamp()
+    assert format_session_time(expected, "Modelo-Chaturbate-2026-12-27T00_29_19+01_00") == \
+        "2026-12-27T00_29_19"
+
+
+def test_finalize_closes_immediately_when_watching_is_stopped(tmp_path):
+    post = _post(tmp_path)
+    video = tmp_path / "UserA-Stripchat-2026-12-27T00_00_00+01_00.mp4"
+    video.write_bytes(b"x")
+    now = time.time()
+    (tmp_path / ".render_candidates.json").write_text(json.dumps([{
+        "path": str(video), "model": "stripchat::usera", "start": now - 5, "duration": 2.0,
+        "w": 1280, "h": 720, "codec": "h264", "session": video.stem,
+    }]), encoding="utf-8")
+    calls = []
+
+    def fake_close(chain, min_secs, job=None):
+        calls.append(chain)
+        return "ok"
+
+    post._close_chain = fake_close
+    assert post.finalize(set(), watching=True) == []
+    assert calls == []
+    assert post.finalize(set(), watching=False) == ["ok"]
+    assert len(calls) == 1
+
+
+def test_merged_chain_calls_on_merged_callback(tmp_path):
+    post = _post(tmp_path)
+    first = tmp_path / "Modelo-Stripchat-2026-12-27T00_00_00+01_00.mp4"
+    second = tmp_path / "Modelo-Stripchat-2026-12-27T00_05_00+01_00.mp4"
+    first.write_bytes(b"x")
+    second.write_bytes(b"y")
+    chain = [{
+        "path": str(first), "model": "stripchat::modelo", "start": 1000.0, "duration": 300.0,
+        "w": 1280, "h": 720, "codec": "h264", "session": first.stem,
+        "username": "Modelo", "platform": "Stripchat",
+    }, {
+        "path": str(second), "model": "stripchat::modelo", "start": 1300.0, "duration": 120.0,
+        "w": 1280, "h": 720, "codec": "h264", "session": second.stem,
+        "username": "Modelo", "platform": "Stripchat",
+    }]
+    post._concat = lambda files, target, job=None: 420.0
+    merged = []
+    post.on_merged = lambda target, pieces, total: merged.append((target, pieces, total))
+
+    post._close_chain(chain, 0)
+
+    assert len(merged) == 1
+    assert merged[0][0] == first
+    assert merged[0][1] == [first, second]
+    assert merged[0][2] == 420.0
 
 
 def test_finalize_tracks_active_and_queued_merges(tmp_path):

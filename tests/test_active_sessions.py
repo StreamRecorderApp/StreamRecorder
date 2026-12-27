@@ -108,6 +108,28 @@ def test_recupera_temporales_de_la_carpeta_anterior(tmp_path):
     assert queued == {str(old_dir), str(cur_dir)}
 
 
+def test_elimina_temporal_huerfano_que_ya_tiene_video_final(tmp_path):
+    cm = ConfigManager(tmp_path / "config.yaml")
+    cur = tmp_path / "actual"
+    cur.mkdir()
+    out = tmp_path / "out"
+    out.mkdir()
+    cm.data["paths"]["temp_dir"] = str(cur)
+    cm.data["paths"]["output_dir"] = str(out)
+    cm.save()
+    sdir = _old_session(cur, "Modelo-Chaturbate-2026-12-17T21_00_00+01_00")
+    folder = out / "Modelo"
+    folder.mkdir()
+    (folder / f"{sdir.name}.mp4").write_bytes(b"video")
+    mgr = SimpleNamespace(active_sessions={}, session_dirs={}, render_progress={})
+    q = asyncio.Queue()
+
+    added = asyncio.run(wp.recover_orphan_temp_sessions(cm, mgr, q, idle_seconds=5.0))
+
+    assert added == []
+    assert not sdir.exists()
+
+
 def test_recupera_la_antigua_aunque_el_modelo_este_grabando_de_nuevo(tmp_path):
     cm = ConfigManager(tmp_path / "config.yaml")
     cur = tmp_path / "actual"

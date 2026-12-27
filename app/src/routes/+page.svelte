@@ -137,6 +137,7 @@
 
   onMount(() => {
     let unsub: (() => void) | null = null;
+    let wasConnected = false;
     const unlisten: Promise<() => void>[] = [];
     (async () => {
       await waitEngine();
@@ -153,7 +154,13 @@
       } catch {}
       unsub = subscribe({
         onState: (s) => (app.engine = s),
-        onConnection: (c) => (app.connected = c),
+        onConnection: (c) => {
+          // Al reconectar (o tras reiniciar/actualizar el motor) hay que volver a fijar el
+          // idioma: el motor arranca con el guardado y sin esto podía quedarse en castellano.
+          if (c && !wasConnected) initLang();
+          wasConnected = c;
+          app.connected = c;
+        },
         onNotify: (n) => {
           toast(`${n.title}: ${n.message}`, "ok", 7000, n.target ?? null);
           notify(n.title, n.message);
@@ -161,7 +168,10 @@
       });
     })();
     unlisten.push(listen("tray-toggle-recording", () => toggleRecording(false)));
-    unlisten.push(listen<string | null>("engine-status", (ev) => (app.engineError = ev.payload)));
+    unlisten.push(listen<string | null>("engine-status", (ev) => {
+      app.engineError = ev.payload;
+      if (!ev.payload) initLang();
+    }));
     return () => {
       unsub?.();
       unlisten.forEach((p) => p.then((f) => f()));

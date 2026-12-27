@@ -131,6 +131,29 @@ def test_runtime_logs_and_platform_reasons_are_english():
     assert i18n.tr("[+] Grabando: {name}", name="Modelo-Stripchat") == "[+] Grabando: Modelo-Stripchat"
 
 
+def test_english_warnings_use_warn_prefix():
+    i18n.set_language("en")
+    line = i18n.tr("[aviso] {session}: la lista de {track} devolvió {why}; se reintenta",
+                   session="S", track="video", why="HTTP 403")
+    assert line == "[warn] S: the video playlist returned HTTP 403; retrying"
+    note = i18n.tr("[i] {title}: {message}", title="Video ready", message="x.mp4")
+    assert note == "[i] Video ready: x.mp4"
+    i18n.set_language("es")
+    assert i18n.tr("[aviso] {session}: la lista de {track} devolvió {why}; se reintenta",
+                   session="S", track="video", why="HTTP 403").startswith("[aviso]")
+
+
+def test_engine_language_is_saved_in_app_state(tmp_path):
+    from core.app_state import AppState
+    path = tmp_path / "app_state.json"
+    state = AppState(path)
+    state.set_language("en")
+    state.set_recording_was_on(True)
+    loaded = AppState(path)
+    assert loaded.language == "en"
+    assert loaded.recording_was_on is True
+
+
 def test_english_catalog_has_no_duplicate_keys():
     import ast
     src = Path(i18n.__file__).read_text(encoding="utf-8")

@@ -10,7 +10,7 @@ en cola o renderizando) y ya pasó el margen de unión desde el final de su últ
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
@@ -22,15 +22,65 @@ from core import filenames
 from core import i18n
 
 SESSION_RE = re.compile(r"^(?P<user>.+)-(?P<plat>[A-Za-z]+)-(?P<ts>\d{4}-\d{2}-\d{2}T\d{2}_\d{2}_\d{2})")
+_OFFSET_RE = re.compile(r"^(?P<sign>[+-])(?P<hh>\d{2})_(?P<mm>\d{2})")
+
+
+def parse_session_offset(tail: str) -> timezone | None:
+    """' +01_00' del final del nombre -> timezone(+01:00); None si no hay sufijo válido.
+
+    El nombre de sesión lleva su propio desfase horario (el ajuste de la app), que puede no
+    coincidir con la zona horaria del sistema. Interpretar la hora sin ese desfase desplazaba
+    el inicio de los vídeos y retrasaba las uniones (issue #19).
+    """
+    m = _OFFSET_RE.match(str(tail or ""))
+    if not m:
+        return None
+    hours = int(m.group("hh"))
+    minutes = int(m.group("mm"))
+    if hours > 14 or minutes > 59:
+        return None
+    delta = timedelta(hours=hours, minutes=minutes)
+    if m.group("sign") == "-":
+        delta = -delta
+    return timezone(delta)
+
+
+def session_tail(name: str) -> tuple[re.Match | None, str]:
+    """Devuelve (match de SESSION_RE, texto que queda tras la marca de tiempo)."""
+    raw = Path(name).stem if name.endswith(".mp4") else str(name)
+    m = SESSION_RE.match(raw)
+    return m, (raw[m.end():] if m else "")
+
+
+def session_timezone(name: str) -> timezone | None:
+    """Zona horaria indicada por el sufijo del nombre de sesión, si la lleva."""
+    _, tail = session_tail(name)
+    return parse_session_offset(tail)
+
+
+def parse_session_timestamp(ts: str, tail: str = "") -> float:
+    """Epoch de la marca de tiempo de una sesión, respetando el desfase de su sufijo."""
+    naive = datetime.strptime(ts, "%Y-%m-%dT%H_%M_%S")
+    tz = parse_session_offset(tail)
+    if tz is not None:
+        return naive.replace(tzinfo=tz).timestamp()
+    return naive.timestamp()
+
+
+def format_session_time(epoch: float, reference_name: str) -> str:
+    """Formatea un epoch en la misma zona horaria que el nombre de sesión de referencia."""
+    tz = session_timezone(reference_name)
+    dt = datetime.fromtimestamp(float(epoch), tz) if tz is not None else datetime.fromtimestamp(float(epoch))
+    return dt.strftime("%Y-%m-%dT%H_%M_%S")
 
 
 def parse_session_name(name: str) -> tuple[str, float] | None:
     """'user-Platform-2026-11-22T17_08_44+01_00' -> ('platform::user', epoch_inicio)."""
-    m = SESSION_RE.match(Path(name).stem if name.endswith(".mp4") else name)
+    m, tail = session_tail(name)
     if not m:
         return None
     try:
-        start = datetime.strptime(m.group("ts"), "%Y-%m-%dT%H_%M_%S").timestamp()
+        start = parse_session_timestamp(m.group("ts"), tail)
     except ValueError:
         return None
     return f"{m.group('plat').lower()}::{m.group('user').lower()}", start
@@ -59,6 +109,8 @@ class PostProcessor:
         self._jobs: dict[str, dict] = {}
         self._jobs_lock = threading.Lock()
         self.notifier = None  # callable(title, message): avisa de un vídeo descartado
+        # callable(target, pieces, total_seconds): un vídeo final se unió a partir de varios trozos
+        self.on_merged = None
 
     def kill_all(self) -> None:
         """Corta las uniones en marcha (cierre de la app). Sus trozos vuelven a la lista y se unen al abrir."""
@@ -178,8 +230,11 @@ class PostProcessor:
         with self._jobs_lock:
             self._jobs.pop(job["id"], None)
 
-    def finalize(self, busy_models: set[str], force: bool = False) -> list[str]:
+    def finalize(self, busy_models: set[str], force: bool = False, watching: bool = True) -> list[str]:
         """Cierra las cadenas listas. `busy_models`: claves (normalizadas) con algo pendiente.
+
+        `watching=False` (vigilancia detenida): no puede llegar ningún trozo más, así que las
+        cadenas se cierran sin esperar el margen de unión.
         Devuelve mensajes de vídeos finales (para avisos)."""
         gap = max(0.0, float(self._settings.get("merge_gap_minutes", 10))) * 60
         min_secs = max(0.0, float(self._settings.get("min_recording_seconds", 0)))
@@ -212,7 +267,7 @@ class PostProcessor:
 
                 for chain in chains:
                     last_end = chain[-1]["start"] + chain[-1]["duration"]
-                    if not force and now - last_end < gap:
+                    if not force and watching and gap > 0 and now - last_end < gap:
                         keep.extend(chain)  # aún podría llegar otro trozo
                         continue
                     ready.append(chain)
@@ -278,6 +333,11 @@ class PostProcessor:
                 pass
             print(i18n.tr("[+] Unidos {n} trozos -> {name} ({dur})",
                           n=len(chain), name=target.name, dur=_fmt_dur(total)))
+            if callable(self.on_merged):
+                try:
+                    self.on_merged(target, [Path(c["path"]) for c in chain], total)
+                except Exception:
+                    pass
 
         if job is not None:
             job["stage"] = "finishing"

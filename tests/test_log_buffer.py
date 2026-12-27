@@ -48,6 +48,12 @@ def test_recent_without_limit_returns_the_whole_buffer():
     log_buffer.reset_for_tests()
 
 
+def test_english_warn_prefix_is_classified_as_warning():
+    assert log_buffer.classify("[warn] session: retrying") == "warn"
+    assert log_buffer.classify("[i] Video ready: x.mp4") == "info"
+    assert log_buffer.classify("[aviso] aviso en castellano") == "warn"
+
+
 def test_asyncio_connection_lost_callback_is_filtered_but_real_errors_pass():
     f = log_buffer._AsyncioNoiseFilter()
     noisy = logging.LogRecord(

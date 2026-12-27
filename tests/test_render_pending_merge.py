@@ -2,7 +2,7 @@ import json
 import time
 from pathlib import Path
 
-from web_panel import count_pending_merge_candidates
+from web_panel import count_pending_merge_candidates, pending_merge_candidates
 
 
 def _write_candidates(path: Path, items):
@@ -49,6 +49,26 @@ def test_pending_merge_gap_zero_only_counts_busy(tmp_path: Path):
 
     assert count_pending_merge_candidates(cand, busy_models=set(), gap_minutes=0, now=now) == 0
     assert count_pending_merge_candidates(cand, busy_models={"chaturbate::m1"}, gap_minutes=0, now=now) == 1
+
+
+def test_pending_merge_candidates_exposes_what_is_waiting(tmp_path: Path):
+    cand = tmp_path / ".render_candidates.json"
+    video = tmp_path / "CHATURBATE_[m1]_[2026-12-27T00_29_22+01_00].mp4"
+    video.write_bytes(b"x")
+    now = time.time()
+    _write_candidates(cand, [{
+        "path": str(video), "model": "chaturbate::m1", "start": now - 120, "duration": 10,
+        "session": "m1-Chaturbate-2026-12-27T00_29_22+01_00",
+        "username": "m1", "platform": "Chaturbate",
+    }])
+
+    items = pending_merge_candidates(cand, busy_models=set(), gap_minutes=10, now=now)
+
+    assert len(items) == 1
+    assert items[0]["username"] == "m1"
+    assert items[0]["platform"] == "Chaturbate"
+    assert items[0]["session"] == "m1-Chaturbate-2026-12-27T00_29_22+01_00"
+    assert 0 < items[0]["remaining"] <= 600
 
 
 def test_pending_merge_bad_file_returns_zero(tmp_path: Path):

@@ -126,6 +126,23 @@ def preview_filename(
     return format_filename(template, username, platform, start_dt, settings)
 
 
+_TAIL_OFFSET_RE = re.compile(r"^(?P<sign>[+-])(?P<hh>\d{2})_(?P<mm>\d{2})")
+
+
+def _tail_timezone(tail: str) -> timezone | None:
+    """Desfase explícito del sufijo del nombre (`+01_00`, `-03_00`...), si lo lleva."""
+    m = _TAIL_OFFSET_RE.match(str(tail or ""))
+    if not m:
+        return None
+    hours, minutes = int(m.group("hh")), int(m.group("mm"))
+    if hours > 14 or minutes > 59:
+        return None
+    delta = timedelta(hours=hours, minutes=minutes)
+    if m.group("sign") == "-":
+        delta = -delta
+    return timezone(delta)
+
+
 def parse_session_details(session_name: str, settings: dict | None = None) -> dict | None:
     """Descompone un nombre interno de sesión en usuario, plataforma y hora de inicio."""
     raw = str(session_name or "")
@@ -139,8 +156,12 @@ def parse_session_details(session_name: str, settings: dict | None = None) -> di
         return None
     username = m.group("user")
     platform = m.group("plat")
-    if settings is not None:
+    # El desfase incrustado en el nombre manda: puede no coincidir con la zona del sistema
+    # ni con los ajustes actuales (issue #19: los vídeos empezaban a contar una hora tarde).
+    tz = _tail_timezone(stem[m.end():])
+    if tz is None and settings is not None:
         tz, _ = _tz_and_label(settings)
+    if tz is not None:
         dt = naive.replace(tzinfo=tz)
         start = dt.timestamp()
     else:

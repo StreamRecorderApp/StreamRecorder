@@ -8,7 +8,7 @@ import threading
 import time
 
 ERROR_MARKERS = ("[!]", "[X]", "Traceback", "Error", "error:", "Exception")
-WARN_MARKERS = ("[aviso]", "[-]", "atascada", "Poco espacio")
+WARN_MARKERS = ("[aviso]", "[warn]", "[-]", "atascada", "stalled", "Poco espacio", "Low disk")
 
 MAX_LINES = 10000
 

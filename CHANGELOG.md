@@ -3,6 +3,29 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.14.1 - 2026-12-27
+
+### Fixed
+- Rendering / merge: session timestamps now honour the timezone offset stored in the filename
+  (`+01_00`, etc.) instead of the computer's local timezone. On machines whose timezone differed
+  from the app's filename offset, rendered videos looked like they had started in the future, so
+  the "N videos waiting…" banner stayed visible for hours and merges only ran later while the app
+  was idle (issue #19).
+- Rendering / merge: when watching is stopped, pending chains are closed and merged immediately
+  instead of waiting for the merge window (no more parts can arrive). Stopping watching now runs
+  the postprocessor right away (issue #19).
+- Rendering page: the waiting banner now lists the models/videos it refers to and how long each
+  one has left in the merge window (issue #19).
+- Rendering page: the Finished list now marks videos merged from several parts ("N parts merged"),
+  updates their duration and size, and removes the rows of the parts that were merged into the
+  final file (issue #19).
+- Temporary files: orphan temporary folders left behind after a successful render are now removed
+  instead of staying in the temp folder (issue #19).
+- Language / logs: English logs and warnings now use `[warn]` instead of the Spanish `[aviso]`,
+  and notifications are logged as information instead of warnings. The engine saves the chosen
+  language and the app re-sends it on reconnect, so notifications and log lines stay in English
+  after an engine restart or update (issue #19).
+
 ## 0.14.0 - 2026-12-27
 
 ### Added

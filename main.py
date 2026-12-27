@@ -11,7 +11,7 @@ import aiohttp
 from core.config_manager import ConfigManager, proxy_url
 from core.nvenc_worker import NvencWorker
 from core.session_manager import SessionManager
-from core.app_state import model_key
+from core.app_state import AppState, model_key
 from core import models_store
 from core import i18n
 from core.names import valid_username
@@ -263,7 +263,8 @@ async def _run_postprocess(post: PostProcessor, session_mgr: SessionManager, ren
     try:
         temp_root = Path(config_mgr.data["paths"]["temp_dir"])
         busy = busy_models(session_mgr, render_queue, temp_root)
-        finished = await asyncio.to_thread(post.finalize, busy)
+        watching = bool(getattr(session_mgr, "recording_enabled", True))
+        finished = await asyncio.to_thread(post.finalize, busy, watching=watching)
         if finished and config_mgr.data["settings"].get("notify_on_render", False):
             for msg in finished:
                 session_mgr.notify(i18n.tr("Vídeo listo"), msg, "view:render")
@@ -881,6 +882,14 @@ def _make_room(session_mgr: SessionManager, key: str, limit: int, username: str)
 
 async def main(start_recording: bool = False, port: int = 8085, host: str = "127.0.0.1"):
     log_buffer.install()
+    # El idioma elegido en la app se guarda para que los avisos y registros sigan en su
+    # idioma aunque el motor se reinicie (actualizaciones, «Reiniciar motor»...).
+    try:
+        saved_lang = AppState("app_state.json").language
+        if saved_lang:
+            i18n.set_language(saved_lang)
+    except Exception:
+        pass
     config_mgr = ConfigManager("config.yaml")
     if config_mgr.data["settings"].get("low_priority", True):
         # El motor (y sus ffmpeg, que heredan la prioridad) va por debajo de lo normal:
@@ -895,6 +904,23 @@ async def main(start_recording: bool = False, port: int = 8085, host: str = "127
     session_mgr.load_render_history()
     post = PostProcessor(config_mgr)
     post.notifier = session_mgr.notify
+
+    def on_merge_done(target: Path, pieces: list[Path], total: float) -> None:
+        try:
+            size_mb = target.stat().st_size / 1048576
+        except OSError:
+            size_mb = None
+
+        def apply() -> None:
+            session_mgr.record_merge(target, pieces, total, size_mb=size_mb)
+
+        loop = RUNTIME.get("loop")
+        if loop is not None and loop.is_running():
+            loop.call_soon_threadsafe(apply)
+        else:
+            apply()
+
+    post.on_merged = on_merge_done
     on_launch = str(config_mgr.data["settings"].get("recording_on_launch", "off")).lower()
     if start_recording or on_launch == "on" or (on_launch == "last" and session_mgr.state.recording_was_on):
         session_mgr.start_recording()

@@ -476,16 +476,26 @@ def register_api(
             _hist_paths.update(found)
         history = [{**{k: v for k, v in h.items() if k != "path"}, "p": _hist_paths.get(h.get("path"))} for h in hist]
         try:
-            def _pending_merges() -> int:
+            def _pending_merges() -> list[dict]:
                 busy = wp.busy_model_keys(session_mgr, render_queue, temp_root)
-                return wp.count_pending_merge_candidates(
+                return wp.pending_merge_candidates(
                     temp_root / ".render_candidates.json",
                     busy_models=busy,
                     gap_minutes=float(st.get("merge_gap_minutes", 10)),
                 )
-            pending_merge = await asyncio.to_thread(_pending_merges)
+            pending_merge_list = await asyncio.to_thread(_pending_merges)
         except Exception:
-            pending_merge = 0
+            pending_merge_list = []
+        pending_merge = len(pending_merge_list)
+        pending_merge_items = []
+        for c in pending_merge_list:
+            rem = c.get("remaining")
+            pending_merge_items.append({
+                "name": c.get("session") or Path(str(c.get("path") or "")).stem,
+                "user": c.get("username") or "",
+                "platform": c.get("platform") or "",
+                "remaining": round(float(rem)) if rem is not None else None,
+            })
 
         # Disco
         min_free = float(st.get("min_free_gb", 20))
@@ -518,6 +528,7 @@ def register_api(
                 "items": items,
                 "history": history,
                 "pending_merge": pending_merge,
+                "pending_merge_items": pending_merge_items,
                 "merge_gap_minutes": float(st.get("merge_gap_minutes", 10)),
                 "min_recording_seconds": float(st.get("min_recording_seconds", 0)),
             },
@@ -623,6 +634,12 @@ def register_api(
             session_mgr.stop_recording()
             print(i18n.tr("[~] Vigilancia y grabación DETENIDAS desde la app ({n} grabación(es) cortadas).",
                           n=n))
+            if post is not None:
+                try:
+                    import main as _main
+                    _main.schedule_postprocess(post, session_mgr, render_queue, config_mgr)
+                except Exception:
+                    pass
             return ok(i18n.tr("Vigilancia detenida.")
                        + (i18n.tr(" {n} grabación(es) cerrándose; pasarán a la cola de render.", n=n) if n else ""))
         return fail(i18n.tr("Acción desconocida."))
@@ -1529,6 +1546,10 @@ def register_api(
         """Idioma general del motor: la app lo fija al arrancar y al cambiarlo en Ajustes."""
         if request.method == "POST":
             code = i18n.set_language((await body(request)).get("lang"))
+            try:
+                session_mgr.state.set_language(code)
+            except Exception:
+                pass
         else:
             code = i18n.get_language()
         return web.json_response({"ok": True, "lang": code})

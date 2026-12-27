@@ -32,7 +32,20 @@
   </div>
 
   {#if r.pending_merge}
-    <div class="banner"><Icon name="render" size={16} /><span>{@html tp("render.pendingMerge", r.pending_merge)}</span></div>
+    <div class="banner-box">
+      <div class="banner"><Icon name="render" size={16} /><span>{@html tp("render.pendingMerge", r.pending_merge, { gap: r.merge_gap_minutes })}</span></div>
+      {#if r.pending_merge_items?.length}
+        <div class="banner-list" title={t("render.pendingMergeHint")}>
+          {#each r.pending_merge_items as p (p.name)}
+            {@const s = who(p.name)}
+            <span class="wait-chip">
+              <b>{p.user || s.user}</b>{#if p.platform || s.platform}<small>{p.platform || s.platform}</small>{/if}
+              {#if p.remaining != null}<em>~{Math.max(1, Math.ceil(p.remaining / 60))} min</em>{/if}
+            </span>
+          {/each}
+        </div>
+      {/if}
+    </div>
   {/if}
 
   <h2 class="sec">{t("render.now")} <span class="c">{now.length}</span><span class="line"></span></h2>
@@ -88,7 +101,14 @@
             {@const s = who(h.name)}
             <tr>
               <td><div class="row"><b class="ellipsis" title={h.name}>{s.user}</b>{#if s.platform}<span class="plat-tag {s.platform.toLowerCase()}">{s.platform}</span>{/if}</div></td>
-              <td>{#if h.ok}<span class="res ok"><Icon name="check" size={14} />{t("render.ready")}</span>{:else}<span class="res bad"><Icon name="alert" size={14} />{t("render.failed")}</span>{/if}</td>
+              <td>
+                <div class="res-cell">
+                  {#if h.ok}<span class="res ok"><Icon name="check" size={14} />{t("render.ready")}</span>{:else}<span class="res bad"><Icon name="alert" size={14} />{t("render.failed")}</span>{/if}
+                  {#if h.ok && h.parts && h.parts > 1}
+                    <span class="merged" title={t("render.mergedHint", { n: h.parts })}><Icon name="render" size={12} />{t("render.merged", { n: h.parts })}</span>
+                  {/if}
+                </div>
+              </td>
               <td class="n">{duration(h.video_secs)}</td>
               <td class="n">{duration(h.render_secs)}{h.video_secs && h.render_secs ? ` · ${(h.video_secs / h.render_secs).toFixed(1)}×` : ""}</td>
               <td class="n">{mb(h.size_mb)}</td>
@@ -106,8 +126,17 @@
 </div>
 
 <style>
-  .banner { display: flex; gap: 10px; align-items: center; padding: 9px 14px; border-radius: var(--radius); margin-bottom: 14px; background: var(--info-bg); border: 1px solid var(--accent-line); color: var(--info-text); font-size: 13.5px; }
+  .banner-box { margin-bottom: 14px; }
+  .banner { display: flex; gap: 10px; align-items: center; padding: 9px 14px; border-radius: var(--radius); background: var(--info-bg); border: 1px solid var(--accent-line); color: var(--info-text); font-size: 13.5px; }
   .banner :global(svg) { color: var(--accent); flex-shrink: 0; }
+  .banner-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; padding-left: 4px; }
+  .wait-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 999px; background: var(--panel); border: 1px solid var(--border); font-size: 12px; }
+  .wait-chip b { font-weight: 600; }
+  .wait-chip small { color: var(--muted); font-size: 11.5px; }
+  .wait-chip em { color: var(--muted); font-style: normal; font-size: 11px; }
+  .res-cell { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .merged { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+  .merged :global(svg) { color: var(--accent); }
   .none { color: var(--muted); font-size: 13.5px; padding: 2px; }
   .jobs { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 14px; }
   .job { padding: 14px 16px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }

@@ -80,6 +80,13 @@ def test_preview_and_session_details():
         "Modelo-Chaturbate-2026-12-16T16_11_03+01_00.mp4"
 
 
+def test_parse_session_details_honours_embedded_offset():
+    details = filenames.parse_session_details("Modelo-Chaturbate-2026-12-16T16_11_03+05_00", None)
+    assert details is not None
+    assert details["start"] == datetime(2026, 12, 16, 16, 11, 3,
+                                        tzinfo=timezone(timedelta(hours=5))).timestamp()
+
+
 def test_index_register_lookup_find_and_remove(tmp_path):
     out = tmp_path / "out"
     folder = out / "Modelo"

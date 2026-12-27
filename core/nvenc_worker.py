@@ -13,7 +13,7 @@ import uuid
 from core import encoders, filenames, hwaccel, i18n
 from core.encoders import CODECS
 from core.fmp4_fix import TimelineFixer, fixed_bytes, has_video, merge_fragments, scan_fragments
-from core.postprocess import SESSION_RE, parse_session_name
+from core.postprocess import SESSION_RE, format_session_time, parse_session_name
 
 
 def model_folder_name(formatted_name: str) -> str:
@@ -490,7 +490,7 @@ class NvencWorker:
         parsed = parse_session_name(formatted_name)
         if not m or not parsed:
             return f"{formatted_name}-parte"
-        ts = time.strftime("%Y-%m-%dT%H_%M_%S", time.localtime(parsed[1] + offset))
+        ts = format_session_time(parsed[1] + offset, formatted_name)
         return f"{m.group('user')}-{m.group('plat')}-{ts}{formatted_name[m.end():]}"
 
     async def _run_ffmpeg(self, cmd: list[str], feed=None, on_time=None) -> tuple[int, str]:

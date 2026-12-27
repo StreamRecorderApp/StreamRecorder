@@ -1415,8 +1415,13 @@ async def recover_orphan_temp_sessions(
                     continue
 
                 if _session_has_final_output(sdir, output_dir) and not (v_dir / "parts.json").exists():
+                    # Ya tiene vídeo final: la carpeta temporal solo quedó de un cierre a medias.
                     # Con tramos a medias sí se reintenta: los ya renderizados se saltan solos
                     # (con un máximo de intentos dentro del render).
+                    shutil.rmtree(sdir, ignore_errors=True)
+                    (root / ".thumbs" / f"{sdir.name}.jpg").unlink(missing_ok=True)
+                    print(i18n.tr("[i] Eliminada carpeta temporal ya renderizada: {name}",
+                                  name=sdir.name))
                     continue
 
                 cleanup_partial_renders(sdir)
@@ -2754,6 +2759,12 @@ def create_web_app(
         n = session_mgr.active_count()
         session_mgr.stop_recording()
         print(i18n.tr("[~] Vigilancia y grabación DETENIDAS desde el panel ({n} grabación(es) cortadas).", n=n))
+        if post is not None:
+            try:
+                import main as _main
+                _main.schedule_postprocess(post, session_mgr, render_queue, config_mgr)
+            except Exception:
+                pass
         msg = i18n.tr("Vigilancia detenida.")
         if n:
             msg += i18n.tr(" {n} grabación(es) cerrándose; pasarán a la cola de render.", n=n)
@@ -3241,7 +3252,7 @@ def create_web_app(
 
     async def library_trim(request: web.Request) -> web.Response:
         """Guarda el tramo [start, end] (segundos) como vídeo nuevo, sin recodificar."""
-        from core.postprocess import SESSION_RE
+        from core.postprocess import SESSION_RE, format_session_time
         out, tmp, ffmpeg = _lib_dirs()
         try:
             body = await request.json()
@@ -3259,7 +3270,7 @@ def create_web_app(
         new_start = v.start + start
         if m:
             # El recorte lleva la hora real de su inicio, así aparece bien ordenado en la Biblioteca
-            new_ts = time.strftime("%Y-%m-%dT%H_%M_%S", time.localtime(new_start))
+            new_ts = format_session_time(new_start, p.stem)
             rest = p.stem[m.end():].replace("-recorte", "")
             rest = re.sub(r"-\d+$", "", rest)
             base = f"{m.group('user')}-{m.group('plat')}-{new_ts}{rest}-recorte"
@@ -3440,27 +3451,28 @@ def busy_model_keys(session_mgr, render_queue, temp_root: Path) -> set[str]:
     return busy
 
 
-def count_pending_merge_candidates(
+def pending_merge_candidates(
     candidates_file: Path,
     *,
     busy_models: set[str],
     gap_minutes: float,
     now: float | None = None,
-) -> int:
-    """Cuenta vídeos renderizados que aún esperan poder unirse con otro trozo.
+) -> list[dict]:
+    """Vídeos renderizados que aún esperan poder unirse con otro trozo.
 
-    Solo cuenta candidatos existentes cuyo modelo sigue ocupado o cuyo margen de
-    unión todavía no venció. Así no se muestra el aviso cuando no hay nada pendiente.
+    Solo devuelve candidatos existentes cuyo modelo sigue ocupado o cuyo margen de
+    unión todavía no venció. Cada elemento incluye `remaining` (segundos que quedan
+    de margen, o None si el modelo sigue ocupado) y los datos para mostrarlo en la UI.
     """
     try:
         items = json.loads(candidates_file.read_text(encoding="utf-8"))
     except Exception:
-        return 0
+        return []
     if not isinstance(items, list):
-        return 0
+        return []
     gap = max(0.0, float(gap_minutes)) * 60
     ref = time.time() if now is None else float(now)
-    n = 0
+    out: list[dict] = []
     for c in items:
         if not isinstance(c, dict):
             continue
@@ -3469,9 +3481,30 @@ def count_pending_merge_candidates(
             continue
         model = str(c.get("model") or "")
         end = float(c.get("start") or 0.0) + float(c.get("duration") or 0.0)
-        if model in busy_models or (gap > 0 and ref - end < gap):
-            n += 1
-    return n
+        busy = model in busy_models
+        if busy or (gap > 0 and ref - end < gap):
+            remaining = None if busy else max(0.0, end + gap - ref)
+            out.append({
+                "path": str(path),
+                "session": str(c.get("session") or Path(str(path)).stem),
+                "model": model,
+                "username": str(c.get("username") or ""),
+                "platform": str(c.get("platform") or ""),
+                "remaining": remaining,
+            })
+    return out
+
+
+def count_pending_merge_candidates(
+    candidates_file: Path,
+    *,
+    busy_models: set[str],
+    gap_minutes: float,
+    now: float | None = None,
+) -> int:
+    """Cuenta vídeos renderizados que aún esperan poder unirse con otro trozo."""
+    return len(pending_merge_candidates(
+        candidates_file, busy_models=busy_models, gap_minutes=gap_minutes, now=now))
 
 
 def _merge_info_html(config_mgr: ConfigManager) -> str:

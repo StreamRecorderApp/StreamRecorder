@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 from pathlib import Path
 import time
 
@@ -64,10 +65,47 @@ class SessionManager:
         except (OSError, TypeError, ValueError):
             pass
 
+    def record_merge(self, target: Path, pieces: list[Path], total_secs: float,
+                     size_mb: float | None = None, path: Path = HISTORY_FILE) -> None:
+        """Actualiza «Terminados recientemente» cuando varios trozos acaban en un solo vídeo.
+
+        Deja una sola fila (la del vídeo final) con la duración total y `parts`, y quita las
+        filas de los trozos que ya están dentro de ella.
+        """
+        target_key = os.path.normcase(str(target))
+        removed = {os.path.normcase(str(p)) for p in pieces if os.path.normcase(str(p)) != target_key}
+        updated = None
+        kept: list[dict] = []
+        for item in self.render_history:
+            p = item.get("path")
+            key = os.path.normcase(str(p)) if p else None
+            if key == target_key:
+                updated = dict(item)
+            elif key in removed:
+                continue
+            else:
+                kept.append(item)
+        if updated is None:
+            updated = {
+                "name": target.stem, "ok": True, "video_secs": None, "render_secs": 0.0,
+                "finished": time.strftime("%H:%M"), "codec": "h264", "size_mb": None,
+                "path": str(target),
+            }
+        updated["video_secs"] = float(total_secs)
+        updated["parts"] = len(pieces)
+        updated["finished"] = time.strftime("%H:%M")
+        if size_mb is not None:
+            updated["size_mb"] = float(size_mb)
+        self.render_history.clear()
+        self.render_history.append(updated)
+        maxlen = self.render_history.maxlen or 25
+        self.render_history.extend(kept[: maxlen - 1])
+        self.save_render_history(path)
+
     def notify(self, title: str, message: str, target: str | None = None) -> None:
         """Aviso al sistema y a la app. `target` dice qué abrir al pulsarlo:
         'model:Plataforma::usuario' o 'view:live|library|render|settings'."""
-        print(i18n.tr("[aviso] {title}: {message}", title=title, message=message))
+        print(i18n.tr("[i] {title}: {message}", title=title, message=message))
         if callable(self.notifier):
             try:
                 self.notifier(title, message)

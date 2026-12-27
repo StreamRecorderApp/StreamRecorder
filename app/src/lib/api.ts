@@ -13,7 +13,10 @@ export type RenderItem = {
 };
 export type HistoryItem = {
   name: string; ok: boolean; video_secs: number | null; render_secs: number; finished: string;
-  codec: string; size_mb: number | null; p: string | null;
+  codec: string; size_mb: number | null; p: string | null; parts?: number;
+};
+export type PendingMergeItem = {
+  name: string; user: string; platform: string; remaining: number | null;
 };
 export type Disk = { drive: string; label: string; free_gb: number | null; level: "ok" | "warn" | "low" };
 export type EngineState = {
@@ -22,6 +25,7 @@ export type EngineState = {
   models: Model[];
   render: {
     queue_count: number; items: RenderItem[]; history: HistoryItem[]; pending_merge: number;
+    pending_merge_items?: PendingMergeItem[];
     merge_gap_minutes: number; min_recording_seconds: number;
   };
   disks: Disk[];

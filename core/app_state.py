@@ -19,6 +19,7 @@ class AppState:
         # Modo solo: si tiene algo, solo se vigilan estos modelos (el resto conserva su estado)
         self.focus_models: set[str] = set()
         self.recording_was_on = False
+        self.language: str | None = None
         self._load()
 
     def _load(self) -> None:
@@ -30,12 +31,16 @@ class AppState:
             return
         self.focus_models = set(data.get("focus_models", []))
         self.recording_was_on = bool(data.get("recording_was_on", False))
+        lang = str(data.get("language") or "").strip().lower()
+        self.language = lang if lang in ("es", "en") else None
 
     def save(self) -> None:
         data = {
             "focus_models": sorted(self.focus_models),
             "recording_was_on": self.recording_was_on,
         }
+        if self.language:
+            data["language"] = self.language
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
         tmp.replace(self.path)
@@ -72,4 +77,12 @@ class AppState:
     def set_recording_was_on(self, value: bool) -> None:
         if self.recording_was_on != value:
             self.recording_was_on = value
+            self.save()
+
+    def set_language(self, value: str) -> None:
+        code = str(value or "").strip().lower()
+        if code not in ("es", "en"):
+            return
+        if self.language != code:
+            self.language = code
             self.save()
