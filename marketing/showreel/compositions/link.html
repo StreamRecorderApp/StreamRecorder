@@ -1,0 +1,376 @@
+<template>
+  <style>
+    @font-face {
+      font-family: "IBM Plex Sans";
+      src: url("assets/fonts/ibm-plex-sans-latin.woff2") format("woff2");
+      font-weight: 100 700;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      background: var(--color-ground, #0e1014);
+      color: var(--color-ink, #eef1f5);
+      font-family: var(--font-display, "IBM Plex Sans"), sans-serif;
+    }
+
+    .lk-clip {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+    }
+
+    .lk-title {
+      position: absolute;
+      left: 120px;
+      top: 154px;
+      width: 620px;
+      margin: 0;
+      font-size: 96px;
+      font-weight: 700;
+      letter-spacing: -0.038em;
+      line-height: 0.99;
+      color: #eef1f5;
+    }
+
+    .lk-title span {
+      display: block;
+      white-space: nowrap;
+    }
+
+    .lk-title .lk-amber {
+      color: var(--color-amber, #f5a524);
+    }
+
+    .lk-sub {
+      position: absolute;
+      left: 124px;
+      top: 376px;
+      width: 610px;
+      margin: 0;
+      color: #aeb7c4;
+      font-size: 31px;
+      line-height: 1.46;
+    }
+
+    .lk-note {
+      position: absolute;
+      left: 124px;
+      top: 760px;
+      width: 590px;
+      margin: 0;
+      padding-top: 24px;
+      border-top: 1px solid #242a33;
+      color: #94a0b0;
+      font-size: 26px;
+      line-height: 1.5;
+    }
+
+    .lk-note strong {
+      color: #dfe4eb;
+      font-weight: 600;
+    }
+
+    .lk-search-label {
+      position: absolute;
+      left: 820px;
+      top: 138px;
+      margin: 0;
+      color: #94a0b0;
+      font-size: 25px;
+    }
+
+    .lk-search {
+      position: absolute;
+      left: 820px;
+      top: 182px;
+      width: 980px;
+      height: 112px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 0 30px;
+      border: 1px solid #303744;
+      border-radius: 10px;
+      background: #101318;
+    }
+
+    .lk-search svg {
+      flex: 0 0 auto;
+      color: var(--color-amber, #f5a524);
+    }
+
+    .lk-typed-wrap {
+      display: flex;
+      align-items: center;
+      min-width: 0;
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 36px;
+      font-weight: 500;
+      letter-spacing: -0.025em;
+      color: #eef1f5;
+      white-space: nowrap;
+    }
+
+    .lk-caret {
+      display: inline-block;
+      width: 3px;
+      height: 42px;
+      margin-left: 4px;
+      background: var(--color-amber, #f5a524);
+    }
+
+    .lk-status {
+      position: absolute;
+      left: 822px;
+      top: 322px;
+      height: 40px;
+      font-size: 26px;
+      font-weight: 550;
+    }
+
+    .lk-status-before {
+      position: absolute;
+      left: 0;
+      top: 0;
+      color: #94a0b0;
+      white-space: nowrap;
+    }
+
+    .lk-status-after {
+      position: absolute;
+      left: 0;
+      top: 0;
+      color: var(--color-amber, #f5a524);
+      white-space: nowrap;
+    }
+
+    .lk-rows {
+      position: absolute;
+      left: 820px;
+      top: 390px;
+      width: 980px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .lk-row {
+      display: flex;
+      align-items: center;
+      width: 980px;
+      height: 84px;
+      margin-bottom: 12px;
+      padding: 0 26px;
+      border: 1px solid #242a33;
+      border-radius: 8px;
+      background: #14171c;
+    }
+
+    .lk-user {
+      width: 300px;
+      color: #eef1f5;
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 29px;
+      font-weight: 500;
+      letter-spacing: -0.02em;
+    }
+
+    .lk-platform {
+      flex: 1;
+      color: #a6b0bd;
+      font-size: 27px;
+    }
+
+    .lk-state {
+      color: #94a0b0;
+      font-size: 23px;
+      white-space: nowrap;
+    }
+
+    .lk-row.is-rec .lk-state {
+      color: #ffd38a;
+    }
+
+    .lk-row.is-online .lk-state {
+      color: #3ddc97;
+    }
+  </style>
+
+  <div id="root" data-composition-id="link" data-width="1920" data-height="1080">
+    <div
+      id="lk-stage"
+      class="clip lk-clip"
+      data-start="0"
+      data-duration="6"
+      data-track-index="0"
+    >
+      <h1 id="lk-title" class="lk-title">
+        <span>Paste the link.</span>
+        <span class="lk-amber">Get the model.</span>
+      </h1>
+
+      <p id="lk-sub" class="lk-sub">
+        Same username on four platforms? The room URL filters the exact model
+        and platform.
+      </p>
+
+      <p id="lk-note" class="lk-note">
+        <strong>Works in</strong> Live, Models, Viewer, Stats, Library and the
+        Ctrl+K palette.
+      </p>
+
+      <p id="lk-search-label" class="lk-search-label">Search model or paste a room link</p>
+
+      <div id="lk-search" class="lk-search">
+        <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <circle cx="11" cy="11" r="6.8" />
+          <path d="m16.2 16.2 4 4" />
+        </svg>
+        <div class="lk-typed-wrap"><span id="lk-typed"></span><span id="lk-caret" class="lk-caret"></span></div>
+      </div>
+
+      <div class="lk-status">
+        <div id="lk-status-before" class="lk-status-before">4 sample models · same username</div>
+        <div id="lk-status-after" class="lk-status-after">1 exact match · Stripchat · model-0127</div>
+      </div>
+
+      <ul id="lk-rows" class="lk-rows" data-layout-allow-overlap>
+        <li class="lk-row is-rec" id="lk-row-1">
+          <span class="lk-user">model-0127</span>
+          <span class="lk-platform">Chaturbate</span>
+          <span class="lk-state">Recording</span>
+        </li>
+        <li class="lk-row is-online" id="lk-row-2">
+          <span class="lk-user">model-0127</span>
+          <span class="lk-platform">Stripchat</span>
+          <span class="lk-state">Online</span>
+        </li>
+        <li class="lk-row" id="lk-row-3">
+          <span class="lk-user">model-0127</span>
+          <span class="lk-platform">AmateurTV</span>
+          <span class="lk-state">Offline</span>
+        </li>
+        <li class="lk-row" id="lk-row-4">
+          <span class="lk-user">model-0127</span>
+          <span class="lk-platform">CamSoda</span>
+          <span class="lk-state">Paused</span>
+        </li>
+      </ul>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const typedText = "https://stripchat.com/es/model-0127";
+    const typedEl = document.getElementById("lk-typed");
+    const typing = { progress: 0 };
+
+    tl.fromTo(
+      "#lk-title",
+      { opacity: 0, y: 34 },
+      { opacity: 1, y: 0, duration: 0.58, ease: "expo.out" },
+      0.08,
+    );
+    tl.fromTo(
+      "#lk-sub",
+      { opacity: 0, y: 16 },
+      { opacity: 1, y: 0, duration: 0.5, ease: "power3.out" },
+      0.34,
+    );
+    tl.fromTo(
+      "#lk-note",
+      { opacity: 0, y: 14 },
+      { opacity: 1, y: 0, duration: 0.5, ease: "power3.out" },
+      0.52,
+    );
+
+    tl.fromTo(
+      "#lk-search-label, #lk-search",
+      { opacity: 0, y: 22 },
+      { opacity: 1, y: 0, duration: 0.5, stagger: 0.08, ease: "power3.out" },
+      0.28,
+    );
+    tl.to(
+      "#lk-search",
+      { borderColor: "#f5a524", duration: 0.28, ease: "power2.out" },
+      0.82,
+    );
+
+    tl.fromTo(
+      "#lk-status-before",
+      { opacity: 0, y: 10 },
+      { opacity: 1, y: 0, duration: 0.36, ease: "power2.out" },
+      0.7,
+    );
+
+    tl.fromTo(
+      ".lk-row",
+      { opacity: 0, y: 18 },
+      { opacity: 1, y: 0, duration: 0.36, stagger: 0.07, ease: "power2.out" },
+      0.56,
+    );
+
+    tl.to(
+      typing,
+      {
+        progress: 1,
+        duration: 1.26,
+        ease: "none",
+        onUpdate: () => {
+          typedEl.textContent = typedText.slice(0, Math.floor(typing.progress * typedText.length));
+        },
+      },
+      0.96,
+    );
+    tl.to(
+      "#lk-caret",
+      { opacity: 0, duration: 0.2, ease: "power1.out" },
+      2.24,
+    );
+
+    tl.to(
+      "#lk-status-before",
+      { opacity: 0, y: -8, duration: 0.2, ease: "power2.in" },
+      2.16,
+    );
+    tl.fromTo(
+      "#lk-status-after",
+      { opacity: 0, y: 8 },
+      { opacity: 1, y: 0, duration: 0.3, ease: "power2.out" },
+      2.32,
+    );
+
+    tl.to(
+      "#lk-row-1, #lk-row-3, #lk-row-4",
+      { opacity: 0, x: -26, duration: 0.34, stagger: 0.04, ease: "power2.in" },
+      2.16,
+    );
+    tl.to(
+      "#lk-row-2",
+      { y: -96, duration: 0.44, ease: "power3.out" },
+      2.3,
+    );
+    tl.to(
+      "#lk-row-2",
+      { borderColor: "#f5a524", backgroundColor: "#1d1c18", duration: 0.32, ease: "power2.out" },
+      2.32,
+    );
+
+    tl.to(
+      "#lk-caret",
+      { opacity: 1, duration: 0.15, ease: "power1.out" },
+      2.58,
+    );
+    tl.to(
+      "#lk-caret",
+      { opacity: 0, duration: 0.2, ease: "power1.out" },
+      2.95,
+    );
+
+    window.__timelines["link"] = tl;
+  </script>
+</template>

@@ -1,0 +1,393 @@
+<template>
+  <style>
+    @font-face {
+      font-family: "IBM Plex Sans";
+      src: url("assets/fonts/ibm-plex-sans-latin.woff2") format("woff2");
+      font-weight: 100 700;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      background: var(--color-ground, #0e1014);
+      color: var(--color-ink, #eef1f5);
+      font-family: var(--font-display, "IBM Plex Sans"), sans-serif;
+    }
+
+    .lib-clip {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+    }
+
+    .lib-title {
+      position: absolute;
+      left: 120px;
+      top: 146px;
+      margin: 0;
+      font-size: 102px;
+      font-weight: 700;
+      letter-spacing: -0.037em;
+      line-height: 1;
+      color: #eef1f5;
+    }
+
+    .lib-title span {
+      display: block;
+      white-space: nowrap;
+    }
+
+    .lib-title .lib-amber {
+      color: var(--color-amber, #f5a524);
+    }
+
+    .lib-sub {
+      position: absolute;
+      left: 124px;
+      top: 380px;
+      width: 620px;
+      margin: 0;
+      color: #aeb7c4;
+      font-size: 31px;
+      line-height: 1.46;
+    }
+
+    .lib-modes {
+      position: absolute;
+      left: 124px;
+      top: 594px;
+      width: 596px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 17px;
+    }
+
+    .lib-modes li {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      color: #d3dae4;
+      font-size: 27px;
+      line-height: 1.4;
+    }
+
+    .lib-modes svg {
+      flex: 0 0 auto;
+      margin-top: 4px;
+      color: var(--color-amber, #f5a524);
+    }
+
+    .lib-modes small {
+      display: block;
+      margin-top: 2px;
+      color: #8b96a5;
+      font-size: 22px;
+      line-height: 1.35;
+    }
+
+    .lib-panel {
+      position: absolute;
+      left: 780px;
+      top: 150px;
+      width: 1020px;
+      height: 560px;
+      overflow: hidden;
+      border: 1px solid #2b3441;
+      border-radius: 12px;
+      background: #14171c;
+    }
+
+    .lib-panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 56px;
+      padding: 0 24px;
+      border-bottom: 1px solid #242a33;
+      background: #0a0c0f;
+      color: #dfe4eb;
+      font-size: 26px;
+      font-weight: 600;
+    }
+
+    .lib-panel-head span {
+      color: #94a0b0;
+      font-weight: 450;
+      font-size: 23px;
+    }
+
+    .lib-rows {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .lib-row {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      height: 108px;
+      padding: 0 24px;
+      border-bottom: 1px solid #1b2027;
+      background: #14171c;
+    }
+
+    .lib-row-mark {
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+      width: 72px;
+      height: 54px;
+      border: 1px solid #2b3441;
+      border-radius: 6px;
+      background: #0a0c0f;
+      color: var(--color-amber, #f5a524);
+    }
+
+    .lib-row-main {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .lib-file {
+      display: block;
+      overflow: hidden;
+      color: #eef1f5;
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 22px;
+      font-weight: 500;
+      letter-spacing: -0.02em;
+      line-height: 1.35;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .lib-meta {
+      display: block;
+      margin-top: 4px;
+      color: #94a0b0;
+      font-size: 22px;
+      line-height: 1.25;
+    }
+
+    .lib-tag {
+      flex: 0 0 auto;
+      color: #ffd38a;
+      font-size: 21px;
+      white-space: nowrap;
+    }
+
+    .lib-panel-foot {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      height: 72px;
+      padding: 0 24px;
+      border-top: 1px solid #242a33;
+      background: #0a0c0f;
+      color: #94a0b0;
+      font-size: 22px;
+    }
+
+    .lib-panel-foot code {
+      padding: 5px 9px;
+      border: 1px solid #242a33;
+      border-radius: 5px;
+      background: #14171c;
+      color: #ffd38a;
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 22px;
+    }
+
+    .lib-flood {
+      position: absolute;
+      inset: 0;
+      z-index: 30;
+      background: var(--color-amber, #f5a524);
+      transform-origin: 50% 100%;
+    }
+  </style>
+
+  <div id="root" data-composition-id="library" data-width="1920" data-height="1080">
+    <div
+      id="lib-stage"
+      class="clip lib-clip"
+      data-start="0"
+      data-duration="5.5"
+      data-track-index="0"
+    >
+      <h1 id="lib-title" class="lib-title">
+        <span>From live</span>
+        <span class="lib-amber">to MP4.</span>
+      </h1>
+
+      <p id="lib-sub" class="lib-sub">
+        Merge without re-encoding, or re-encode with your GPU. Name the file
+        your way and keep it in your library.
+      </p>
+
+      <ul class="lib-modes">
+        <li id="lib-mode-1">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="m5 12.5 4.4 4.3L19 7" />
+          </svg>
+          <span>Merge without re-encoding <small>Lossless and nearly instant</small></span>
+        </li>
+        <li id="lib-mode-2">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="m5 12.5 4.4 4.3L19 7" />
+          </svg>
+          <span>Re-encode with GPU or CPU <small>NVENC · AMF · QSV · VA-API · VideoToolbox</small></span>
+        </li>
+        <li id="lib-mode-3">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="m5 12.5 4.4 4.3L19 7" />
+          </svg>
+          <span>H.264 · HEVC · AV1 <small>Per-model settings, watermark and filename template</small></span>
+        </li>
+      </ul>
+
+      <section id="lib-panel" class="lib-panel" aria-label="Library preview">
+        <div class="lib-panel-head">
+          <strong>Finished</strong>
+          <span>4 files · 11.5 GB</span>
+        </div>
+
+        <ul class="lib-rows">
+          <li class="lib-row" id="lib-row-1">
+            <span class="lib-row-mark" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M8 5.5v13l10-6.5Z" />
+              </svg>
+            </span>
+            <div class="lib-row-main">
+              <span class="lib-file">luna-Chaturbate-2026-12-26T23_14_08+01_00.mp4</span>
+              <span class="lib-meta">02:14:34 · 3.4 GB</span>
+            </div>
+            <span class="lib-tag">Favorite</span>
+          </li>
+          <li class="lib-row" id="lib-row-2">
+            <span class="lib-row-mark" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M8 5.5v13l10-6.5Z" />
+              </svg>
+            </span>
+            <div class="lib-row-main">
+              <span class="lib-file">mira-Stripchat-2026-12-26T21_02_17+01_00.mp4</span>
+              <span class="lib-meta">00:48:12 · 1.1 GB</span>
+            </div>
+            <span class="lib-tag">Unseen</span>
+          </li>
+          <li class="lib-row" id="lib-row-3">
+            <span class="lib-row-mark" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M8 5.5v13l10-6.5Z" />
+              </svg>
+            </span>
+            <div class="lib-row-main">
+              <span class="lib-file">nova-Chaturbate-2026-12-25T22_41_52+01_00.mp4</span>
+              <span class="lib-meta">03:06:20 · 4.8 GB</span>
+            </div>
+            <span class="lib-tag">Clip saved</span>
+          </li>
+          <li class="lib-row" id="lib-row-4">
+            <span class="lib-row-mark" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M8 5.5v13l10-6.5Z" />
+              </svg>
+            </span>
+            <div class="lib-row-main">
+              <span class="lib-file">vera-AmateurTV-2026-12-25T20_15_03+01_00.mp4</span>
+              <span class="lib-meta">01:22:09 · 2.2 GB</span>
+            </div>
+            <span class="lib-tag">Tagged</span>
+          </li>
+        </ul>
+
+        <div id="lib-panel-foot" class="lib-panel-foot">
+          <span>Final video name</span>
+          <code>{model_username}-{platform}-{DateTime}.mp4</code>
+        </div>
+      </section>
+
+      <div id="lib-flood" class="lib-flood"></div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+
+    tl.fromTo(
+      "#lib-title",
+      { opacity: 0, y: 34 },
+      { opacity: 1, y: 0, duration: 0.58, ease: "expo.out" },
+      0.06,
+    );
+    tl.fromTo(
+      "#lib-sub",
+      { opacity: 0, y: 16 },
+      { opacity: 1, y: 0, duration: 0.5, ease: "power3.out" },
+      0.3,
+    );
+    tl.fromTo(
+      ".lib-modes li",
+      { opacity: 0, y: 14 },
+      { opacity: 1, y: 0, duration: 0.4, stagger: 0.07, ease: "power2.out" },
+      0.46,
+    );
+
+    tl.fromTo(
+      "#lib-panel",
+      { opacity: 0, y: 26 },
+      { opacity: 1, y: 0, duration: 0.54, ease: "power3.out" },
+      0.24,
+    );
+    tl.fromTo(
+      ".lib-row",
+      { opacity: 0, x: 22 },
+      { opacity: 1, x: 0, duration: 0.4, stagger: 0.08, ease: "power2.out" },
+      0.58,
+    );
+    tl.fromTo(
+      "#lib-panel-foot",
+      { opacity: 0, y: 12 },
+      { opacity: 1, y: 0, duration: 0.4, ease: "power2.out" },
+      0.9,
+    );
+
+    tl.to(
+      "#lib-row-1",
+      {
+        borderTopColor: "#f5a524",
+        borderBottomColor: "#f5a524",
+        backgroundColor: "#1d1c18",
+        duration: 0.34,
+        ease: "power2.out",
+      },
+      1.62,
+    );
+    tl.to(
+      "#lib-row-1 .lib-file, #lib-row-1 .lib-tag",
+      { color: "#ffd38a", duration: 0.3, ease: "power2.out" },
+      1.62,
+    );
+
+    tl.fromTo(
+      "#lib-flood",
+      { scaleY: 0 },
+      { scaleY: 1, duration: 0.55, ease: "power2.inOut" },
+      4.78,
+    );
+
+    window.__timelines["library"] = tl;
+  </script>
+</template>

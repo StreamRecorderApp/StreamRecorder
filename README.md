@@ -19,9 +19,9 @@ It runs on Windows, macOS and Linux and keeps every session in a library you can
 
 </div>
 
-https://github.com/user-attachments/assets/0486aa81-b9b9-45ba-934d-5c8421a095df
+https://github.com/user-attachments/assets/a7b242ad-2ad6-422b-beda-665ef067acf2
 
-<sub>A 53-second tour: watching, recording, rendering, the live viewer, the library and updates.</sub>
+<sub>A 42-second tour: the Ledger workspace, recording from the first segment, model search by link, the nine-camera viewer and the library.</sub>
 
 StreamRecorder is a desktop app for following many models over weeks without babysitting them. It watches your list, starts recording when a room is live and public, survives stalls and reconnects, and renders each session to a single MP4. Everything else — thumbnails, tags, favorites, playlists, clips and a live viewer — lives in the same app.
 

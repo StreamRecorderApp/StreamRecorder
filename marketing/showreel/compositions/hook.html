@@ -1,0 +1,369 @@
+<template>
+  <style>
+    @font-face {
+      font-family: "IBM Plex Sans";
+      src: url("assets/fonts/ibm-plex-sans-latin.woff2") format("woff2");
+      font-weight: 100 700;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      background: var(--color-ground, #0e1014);
+      color: var(--color-ink, #eef1f5);
+      font-family: var(--font-display, "IBM Plex Sans"), sans-serif;
+    }
+
+    .hook-clip {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+    }
+
+    .hook-title {
+      position: absolute;
+      left: 120px;
+      top: 214px;
+      width: 1010px;
+      margin: 0;
+      font-size: 172px;
+      font-weight: 700;
+      letter-spacing: -0.038em;
+      line-height: 0.93;
+      color: var(--color-ink, #eef1f5);
+    }
+
+    .hook-line {
+      display: block;
+      white-space: nowrap;
+    }
+
+    .hook-word {
+      display: inline-block;
+    }
+
+    .hook-amber {
+      color: var(--color-amber, #f5a524);
+    }
+
+    .hook-sub {
+      position: absolute;
+      left: 124px;
+      top: 626px;
+      width: 900px;
+      margin: 0;
+      color: #b4bdc9;
+      font-size: 31px;
+      font-weight: 450;
+      line-height: 1.42;
+    }
+
+    .hook-meta {
+      position: absolute;
+      left: 124px;
+      top: 766px;
+      margin: 0;
+      color: #94a0b0;
+      font-size: 28px;
+      line-height: 1.5;
+    }
+
+    .hook-meta strong {
+      color: #eef1f5;
+      font-weight: 550;
+    }
+
+    .hook-panel {
+      position: absolute;
+      left: 1206px;
+      top: 198px;
+      width: 594px;
+      height: 516px;
+      padding: 34px 36px;
+      border: 1px solid #242a33;
+      border-radius: 12px;
+      background: var(--color-panel, #14171c);
+    }
+
+    .hook-panel-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      font-size: 25px;
+    }
+
+    .hook-rec {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      color: var(--color-live, #ff5c6c);
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 28px;
+      font-weight: 500;
+      letter-spacing: 0.03em;
+    }
+
+    .hook-dot {
+      width: 16px;
+      height: 16px;
+      border-radius: 999px;
+      background: var(--color-live, #ff5c6c);
+    }
+
+    .hook-model {
+      color: #94a0b0;
+      font-size: 28px;
+      white-space: nowrap;
+    }
+
+    .hook-timecode {
+      margin-top: 76px;
+      color: var(--color-amber, #f5a524);
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 103px;
+      font-weight: 500;
+      letter-spacing: -0.055em;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .hook-caption {
+      margin: 16px 0 0;
+      color: #94a0b0;
+      font-size: 28px;
+      line-height: 1.35;
+    }
+
+    .hook-bars {
+      display: flex;
+      align-items: flex-end;
+      gap: 6px;
+      height: 74px;
+      margin-top: 46px;
+      overflow: hidden;
+    }
+
+    .hook-bars i {
+      display: block;
+      flex: 1 1 0;
+      min-width: 4px;
+      border-radius: 2px;
+      background: #f5a524;
+      transform-origin: 50% 100%;
+    }
+
+    .hook-bars i:nth-child(3n) {
+      background: #a06b19;
+    }
+
+    .hook-ruler {
+      position: absolute;
+      left: 120px;
+      top: 924px;
+      width: 1680px;
+      height: 56px;
+    }
+
+    .hook-ruler-line {
+      position: absolute;
+      left: 0;
+      top: 26px;
+      width: 100%;
+      height: 1px;
+      background: #242a33;
+    }
+
+    .hook-ruler-fill {
+      position: absolute;
+      left: 0;
+      top: 24px;
+      width: 100%;
+      height: 4px;
+      background: var(--color-amber, #f5a524);
+      transform-origin: 0 50%;
+    }
+
+    .hook-tick {
+      position: absolute;
+      top: 18px;
+      width: 1px;
+      height: 16px;
+      background: #46505e;
+    }
+
+    .hook-tick-label {
+      position: absolute;
+      top: 0;
+      color: #7f8b98;
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 17px;
+      letter-spacing: 0.02em;
+      transform: translateX(-2px);
+    }
+
+    .hook-flood {
+      position: absolute;
+      inset: 0;
+      z-index: 20;
+      background: var(--color-amber, #f5a524);
+      transform-origin: 50% 100%;
+    }
+  </style>
+
+  <div id="root" data-composition-id="hook" data-width="1920" data-height="1080">
+    <div
+      id="hook-stage"
+      class="clip hook-clip"
+      data-start="0"
+      data-duration="4.5"
+      data-track-index="0"
+    >
+      <h1 id="hook-title" class="hook-title">
+        <span class="hook-line">
+          <span class="hook-word" id="hook-w1">Never</span>
+          <span class="hook-word" id="hook-w2">miss</span>
+        </span>
+        <span class="hook-line">
+          <span id="hook-w3">the</span>
+          <span class="hook-word hook-amber" id="hook-w4">start.</span>
+        </span>
+      </h1>
+
+      <p id="hook-sub" class="hook-sub">
+        Watches the models you follow. Records from the first segment.
+      </p>
+
+      <p id="hook-meta" class="hook-meta">
+        <strong>Chaturbate · Stripchat · AmateurTV · CamSoda</strong><br />
+        Free and open source · Windows, macOS and Linux
+      </p>
+
+      <section id="hook-panel" class="hook-panel" aria-label="Recording preview">
+        <div class="hook-panel-top">
+          <span class="hook-rec"><span class="hook-dot"></span>REC</span>
+          <span class="hook-model">luna · Chaturbate</span>
+        </div>
+        <div id="hook-timecode" class="hook-timecode">00:00:00</div>
+        <p class="hook-caption">1080p · H.264 · AAC</p>
+        <div id="hook-bars" class="hook-bars" aria-hidden="true"></div>
+      </section>
+
+      <div id="hook-ruler" class="hook-ruler" aria-hidden="true">
+        <div class="hook-ruler-line"></div>
+        <div id="hook-progress" class="hook-ruler-fill"></div>
+        <div class="hook-tick" style="left: 0%"></div>
+        <div class="hook-tick-label" style="left: 0%">00:00</div>
+        <div class="hook-tick" style="left: 25%"></div>
+        <div class="hook-tick-label" style="left: 25%">00:30</div>
+        <div class="hook-tick" style="left: 50%"></div>
+        <div class="hook-tick-label" style="left: 50%">01:00</div>
+        <div class="hook-tick" style="left: 75%"></div>
+        <div class="hook-tick-label" style="left: 75%">01:30</div>
+        <div class="hook-tick" style="left: 100%"></div>
+        <div class="hook-tick-label" style="left: 100%">02:00</div>
+      </div>
+
+      <div id="hook-flood" class="hook-flood"></div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const timecode = document.getElementById("hook-timecode");
+    const timer = { seconds: 0 };
+
+    const formatTime = (value) => {
+      const total = Math.max(0, Math.floor(value));
+      const hh = String(Math.floor(total / 3600)).padStart(2, "0");
+      const mm = String(Math.floor((total % 3600) / 60)).padStart(2, "0");
+      const ss = String(total % 60).padStart(2, "0");
+      return `${hh}:${mm}:${ss}`;
+    };
+
+    // 48 seeded bars, no random at runtime
+    const bars = document.getElementById("hook-bars");
+    const heights = [
+      18, 34, 22, 54, 31, 44, 20, 63, 37, 50, 24, 70, 42, 28, 58, 35, 48, 21,
+      65, 39, 55, 25, 46, 30, 72, 40, 52, 23, 61, 33, 47, 27, 69, 38, 56, 29,
+      44, 22, 60, 36, 51, 26, 67, 41, 49, 31, 57, 24,
+    ];
+    heights.forEach((h) => {
+      const bar = document.createElement("i");
+      bar.style.height = `${h}%`;
+      bars.appendChild(bar);
+    });
+
+    tl.fromTo(
+      "#hook-panel",
+      { opacity: 0, y: 36, scale: 0.985 },
+      { opacity: 1, y: 0, scale: 1, duration: 0.55, ease: "power3.out" },
+      0.22,
+    );
+
+    tl.fromTo(
+      "#hook-w1, #hook-w2",
+      { opacity: 0, y: 34 },
+      { opacity: 1, y: 0, duration: 0.55, stagger: 0.07, ease: "expo.out" },
+      0.12,
+    );
+    tl.fromTo(
+      "#hook-w3, #hook-w4",
+      { opacity: 0, y: 34 },
+      { opacity: 1, y: 0, duration: 0.55, stagger: 0.07, ease: "expo.out" },
+      0.34,
+    );
+
+    tl.fromTo(
+      "#hook-sub",
+      { opacity: 0, y: 18 },
+      { opacity: 1, y: 0, duration: 0.55, ease: "power3.out" },
+      0.55,
+    );
+    tl.fromTo(
+      "#hook-meta",
+      { opacity: 0, y: 14 },
+      { opacity: 1, y: 0, duration: 0.55, ease: "power3.out" },
+      0.72,
+    );
+
+    tl.fromTo(
+      "#hook-progress",
+      { scaleX: 0 },
+      { scaleX: 1, duration: 4.15, ease: "none" },
+      0.1,
+    );
+
+    tl.fromTo(
+      "#hook-bars i",
+      { scaleY: 0.18, opacity: 0.35 },
+      { scaleY: 1, opacity: 1, duration: 0.36, stagger: 0.012, ease: "power2.out" },
+      0.55,
+    );
+
+    tl.to(
+      timer,
+      {
+        seconds: 4.3,
+        duration: 4.1,
+        ease: "none",
+        onUpdate: () => {
+          timecode.textContent = formatTime(timer.seconds);
+        },
+      },
+      0.1,
+    );
+
+    tl.fromTo(
+      "#hook-flood",
+      { scaleY: 0 },
+      { scaleY: 1, duration: 0.5, ease: "power2.inOut" },
+      3.96,
+    );
+
+    window.__timelines["hook"] = tl;
+  </script>
+</template>
