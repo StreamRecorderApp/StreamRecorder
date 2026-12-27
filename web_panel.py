@@ -1270,6 +1270,13 @@ def _init_and_key_for_segment(v_dir: Path, seg: Path) -> tuple[Path | None, Path
     return default_init, default_key if default_key.exists() else None
 
 
+def _segment_summary(video_segments: int, audio_segments: int) -> str:
+    """Texto legible de los segmentos descargados: 'Vídeo 167 · Audio 167'."""
+    if audio_segments:
+        return i18n.tr("Vídeo {v} · Audio {a}", v=video_segments, a=audio_segments)
+    return i18n.tr("Vídeo {v}", v=video_segments)
+
+
 def segment_stats(seg_dir: Path) -> tuple[int, int, float]:
     """(trozos sin contar el de inicio, bytes de todos, fecha del más reciente) de una carpeta video/ o audio/.
     Usa os.scandir: en Windows el tamaño y la fecha vienen con el listado de la carpeta, sin consultar
@@ -1880,7 +1887,7 @@ def _collect_active_sessions(temp_root: Path, session_mgr: SessionManager,
         rows.append({
             "name": sdir.name,
             "dir": str(sdir),
-            "media": f"{v_segs}v" + (f" / {a_segs}a" if a_segs else ""),
+            "media": _segment_summary(v_segs, a_segs),
             "mb": f"{mb:.1f}",
             "resolution": _session_resolution(ffprobe_bin, sdir),
             "has_video": v_segs > 0,

@@ -104,6 +104,22 @@ def test_probe_video_resolution_parsea_ffprobe(monkeypatch):
     assert wp._probe_video_resolution("ffprobe", Path("x.mp4")) is None
 
 
+def test_activas_muestran_segmentos_con_etiquetas_claras(tmp_path):
+    root = tmp_path / "temp"
+    sdir = _session(root, "Modelo-Chaturbate-2026-12-17T22_00_00+01_00")
+    (sdir / "audio").mkdir()
+    (sdir / "audio" / "000001.m4s").write_bytes(b"a")
+    mgr = SimpleNamespace(
+        active_sessions={"chaturbate::modelo": _RunningTask()},
+        session_dirs={"chaturbate::modelo": str(sdir)},
+    )
+
+    rows = wp._collect_active_sessions(root, mgr)
+
+    assert rows[0]["media"] == "Vídeo 1 · Audio 1"
+    assert wp._segment_summary(167, 0) == "Vídeo 167"
+
+
 def test_cambiar_temp_dir_conserva_las_uniones_pendientes(tmp_path):
     cm = ConfigManager(tmp_path / "config.yaml")
     old = tmp_path / "temp_viejo"

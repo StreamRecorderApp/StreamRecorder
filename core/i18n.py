@@ -285,8 +285,12 @@ def _translate_with(lang: str, source: str, values: dict) -> str | None:
     return None
 
 
-def tr(text: object, **values) -> str:
-    """Traduce al idioma en curso. Sin traducción conocida, deja el texto tal cual."""
+def tr(text: object, /, **values) -> str:
+    """Traduce al idioma en curso. Sin traducción conocida, deja el texto tal cual.
+
+    `text` es solo posicional: así una plantilla puede usar `{text}` y recibir
+    `text=...` como valor sin chocar con el nombre del parámetro.
+    """
     source = str(text)
     if not source:
         return source

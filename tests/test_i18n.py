@@ -42,6 +42,17 @@ def test_english_exact_template_with_values():
     assert i18n.tr("En espera de turno") == "Waiting for a slot"
 
 
+def test_tr_acepta_text_como_valor_de_plantilla():
+    """El parámetro de tr() es posicional: una plantilla con {text} no debe chocar."""
+    i18n.set_language("es")
+    assert i18n.tr("Fallo: {text}", text="sin acceso") == "Fallo: sin acceso"
+    i18n.set_language("en")
+    assert i18n.tr("[!] {user}: conexión de AmateurTV interrumpida ({text}); se reintenta",
+                   user="Modelo", text="sin acceso") == (
+        "[!] Modelo: AmateurTV connection interrupted (sin acceso); retrying")
+    assert i18n.tr("Vídeo {v} · Audio {a}", v=167, a=169) == "Video 167 · Audio 169"
+
+
 def test_english_translates_stored_formatted_text():
     """Los motivos guardados ya formateados también se entienden en inglés."""
     i18n.set_language("en")

@@ -436,6 +436,8 @@
   "[!] Vigilante: {key} lleva {secs}s sin segmentos nuevos": "[!] Watchdog: {key} has had no new segments for {secs}s",
   "[!] Visor en directo ({label}): fallo en {slot}: {detail}{extra}": "[!] Live viewer ({label}): failure in {slot}: {detail}{extra}",
   "[!] Visor en directo ({label}): no se pudo servir la {slot} tras {n} intento(s) ({why})": "[!] Live viewer ({label}): could not serve {slot} after {n} attempt(s) ({why})",
+  "Vídeo {v} · Audio {a}": "Video {v} · Audio {a}",
+  "Vídeo {v}": "Video {v}",
   "[!] Webhook: HTTP {status} de {url}": "[!] Webhook: HTTP {status} from {url}",
   "[!] Webhook: no se pudo enviar a {url}: {exc}": "[!] Webhook: could not send to {url}: {exc}",
   "[!] ffmpeg (copia) falló o no cortó donde debía: {err}": "[!] ffmpeg (copy) failed or did not cut where it should: {err}",
