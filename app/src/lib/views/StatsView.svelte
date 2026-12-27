@@ -6,6 +6,7 @@
   import BarChart from "../BarChart.svelte";
   import { t } from "../i18n.svelte";
   import Icon from "../Icon.svelte";
+  import { modelMatchesLink, parseModelLink } from "../modelSearch";
 
   let data = $state<StatsResponse | null>(null);
   let loading = $state(true);
@@ -23,8 +24,11 @@
 
   const rows = $derived.by(() => {
     if (!data) return [] as ModelStats[];
+    const link = parseModelLink(q);
     const s = q.trim().toLowerCase();
-    const list = data.models.filter((m) => !s || m.user.toLowerCase().includes(s));
+    const list = data.models.filter((m) => link
+      ? modelMatchesLink(m, link)
+      : (!s || m.user.toLowerCase().includes(s)));
     const dir = asc ? 1 : -1;
     return [...list].sort((a, b) =>
       sort === "user" ? -dir * a.user.localeCompare(b.user) : dir * ((a[sort] as number) - (b[sort] as number)),

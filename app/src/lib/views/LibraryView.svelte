@@ -7,6 +7,7 @@
   import Icon from "../Icon.svelte";
   import PlaylistMenu from "../PlaylistMenu.svelte";
   import { t, tp } from "../i18n.svelte";
+  import { parseModelLink } from "../modelSearch";
 
   type LibItem = Required<Omit<PlayItem, "live" | "seen">> & { dur_s: number | null; bytes: number; seen?: boolean | null; reasons?: string[] };
   type ContItem = LibItem & { pos: number; left: number };
@@ -166,8 +167,15 @@
 
   function query(): string {
     const p = new URLSearchParams({ limit: String(limit), sort: f.sort });
-    if (f.q.trim()) p.set("q", f.q.trim());
-    if (f.platform) p.set("platform", f.platform);
+    const link = parseModelLink(f.q);
+    if (link) {
+      // Enlace pegado: filtra por esa modelo y esa plataforma exactas
+      p.set("q", link.user.toLowerCase());
+      p.set("platform", link.platform);
+    } else {
+      if (f.q.trim()) p.set("q", f.q.trim());
+      if (f.platform) p.set("platform", f.platform);
+    }
     if (f.fav) p.set("fav", "1");
     if (f.seen) p.set("seen", f.seen);
     if (f.tag) p.set("tag", f.tag);

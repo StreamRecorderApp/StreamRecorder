@@ -6,6 +6,7 @@
   import { age, ageLevel, comparePlatforms, platformName, since } from "../format";
   import { i18n, stateLabel, t } from "../i18n.svelte";
   import { localeTag } from "../locales";
+  import { modelMatchesLink, parseModelLink } from "../modelSearch";
   import Icon from "../Icon.svelte";
   import ModelMenu from "../ModelMenu.svelte";
 
@@ -26,8 +27,12 @@
     sessionStorage.setItem("sr_live_o", order);
   });
 
-  const match = (m: { user: string; platform: string }) =>
-    (!q.trim() || m.user.toLowerCase().includes(q.trim().toLowerCase())) && (!plat || m.platform.toLowerCase() === plat);
+  const match = (m: { user: string; platform: string }) => {
+    const link = parseModelLink(q);
+    if (link) return modelMatchesLink(m, link);
+    return (!q.trim() || m.user.toLowerCase().includes(q.trim().toLowerCase()))
+      && (!plat || m.platform.toLowerCase() === plat);
+  };
   const byOrder = (a: Model, b: Model) => {
     const loc = localeTag(i18n.lang);
     return order === "platform"

@@ -6,15 +6,21 @@
   import { t } from "../i18n.svelte";
   import Icon from "../Icon.svelte";
   import LiveViewer from "../LiveViewer.svelte";
+  import { modelMatchesLink, parseModelLink } from "../modelSearch";
 
   const e = $derived(app.engine!);
   let viewer: LiveViewer | undefined = $state();
   let watching = $state<string[]>([]);
   let q = $state("");
 
-  const available = $derived(e.active
-    .map((r) => ({ r, s: parseSession(r.name) }))
-    .filter(({ s }) => !q.trim() || s.user.toLowerCase().includes(q.trim().toLowerCase())));
+  const available = $derived.by(() => {
+    const link = parseModelLink(q);
+    return e.active
+      .map((r) => ({ r, s: parseSession(r.name) }))
+      .filter(({ s }) => link
+        ? modelMatchesLink(s, link)
+        : (!q.trim() || s.user.toLowerCase().includes(q.trim().toLowerCase())));
+  });
 
   const initials = (u: string) => u.replace(/[^a-z0-9]/gi, "").slice(0, 2).toUpperCase() || "?";
   const hue = (u: string) => [...u].reduce((a, c) => a + c.charCodeAt(0) * 7, 0) % 360;

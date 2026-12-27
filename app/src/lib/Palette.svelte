@@ -6,6 +6,7 @@
   import { platformName } from "./format";
   import { t, stateLabel } from "./i18n.svelte";
   import Icon from "./Icon.svelte";
+  import { modelMatchesLink, parseModelLink } from "./modelSearch";
 
   type Entry = { group: string; icon: string; label: string; hint?: string; run: () => void };
   type Vid = PlayItem & { dur_s: number | null };
@@ -50,7 +51,10 @@
         const s = parseSession(a.name);
         return [modelKey(s.platform, s.user), a.name];
       }));
-      const models = e.models.filter((m) => s && has(m.user)).slice(0, 6);
+      const link = parseModelLink(q.trim());
+      const models = (link
+        ? e.models.filter((m) => modelMatchesLink(m, link))
+        : e.models.filter((m) => s && has(m.user))).slice(0, 6);
       for (const m of models) {
         const live = recording.get(modelKey(m.platform, m.user));
         if (live) out.push({ group: t("palette.models"), icon: "eye", label: t("palette.watchLive", { user: m.user }), hint: platformName(m.platform), run: () => watchLive(live) });
@@ -82,7 +86,15 @@
     if (s.length < 2) { vids = []; return; }
     timer = setTimeout(async () => {
       try {
-        const d = await get<{ items: Vid[] }>(`/library/list?q=${encodeURIComponent(s)}&limit=4&sort=date_desc`);
+        const link = parseModelLink(s);
+        const params = new URLSearchParams({ limit: "4", sort: "date_desc" });
+        if (link) {
+          params.set("q", link.user.toLowerCase());
+          params.set("platform", link.platform);
+        } else {
+          params.set("q", s);
+        }
+        const d = await get<{ items: Vid[] }>(`/library/list?${params.toString()}`);
         if (q.trim() === s) vids = d.items;
       } catch { vids = []; }
     }, 250);

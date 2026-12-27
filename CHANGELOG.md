@@ -3,6 +3,15 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.14.4 - 2026-12-27
+
+### Added
+- Model search by link (issue #20): paste a room link from Chaturbate, Stripchat, AmateurTV or
+  CamSoda (with or without `https://`, trailing slash, language subdomain or `/es/...` path) into
+  a model search field and it filters the exact model for that platform, even when the same
+  username exists on another platform. It works in Live, Models, Viewer, Stats, Library and the
+  Ctrl+K search palette. The search placeholders now mention pasting a link.
+
 ## 0.14.3 - 2026-12-27
 
 ### Added

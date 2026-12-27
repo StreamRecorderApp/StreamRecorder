@@ -5,6 +5,7 @@
   import { comparePlatforms, platformName, since } from "../format";
   import { i18n, stateLabel, t } from "../i18n.svelte";
   import { localeTag } from "../locales";
+  import { modelMatchesLink, parseModelLink } from "../modelSearch";
   import Icon from "../Icon.svelte";
   import ModelMenu from "../ModelMenu.svelte";
 
@@ -36,6 +37,8 @@
   });
 
   const match = (m: Model) => {
+    const link = parseModelLink(q);
+    if (link) return modelMatchesLink(m, link);
     const name = q.trim().toLowerCase();
     if (name && !m.user.toLowerCase().includes(name)) return false;
     if (plat && m.platform.toLowerCase() !== plat) return false;
