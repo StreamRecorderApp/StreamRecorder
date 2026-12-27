@@ -18,12 +18,12 @@ Download the latest release from
 | Linux | `.deb`, `.rpm`, `.AppImage` or AUR | Uses the system ffmpeg. The AppImage can update itself. |
 | Server | Docker (`Dockerfile` + `docker-compose.yml`) | Headless engine with the full panel in the browser. See [Run on a server (Docker)](/docs/server). |
 
-The builds are not signed with a paid developer certificate, so the operating system warns the
-first time. Releases also ship `SHA256SUMS` and its OpenPGP signature: see
-[Verify downloads](/docs/verify) to check a file before running it.
+The macOS and Linux builds are not notarized with a paid developer certificate, so the operating
+system may warn the first time. The Windows installer is code-signed with the free open-source
+code signing provided by [SignPath Foundation](https://signpath.org/).
 
-The Windows installer is code-signed with the free open-source code signing provided by
-[SignPath Foundation](https://signpath.org/).
+When a release includes `SHA256SUMS` and its OpenPGP signature, see
+[Verify downloads](/docs/verify) to check a file before running it.
 
 ### Windows
 
@@ -84,7 +84,7 @@ each release's files and hashes:
 
 | Manager | Manifest | Install from a clone |
 | --- | --- | --- |
-| winget (Windows) | `packaging/winget/` | `winget install --manifest packaging/winget/manifests/s/StreamRecorderApp/StreamRecorder/0.10.13` |
+| winget (Windows) | `packaging/winget/` | `winget install --manifest packaging/winget/manifests/s/StreamRecorderApp/StreamRecorder/0.14.4` |
 | Scoop (Windows) | `packaging/scoop/streamrecorder.json` | `scoop install packaging/scoop/streamrecorder.json` |
 | Homebrew (macOS) | `packaging/homebrew/Casks/streamrecorder.rb` | `brew install --cask packaging/homebrew/Casks/streamrecorder.rb` |
 
@@ -96,11 +96,11 @@ Linux AppImage already runs without installing anything and the app needs ffmpeg
 ## First launch
 
 When the app opens for the first time it creates its data folder and a default `config.yaml`.
-The engine starts in the background and the **Live** view is shown.
+The engine starts in the background and the **Overview** section is shown.
 
 1. Open **Settings → Paths** and confirm the recordings and temporary folders.
-2. Add a model in **Live → Add model**.
-3. Start watching with the **Watching stopped** button in the bottom-left corner.
+2. Add a model in **Live → Add model** (or **Models**).
+3. Start watching with the **Watching stopped** pill in the top bar.
 
 See [Quick start](/docs/quickstart) for the full first-run flow.
 
@@ -156,8 +156,8 @@ On macOS and Linux, install ffmpeg with your package manager or Homebrew. If you
 custom location, set the full path in **Settings → Paths → ffmpeg path**. Leave the field empty
 to use the bundled ffmpeg (Windows) or the `ffmpeg` found in `PATH`.
 
-Verify the engine can see it in **System → System and log**. If ffmpeg is missing, recordings do not
-start and the log shows the ffmpeg error.
+Verify the engine can see it in **System**. If ffmpeg is missing, recordings do not start and
+the log shows the ffmpeg error.
 
 ## Uninstall
 

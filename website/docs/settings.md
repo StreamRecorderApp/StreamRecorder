@@ -12,6 +12,22 @@ Settings are stored in `config.yaml` in the data folder. The app writes them whe
 Some changes apply immediately, some to the next recording, and some only after a restart. The
 table below says which.
 
+The settings page has these sections in order: **Appearance**, **General**, **Recording**,
+**Final video**, **Notifications & window**, **Network and alerts**, **Automatic cleanup** and
+**Paths**. Use the section menu to jump between them.
+
+## Appearance
+
+These options are saved on this device (webview local storage) and apply immediately:
+
+| Setting | Options | Default |
+| --- | --- | --- |
+| Theme | **OLED** (pure black), **Dark** (graphite) or **Light** | Dark |
+| Tab position | **Vertical sidebar** on the left or **Horizontal tabs** across the top | Vertical sidebar |
+| Notification corner | Top left, top right, bottom left or bottom right | Bottom right |
+
+The theme buttons in the top bar switch between OLED, Dark and Light without opening Settings.
+
 ## General
 
 | Setting | Config key | Default | Applies |
@@ -93,7 +109,8 @@ disables the check.
 With `record_schedule_enabled` on, recordings only start inside the window (for example
 `record_schedule_from: "23:00"` and `record_schedule_to: "08:00"` records at night). The window
 can cross midnight. Outside it, no new recordings start; ones already running continue until the
-stream ends. The panel shows the pause reason on the Live page.
+stream ends. The **Schedule** section has a 24-hour timeline, shows whether recording is allowed
+now and when the next change happens; a notice also appears on Live.
 
 ### Action when a video finishes
 
@@ -190,7 +207,8 @@ finishes.
 allows it.
 
 In-app toasts are clickable: when the notice refers to something, clicking it opens the model's
-page, the Rendering view or the settings.
+page, the Rendering section or the settings. Appearance → Notification corner chooses where they
+appear.
 
 On Windows, notifications require the app to have permission in Windows Settings. On macOS, check
 System Settings → Notifications → StreamRecorder. On Linux, the desktop environment must provide
@@ -208,9 +226,9 @@ a notification daemon.
 ### Proxy
 
 `proxy_url` sends every outgoing connection through an HTTP or HTTPS proxy
-(`http://user:pass@host:port`): platform requests, the live viewer, the profile and media
-downloads, the online profile search and ffmpeg recording. Useful when your IP is blocked or you
-want to route traffic through another country.
+(`http://user:pass@host:port`): platform requests, the live viewer, public profile and media
+downloads and ffmpeg recording. Useful when your IP is blocked or you want to route traffic
+through another country.
 
 ### DNS servers
 

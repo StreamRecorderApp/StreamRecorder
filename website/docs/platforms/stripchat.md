@@ -29,6 +29,7 @@ Each show is saved as **one MP4 file with video and audio**.
 
 1. Open **Live** and choose **Add model**.
 2. Paste the room URL or the username; the platform is detected, or pick **Stripchat** by hand.
+   You can also paste the link into a model search box to filter this exact model on Stripchat.
 3. Leave the model enabled and wait. The card shows *offline*, *live* or *recording*.
 4. When the room goes public, the recording starts and the card shows the elapsed time.
 5. When the show ends, the fragments are merged into the recordings folder and the video shows up
@@ -65,7 +66,7 @@ stream URL, so the grid does not interfere with the file being written.
 When the room publishes several HLS variants, the **Live viewer** lets you choose one per tile or
 leave it on **Auto**. Recordings take the best variant by default.
 
-To keep the files smaller, enable GPU re-encoding in **Settings → Rendering** (NVENC, AMF, Quick
+To keep the files smaller, enable GPU re-encoding in **Settings → Final video** (NVENC, AMF, Quick
 Sync, VA-API or VideoToolbox, with CPU fallback) or set a bitrate cap. The **Library** shows the
 size of each file and can clean up old ones automatically.
 

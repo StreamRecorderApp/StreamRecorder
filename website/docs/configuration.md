@@ -45,8 +45,17 @@ settings:
   cleanup_max_gb_per_model: 0
   update_channel: "stable"
   proxy_url: ""
+  dns_servers: ""
   webhook_url: ""
   webhook_template: '{"content": "{title}: {message}"}'
+  record_schedule_enabled: false
+  record_schedule_from: "00:00"
+  record_schedule_to: "08:00"
+  post_action_command: ""
+  telegram_bot_token: ""
+  telegram_chat_id: ""
+  low_priority: true
+  hwaccel: "auto"
 
 models: []
 ```
@@ -94,6 +103,7 @@ executable.
 | `max_concurrent_recordings` | number | `0` | Recordings at the same time. `0` = no limit. |
 | `recording_quality` | string | `best` | `best` (highest resolution), `bitrate` (highest advertised), or a height cap such as `720p`. |
 | `render_mode` | string | `copy` | `copy` (remux) or `nvenc` (re-encode with the GPU, falling back to the CPU). |
+| `hwaccel` | string | `auto` | Decode on the GPU when re-encoding (`auto`) or on the CPU (`off`). |
 | `grace_period_seconds` | number | `40` | Seconds without new segments before the stream is considered finished. |
 | `segment_poll_seconds` | number | `2.0` | How often the recorder checks for new segments. |
 | `nvenc_preset` | string | `p4` | GPU encoder preset (`p1` fastest to `p7` slowest/best quality; mapped to each GPU family). |
@@ -103,9 +113,13 @@ executable.
 | `timezone_label` | string | `+01_00` | Label appended to session names. |
 | `filename_template` | string | `{model_username}-{platform}-{DateTime}` | Name template of the final video. Placeholders: `{model_username}`, `{Platform}`, `{platform}`, `{DateTime}`, `{Date}`, `{Time}`. `.mp4` is added automatically. |
 | `merge_gap_minutes` | number | `10` | Merge clips of the same model less than this apart. `0` = never. |
-| `min_recording_seconds` | number | `0` | Move final videos shorter than this (after merging) to the `Descartados` folder. `0` = never. |
+| `min_recording_seconds` | number | `0` | Move final videos shorter than this (after merging) to the `Descartados` folder inside the temporary folder. `0` = never. |
 | `min_free_gb` | number | `20` | Pause new recordings below this free space. `0` = disabled. |
 | `recording_on_launch` | string | `off` | `off`, `on` or `last`. |
+| `low_priority` | boolean | `true` | Run the engine and ffmpeg at below-normal priority. Applies after restart. |
+| `record_schedule_enabled` | boolean | `false` | Only start new recordings inside the daily window. |
+| `record_schedule_from` / `record_schedule_to` | string | `00:00` / `08:00` | Daily window in `HH:MM`; it can cross midnight. |
+| `post_action_command` | string | `""` | Command to run when a final video is ready. Empty = off. |
 | `notify_on_live` | boolean | `true` | Notify when a model with a bell goes live. |
 | `focus_new_models` | boolean | `false` | Adding a model while focus mode is active also adds it to focus mode. |
 | `notify_on_render` | boolean | `false` | Notify when a render finishes. |
@@ -117,14 +131,18 @@ executable.
 | `cleanup_max_gb_per_model` | number | `0` | Max GB per model. `0` = no limit. |
 | `update_channel` | string | `stable` | `stable` or `beta`. |
 | `proxy_url` | string | `""` | HTTP/HTTPS proxy for outgoing connections. Empty = direct. Applies after the engine restarts. |
+| `dns_servers` | string | `""` | Custom DNS servers for browser-fingerprint downloads, separated by spaces or commas. Empty = system. |
+| `telegram_bot_token` | string | `""` | Telegram bot token for remote control. Empty = off. Applies after the engine restarts. |
+| `telegram_chat_id` | string | `""` | Only this Telegram chat may control the bot. Empty = any chat. |
 | `webhook_url` | string | `""` | URL that receives the app notices as JSON. Empty = disabled. |
 | `webhook_template` | string | Discord format | JSON body with `{title}`, `{message}`, `{target}`, `{model}`, `{platform}`, `{time}` placeholders. |
 
 ### Proxy
 
-`proxy_url` is used by every outgoing connection: the platform requests, the online profile
-search, the live viewer and the downloads. ffmpeg gets it as `-http_proxy`, so recording also goes
-through it. Only HTTP and HTTPS proxies are supported (`http://user:pass@host:port`).
+`proxy_url` is used by every outgoing connection: the platform requests, the live viewer,
+public profile and media downloads and ffmpeg recording. ffmpeg gets it as `-http_proxy`, so
+recording also goes through it. Only HTTP and HTTPS proxies are supported
+(`http://user:pass@host:port`).
 
 ### Webhooks
 

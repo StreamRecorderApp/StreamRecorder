@@ -31,7 +31,8 @@ same resolution are joined).
 ## Step by step
 
 1. Open **Live** and choose **Add model**.
-2. Paste the room URL or the name and pick **AmateurTV** as the platform.
+2. Paste the room URL or the name and pick **AmateurTV** as the platform. You can also paste the
+   link into a model search box to filter this exact model on AmateurTV.
 3. Leave the model enabled. The card shows *offline*, *live* or *recording*.
 4. Recording starts on its own when the room goes public.
 5. When the show ends, the fragments are merged and the video appears in the **Library**.
@@ -84,7 +85,7 @@ The old `amateurtv.com` domain no longer works; the engine uses `amateur.tv`, th
 ## Quality and size
 
 AmateurTV publishes one main variant per room, so the quality is whatever the model is sending.
-You can re-encode with the GPU in **Settings → Rendering** to save space, or keep the original
+You can re-encode with the GPU in **Settings → Final video** to save space, or keep the original
 stream remuxed with no quality loss.
 
 ## FAQ

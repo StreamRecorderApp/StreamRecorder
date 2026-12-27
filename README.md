@@ -46,12 +46,14 @@ It is a desktop app, so there is nothing to script to get started.
 - **Automatic recording**: watches the models in `models.yaml` and starts recording when they are live and public.
 - **Nothing lost to a stall**: saves the stream in segments, so a stall, crash or power cut does not lose everything.
 - **One MP4 per session**: merges the fragments and renders to MP4, either remuxing or re-encoding with the GPU when available (NVENC, AMD AMF, Intel Quick Sync, VA-API or VideoToolbox) and CPU fallback (H.264, HEVC or AV1).
-- **A library, not a folder**: built-in player, thumbnails, clips, tags, favorites and playlists.
-- **Live viewer**: watch up to four streams at once, with audio on Chaturbate.
+- **A Ledger workspace**: Overview, Live, Viewer, Models, Library, Rendering, Activity, Schedule, Stats, System and Settings, with OLED, Dark and Light themes.
+- **A library, not a folder**: built-in player, thumbnails, clips, tags, favorites, playlists, unseen view and stats.
+- **Live viewer**: watch up to nine streams at once in a grid with saved camera sets, audio routing and quality selection.
+- **Search by link**: paste a Chaturbate, Stripchat, AmateurTV or CamSoda room link into a model search to filter that exact model on that platform.
 - **Encrypted public streams**: decrypts AmateurTV HLS SAMPLE-AES and EasyStream ClearKey.
 - **Runs where you do**: Windows, macOS, Linux, or headless on a server with Docker.
-- **Updates itself**: stable or beta channel, from inside the app.
-- **Your language**: interface in Spanish or English, following the system language.
+- **Updates itself**: stable or beta channel, from inside the app, with release notes in the selected language.
+- **Your language**: interface, logs, notifications, tray menu and update notes in Spanish or English, following the system language.
 
 ## Supported platforms
 
@@ -76,7 +78,9 @@ Download the latest release from
 | Linux | `.deb`, `.rpm`, `.AppImage` or the Arch `.pkg.tar.zst` | Uses the system ffmpeg. The AppImage can update itself. |
 | Server | Docker (`Dockerfile`, `docker-compose.yml`) | Headless engine; the full panel opens in the browser. |
 
-The builds are not signed with a paid developer certificate, so the system warns the first time:
+The macOS and Linux builds are not notarized with a paid developer certificate, so the system may
+warn the first time. The Windows installer is code-signed through SignPath Foundation, though
+SmartScreen may still warn for new releases:
 
 - **Windows**: SmartScreen may show «Windows protected your PC». Choose **More info** → **Run anyway**.
 - **macOS**: if it says the app is damaged or cannot be verified, run
@@ -86,7 +90,7 @@ The builds are not signed with a paid developer certificate, so the system warns
 
 ### First run
 
-1. Open **Live** and press **Add model**.
+1. Open **Live** (or **Models**) and press **Add model**.
 2. Paste a room URL or type the username and choose the platform.
 3. Pick the folders for recordings and temporary files in **Settings**.
 4. Press **Start watching**. Recordings appear in the library when they finish rendering.

@@ -59,7 +59,7 @@ GitHub Actions builds Windows and Linux only: the macOS installer is built on an
 Mac. From the repository root:
 
 ```bash
-git checkout 0.10.12          # the version you are publishing
+git checkout 0.14.4           # the version you are publishing
 bash packaging/macos/build.sh
 ```
 
@@ -69,7 +69,7 @@ to `dist-macos/`: the `.app`, a `.zip` and, if `TAURI_SIGNING_PRIVATE_KEY` is ex
 updater `.app.tar.gz` with its `.sig`. Then attach it to the draft release:
 
 ```bash
-gh release upload 0.10.12 dist-macos/* --repo StreamRecorderApp/StreamRecorder
+gh release upload 0.14.4 dist-macos/* --repo StreamRecorderApp/StreamRecorder
 ```
 
 The app starts the engine sidecar. For development you can run the Python engine instead:
@@ -129,8 +129,8 @@ npm run build
 npm run serve
 ```
 
-The static site is written to `website/build/`. The `Docs` GitHub Actions workflow deploys it to
-GitHub Pages on every push to `main` that touches `website/`.
+The static site is written to `website/build/`. The `Docs` GitHub Actions workflow builds and
+deploys it to GitHub Pages on every push to `main`.
 
 To preview with hot reload:
 
@@ -184,7 +184,7 @@ to `main` or `dev` and on pull requests.
 Other useful checks:
 
 ```bash
-python -m compileall -q main.py engine.py web_panel.py api.py core platforms tests
+python -m compileall -q main.py engine.py web_panel.py api.py record_url.py core platforms scripts tests
 cd app && npm run check
 cd website && npm run build
 ```

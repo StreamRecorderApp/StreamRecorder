@@ -145,7 +145,7 @@ The event stream sends:
 ## Logs
 
 The engine keeps a bounded in-memory log and also prints to stdout. The app shows it in
-**System → System and log**. For a bug report, include:
+**Activity** or **System → Log**. For a bug report, include:
 
 - the installed version;
 - the operating system;

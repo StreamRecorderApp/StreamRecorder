@@ -14,7 +14,8 @@ fragments into MP4 files, and gives you a library to play, organize and clean th
 It has two parts:
 
 - a **Python engine** that does the watching, recording, rendering and serving;
-- a **desktop app** built with Tauri and Svelte for Windows, macOS and Linux.
+- a **desktop app** built with Tauri and Svelte for Windows, macOS and Linux, with the Ledger
+  workspace.
 
 You can use the desktop app, run the engine headless, or both.
 
@@ -30,12 +31,20 @@ law in your country.
 - Merges the fragments into MP4, either remuxing without re-encoding or re-encoding with the GPU
   when available (NVENC, AMD AMF, Intel Quick Sync, VA-API or VideoToolbox) and CPU fallback
   (H.264, HEVC or AV1).
-- Keeps a library with thumbnails, a built-in player, resume points, favorites, playlists, stats
-  and automatic cleanup.
-- Opens up to four live streams in a grid while recordings continue in the background.
+- Keeps a library with thumbnails, a built-in player, resume points, favorites, playlists, tags,
+  stats, an unseen view and automatic cleanup.
+- Opens up to nine live streams in a grid from the **Viewer** section, with saved camera sets and
+  a quality selector while recordings continue in the background.
+- Organizes the app into the **Ledger** workspace: Overview, Live, Viewer, Models, Library,
+  Rendering, Activity, Schedule, Stats, System and Settings, with OLED, Dark and Light themes and
+  side or top navigation.
+- Finds an exact model by pasting a room link into a search box, even when the same username
+  exists on another platform.
 - Decrypts streams that use a public key (AmateurTV HLS SAMPLE-AES and EasyStream ClearKey).
-- Updates itself from inside the app on the stable or beta channel.
-- Speaks Spanish and English; the interface follows the system language by default.
+- Updates itself from inside the app on the stable or beta channel, with rendered release notes in
+  the selected language.
+- Speaks Spanish and English; the interface, logs, notifications, tray menu and update notes follow
+  the app language, which follows the system language by default.
 
 ## Supported platforms
 
@@ -91,6 +100,7 @@ ffmpeg/ffprobe. The Windows build bundles ffmpeg; macOS and Linux use the system
 ## Where to go next
 
 - [Install StreamRecorder](/docs/install) and run it for the first time.
+- [Tour the Ledger workspace](/docs/workspace): sections, themes, search and languages.
 - [Add your first model](/docs/quickstart) and start watching.
 - [Understand the settings](/docs/settings) before leaving it running for days.
 - [Fix a problem](/docs/troubleshooting) if a recording or render does not behave as expected.

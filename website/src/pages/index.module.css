@@ -3,7 +3,7 @@
   position: relative;
   overflow: hidden;
   padding: 84px 0 64px;
-  border-bottom: 1px solid #1b1f27;
+  border-bottom: 1px solid #242a33;
 }
 
 .heroGrid {
@@ -31,7 +31,7 @@
   height: 500px;
   top: -240px;
   right: -120px;
-  background: rgba(123, 155, 255, 0.18);
+  background: rgba(245, 165, 36, 0.18);
 }
 
 .glowB {
@@ -39,7 +39,7 @@
   height: 380px;
   bottom: -220px;
   left: -140px;
-  background: rgba(179, 157, 250, 0.1);
+  background: rgba(255, 92, 108, 0.08);
 }
 
 .heroInner {
@@ -70,7 +70,7 @@
   padding: 7px 12px;
   border: 1px solid #2a303a;
   border-radius: 999px;
-  background: rgba(20, 23, 28, 0.65);
+  background: rgba(14, 16, 20, 0.65);
   color: #b8c0ce;
   font-size: 11px;
   font-weight: 600;
@@ -82,13 +82,13 @@
   width: 7px;
   height: 7px;
   border-radius: 999px;
-  background: #ff5a69;
+  background: #ff5c6c;
   box-shadow: 0 0 0 4px rgba(255, 90, 105, 0.12);
 }
 
 .heroCopy h1 {
   margin: 0;
-  color: #f1f3f7;
+  color: #e7ebf0;
   font-size: clamp(3.2rem, 5.7vw, 5.15rem);
   font-weight: 700;
   letter-spacing: -0.055em;
@@ -96,7 +96,7 @@
 }
 
 .heroCopy h1 span {
-  background: linear-gradient(100deg, #7b9bff 5%, #b39dfa 55%, #e9ecf1 100%);
+  background: linear-gradient(100deg, #f5a524 5%, #ffd38a 55%, #e9ecf1 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -105,7 +105,7 @@
 .lead {
   max-width: 540px;
   margin: 26px 0 0;
-  color: #aab2c0;
+  color: #94a0b0;
   font-size: 17.5px;
   line-height: 1.62;
 }
@@ -128,28 +128,28 @@
 }
 
 .primary {
-  border: 1px solid #8ea8ff;
-  background: linear-gradient(180deg, #8aa6ff, #6f90fb);
-  color: #0b0d12;
-  box-shadow: 0 8px 24px rgba(83, 116, 235, 0.28);
+  border: 1px solid #ffc56b;
+  background: linear-gradient(180deg, #ffc04f, #f5a524);
+  color: #14100a;
+  box-shadow: 0 8px 24px rgba(245, 165, 36, 0.28);
 }
 
 .primary:hover {
-  background: linear-gradient(180deg, #9cb4ff, #7d9bff);
-  color: #0b0d12;
+  background: linear-gradient(180deg, #ffcc66, #ffb63d);
+  color: #14100a;
   transform: translateY(-1px);
-  box-shadow: 0 12px 30px rgba(83, 116, 235, 0.36);
+  box-shadow: 0 12px 30px rgba(245, 165, 36, 0.36);
 }
 
 .secondary {
   border: 1px solid #303744;
-  background: rgba(20, 23, 28, 0.72);
+  background: rgba(14, 16, 20, 0.72);
   color: #dde2eb !important;
 }
 
 .secondary:hover {
-  border-color: #465063;
-  background: rgba(30, 35, 44, 0.9);
+  border-color: #5a4520;
+  background: rgba(25, 29, 36, 0.9);
   color: #fff;
   transform: translateY(-1px);
 }
@@ -213,7 +213,7 @@
 }
 
 .chromeDot:first-child {
-  background: #ff5a69;
+  background: #ff5c6c;
 }
 
 .chromeDot:nth-child(2) {
@@ -221,7 +221,7 @@
 }
 
 .chromeDot:nth-child(3) {
-  background: #43d18f;
+  background: #3ddc97;
 }
 
 .chromeLabel {
@@ -296,7 +296,7 @@
 .kicker {
   display: inline-block;
   margin-bottom: 12px;
-  color: #7b9bff;
+  color: #f5a524;
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.14em;
@@ -307,7 +307,7 @@
 .platformStrip h2,
 .cta h2 {
   margin: 0;
-  color: #edf0f5;
+  color: #e7ebf0;
   font-size: clamp(1.75rem, 3vw, 2.45rem);
   font-weight: 650;
   letter-spacing: -0.035em;
@@ -318,7 +318,7 @@
 .platformStrip p,
 .cta p {
   margin: 14px 0 0;
-  color: #9aa2b0;
+  color: #94a0b0;
   font-size: 15.5px;
   line-height: 1.65;
 }
@@ -331,20 +331,20 @@
 
 .feature {
   padding: 24px 22px 22px;
-  border: 1px solid #232831;
+  border: 1px solid #242a33;
   border-radius: 14px;
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.018), transparent 55%),
-    #12151a;
+    #14171c;
   transition: transform 180ms ease, border-color 180ms ease, background 180ms ease;
 }
 
 .feature:hover {
   transform: translateY(-3px);
-  border-color: #354052;
+  border-color: #4a3a1c;
   background:
-    linear-gradient(180deg, rgba(123, 155, 255, 0.055), transparent 60%),
-    #141820;
+    linear-gradient(180deg, rgba(245, 165, 36, 0.055), transparent 60%),
+    #191d24;
 }
 
 .featureIcon {
@@ -353,15 +353,15 @@
   width: 42px;
   height: 42px;
   margin-bottom: 18px;
-  border: 1px solid #2b3443;
+  border: 1px solid #4a3a1c;
   border-radius: 10px;
-  background: rgba(123, 155, 255, 0.08);
-  color: #9db2ff;
+  background: rgba(245, 165, 36, 0.08);
+  color: #ffc56b;
 }
 
 .feature h3 {
   margin: 0 0 8px;
-  color: #e4e8ef;
+  color: #e7ebf0;
   font-size: 15.5px;
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -369,7 +369,7 @@
 
 .feature p {
   margin: 0;
-  color: #929aa8;
+  color: #94a0b0;
   font-size: 13.5px;
   line-height: 1.62;
 }
@@ -379,7 +379,7 @@
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0;
-  border: 1px solid #232831;
+  border: 1px solid #242a33;
   border-radius: 16px;
   background: #101318;
   overflow: hidden;
@@ -391,13 +391,13 @@
 }
 
 .step + .step {
-  border-left: 1px solid #232831;
+  border-left: 1px solid #242a33;
 }
 
 .stepNumber {
   display: block;
   margin-bottom: 28px;
-  color: #55627a;
+  color: #74808f;
   font-family: ui-monospace, 'SFMono-Regular', Consolas, monospace;
   font-size: 12px;
   letter-spacing: 0.1em;
@@ -405,14 +405,14 @@
 
 .step h3 {
   margin: 0 0 9px;
-  color: #e5e9f0;
+  color: #e7ebf0;
   font-size: 16px;
   font-weight: 600;
 }
 
 .step p {
   margin: 0;
-  color: #929aa8;
+  color: #94a0b0;
   font-size: 13.5px;
   line-height: 1.62;
 }
@@ -420,8 +420,8 @@
 /* ---------------------------------------------------------- platform strip */
 .platformStrip {
   padding: 34px 0;
-  border-top: 1px solid #1b1f27;
-  border-bottom: 1px solid #1b1f27;
+  border-top: 1px solid #242a33;
+  border-bottom: 1px solid #242a33;
   background: rgba(9, 10, 14, 0.55);
 }
 
@@ -447,7 +447,7 @@
   padding: 10px 16px;
   border: 1px solid #29303b;
   border-radius: 10px;
-  background: #12151a;
+  background: #14171c;
   color: #b7bfcc;
   font-size: 12.5px;
   font-weight: 500;
@@ -460,11 +460,11 @@
   justify-content: space-between;
   gap: 32px;
   padding: 38px 38px;
-  border: 1px solid #2c3543;
+  border: 1px solid #4a3a1c;
   border-radius: 18px;
   background:
-    radial-gradient(620px 240px at 8% 0%, rgba(123, 155, 255, 0.12), transparent 65%),
-    linear-gradient(120deg, #151a22, #101318 65%);
+    radial-gradient(620px 240px at 8% 0%, rgba(245, 165, 36, 0.12), transparent 65%),
+    linear-gradient(120deg, #191d24, #101318 65%);
   box-shadow: 0 30px 80px rgba(0, 0, 0, 0.28);
 }
 
@@ -516,7 +516,7 @@
   .step:nth-child(3) {
     grid-column: 1 / -1;
     border-left: 0;
-    border-top: 1px solid #232831;
+    border-top: 1px solid #242a33;
   }
 
   .platformStripInner,
@@ -550,7 +550,7 @@
 
   .step + .step {
     border-left: 0;
-    border-top: 1px solid #232831;
+    border-top: 1px solid #242a33;
   }
 
   .step:nth-child(3) {

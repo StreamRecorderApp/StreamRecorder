@@ -42,9 +42,9 @@ Paste it in the form (or open `http://<server-ip>:8085/?token=<token>` once) and
 a cookie. From the panel you can add models, start recording, watch the live viewer, browse the
 library and change settings exactly like in the desktop app.
 
-Recording does not start by itself on a server. Press **Iniciar** in the panel, or set
-**Settings → Recording on launch** to `on` (or `last`, to remember the previous state) so it
-resumes after a restart.
+Recording does not start by itself on a server. Press the watching / start button in the panel,
+or set **Settings → Recording → When the app opens, watching** to **Starts active** (or **As it
+was when closed**) so it resumes after a restart.
 
 ## Volumes
 

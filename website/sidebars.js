@@ -11,7 +11,7 @@ const sidebars = {
       type: 'category',
       label: 'Using StreamRecorder',
       collapsed: false,
-      items: ['models', 'recording', 'rendering', 'live-viewer', 'library', 'settings', 'updates'],
+      items: ['workspace', 'models', 'recording', 'rendering', 'live-viewer', 'library', 'settings', 'updates'],
     },
     {
       type: 'category',

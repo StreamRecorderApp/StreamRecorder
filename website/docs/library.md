@@ -11,12 +11,13 @@ move or rename your files; it reads them and stores metadata separately.
 
 ## Views
 
-The left sidebar has these views:
+The Library has these views:
 
 | View | What it shows |
 | --- | --- |
 | **Everything** | Every video in the recordings folder. |
 | **Continue watching** | Videos you started but did not finish. |
+| **Unseen** | Videos you have not watched yet. |
 | **Favorites** | Videos marked with the heart. |
 | **Junk videos** | Short, silent, black or damaged videos found by the check. |
 | **Playlists** | Your custom lists, played in order. |
@@ -35,8 +36,9 @@ Above the grid you can filter by:
 Sort by newest, oldest, longest, shortest, largest, smallest, name, model or random. The random
 order has a **Shuffle** button to draw another one.
 
-Search matches the model name, the file name, the date or the size. Filters combine, and
-**Clear filters** resets them.
+Search matches the model name, the file name, the date or the size. You can also paste a room
+link to filter that exact model on its platform. Filters combine, and **Clear filters** resets
+them.
 
 ## Playing a video
 
@@ -157,7 +159,8 @@ You can delete the found videos from the selection bar.
 
 ## Stats
 
-The **Stats** view is computed from the library videos:
+The **Stats** section is computed from the library videos (it has its own model search, which
+also accepts a pasted room link):
 
 - total recorded time;
 - number of videos;
@@ -213,7 +216,7 @@ If the Library shows no videos:
 1. Check **Settings → Paths → Recordings folder**.
 2. Confirm the folder contains `.mp4` files.
 3. Press **Refresh** in the Library.
-4. Check the system log for permission errors.
+4. Check **Activity** or **System → Log** for permission errors.
 5. Remember that only files recorded by the app (classic names or custom names in the hidden
    index) are treated as recordings for cleanup; the Library itself lists videos in the folder.
 

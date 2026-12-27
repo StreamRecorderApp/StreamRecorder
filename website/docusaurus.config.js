@@ -87,12 +87,12 @@ const config = {
         {
           name: 'description',
           content:
-            'Documentation for StreamRecorder: a live stream recorder for Chaturbate, Stripchat, AmateurTV and CamSoda, with a Python engine and a Tauri + Svelte desktop app.',
+            'Documentation for StreamRecorder 0.14: a live stream recorder for Chaturbate, Stripchat, AmateurTV and CamSoda, with the Ledger workspace, a nine-camera live viewer, a local library and GPU rendering.',
         },
         {
           name: 'keywords',
           content:
-            'StreamRecorder, live stream recorder, Chaturbate recorder, Stripchat recorder, AmateurTV, CamSoda, NVENC, AMF, Quick Sync, VA-API, VideoToolbox, Tauri',
+            'StreamRecorder, live stream recorder, Chaturbate recorder, Stripchat recorder, AmateurTV, CamSoda, NVENC, AMF, Quick Sync, VA-API, VideoToolbox, Tauri, Ledger, live viewer, English, Spanish',
         },
       ],
       colorMode: {

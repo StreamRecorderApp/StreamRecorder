@@ -137,7 +137,7 @@ Merging is done without re-encoding.
 
 ## Discard short videos
 
-`min_recording_seconds` (default `0`) moves final videos shorter than that after merging to the `Descartados` folder (it notifies and never deletes them).
+`min_recording_seconds` (default `0`) moves final videos shorter than that after merging to the `Descartados` folder inside the temporary folder (it notifies and never deletes them).
 
 - `0` disables discarding.
 - The check happens after the merge, so a short clip that is merged into a longer one is kept.
@@ -156,14 +156,16 @@ model:
 
 Disable it to put every video directly in the recordings folder.
 
-## The Rendering view
+## The Rendering section
 
-The view has four useful areas:
+The **Rendering** section has four useful areas:
 
 - **Now** — sessions being captured or rendered, with progress.
 - **Queued** — sessions waiting for a render slot.
 - **Finished** — completed renders with duration, size, codec and elapsed time. Use **Play** or
-  **Watch** to open the result.
+  **Watch** to open the result. Videos merged from several parts are marked with the number of
+  parts merged, and the rows for the parts disappear once they are merged. A banner lists videos
+  waiting for the merge window and how long is left.
 - **Look for temporary files** — scans the temporary folder for sessions left behind by a crash,
   a power cut or a closed app, and queues them.
 

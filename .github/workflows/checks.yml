@@ -29,7 +29,7 @@ jobs:
         run: pip install -r requirements.txt -r requirements-dev.txt
 
       - name: Compile
-        run: python -m compileall -q main.py engine.py web_panel.py api.py core platforms tests
+        run: python -m compileall -q main.py engine.py web_panel.py api.py record_url.py core platforms scripts tests
 
       - name: Tests
         run: python -m pytest -q

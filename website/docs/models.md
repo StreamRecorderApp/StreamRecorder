@@ -13,10 +13,13 @@ it automatically when the file changes, so you can edit it by hand while the eng
 
 In the desktop app:
 
-1. Open **Live**.
+1. Open **Live** or **Models**.
 2. Press **Add model**.
 3. Paste a room URL or type a username.
 4. If you typed only a username, choose the platform in the selector.
+
+You can also edit `models.yaml` directly, or import a YAML/JSON backup from the import/export
+button next to **Add model** in Live.
 
 You can also edit `models.yaml` directly:
 
@@ -36,7 +39,7 @@ on its next check.
 
 ## Import and export the list
 
-In **Live**, press the download button next to **Add model**:
+In **Live**, press the **Import or export models** button next to **Add model**:
 
 - **Fill with current list** puts the whole `models.yaml` (with pauses, notifications,
   priorities, tags and notes) in the text box. Copy it as a backup or to another machine.
@@ -92,6 +95,14 @@ model's `settings:`. Other keys are ignored.
 A bare username is also accepted if you choose the platform. The app strips `@`, trailing
 slashes and language prefixes before saving.
 
+### Search by link
+
+Paste any of those room links into the search box of **Live**, **Models**, **Viewer**, **Stats**,
+**Library** or the `Ctrl+K` command palette. StreamRecorder detects the platform and username and
+filters that exact model on that platform, even if the same username exists on another platform.
+It accepts links with or without `https://`, with a trailing slash, with a language subdomain such
+as `es.stripchat.com/user` and with a language path such as `/es/user`.
+
 ## Priorities
 
 Priorities matter when **Maximum simultaneous recordings** is set to a number greater than zero.
@@ -119,27 +130,31 @@ changes.
 ## Notifications
 
 Notifications are per model. Turn on **Notify me** in the model menu and make sure
-**Settings → Notifications → Notify when a model with a bell goes live** is enabled.
+**Settings → Notifications & window → Notify when a model with a bell goes live** is enabled.
 
 The engine sends the notification through the desktop app. If the app is closed, there is no
 system notification, but the recording still happens when the engine is running.
 
-## The Live list
+## Live and Models views
 
-The Live view has a search box, status filters and an order selector. The default order is
-**platform**: the list is grouped by platform with a heading for each platform, and models are
-sorted alphabetically inside each group. **Order: priority** puts higher-priority models first;
-**Order: name** sorts the whole list by name.
+The **Live** section has a search box, status filters, an order selector and two layouts:
+**Thumbnails** and a compact **Table** with state, recording details, last recorded video and
+quick actions. The default order is **platform**: the list is grouped by platform with a heading
+for each platform, and models are sorted alphabetically inside each group. **Order: priority** puts
+higher-priority models first; **Order: name** sorts the whole list by name.
 
-You can:
+The **Models** section shows compact cards grouped by platform, sorted A–Z or Z–A inside each
+group, with filters by state and platform, search, link search, add model and YAML import/export.
 
-- search by model name;
-- filter **All**, **Recording** or **Online, not recording** (and the other states);
-- order by priority, name or platform;
+In either view you can:
+
+- search by model name or paste a room link to find that exact model on its platform;
+- filter **All**, **Recording**, **Online**, **Offline**, **Paused** (and the other states);
+- order by priority, name or platform in Live, or A–Z/Z–A in Models;
 - choose **All platforms** or a single platform;
-- select several models with the check button to pause, resume, reprioritize, focus or remove
-  them in one go;
-- pause, prioritize or open a model's profile.
+- select several models in Live with the check button to pause, resume, reprioritize, focus or
+  remove them in one go;
+- pause, prioritize, watch live or open a model's profile.
 
 A model can be:
 

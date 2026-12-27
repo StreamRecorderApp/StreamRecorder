@@ -22,6 +22,14 @@ const FAQ = [
     a: 'Yes. The final video is merged without re-encoding by default, which is lossless and needs no GPU. GPU re-encoding (NVENC, AMD AMF, Intel Quick Sync, VA-API or VideoToolbox, with CPU fallback) is optional for smaller files in H.264, HEVC or AV1.',
   },
   {
+    q: 'Can I watch while it records?',
+    a: 'Yes. The Viewer section plays up to nine live streams at once in a grid, with saved camera sets, drag-to-reorder tiles and a quality selector. The recording keeps running in the background.',
+  },
+  {
+    q: 'Does it work in English and Spanish?',
+    a: 'Yes. The interface, engine logs, notifications, tray menu and release notes follow the language you choose: Spanish or English.',
+  },
+  {
     q: 'Is it free?',
     a: 'Yes. StreamRecorder is open source under GPL-3.0. Installers for Windows, macOS and Linux are on GitHub Releases.',
   },
@@ -74,8 +82,8 @@ function Hero() {
             </h1>
             <p className={styles.lead}>
               StreamRecorder watches the Chaturbate, Stripchat, AmateurTV and CamSoda models you
-              follow and records them when they go live. You get clean MP4 files, a local library
-              and a player. No account, no cloud, no telemetry.
+              follow and records them when they go live. You get clean MP4 files, a local library,
+              a nine-camera live viewer and the new Ledger workspace. No account, no cloud, no telemetry.
             </p>
             <div className={styles.actions}>
               <Link className={clsx('button button--primary button--lg', styles.primary)} to="/docs/install">
@@ -125,9 +133,9 @@ function Hero() {
 
 function HowItWorks() {
   const steps = [
-    ['Add the models you follow', 'Paste a room link or type a username. Pick the platform and set a priority.'],
-    ['Leave it watching', 'The engine checks for live streams, records in segments and survives stalls and restarts.'],
-    ['Open the library', 'Every session becomes an MP4 named after the model and date, ready to play, clip or clean up.'],
+    ['Add the models you follow', 'Paste a room link or type a username, or paste a link into search to find that exact model on its platform.'],
+    ['Leave it watching', 'The engine checks on your schedule, records in segments and survives stalls and restarts.'],
+    ['Open the library', 'Every session becomes an MP4 named after the model and date, ready to play, clip, tag or clean up.'],
   ];
   return (
     <section className={styles.section}>

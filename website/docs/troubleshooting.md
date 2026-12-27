@@ -6,8 +6,8 @@ description: Fix common install, recording, rendering, viewer and update problem
 
 # Troubleshooting
 
-Start with **System → System and log**. Most problems leave a line there with the platform, the
-file or the ffmpeg error.
+Start with **Activity** (latest events and finished renders) or **System → Log**. Most problems
+leave a line there with the platform, the file or the ffmpeg error.
 
 ## The app does not open
 
@@ -88,7 +88,7 @@ sudo dnf install ffmpeg
 
 Check these in order:
 
-1. **Watching is on.** The bottom-left button should say **Watching**, not **Watching stopped**.
+1. **Watching is on.** The top-bar pill should say **Watching**, not **Watching stopped**.
 2. **The model is enabled.** A paused model is not checked.
 3. **The model is live and public.** Private, password-protected and geo-blocked rooms cannot be
    recorded.
@@ -125,14 +125,15 @@ The log says which one happened.
 An unstable connection or a CDN that rotates tokens can leave gaps in a recording. The log tells
 you exactly what happened and to which session:
 
-- `hueco de continuidad en vídeo: falta el segmento N`: a segment could not be downloaded before it
-  left the playlist window. The line includes the approximate duration and the last error.
-- `segmento ... recuperado tras N intento(s)`: the segment failed at first and arrived on a retry.
-- `corregido(s) N reinicio(s) de tiempo`: the platform restarted the timeline and the final merge
-  shifted it back into place.
-- `cerrado(s) N hueco(s) de tiempo ... para evitar que el vídeo se congele`: missing fragments left
-  a matching gap in every track, so the merge closed it without desynchronising audio and video.
-- `hueco de tiempo ... sin cerrar`: the gap only affected some tracks (or audio is recorded
+- `continuity gap on video: missing segment N`: a segment could not be downloaded before it left
+  the playlist window. The line includes the approximate duration and the last error.
+- `video segment N recovered after N attempt(s)`: the segment failed at first and arrived on a
+  retry.
+- `fixed N stream time restart(s)`: the platform restarted the timeline and the final merge shifted
+  it back into place.
+- `closed N time gap(s) ... to prevent the video from freezing`: missing fragments left a matching
+  gap in every track, so the merge closed it without desynchronising audio and video.
+- `N s time gap ... left open`: the gap only affected some tracks (or audio is recorded
   separately), so it was left untouched and may show as a pause in the final video.
 
 If the log shows several missing segments for one model, the problem is usually that the platform
@@ -182,8 +183,8 @@ ffmpeg -hide_banner -encoders | grep -E "nvenc|amf|qsv|vaapi"
 
 - Confirm the model is live on the platform.
 - Close and reopen the tile; the token may have expired.
-- Check the log for a `Visor en directo` line naming the model, session, playlist or segment and
-  the HTTP 403, 404 or timeout reason.
+- Check **Activity** or **System → Log** for a `Live viewer` line naming the model, session,
+  playlist or segment and the HTTP 403, 404 or timeout reason.
 - Make sure the engine is running.
 
 ### No audio
@@ -195,7 +196,7 @@ ffmpeg -hide_banner -encoders | grep -E "nvenc|amf|qsv|vaapi"
 
 ### “Too many streams”
 
-The viewer supports four tiles. Close one before opening another.
+The viewer supports nine tiles at once. Close one before opening another.
 
 ## The library is empty
 

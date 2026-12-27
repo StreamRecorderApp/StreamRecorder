@@ -28,7 +28,8 @@ The output is **one MP4 per session**, with video and audio.
 ## Step by step
 
 1. Open **Live** and choose **Add model**.
-2. Paste the room URL or the username and pick **CamSoda** as the platform.
+2. Paste the room URL or the username and pick **CamSoda** as the platform. You can also paste
+   the link into a model search box to filter this exact model on CamSoda.
 3. Leave the model enabled. The card shows *offline*, *live* or *recording*.
 4. When the room goes public, the recording starts on its own.
 5. When the show ends, the fragments are merged and the video appears in the **Library**.
@@ -59,7 +60,7 @@ If a room starts working again later, the app clears the warning by itself on th
 ## Quality and size
 
 CamSoda sends a single stream per room; the quality is what the model is broadcasting. To reduce
-the size of the files, enable GPU re-encoding in **Settings → Rendering** (NVENC, AMF, Quick Sync,
+the size of the files, enable GPU re-encoding in **Settings → Final video** (NVENC, AMF, Quick Sync,
 VA-API or VideoToolbox, with CPU fallback). Remuxing keeps the original quality and is much
 faster.
 

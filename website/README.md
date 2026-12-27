@@ -24,4 +24,4 @@ The static output is written to `build/`.
 ## Deploy
 
 The `Docs` workflow (`.github/workflows/docs.yml`) builds and deploys the site to GitHub Pages on
-every push to `main` that touches `website/`.
+every push to `main`.

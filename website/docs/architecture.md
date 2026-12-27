@@ -7,7 +7,8 @@ description: How the engine, platform adapters, render pipeline and desktop app 
 # Architecture
 
 StreamRecorder is a Python engine with a Tauri + Svelte desktop client. The engine owns all state
-and does all media work; the app is a local client.
+and does all media work; the app is a local client built around the Ledger workspace (Overview,
+Live, Viewer, Models, Library, Rendering, Activity, Schedule, Stats, System and Settings).
 
 ```text
 ┌─────────────────────────────────────────────┐
@@ -52,7 +53,7 @@ and does all media work; the app is a local client.
 | `core/library.py` | Video listing, thumbnails, duration cache, stats, junk check. |
 | `core/favorites.py`, `playlists.py`, `watched.py` | Library metadata in JSON files. |
 | `core/recorder_watcher.py` | Watches segment folders for progress and stalls. |
-| `app/` | Tauri + Svelte desktop client. |
+| `app/` | Tauri + Svelte desktop client: the Ledger workspace (Overview, Live, Viewer, Models, Library, Rendering, Activity, Schedule, Stats, System, Settings), themes and English/Spanish UI. |
 | `website/` | This documentation site (Docusaurus). |
 | `packaging/` | Build scripts, signing helpers and package manager manifests. |
 | `scripts/` | Developer utilities such as icon generation. |
@@ -89,9 +90,12 @@ consume it.
 
 ## Live proxy
 
-The engine resolves the platform stream and serves it as HLS from the local API. The app plays it
-with native HLS or hls.js. Chaturbate audio may be a separate playlist; the engine exposes a
-master playlist that combines video and audio.
+The engine resolves the platform stream and serves it as HLS from the local API. The viewer
+prefers hls.js whenever Media Source Extensions are available, which keeps separate video and
+audio playlists in sync and honours the quality selector; native HLS is kept for Safari
+(ManagedMediaSource) or when hls.js is unavailable. Chaturbate audio may be a separate playlist;
+the engine exposes a master playlist that combines video and audio and prefetches segments so
+they do not expire before playback.
 
 The proxy never exposes the platform URL to the webview directly, which keeps headers and tokens
 in the engine.

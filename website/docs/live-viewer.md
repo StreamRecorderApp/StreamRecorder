@@ -11,14 +11,22 @@ that records, so you can watch a model while the recording continues in the back
 
 ## Opening the viewer
 
+Open **Viewer** in the workspace navigation. The live-room picker on the right lists the streams
+being recorded; search by name or paste a room link, then press **Watch**. Each tile and tab also
+has a close (×) button.
+
+You can start watching from other sections too:
+
 - In **Live**, press **Watch** on an active recording. The recording continues.
+- In **Overview**, press **Open viewer** (or **Watch** on a live stream).
 - On a model's page, press **Watch live** when the model is live.
-- From the command palette, choose **Watch live** for the model.
+- From the `Ctrl+K` command palette, choose **Watch live** for the model.
 
 A stream that is already open shows **Watching** on its card and the button tooltip changes to
 **Already in the viewer**.
 
-The viewer opens in the lower part of the Live view. The layout adapts to the number of streams:
+The viewer has its own **Viewer** section, with a camera picker, search and the grid. The layout
+adapts to the number of streams:
 
 | Streams | Layout |
 | --- | --- |
@@ -43,7 +51,7 @@ When you watch more than one stream you can choose the order:
 
 - Drag a tile and drop it on another to swap their positions. You can drag from anywhere on the
   tile; the handle in the corner is a reminder.
-- The tabs under the tiles follow the same order and keep their 1-4 numbers, so the keyboard
+- The tabs under the tiles follow the same order and keep their 1–9 numbers, so the keyboard
   shortcuts always match what you see.
 - Reordering does not reload the videos: playback continues while the tiles move.
 
@@ -81,7 +89,7 @@ that serve a single stream, and for AmateurTV, whose stream is remuxed by the en
 
 | Key | Action |
 | --- | --- |
-| `1`–`4` | Select the corresponding tile and route audio to it. |
+| `1`–`9` | Select the corresponding tile and route audio to it. |
 | `M` | Mute or unmute. |
 | `F` | Enter or leave full screen. |
 | `Esc` | Leave full screen. |
@@ -100,15 +108,16 @@ The engine resolves the platform stream and exposes it through local HLS endpoin
 /api/live/remux/{token}/index.m3u8
 ```
 
-The app plays the HLS playlist with native support when the webview has it (macOS WKWebView) or
-with hls.js (Windows WebView2). The stream never leaves your machine; the engine proxies it from
-the platform.
+The app plays the HLS playlist with hls.js whenever Media Source Extensions are available, which
+keeps separate video and audio playlists in sync and honours the quality selector. It falls back
+to native HLS only on Safari (ManagedMediaSource) or when hls.js is unavailable. The stream never
+leaves your machine; the engine proxies it from the platform.
 
 Chaturbate gives one-use stream links. The recorder requests its own link, and the viewer may
 request a new one. This is expected and does not interrupt the recording.
 
 If the platform rejects a playlist or a segment, returns an error or cuts a segment halfway, the
-system log shows a `Visor en directo` warning with the model, session, segment name and reason.
+log shows a `Live viewer` warning with the model, session, segment name and reason.
 Repeated failures are grouped so the log is not flooded, and one line is written when the source
 answers again. Remux failures for AmateurTV or EasyStream include the ffmpeg exit code and the
 end of its log.
@@ -128,8 +137,9 @@ end of its log.
 ### The tile stays black
 
 1. Check that the model is actually live in the platform.
-2. Open the system log and look for a `Visor en directo` line: it names the model, session and
-   whether the playlist, a segment or the remux failed, with the HTTP status or timeout.
+2. Open **Activity** or **System → Log** and look for a `Live viewer` line: it names the model,
+   session and whether the playlist, a segment or the remux failed, with the HTTP status or
+   timeout.
 3. Close the tile and open it again; the token may have expired.
 4. Make sure the engine is running (the Live view would be empty otherwise).
 

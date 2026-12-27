@@ -19,6 +19,12 @@ version, the latest available version and a button to download and install it.
    - **Ready to install** with a **Restart now** button.
 3. Press **Check for updates** to force a check.
 
+When a new version is found on startup, or when you press **Update** in **System**, the app opens
+a window with the rendered release notes and an **Update now** button. You can close it with
+**Later**, the close button, `Esc` or by clicking outside; a dismissed version is not opened
+automatically again, while the update stays available in **System** with a small dot on the
+System entry. The notes are shown in the app's selected language (English or Spanish).
+
 The engine serves the update manifest at:
 
 ```text
@@ -89,8 +95,9 @@ Before publishing, keep the version in sync in:
 - `app/package-lock.json` (two places)
 - `app/src-tauri/tauri.conf.json`
 
-The private signing key is stored as the `TAURI_SIGNING_PRIVATE_KEY` secret. The public key is in
-the Tauri configuration.
+Release notes can be written in English and Spanish (the GitHub release page uses a language
+selector and the app picks the matching notes). The private signing key is stored as the
+`TAURI_SIGNING_PRIVATE_KEY` secret. The public key is in the Tauri configuration.
 
 ## Troubleshooting
 

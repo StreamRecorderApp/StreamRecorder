@@ -38,7 +38,7 @@ Include:
 - operating system and version;
 - steps to reproduce;
 - expected and actual behaviour;
-- relevant log lines from **System → System and log**;
+- relevant log lines from **Activity** or **System → Log**;
 - whether the problem is install, recording, rendering, live viewer or library.
 
 A screenshot or a short screen recording helps for UI problems.
@@ -50,8 +50,9 @@ A screenshot or a short screen recording helps for UI problems.
 - Python 3.12+, type hints where they clarify.
 - Keep blocking I/O out of the event loop; use `asyncio.to_thread` for disk and subprocess work.
 - Prefer small functions and explicit names.
-- Comments and user-facing strings are currently in Spanish in the engine and translated in the
-  app. Follow the surrounding file.
+- The engine source keeps Spanish user-facing strings and translates them through
+  `core/locales/en.json`. New strings need a matching key in the English catalog; prefer keys with
+  named placeholders and keep the surrounding style.
 - Do not add a dependency unless it is necessary.
 
 ### Svelte / TypeScript
@@ -100,15 +101,18 @@ Platform changes are the most common source of breakage. When fixing an adapter:
 
 ## Translations
 
-The app has English and Spanish locales:
+The app has English and Spanish UI locales:
 
 ```text
 app/src/lib/locales/en.ts
 app/src/lib/locales/es.ts
+app/src/lib/locales/index.ts   # language registry and formatting
 ```
 
-Add the key to both files, keep placeholders such as `{n}` intact, and check the layout with long
-strings.
+Add the key to both TS files, keep placeholders such as `{n}` intact, and check the layout with
+long strings. The engine has its own catalogs in `core/locales/`: `en.json` is loaded next to the
+Spanish source, and adding a new engine language is just adding `<code>.json` with the same keys
+and placeholders. Tests validate key parity, placeholders and literal messages.
 
 ## Documentation site
 
@@ -118,8 +122,8 @@ npm install
 npm run start
 ```
 
-The site is deployed by `.github/workflows/docs.yml` on pushes to `main` that touch `website/`.
-Pull requests can build it locally with `npm run build`.
+The site is deployed by `.github/workflows/docs.yml` on every push to `main`. Pull requests can
+build it locally with `npm run build`.
 
 ## License
 

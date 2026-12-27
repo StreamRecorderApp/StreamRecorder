@@ -29,7 +29,8 @@ Each session ends up as **one MP4 file with video and audio**, not a folder of f
 ## Step by step
 
 1. Open the **Live** view and choose **Add model**.
-2. Paste the room URL or just the username and pick **Chaturbate** as the platform.
+2. Paste the room URL or just the username and pick **Chaturbate** as the platform. You can also
+   paste the link into a model search box to filter this exact model on Chaturbate.
 3. Leave the model enabled. The app shows *offline*, *live* or *recording* next to the name.
 4. When the model goes public, recording starts on its own and the card shows the elapsed time
    and the current bitrate.
@@ -67,7 +68,7 @@ This is deliberate: StreamRecorder records what the platform publishes publicly.
 
 If the room offers several HLS variants, the quality selector in the live viewer lets you pick
 one per tile, or leave it on **Auto**. For recordings, the engine takes the best variant the
-platform offers, and **Settings → Rendering** decides whether the result is remuxed (fast, same
+platform offers, and **Settings → Final video** decides whether the result is remuxed (fast, same
 quality) or re-encoded with the GPU (smaller, with CPU fallback if no GPU encoder is available).
 
 ## FAQ
@@ -81,7 +82,7 @@ quality) or re-encoded with the GPU (smaller, with CPU fallback if no GPU encode
 file per session, not one per interruption.
 
 **Where are the files saved?** In the recordings folder from `config.yaml`, grouped by model and
-date. You can change it in **Settings → General**.
+date. You can change it in **Settings → Paths**.
 
 ## Related
 

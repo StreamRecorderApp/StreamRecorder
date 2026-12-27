@@ -20,7 +20,7 @@ const STRUCTURED_DATA = {
   applicationCategory: 'MultimediaApplication',
   operatingSystem: 'Windows, macOS, Linux',
   description:
-    'Open-source desktop app that records live streams from Chaturbate, Stripchat, AmateurTV and CamSoda, with a multi-camera live viewer, a local library and GPU rendering.',
+    'Open-source desktop app that records live streams from Chaturbate, Stripchat, AmateurTV and CamSoda, with a nine-camera live viewer, a Ledger workspace, a local library and GPU rendering.',
   license: 'https://www.gnu.org/licenses/gpl-3.0.html',
   offers: {
     '@type': 'Offer',
@@ -90,6 +90,30 @@ function Icon({ name }) {
         <path d="M20 19.4v-3.9h-3.9" />
       </>
     ),
+    layout: (
+      <>
+        <rect x="3.5" y="4.5" width="17" height="15" rx="2.2" />
+        <path d="M9 4.5v15M9 10h11.5" />
+      </>
+    ),
+    clock: (
+      <>
+        <circle cx="12" cy="12" r="8.2" />
+        <path d="M12 7.4V12l3.2 1.9" />
+      </>
+    ),
+    link: (
+      <>
+        <path d="M10.2 13.8a4.2 4.2 0 0 0 5.9 0l2.3-2.3a4.2 4.2 0 0 0-5.9-5.9l-1.1 1.1" />
+        <path d="M13.8 10.2a4.2 4.2 0 0 0-5.9 0l-2.3 2.3a4.2 4.2 0 0 0 5.9 5.9l1.1-1.1" />
+      </>
+    ),
+    globe: (
+      <>
+        <circle cx="12" cy="12" r="8.2" />
+        <path d="M3.8 12h16.4M12 3.8c2.2 2.2 3.3 5 3.3 8.2s-1.1 6-3.3 8.2c-2.2-2.2-3.3-5-3.3-8.2s1.1-6 3.3-8.2Z" />
+      </>
+    ),
   };
 
   return <svg {...common}>{paths[name]}</svg>;
@@ -97,7 +121,12 @@ function Icon({ name }) {
 
 const features = [
   {
-    icon: 'eye',
+    icon: 'layout',
+    title: 'A Ledger workspace',
+    body: 'The 0.14 redesign brings a graphite and amber interface with OLED, Dark and Light themes, side or top tabs, and notifications in the corner you prefer.',
+  },
+  {
+    icon: 'clock',
     title: 'Watches around the clock',
     body: 'Add a room once. StreamRecorder checks your models on a schedule and starts recording when they go live and public.',
   },
@@ -113,18 +142,28 @@ const features = [
   },
   {
     icon: 'grid',
-    title: 'Live viewer, four at once',
-    body: 'Watch up to four streams in a grid while recordings continue in the background. Chaturbate audio included.',
+    title: 'Live viewer, nine at once',
+    body: 'Watch up to nine streams from the Viewer section with saved camera sets, drag-to-reorder tiles, audio routing and a quality selector while recordings continue in the background.',
+  },
+  {
+    icon: 'link',
+    title: 'Find a model by link',
+    body: 'Paste a Chaturbate, Stripchat, AmateurTV or CamSoda room link into any model search to filter that exact model on that platform, even when the same username exists elsewhere.',
   },
   {
     icon: 'library',
     title: 'A library that stays organized',
-    body: 'Thumbnails, clips, favorites, playlists, resume points, stats and automatic cleanup that never touches favorites.',
+    body: 'Thumbnails, clips, favorites, playlists, resume points, tags, junk scan, stats and automatic cleanup that never touches favorites.',
+  },
+  {
+    icon: 'globe',
+    title: 'English and Spanish',
+    body: 'The interface, engine logs, notifications, tray menu and update notes follow the language you choose, with a catalog format built for adding more languages.',
   },
   {
     icon: 'refresh',
     title: 'Updates itself',
-    body: 'Stable and beta channels, signed updates and one-click install on Windows, macOS and Linux.',
+    body: 'Stable and beta channels, signed updates and a release-notes window on one-click install for Windows, macOS and Linux.',
   },
 ];
 
@@ -153,7 +192,7 @@ function Hero() {
           <div className={styles.heroCopy}>
             <span className={styles.eyebrow}>
               <span className={styles.pulse} />
-              Open source · GPL-3.0
+              Open source · GPL-3.0 · Ledger redesign
             </span>
             <h1>
               Every live stream,
@@ -162,7 +201,8 @@ function Hero() {
             </h1>
             <p className={styles.lead}>
               StreamRecorder watches the models you choose, records when they go live,
-              and turns the fragments into clean MP4 files. Windows, macOS and Linux.
+              and turns the fragments into clean MP4 files. The new Ledger workspace keeps
+              every recording, render and model in one place on Windows, macOS and Linux.
             </p>
             <div className={styles.actions}>
               <Link className={clsx('button button--primary button--lg', styles.primary)} to="/docs/">
@@ -207,7 +247,7 @@ function Hero() {
               </video>
             </div>
             <p className={styles.videoCaption}>
-              A 53-second tour: watching, recording, rendering, the live viewer and the library.
+              A quick tour: watching, recording, rendering, the live viewer and the library.
             </p>
           </div>
         </div>
@@ -230,15 +270,15 @@ function Steps() {
             <span className={styles.stepNumber}>01</span>
             <h3>Add your models</h3>
             <p>
-              Paste a room link or type a username. Choose a platform, set a priority and
-              turn notifications on for the models you care about.
+              Paste a room link or type a username in Live or Models. Search by link to jump
+              straight to one model when the same name exists on several platforms.
             </p>
           </div>
           <div className={styles.step}>
             <span className={styles.stepNumber}>02</span>
             <h3>Leave it watching</h3>
             <p>
-              The engine checks for live streams, records in segments and survives stalls,
+              The engine checks on your schedule, records in segments and survives stalls,
               restarts and power cuts. Watching can be stopped without stopping renders.
             </p>
           </div>
@@ -246,8 +286,8 @@ function Steps() {
             <span className={styles.stepNumber}>03</span>
             <h3>Open the library</h3>
             <p>
-              Videos are merged into MP4, named by model and date, and ready to play, clip,
-              favorite, add to a playlist or clean up automatically.
+              Videos land in the Library as MP4s named by model and date, with clips, favorites,
+              playlists, tags, stats and automatic cleanup.
             </p>
           </div>
         </div>

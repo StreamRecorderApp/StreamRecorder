@@ -25,7 +25,7 @@ the interval at 30 seconds or more.
 
 ## Starting and stopping
 
-The bottom-left button in the app toggles watching:
+The **Watching / Watching stopped** pill in the top bar toggles watching:
 
 - **Watching** means the engine is checking models and may start recordings.
 - **Watching stopped** means no new recordings start.
@@ -37,8 +37,9 @@ Stopping watching does **not** stop:
 - the live viewer's existing sessions until they end;
 - the library or settings.
 
-Use **Settings → General → When the app opens, watching** to choose whether watching starts
-stopped, active, or as it was when the app closed.
+Use **Settings → Recording → When the app opens, watching** to choose whether watching starts
+stopped, active, or as it was when the app closed. The **Schedule** section (or
+**Settings → Recording**) can restrict new recordings to a daily time window.
 
 ### Record a URL once
 
@@ -160,5 +161,5 @@ may request another one. This is normal.
 - With many models, a 30–60 second check interval is usually enough.
 - If disk I/O is the bottleneck, reduce simultaneous recordings before reducing the check
   interval.
-- The engine logs each session start, stall, preemption and render hand-off in
-  **System → System and log**.
+- The engine logs each session start, stall, preemption and render hand-off. Read the live feed
+  in **Activity** or the full log in **System → Log**.
