@@ -1,0 +1,51 @@
+name: Documentation or website
+description: "Report missing, wrong or confusing documentation, README content or website content."
+title: "[Docs] "
+labels: ["documentation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve the documentation. Tell us where the problem is and what should be clarified.
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      options:
+        - README
+        - Documentation site
+        - Website landing or blog
+        - Changelog or release notes
+        - App texts or notifications
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: page
+    attributes:
+      label: Page, section or link
+      description: Paste the page URL or name the section/file.
+      placeholder: https://streamrecorderapp.github.io/StreamRecorder/docs/recording
+    validations:
+      required: false
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is missing or wrong?
+      placeholder: The page does not explain what happens when a recording is merged.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested wording or change
+      description: Optional. Corrections, links or a short draft are welcome.
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and documentation and this is not a duplicate.
+          required: true

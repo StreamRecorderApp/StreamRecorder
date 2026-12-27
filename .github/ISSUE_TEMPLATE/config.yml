@@ -3,7 +3,7 @@ contact_links:
   - name: Documentation
     url: https://streamrecorderapp.github.io/StreamRecorder/
     about: Install, settings, recording, rendering and troubleshooting.
-  - name: Questions and ideas
+  - name: Questions and discussions
     url: https://github.com/StreamRecorderApp/StreamRecorder/discussions
     about: Ask how something works or discuss a change before opening an issue.
   - name: Latest release

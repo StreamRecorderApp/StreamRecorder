@@ -1,0 +1,40 @@
+name: Idea or proposal
+description: "A loose idea or improvement to discuss before turning it into a concrete feature."
+title: "[Idea] "
+labels: ["idea"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea that is not fully defined yet? Describe it here.
+
+        If you already have a concrete problem and solution, use the **Feature request** template instead.
+  - type: textarea
+    id: idea
+    attributes:
+      label: The idea
+      description: What would you like to see?
+      placeholder: A quick way to see which models are live but waiting for a recording slot.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would it solve?
+      placeholder: I cannot tell which live models are waiting because all recordings are full.
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Extra notes or alternatives
+      description: Examples, screenshots, other tools you tried, or how you work around it today.
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and discussions and this is not a duplicate.
+          required: true
