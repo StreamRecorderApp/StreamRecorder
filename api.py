@@ -199,6 +199,32 @@ def _client_is_local(request: web.Request) -> bool:
         return False
 
 
+async def _live_playlists_usable(fetch, video_url: str, audio_url: str | None) -> bool:
+    """Comprueba que las listas cacheadas por el grabador siguen sirviendo.
+
+    Hay que validar también la de audio: puede caducar aunque la de vídeo responda y
+    entonces el visor se queda pidiendo una URL muerta (HTTP 404/424).
+    """
+    if not video_url or not video_url.startswith(("http://", "https://")):
+        return False
+    if not await fetch(video_url):
+        return False
+    if audio_url:
+        if not audio_url.startswith(("http://", "https://")):
+            return False
+        if not await fetch(audio_url):
+            return False
+    return True
+
+
+def _live_playlist_should_abort(why: str, failures: int) -> bool:
+    """Un fallo HTTP de la lista (token caducado, 404/424...) no se arregla reintentando
+    la misma URL: se corta pronto para que el reproductor pida un enlace nuevo."""
+    if why.startswith("HTTP 4"):
+        return True
+    return failures >= 3
+
+
 def _live_label(e: dict) -> str:
     """Modelo y sesión a los que pertenece un proxy del visor, para los avisos."""
     key = str(e.get("key") or "?")
@@ -972,7 +998,10 @@ def register_api(
         conn = e["connector"]
         slot = i18n.tr("lista de vídeo" if track == "video" else "lista de audio")
         last_why = ""
+        attempts = 0
+        failures = 0
         for _ in range(15):  # al empezar puede dar el anuncio unos segundos
+            attempts += 1
             url = e["url"] if track == "video" else e.get("audio")
             if not url:
                 raise web.HTTPNotFound()
@@ -980,10 +1009,17 @@ def register_api(
             if not text:
                 last_why = why
                 _live_diag(e, slot, False, why)
+                failures += 1
+                if _live_playlist_should_abort(why, failures):
+                    break
             elif "#EXTM3U" not in text:
                 last_why = i18n.tr("la respuesta no es una lista HLS (#EXTM3U ausente)")
                 _live_diag(e, slot, False, last_why)
+                failures += 1
+                if failures >= 3:
+                    break
             else:
+                failures = 0
                 _live_diag(e, slot, True)
                 if "#EXT-X-STREAM-INF" in text and track == "video":
                     # Lista maestra: pasar a la mejor variante y seguir con ella
@@ -1001,10 +1037,13 @@ def register_api(
                                         headers={"Cache-Control": "no-store"})
                 # Anuncio previo o lista de medios aún incompleta: se espera al directo real.
             await asyncio.sleep(1)
-        print(i18n.tr("[!] Visor en directo ({label}): no se pudo servir la {slot} tras "
-                      "15 intentos ({why})",
-                      label=_live_label(e), slot=slot,
-                      why=last_why or i18n.tr("sin lista de medios válida")))
+        if attempts > 1:
+            # Con un fallo HTTP inmediato ya lo ha registrado `_live_diag`; el resumen
+            # solo aporta cuando se ha esperado al anuncio o reintentado varias veces.
+            print(i18n.tr("[!] Visor en directo ({label}): no se pudo servir la {slot} tras "
+                          "{n} intento(s) ({why})",
+                          label=_live_label(e), slot=slot, n=attempts,
+                          why=last_why or i18n.tr("sin lista de medios válida")))
         raise web.HTTPServiceUnavailable()
 
     async def live_hls(request: web.Request) -> web.Response:
@@ -1437,8 +1476,11 @@ def register_api(
                     if chosen:
                         video_url = chosen["url"]
                     # La lista que guardó el grabador puede haber caducado (reconexión, cambio
-                    # de servidor...). Se comprueba; si ya no sirve, se pide un enlace nuevo.
-                    if await _fetch_playlist(connector, video_url):
+                    # de servidor...). Se comprueban vídeo y audio; si alguna ya no sirve, se
+                    # pide un enlace nuevo.
+                    if await _live_playlists_usable(
+                        lambda u: _fetch_playlist(connector, u), video_url, cached[1],
+                    ):
                         tok = secrets.token_urlsafe(12)
                         live_proxies[tok] = {"connector": connector, "url": video_url, "key": key,
                                              "session": name,
@@ -1450,6 +1492,8 @@ def register_api(
                             "user": user, "platform": plat, "user_agent": "", "referrer": "", "headers": [],
                             "variants": _variant_payload(variants), "quality": quality,
                         })
+                    # La copia cacheada ya no sirve: no volver a reutilizarla en cada apertura.
+                    getattr(connector, "media_urls", {}).pop(name, None)
                 # Chaturbate da enlaces de un solo uso (el grabador ya gastó el suyo): se pide uno nuevo
                 try:
                     fresh = await asyncio.wait_for(connector.get_stream_url(user), timeout=12)

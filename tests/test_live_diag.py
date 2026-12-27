@@ -1,5 +1,40 @@
 """Avisos del proxy del Visor en directo: identifican modelo/sesión y no inundan el registro."""
+import asyncio
+
 import api
+
+
+def test_cached_live_playlists_validates_video_and_audio():
+    calls = []
+
+    async def fetch(url: str) -> str:
+        calls.append(url)
+        return "" if "audio" in url else "#EXTM3U\n"
+
+    assert asyncio.run(api._live_playlists_usable(
+        fetch, "https://cdn.example/video.m3u8", "https://cdn.example/audio.m3u8")) is False
+    assert calls == ["https://cdn.example/video.m3u8", "https://cdn.example/audio.m3u8"]
+
+    calls.clear()
+
+    async def all_ok(url: str) -> str:
+        calls.append(url)
+        return "#EXTM3U\n"
+
+    assert asyncio.run(api._live_playlists_usable(
+        all_ok, "https://cdn.example/video.m3u8", "https://cdn.example/audio.m3u8")) is True
+    assert asyncio.run(api._live_playlists_usable(
+        all_ok, "https://cdn.example/video.m3u8", None)) is True
+    assert asyncio.run(api._live_playlists_usable(all_ok, "", None)) is False
+
+
+def test_live_playlist_aborts_fast_on_expired_url():
+    assert api._live_playlist_should_abort("HTTP 404", 1) is True
+    assert api._live_playlist_should_abort("HTTP 424", 1) is True
+    assert api._live_playlist_should_abort("HTTP 503", 1) is False
+    assert api._live_playlist_should_abort("HTTP 503", 3) is True
+    assert api._live_playlist_should_abort("sin respuesta (red o tiempo de espera)", 2) is False
+    assert api._live_playlist_should_abort("sin respuesta (red o tiempo de espera)", 3) is True
 
 
 def test_live_label_incluye_modelo_y_sesion():
