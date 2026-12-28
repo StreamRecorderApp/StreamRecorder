@@ -2370,6 +2370,9 @@ def _settings_form_html(config_mgr: ConfigManager) -> str:
           </label>
           <label class="check"><input type="checkbox" name="folder_per_model"{chk("folder_per_model", True)} /> Guardar cada modelo en su propia carpeta</label>
           <small class="muted">Los vídeos que ya tienes no se mueven.</small>
+          <label class="check"><input type="checkbox" name="download_posts"{chk("download_posts", False)} /> Descargar automáticamente los posts públicos de las modelos</label>
+          <small class="muted">Guarda fotos y vídeos en Grabaciones/modelo/Posts y la foto de perfil en Profile-Picture. Ignora modelos pausadas o fuera del modo solo.</small>
+          <label class="check"><input type="checkbox" name="posts_redownload_missing"{chk("posts_redownload_missing", False)} /> Volver a descargar posts borrados</label>
         </div>
 
         <div class="card">
@@ -2566,7 +2569,8 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
     st["recording_on_launch"] = launch if launch in ("off", "on", "last") else "off"
     channel = str(form.get("update_channel", st.get("update_channel", "stable")) or "stable").lower()
     st["update_channel"] = channel if channel in ("stable", "beta") else "stable"
-    for flag in ("notify_on_live", "notify_on_render", "close_to_tray", "focus_new_models"):
+    for flag in ("notify_on_live", "notify_on_render", "close_to_tray", "focus_new_models",
+             "download_posts", "posts_redownload_missing"):
         st[flag] = form.get(flag) is not None
     st["low_priority"] = form.get("low_priority") is not None
     st["record_schedule_enabled"] = form.get("record_schedule_enabled") is not None

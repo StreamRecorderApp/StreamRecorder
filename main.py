@@ -20,7 +20,7 @@ from core.postprocess import PostProcessor, clean_model_key, parse_session_name
 from core.schedule import schedule_state
 from core.telegram import telegram_loop
 from core.system_utils import drive_label, free_gb, lower_process_priority
-from core import library, log_buffer, webhooks, auto_tags
+from core import library, log_buffer, webhooks, auto_tags, posts
 import time
 from platforms import (
     AmateurTVPlatform,
@@ -1074,6 +1074,8 @@ async def main(start_recording: bool = False, port: int = 8085, host: str = "127
 
         avatar_task = asyncio.create_task(avatar_loop(connectors, stop_event))
         media_task = asyncio.create_task(media_loop(connectors, stop_event))
+        posts_task = asyncio.create_task(
+            posts.posts_loop(config_mgr, connectors, session_mgr, stop_event))
         telegram_task = asyncio.create_task(
             telegram_loop(config_mgr, session_mgr, http_session, stop_event))
 
@@ -1096,9 +1098,10 @@ async def main(start_recording: bool = False, port: int = 8085, host: str = "127
             watchdog_task.cancel()
             avatar_task.cancel()
             media_task.cancel()
+            posts_task.cancel()
             telegram_task.cancel()
             await asyncio.gather(reporter_task, recovery_task, watchdog_task, avatar_task,
-                                 media_task, telegram_task, return_exceptions=True)
+                                 media_task, posts_task, telegram_task, return_exceptions=True)
             await session_mgr.wait_all_sessions()
             if RUNTIME.get("fast_exit"):
                 # Cierre de la app: no esperar a la cola de render; lo pendiente se rehace al abrir

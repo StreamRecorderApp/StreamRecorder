@@ -682,5 +682,20 @@
   "¿Detener la vigilancia? Las grabaciones en curso se cerrarán y pasarán a renderizar.": "Stop watching? Current recordings will close and be queued for rendering.",
   "¿Quitar {user} ({platform}) de la lista? No borra vídeos.": "Remove {user} ({platform}) from the list? No videos are deleted.",
   "Último": "Last",
-  "árabe": "Arabic"
+  "árabe": "Arabic",
+  "Stripchat no encontró a esa modelo.": "Stripchat couldn't find that model.",
+  "No se pudo leer el perfil de AmateurTV: {exc}": "Couldn't read the AmateurTV profile: {exc}",
+  "No se encontró el perfil.": "Profile not found.",
+  "Plataforma no soportada.": "Unsupported platform.",
+  "[!] Posts: no se pudo guardar la foto de perfil de {user}: {exc}": "[!] Posts: couldn't save the profile picture for {user}: {exc}",
+  "[!] Posts: error al descargar un elemento de {user}: {exc}": "[!] Posts: error downloading an item from {user}: {exc}",
+  "[+] Posts de {user}: {photos} foto(s), {videos} vídeo(s), foto de perfil: {avatar}": "[+] Posts for {user}: {photos} photo(s), {videos} video(s), profile picture: {avatar}",
+  "sí": "yes",
+  "no": "no",
+  "[i] Posts de {user}: {msg}": "[i] Posts for {user}: {msg}",
+  "[!] Posts: error en la revisión automática: {exc}": "[!] Posts: error in automatic check: {exc}",
+  "Descargar automáticamente los posts públicos de las modelos": "Download public model posts automatically",
+  "Guarda fotos y vídeos en Grabaciones/<modelo>/Posts y la foto de perfil en Profile-Picture. Ignora modelos pausadas o fuera del modo solo.": "Saves photos and videos in Recordings/<model>/Posts and the profile picture in Profile-Picture. Ignores paused or out-of-focus models.",
+  "Volver a descargar posts borrados": "Re-download deleted posts",
+  "Guarda fotos y vídeos en Grabaciones/modelo/Posts y la foto de perfil en Profile-Picture. Ignora modelos pausadas o fuera del modo solo.": "Saves photos and videos in Recordings/model/Posts and the profile picture in Profile-Picture. Ignores paused or out-of-focus models."
 }

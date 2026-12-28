@@ -30,7 +30,7 @@ DEFAULT_PATH = Path("models.yaml")
 
 # Ajustes que se pueden pisar por modelo (el resto son globales).
 OVERRIDABLE = ("recording_quality", "render_mode", "video_codec", "watermark_text",
-               "folder_per_model", "filename_template")
+               "folder_per_model", "filename_template", "download_posts")
 
 
 def clean_settings(raw) -> dict:
@@ -42,7 +42,7 @@ def clean_settings(raw) -> dict:
         if key not in raw or raw[key] is None:
             continue
         val = raw[key]
-        if key == "folder_per_model":
+        if key in ("folder_per_model", "download_posts"):
             if isinstance(val, bool):
                 out[key] = val
             else:

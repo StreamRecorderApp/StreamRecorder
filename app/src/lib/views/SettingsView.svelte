@@ -21,6 +21,7 @@
     { id: "lang", label: t("set.general") },
     { id: "rec", label: t("set.rec") },
     { id: "video", label: t("set.video") },
+    { id: "posts", label: t("set.posts") },
     { id: "notify", label: t("set.notify") },
     { id: "net", label: t("set.network") },
     { id: "clean", label: t("set.clean") },
@@ -313,6 +314,19 @@
           <div class="fld">
             <div><b>{t("set.minLength")}</b><small>{t("set.minLengthHint")}</small></div>
             <div class="in"><input type="number" min="0" max="3600" step="5" bind:value={s.min_recording_seconds} /><span class="u">s</span></div>
+          </div>
+        </section>
+
+        <section id="set-posts">
+          <h2>{t("set.posts")}</h2>
+          <p class="lead">{t("set.postsLead")}</p>
+          <div class="fld">
+            <div><b>{t("set.downloadPosts")}</b><small>{t("set.downloadPostsHint")}</small></div>
+            <div class="in"><button type="button" class="sw" class:on={s.download_posts} role="switch" aria-checked={!!s.download_posts} aria-label={t("set.downloadPosts")} onclick={() => (s!.download_posts = !s!.download_posts)}></button></div>
+          </div>
+          <div class="fld" class:disabled={!s.download_posts}>
+            <div><b>{t("set.redownloadMissing")}</b><small>{t("set.redownloadMissingHint")}</small></div>
+            <div class="in"><button type="button" class="sw" class:on={s.posts_redownload_missing} role="switch" aria-checked={!!s.posts_redownload_missing} aria-label={t("set.redownloadMissing")} onclick={() => (s!.posts_redownload_missing = !s!.posts_redownload_missing)}></button></div>
           </div>
         </section>
 

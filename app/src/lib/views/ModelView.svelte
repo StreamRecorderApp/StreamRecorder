@@ -100,10 +100,12 @@
   type ModelSettingsForm = {
     recording_quality: string; render_mode: string; video_codec: string;
     watermark_text: string; folder_per_model: string; filename_template: string;
+    download_posts: string;
   };
   const emptyModelSettings = (): ModelSettingsForm => ({
     recording_quality: "", render_mode: "", video_codec: "",
     watermark_text: "", folder_per_model: "", filename_template: "",
+    download_posts: "",
   });
   let modelSettings = $state<ModelSettingsForm>(emptyModelSettings());
   let settingsFor = "";
@@ -124,6 +126,7 @@
         watermark_text: String(raw.watermark_text ?? ""),
         folder_per_model: raw.folder_per_model === undefined ? "" : raw.folder_per_model ? "1" : "0",
         filename_template: String(raw.filename_template ?? ""),
+        download_posts: raw.download_posts === undefined ? "" : raw.download_posts ? "1" : "0",
       };
     });
   });
@@ -132,9 +135,11 @@
     savingSettings = true;
     const settings: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(modelSettings)) {
+      if (k === "folder_per_model" || k === "download_posts") continue;
       if (v !== "") settings[k] = v;
     }
     if (modelSettings.folder_per_model !== "") settings.folder_per_model = modelSettings.folder_per_model === "1";
+    if (modelSettings.download_posts !== "") settings.download_posts = modelSettings.download_posts === "1";
     const res = await post<{ ok: boolean; msg: string }>("/api/model", {
       action: "settings", platform: m.platform, username: m.user, settings,
     }).catch(() => ({ ok: false, msg: t("common.engineDown") }));
@@ -296,6 +301,13 @@
       </label>
       <label class="wide"><span>{t("set.watermark")}</span>
         <input type="text" maxlength="64" bind:value={modelSettings.watermark_text} placeholder={t("model.useGlobal")} />
+      </label>
+      <label><span>{t("set.downloadPosts")}</span>
+        <select bind:value={modelSettings.download_posts}>
+          <option value="">{t("model.useGlobal")}</option>
+          <option value="1">{t("common.yes")}</option>
+          <option value="0">{t("common.no")}</option>
+        </select>
       </label>
       <label class="wide"><span>{t("set.filename")}</span>
         <input type="text" maxlength="200" bind:value={modelSettings.filename_template} placeholder={t("model.useGlobal")} />
