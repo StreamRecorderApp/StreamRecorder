@@ -1887,8 +1887,9 @@ def _probe_video_resolution(ffprobe_bin: str, media_file: Path) -> str | None:
             return None
         w, h = int(w), int(h)
         if w > 0 and h > 0:
-            # Lado menor + p: 1920×1080 -> 1080p; también vale para vídeo vertical.
-            return f"{min(w, h)}p"
+            # Altura + p, igual que la etiqueta de calidad de las plataformas:
+            # 1920x1080 -> 1080p y un vertical 720x960 de Stripchat -> 960p.
+            return f"{h}p"
     except (OSError, ValueError, TypeError):
         pass
     return None

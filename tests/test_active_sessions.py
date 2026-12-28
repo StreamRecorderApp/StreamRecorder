@@ -95,7 +95,13 @@ def test_probe_video_resolution_parsea_ffprobe(monkeypatch):
         returncode = 0
         stdout = '{"streams":[{"width":1080,"height":1920}]}'
     monkeypatch.setattr(wp.subprocess, "run", lambda *a, **k: _Vertical())
-    assert wp._probe_video_resolution("ffprobe", Path("x.mp4")) == "1080p"
+    assert wp._probe_video_resolution("ffprobe", Path("x.mp4")) == "1920p"
+
+    class _StripchatVertical:
+        returncode = 0
+        stdout = '{"streams":[{"width":720,"height":960}]}'
+    monkeypatch.setattr(wp.subprocess, "run", lambda *a, **k: _StripchatVertical())
+    assert wp._probe_video_resolution("ffprobe", Path("x.mp4")) == "960p"
 
     class _Empty:
         returncode = 1
