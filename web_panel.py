@@ -1825,6 +1825,11 @@ def session_thumb_path(temp_root: Path, session_name: str) -> Path | None:
         return None
 
 
+def order_thumb_candidates(rows: list[dict], mtimes: dict[str, float]) -> list[dict]:
+    """Ordena las sesiones para que las que no tienen miniatura o la tienen más vieja vayan primero."""
+    return sorted(rows, key=lambda r: (float(mtimes.get(r["name"], 0.0)), r["name"]))
+
+
 # Miniaturas en segundo plano: como mucho _THUMB_CONCURRENCY a la vez, un intento por sesión
 # cada _THUMB_RETRY_SECONDS, y nunca dos para la misma sesión.
 _THUMB_CONCURRENCY = 2

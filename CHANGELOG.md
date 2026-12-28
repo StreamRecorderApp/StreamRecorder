@@ -3,6 +3,15 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.15.0-beta.3 - 2026-12-28
+
+### Fixed
+- Live view thumbnails could be starved when many streams were active: the scheduler walked
+  sessions alphabetically and the 30 s retry expired before the last sessions got a turn, so a
+  few recordings stayed without a thumbnail or kept an old one forever. Missing thumbnails now
+  go first and then the oldest ones (LRU), so every active recording gets and refreshes its
+  thumbnail fairly.
+
 ## 0.15.0-beta.2 - 2026-12-28
 
 ### Fixed

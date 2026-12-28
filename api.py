@@ -456,10 +456,25 @@ def register_api(
         # La miniatura se extrae en segundo plano y se usa la que ya exista: esperarla aquí
         # (una por sesión, cada una con ffmpeg) dejaba /api/state en más de un minuto con
         # muchas grabaciones, y la app parecía congelada.
-        thumb_by_session = await asyncio.to_thread(
-            lambda: {r["name"]: wp.session_thumb_path(temp_root, r["name"]) for r in rows}
-        )
-        for r in rows:
+        def _thumb_info() -> dict[str, tuple[Path | None, float]]:
+            info: dict[str, tuple[Path | None, float]] = {}
+            for r in rows:
+                thumb = wp.session_thumb_path(temp_root, r["name"])
+                mtime = 0.0
+                if thumb is not None:
+                    try:
+                        mtime = thumb.stat().st_mtime
+                    except OSError:
+                        thumb = None
+                info[r["name"]] = (thumb, mtime)
+            return info
+
+        thumb_info = await asyncio.to_thread(_thumb_info)
+        thumb_by_session = {name: item[0] for name, item in thumb_info.items()}
+        thumb_mtimes = {name: item[1] for name, item in thumb_info.items()}
+        # Primero las sesiones sin miniatura o con la más antigua: si hay muchas grabaciones,
+        # recorrer siempre en orden alfabético dejaba a las últimas sin turno.
+        for r in wp.order_thumb_candidates(rows, thumb_mtimes):
             wp.schedule_session_thumb(temp_root, r["name"], ffmpeg_bin,
                                       session_dir=Path(r["dir"]) if r.get("dir") else None)
         active = []
