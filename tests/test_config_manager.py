@@ -66,3 +66,30 @@ def test_baja_la_prioridad_del_proceso():
     assert applied is not None
     if os.name != 'nt':
         assert os.nice(0) >= 10
+
+
+def test_reload_if_changed_evita_releer_yaml_en_cada_vuelta(tmp_path, monkeypatch):
+    path = tmp_path / "config.yaml"
+    path.write_text("settings:\n  check_interval_seconds: 30\n", encoding="utf-8")
+    cm = ConfigManager(path)
+    calls = []
+    original = cm.reload
+
+    def wrapped():
+        calls.append(1)
+        return original()
+
+    monkeypatch.setattr(cm, "reload", wrapped)
+    for _ in range(3):
+        cm.reload_if_changed(60.0)
+    assert calls == []
+
+    path.write_text("settings:\n  check_interval_seconds: 120\n  # cambio\n", encoding="utf-8")
+    cm._last_check -= 120.0
+    cm.reload_if_changed(60.0)
+    assert len(calls) == 1
+    assert cm.data["settings"]["check_interval_seconds"] == 120
+
+    cm._last_check -= 120.0
+    cm.reload_if_changed(60.0)
+    assert len(calls) == 1

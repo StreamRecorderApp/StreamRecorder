@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+import time
 import yaml
 
 from core.filenames import DEFAULT_FILENAME_TEMPLATE, format_filename as _format_filename
@@ -125,7 +126,16 @@ class ConfigManager:
     def __init__(self, config_path: str | Path = "config.yaml"):
         self.config_path = Path(config_path)
         self.data: dict = {}
+        self._last_stat: tuple[int, int] | None = None
+        self._last_check = 0.0
         self.reload()
+
+    def _file_stat(self) -> tuple[int, int] | None:
+        try:
+            st = self.config_path.stat()
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
 
     def reload(self) -> dict:
         if not self.config_path.exists():
@@ -139,6 +149,19 @@ class ConfigManager:
         self._resolve_ffmpeg()
         if changed:
             self.save()
+        self._last_stat = self._file_stat()
+        self._last_check = time.monotonic()
+        return self.data
+
+    def reload_if_changed(self, max_age: float = 2.0) -> dict:
+        """Recarga solo si el archivo cambió o pasó `max_age` desde la última comprobación."""
+        now = time.monotonic()
+        if self.data and self._last_stat is not None and now - self._last_check < max_age:
+            return self.data
+        stat = self._file_stat()
+        self._last_check = now
+        if not self.data or stat != self._last_stat:
+            return self.reload()
         return self.data
 
     def _resolve_paths(self) -> bool:

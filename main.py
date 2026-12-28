@@ -1,6 +1,7 @@
 import os as _os
 _os.environ.setdefault("AIOHTTP_NOSENDFILE", "1")  # ver engine.py: vídeos > 2 GB
 import asyncio
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 import re
@@ -469,6 +470,37 @@ async def orphan_recovery_loop(
             continue
 
 
+def _avatar_pending_models(models: list, now: float, retry: dict[str, tuple[int, float]]) -> list:
+    """Modelos a los que se puede intentar descargar la foto (solo plataformas con perfil)."""
+    return [
+        m for m in models
+        if str(m.platform).lower() in profiles.FETCHERS
+        and (not profiles.avatar_file(m.platform, m.username)
+             or profiles.avatar_is_generic(m.platform, m.username))
+        and retry.get(m.key, (0, 0.0))[1] <= now
+    ]
+
+
+def _media_pending_models(models: list, now: float,
+                          retry: dict[str, tuple[int, float]]) -> list:
+    """Escaneo en lote (un solo hilo) de perfiles/galerías pendientes, por prioridad."""
+    pending: list[tuple[int, float, object]] = []
+    for m in models:
+        if str(m.platform).lower() not in profiles.FETCHERS:
+            continue
+        if retry.get(m.key, (0, 0.0))[1] > now:
+            continue
+        cached = profiles.cached(m.platform, m.username)
+        if not profiles.media_wanted(m.platform, m.username, cached):
+            continue
+        pending.append((0 if not cached else 1, float((cached or {}).get("fetched_at") or 0.0), m))
+    pending.sort(key=lambda x: (x[0], x[1]))
+    return [m for _, _, m in pending]
+
+
+MEDIA_LOOP_PACE = 5.0
+
+
 async def avatar_loop(connectors: dict, stop_event: asyncio.Event, interval_sec: float = 300.0) -> None:
     """Descarga la foto de perfil de los modelos que aún no la tienen, de una en una.
 
@@ -488,14 +520,7 @@ async def avatar_loop(connectors: dict, stop_event: asyncio.Event, interval_sec:
         known = {m.key for m in models}
         retry = {k: v for k, v in retry.items() if k in known}
         now = time.time()
-        def _pending_avatars() -> list:
-            return [
-                m for m in models
-                if (not profiles.avatar_file(m.platform, m.username)
-                    or profiles.avatar_is_generic(m.platform, m.username))
-                and retry.get(m.key, (0, 0.0))[1] <= now
-            ]
-        pending = await asyncio.to_thread(_pending_avatars)
+        pending = await asyncio.to_thread(_avatar_pending_models, models, now, dict(retry))
         for m in pending:
             if stop_event.is_set():
                 return
@@ -524,41 +549,50 @@ async def avatar_loop(connectors: dict, stop_event: asyncio.Event, interval_sec:
             continue
 
 
-async def media_loop(connectors: dict, stop_event: asyncio.Event, interval_sec: float = 30.0) -> None:
+async def media_loop(connectors: dict, stop_event: asyncio.Event,
+                     interval_sec: float = 30.0, initial_delay: float = 30.0) -> None:
     """Descarga la galería pública de cada modelo que aún no la tenga, de una en una.
 
     Va en segundo plano: los modelos nuevos (sin ficha guardada) van primero y los fallos
-    se reintentan cada vez más tarde para no castigar a las plataformas.
+    se reintentan cada vez más tarde para no castigar a las plataformas. El escaneo de
+    perfiles/galerías pendientes se hace en lote (un hilo) y se reutiliza la lista hasta
+    vaciarla o hasta que cambie la lista de modelos, en vez de reescanear todos en cada uno.
     """
     retry: dict[str, tuple[int, float]] = {}
-    try:
-        await asyncio.wait_for(stop_event.wait(), timeout=30.0)
-        return
-    except asyncio.TimeoutError:
-        pass
+    if initial_delay > 0:
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=initial_delay)
+            return
+        except asyncio.TimeoutError:
+            pass
+    pending: deque = deque()
+    known_keys: set[str] = set()
+    next_scan = 0.0
     while not stop_event.is_set():
         store = models_store.get_store()
         store.reload_if_changed()
         models = store.all()
-        known = {m.key for m in models}
-        retry = {k: v for k, v in retry.items() if k in known}
+        keys = {m.key for m in models}
+        if keys != known_keys:
+            known_keys = keys
+            pending = deque()
+            next_scan = 0.0
+        retry = {k: v for k, v in retry.items() if k in keys}
         now = time.time()
-        pending = []
-        for m in models:
-            if str(m.platform).lower() not in profiles.FETCHERS:
+        if not pending and now >= next_scan:
+            pending = deque(await asyncio.to_thread(_media_pending_models, models, now, dict(retry)))
+            next_scan = time.time() + interval_sec
+
+        m = None
+        while pending:
+            candidate = pending.popleft()
+            if candidate.key not in known_keys:
                 continue
-            if retry.get(m.key, (0, 0.0))[1] > now:
+            if retry.get(candidate.key, (0, 0.0))[1] > time.time():
                 continue
-            cached = await asyncio.to_thread(profiles.cached, m.platform, m.username)
-            # Comprueba fotos guardadas en disco: fuera del bucle para no bloquearlo.
-            wanted = await asyncio.to_thread(profiles.media_wanted, m.platform, m.username, cached)
-            if not wanted:
-                continue
-            # Primero los que no tienen ficha, luego los más antiguos
-            pending.append((0 if not cached else 1, float((cached or {}).get("fetched_at") or 0.0), m))
-        pending.sort(key=lambda x: (x[0], x[1]))
-        if pending:
-            m = pending[0][2]
+            m = candidate
+            break
+        if m is not None:
             try:
                 res = await profiles.get_profile(connectors, m.platform, m.username, refresh=True)
             except Exception as exc:
@@ -575,13 +609,17 @@ async def media_loop(connectors: dict, stop_event: asyncio.Event, interval_sec: 
                 except OSError as exc:
                     print(i18n.tr("[!] No se pudieron guardar las etiquetas de {user}: {exc}",
                                   user=m.username, exc=exc))
-            try:
-                await asyncio.wait_for(stop_event.wait(), timeout=5.0)
-            except asyncio.TimeoutError:
-                pass
-            continue  # vuelve a mirar la lista: un modelo nuevo entra el primero
+            if MEDIA_LOOP_PACE > 0:
+                try:
+                    await asyncio.wait_for(stop_event.wait(), timeout=MEDIA_LOOP_PACE)
+                except asyncio.TimeoutError:
+                    pass
+            continue
+
+        wait = max(0.5, min(5.0, next_scan - time.time())) if next_scan > time.time() else 0.5
         try:
-            await asyncio.wait_for(stop_event.wait(), timeout=interval_sec)
+            await asyncio.wait_for(stop_event.wait(), timeout=wait)
+            return
         except asyncio.TimeoutError:
             continue
 
@@ -889,7 +927,11 @@ async def poll_loop(
 
     try:
         while not stop_event.is_set():
-            config_mgr.reload()
+            reload_changed = getattr(config_mgr, "reload_if_changed", None)
+            if callable(reload_changed):
+                reload_changed(1.0)
+            else:
+                config_mgr.reload()
             interval = float(config_mgr.data["settings"].get("check_interval_seconds", 30))
             now = time.time()
 
