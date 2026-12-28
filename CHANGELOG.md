@@ -3,6 +3,12 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.15.0-beta.2 - 2026-12-28
+
+### Fixed
+- Engine state failed to build in 0.15.0-beta.1 because of a missing internal import, leaving the
+  app stuck on "Connecting...". Fixed.
+
 ## 0.15.0-beta.1 - 2026-12-28
 
 ### Added

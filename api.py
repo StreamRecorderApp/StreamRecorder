@@ -479,6 +479,7 @@ def register_api(
             return store, auto_tags.load()
 
         store, auto = await asyncio.to_thread(_load_store)
+        import main as _main
         runtime_connectors = _main.RUNTIME.get("connectors") or {}
         models = []
         for m in store.all():
