@@ -3,6 +3,18 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.15.0-beta.1 - 2026-12-28
+
+### Added
+- Automatic download of public posts and profile pictures per model (issue #23). Enable it in
+  Settings -> Posts and profile, or override it per model in Models -> model -> Settings. Free
+  public photos and videos from Chaturbate and Stripchat are saved under
+  `Recordings/<model>/Posts/Images` and `Posts/Videos`, and the profile picture under
+  `Profile-Picture`, using the Final video name template (with the post date when the platform
+  provides it). The app remembers what it already downloaded even if you delete the files;
+  "Re-download deleted posts" downloads missing files again. Paused models and models outside
+  focus mode are ignored.
+
 ## 0.14.8 - 2026-12-28
 
 ### Fixed
