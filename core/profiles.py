@@ -547,6 +547,8 @@ async def _stripchat(conn, user: str) -> dict:
         "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
         "Referer": "https://es.stripchat.com/",
     }
+    from platforms.base import _HostThrottle
+    await _HostThrottle.wait("es.stripchat.com", 0.4, priority=0)
     async with conn.session.get(f"https://es.stripchat.com/{user}", headers=headers, timeout=20) as resp:
         if resp.status == 404:
             return {"ok": False, "msg": "Stripchat no encuentra a esa modelo."}

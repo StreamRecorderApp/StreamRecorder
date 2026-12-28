@@ -4,7 +4,7 @@ import re
 from typing import Any
 import aiohttp
 
-from .base import BasePlatform
+from .base import BasePlatform, _HostThrottle
 
 
 class StripchatPlatform(BasePlatform):
@@ -38,6 +38,9 @@ class StripchatPlatform(BasePlatform):
         }
 
         try:
+            # El sondeo de varias modelos a la vez se limita para no disparar el anti-bot
+            # de Stripchat; las consultas de vigilancia tienen prioridad sobre perfiles/fotos.
+            await _HostThrottle.wait("es.stripchat.com", 0.4, priority=10)
             async with self.session.get(page_url, headers=page_headers, timeout=15) as resp:
                 if resp.status != 200:
                     return None

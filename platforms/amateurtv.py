@@ -283,6 +283,10 @@ class AmateurTVPlatform(BasePlatform):
         video = session_dir / "video"
         video.mkdir(parents=True, exist_ok=True)
         grace = float(self.settings.get("grace_period_seconds", 40))
+        # Varios intentos seguidos sin medios tienen que terminar antes del vigilante de
+        # atascos (90 s por defecto); 25 s por intento deja margen aunque el servidor tarde
+        # en cerrar o admita la conexión sin mandar vídeo.
+        media_timeout = max(5.0, min(grace, 25.0))
         headers = {
             **self.headers,
             "Referer": f"https://www.amateur.tv/{username}",
@@ -372,7 +376,8 @@ class AmateurTVPlatform(BasePlatform):
             got = 0
             try:
                 edge_url, token = await self._viewer_ref(username)
-                client = EasyStreamClient(self.session, edge_url, token, sub, headers, media_timeout=grace)
+                client = EasyStreamClient(self.session, edge_url, token, sub, headers,
+                                          media_timeout=media_timeout)
                 access = await client.connect()
                 if not access.recordable:
                     why = access.reason or access.media or i18n.tr("sin acceso")
@@ -431,7 +436,7 @@ class AmateurTVPlatform(BasePlatform):
             if stop_event is not None and stop_event.is_set():
                 return
             idle_rounds = 0 if got else idle_rounds + 1
-            if idle_rounds >= 3:
+            if idle_rounds >= 2:
                 self.unrecordable[username.lower()] = (
                     "En directo, pero AmateurTV no ofrece la emisión (el show puede haber terminado o estar en privado)"
                 )

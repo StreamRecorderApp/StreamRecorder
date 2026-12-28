@@ -149,3 +149,32 @@ def test_error_de_red_en_hilo_devuelve_status_cero_y_avisa(monkeypatch, capsys):
     status, ctype, body = asyncio.run(plat._media_fetch("https://cdn.example/live.m3u8"))
     assert (status, ctype, body) == (0, "", b"")
     assert "error de red al pedir medios" in capsys.readouterr().out
+
+
+def test_stripchat_limita_las_paginas_del_sondeo(monkeypatch):
+    import platforms.stripchat as stripchat_module
+    from platforms.stripchat import StripchatPlatform
+
+    calls = []
+
+    async def fake_wait(cls, host, min_interval, priority=0):
+        calls.append((host, min_interval, priority))
+
+    monkeypatch.setattr(stripchat_module._HostThrottle, "wait", classmethod(fake_wait))
+
+    class Resp:
+        status = 404
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class Session:
+        def get(self, *args, **kwargs):
+            return Resp()
+
+    plat = StripchatPlatform(Session(), {})
+    assert asyncio.run(plat.get_stream_url("Modelo")) is None
+    assert calls == [("es.stripchat.com", 0.4, 10)]

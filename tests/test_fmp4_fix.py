@@ -238,3 +238,19 @@ def test_scan_fragments_devuelve_inicio_de_video_con_cto(tmp_path):
     assert scan is not None
     assert scan["video_start"] == (90000 + 3060) / 90000
     assert scan["runs"] == [(0.0, None, 1280, 720)]
+
+
+def test_merge_fragments_con_varios_moof_en_un_mismo_fichero(tmp_path):
+    # EasyStream agrupa ~2 s de fragmentos (varios moof/mdat) en un solo .m4s.
+    init = tmp_path / "000000_init.mp4"
+    init.write_bytes(_init_fmp4())
+    frag = tmp_path / "000001.m4s"
+    frag.write_bytes(
+        _fmp4_frag([(1, 0, [90000]), (2, 0, [48000])], seq=1)
+        + _fmp4_frag([(1, 90000, [90000]), (2, 48000, [48000])], seq=2)
+    )
+    target = tmp_path / "merged.mp4"
+    fixer = merge_fragments([init, frag], target)
+    assert _tfdts(target.read_bytes()) == [(1, 0), (2, 0), (1, 90000), (2, 48000)]
+    assert fixer.jumps == 0 and fixer.gaps == []
+    assert fixer.duration() == 2.0

@@ -719,7 +719,7 @@ async def _wait_poll_interval(session_mgr: SessionManager, stop_event: asyncio.E
 # Cuántas comprobaciones de cada plataforma pueden ir a la vez. Chaturbate va de una en
 # una porque su API bloquea si se piden demasiadas seguidas; el resto se paraleliza para
 # que un modelo del final de la lista no espere minutos.
-POLL_CONCURRENCY = {"chaturbate": 1, "stripchat": 4, "amateurtv": 3, "camsoda": 2}
+POLL_CONCURRENCY = {"chaturbate": 1, "stripchat": 3, "amateurtv": 2, "camsoda": 2}
 POLL_DEFAULT_CONCURRENCY = 2
 POLL_TIMEOUTS = {"chaturbate": 45.0}
 POLL_DEFAULT_TIMEOUT = 20.0
