@@ -173,3 +173,67 @@ def test_feed_easy_arranca_cerca_del_final_y_salta_huecos(tmp_path):
     data = asyncio.run(run_gap())
     for tag in ("|G1|", "|G2|", "|G4|", "|G5|"):
         assert tag in data
+
+
+def test_proxy_solo_vive_para_su_sesion_actual():
+    import api
+    live_urls = {"chaturbate::modelo": ("url", {}, object())}
+    dirs = {"chaturbate::modelo": "C:/tmp/Modelo-Chaturbate-2026-12-28T21_00_00+01_00"}
+    old = {"key": "chaturbate::modelo", "session": "Modelo-Chaturbate-2026-12-28T21_00_00+01_00"}
+    new = {"key": "chaturbate::modelo", "session": "Modelo-Chaturbate-2026-12-28T21_10_00+01_00"}
+    assert api._proxy_matches_session(old, live_urls, dirs) is True
+    assert api._proxy_matches_session(new, live_urls, dirs) is False
+    assert api._proxy_matches_session(old, {}, dirs) is False
+    dirs.clear()
+    assert api._proxy_matches_session(old, live_urls, dirs) is False
+
+
+def test_stop_remux_espera_al_proceso_y_borra_directorio(tmp_path):
+    import asyncio
+    import api
+
+    waited = asyncio.Event()
+    terminated = {"done": False}
+
+    class FakeProc:
+        returncode = None
+
+        def terminate(self):
+            terminated["done"] = True
+
+        async def wait(self):
+            waited.set()
+            return 0
+
+    class FakeStdin:
+        def close(self):
+            pass
+
+    class FakeFeed:
+        def __init__(self):
+            self.cancelled = False
+
+        def done(self):
+            return False
+
+        def cancel(self):
+            self.cancelled = True
+
+        def __await__(self):
+            async def _wait():
+                raise asyncio.CancelledError
+            return _wait().__await__()
+
+    out = tmp_path / "remux"
+    out.mkdir()
+    (out / "index.m3u8").write_text("x")
+    feed = FakeFeed()
+    r = {"proc": FakeProc(), "feed": feed, "dir": out, "log": None}
+
+    async def run():
+        await asyncio.wait_for(api._stop_remux_entry(r), timeout=2.0)
+
+    asyncio.run(run())
+    assert terminated["done"] is True
+    assert feed.cancelled is True
+    assert not out.exists()
