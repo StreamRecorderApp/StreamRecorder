@@ -605,3 +605,88 @@ def test_download_video_limpia_part_al_cancelar(tmp_path):
     dest = asyncio.run(run())
     assert not dest.exists()
     assert not (tmp_path / "v.part").exists()
+
+
+def test_expand_media_sources_no_marca_pendiente_por_tope_o_lista_vacia(monkeypatch):
+    import asyncio
+    from core import profiles as pr
+
+    calls = []
+
+    class Conn:
+        async def photo_video_links(self, set_id):
+            calls.append(set_id)
+            if set_id == 1:
+                return []  # lista vacía legítima, no fallo
+            return [f"https://cdn.example/{set_id}.jpg"]
+
+    items = [{"set_id": i, "kind": "photo", "url": f"https://cdn.example/c{i}.jpg"} for i in range(1, 12)]
+    real_sleep = pr.asyncio.sleep
+    monkeypatch.setattr(pr.asyncio, "sleep", lambda *_: real_sleep(0))
+    out, failed = asyncio.run(pr._expand_media_sources(Conn(), items))
+    assert len(calls) == pr.MAX_GALLERY_SETS
+    assert failed == 0
+    assert len(out) == 1 + (pr.MAX_GALLERY_SETS - 1) + (len(items) - pr.MAX_GALLERY_SETS)
+
+
+def test_expand_media_sources_si_cuenta_fallos_reales(monkeypatch):
+    import asyncio
+    from core import profiles as pr
+
+    class Conn:
+        async def photo_video_links(self, set_id):
+            if set_id == 2:
+                raise RuntimeError("red")
+            return [f"https://cdn.example/{set_id}.jpg"]
+
+    items = [{"set_id": i, "kind": "photo", "url": f"https://cdn.example/c{i}.jpg"} for i in (1, 2)]
+    real_sleep = pr.asyncio.sleep
+    monkeypatch.setattr(pr.asyncio, "sleep", lambda *_: real_sleep(0))
+    out, failed = asyncio.run(pr._expand_media_sources(Conn(), items))
+    assert failed == 1
+    assert len(out) == 2
+
+
+def test_store_media_registra_ids_fallidos(tmp_path, monkeypatch):
+    import asyncio
+    from core import profiles as pr
+
+    monkeypatch.setattr(pr, "CACHE_DIR", tmp_path / "profiles")
+    monkeypatch.setattr(pr, "MEDIA_DIR", tmp_path / "profiles" / "media")
+
+    async def fail_image(conn, url, dest, referer=""):
+        return False
+
+    monkeypatch.setattr(pr, "_download_media", fail_image)
+    failed: list[str] = []
+    items = [{"kind": "photo", "title": "Foto", "source": "https://site.example", "image": "https://cdn.example/a.jpg"}]
+    stored = asyncio.run(pr._store_media(object(), "chaturbate", "Modelo", items,
+                                         origin="platform", limit_per_kind=(6, 4), out_failed=failed))
+    assert stored == []
+    assert len(failed) == 1
+    mid = failed[0]
+    prof = {"ok": True, "schema": pr.PROFILE_SCHEMA, "media_pending": False,
+            "media_failed": [mid], "media": [{"id": mid, "kind": "photo"}]}
+    assert pr.media_wanted("chaturbate", "Modelo", prof) is True
+
+
+def test_get_profile_timeout_al_expandir_devuelve_error_sin_cuelgue(tmp_path, monkeypatch):
+    import asyncio
+    from core import profiles as pr
+
+    monkeypatch.setattr(pr, "CACHE_DIR", tmp_path / "profiles")
+    monkeypatch.setattr(pr, "MEDIA_DIR", tmp_path / "profiles" / "media")
+    monkeypatch.setattr(pr, "EXPAND_MEDIA_TIMEOUT", 0.05)
+
+    async def fake_fetch(conn, user):
+        return {"ok": True, "_media_sources": [{"set_id": 1, "kind": "photo", "url": "https://cdn.example/c.jpg"}]}
+
+    async def slow_expand(conn, items):
+        await asyncio.sleep(5)
+        return items, 0
+
+    monkeypatch.setitem(pr.FETCHERS, "chaturbate", fake_fetch)
+    monkeypatch.setattr(pr, "_expand_media_sources", slow_expand)
+    res = asyncio.run(pr.get_profile({"chaturbate": object()}, "chaturbate", "Modelo", refresh=True))
+    assert res.get("ok") is False
+    assert "tardó demasiado" in res.get("msg", "")

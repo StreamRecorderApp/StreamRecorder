@@ -867,7 +867,7 @@ def media_wanted(platform: str, user: str, prof: dict | None) -> bool:
         return True
     if int(prof.get("schema") or 0) < PROFILE_SCHEMA:
         return True
-    if prof.get("media_pending"):
+    if prof.get("media_pending") or prof.get("media_failed"):
         return True
     for m in prof.get("media") or []:
         if not isinstance(m, dict) or not m.get("id"):
@@ -1053,10 +1053,16 @@ async def _download_video(conn, url: str, dest: Path, referer: str = "") -> bool
         return False
 
 
+MAX_GALLERY_SETS = 8
+EXPAND_MEDIA_TIMEOUT = 60.0
+
+
 async def _expand_media_sources(conn, items: list[dict]) -> tuple[list[dict], int]:
     """Cambia un conjunto de la galería por sus URLs públicas completas (fotos o vídeo).
 
-    Devuelve (elementos, conjuntos que no se pudieron resolver).
+    Devuelve (elementos, conjuntos que fallaron de verdad al resolverse). Los conjuntos que
+    se dejan sin expandir por el tope MAX_GALLERY_SETS o porque la plataforma devuelve una
+    lista vacía no cuentan como fallo pendiente (antes bloqueaban el perfil para siempre).
     """
     resolver = getattr(conn, "photo_video_links", None)
     out: list[dict] = []
@@ -1067,11 +1073,13 @@ async def _expand_media_sources(conn, items: list[dict]) -> tuple[list[dict], in
             continue
         set_id = item.get("set_id")
         links: list[str] = []
-        if set_id and callable(resolver) and resolved < 8:
+        if set_id and callable(resolver) and resolved < MAX_GALLERY_SETS:
             resolved += 1
+            ok = False
             for attempt in range(2):
                 try:
                     links = await resolver(set_id)
+                    ok = True
                     break
                 except RateLimited:
                     raise
@@ -1079,10 +1087,10 @@ async def _expand_media_sources(conn, items: list[dict]) -> tuple[list[dict], in
                     links = []
                     if attempt == 0:
                         await asyncio.sleep(1.0)
+            if not ok:
+                failed += 1
         if not links:
             out.append(item)
-            if set_id:
-                failed += 1
             continue
         cover = _http_url(item.get("url"))
         for i, link in enumerate(links[:30]):
@@ -1099,7 +1107,8 @@ async def _expand_media_sources(conn, items: list[dict]) -> tuple[list[dict], in
 
 
 async def _store_media(conn, platform: str, user: str, raw_items: list[dict], *,
-                       origin: str, limit_per_kind: tuple[int, int]) -> list[dict]:
+                       origin: str, limit_per_kind: tuple[int, int],
+                       out_failed: list[str] | None = None) -> list[dict]:
     """Descarga miniaturas/fotos públicas a la caché local y devuelve su manifiesto."""
     if not raw_items:
         return []
@@ -1151,6 +1160,8 @@ async def _store_media(conn, platform: str, user: str, raw_items: list[dict], *,
                 if not ok and item.get("fallback"):
                     ok = await _download_media(conn, item["fallback"], dest, item.get("referer", ""))
                 if not ok:
+                    if out_failed is not None:
+                        out_failed.append(str(item["id"]))
                     return None
         out = {
             "id": item["id"], "kind": item["kind"], "title": item["title"],
@@ -1164,6 +1175,8 @@ async def _store_media(conn, platform: str, user: str, raw_items: list[dict], *,
                     have = await _download_video(conn, item["video_url"], vdest, item.get("referer", ""))
             if have:
                 out["video"] = True
+            elif out_failed is not None:
+                out_failed.append(f"{item['id']}:video")
         return out
 
     results = await asyncio.gather(*(one(item) for item in selected))
@@ -1267,21 +1280,33 @@ async def _get_profile(connectors: dict, platform: str, user: str, refresh: bool
                     if old else prof)
         raw_platform_media = prof.pop("_media_sources", []) or []
         try:
-            raw_platform_media, failed_sets = await _expand_media_sources(conn, raw_platform_media)
+            raw_platform_media, failed_sets = await asyncio.wait_for(
+                _expand_media_sources(conn, raw_platform_media),
+                timeout=EXPAND_MEDIA_TIMEOUT,
+            )
         except RateLimited:
             msg = "La plataforma está limitando las peticiones; se reintentará más tarde."
             return ({**_without_online(old), "cached": True, "stale": True, "msg": msg}
                     if old else {"ok": False, "msg": msg})
+        except asyncio.TimeoutError:
+            msg = "La galería pública tardó demasiado en responder; se reintentará más tarde."
+            return ({**_without_online(old), "cached": True, "stale": True, "msg": msg}
+                    if old else {"ok": False, "msg": msg})
         has_video = any(isinstance(m, dict) and m.get("video_url") for m in raw_platform_media)
+        failed_media: list[str] = []
+        store_failed = False
         try:
             media = await asyncio.wait_for(
-                _store_media(conn, platform, user, raw_platform_media, origin="platform", limit_per_kind=(30, 4)),
+                _store_media(conn, platform, user, raw_platform_media, origin="platform",
+                             limit_per_kind=(30, 4), out_failed=failed_media),
                 timeout=300 if has_video else 25,
             )
         except Exception:
             media = []
+            store_failed = True
         prof["media"] = media
-        prof["media_pending"] = bool(failed_sets)
+        prof["media_failed"] = sorted(set(failed_media))
+        prof["media_pending"] = bool(failed_sets or failed_media or store_failed)
         prof["schema"] = PROFILE_SCHEMA
         prof["fetched_at"] = time.time()
         await asyncio.to_thread(CACHE_DIR.mkdir, parents=True, exist_ok=True)
