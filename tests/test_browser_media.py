@@ -56,7 +56,7 @@ def _fake_sync_session(monkeypatch, body=MASTER, status=200):
             self.calls = []
             FakeSession.instances.append(self)
 
-        def get(self, url, headers=None, timeout=None):
+        def get(self, url, headers=None, timeout=None, **kwargs):
             self.calls.append((url, headers, timeout))
             FakeSession.threads.append(threading.current_thread().name)
             return _SyncResp(status, body.encode() if isinstance(body, str) else body)
@@ -138,7 +138,7 @@ def test_error_de_red_en_hilo_devuelve_status_cero_y_avisa(monkeypatch, capsys):
         def __init__(self, **options):
             pass
 
-        def get(self, url, headers=None, timeout=None):
+        def get(self, url, headers=None, timeout=None, **kwargs):
             raise TimeoutError("agotado")
 
         def close(self):
@@ -227,7 +227,7 @@ def test_viewer_usa_pool_de_segmentos_aparte(monkeypatch):
         def submit(self, fn, *args, **kwargs):
             self.calls += 1
             fut = Future()
-            fut.set_result((200, "video/mp4", b"ok"))
+            fut.set_result((200, "video/mp4", b"ok", ""))
             return fut
 
     class Plat(BasePlatform):
@@ -357,3 +357,99 @@ def test_resolve_playlists_no_mezcla_secreto_mouflon():
     assert uno.ok and dos.ok
     assert uno.mouflon_secret == base_module.KNOWN_MOUFLON_KEYS["NTK9aqcLmNFMWrpQ"]
     assert dos.mouflon_secret == base_module.KNOWN_MOUFLON_KEYS["test"]
+
+
+def test_media_fetch_rechaza_redireccion_a_red_local(monkeypatch):
+    import platforms.base as base_module
+    from platforms.base import BasePlatform
+
+    calls = []
+
+    class Resp:
+        def __init__(self, status_code, body=b"", location=""):
+            self.status_code = status_code
+            self.headers = {"content-type": "application/vnd.apple.mpegurl",
+                            "location": location}
+            self.content = body
+
+        def close(self):
+            pass
+
+    class Session:
+        def __init__(self, **options):
+            pass
+
+        def get(self, url, headers=None, timeout=None, **kwargs):
+            calls.append(url)
+            if url.startswith("https://public.example"):
+                return Resp(302, location="http://127.0.0.1/secret.m3u8")
+            return Resp(200, b"#EXTM3U\\n")
+
+        def close(self):
+            pass
+
+    class Plat(BasePlatform):
+        def __init__(self):
+            self.session = None
+            self.settings = {}
+            self.headers = {"User-Agent": "test"}
+
+        async def get_stream_url(self, username):
+            return None
+
+    monkeypatch.setattr(base_module, "SyncBrowserSession", Session)
+    status, _, body = asyncio.run(Plat()._media_fetch("https://public.example/master.m3u8"))
+    assert (status, body) == (0, b"")
+    assert calls == ["https://public.example/master.m3u8"]
+
+
+def test_media_fetch_sigue_redireccion_publica_y_limita_tamano(monkeypatch):
+    import platforms.base as base_module
+    from platforms.base import BasePlatform
+
+    calls = []
+
+    class Resp:
+        def __init__(self, status_code, body=b"", location=""):
+            self.status_code = status_code
+            self.headers = {"content-type": "video/mp4", "location": location}
+            self.content = body
+
+        def close(self):
+            pass
+
+    class Session:
+        def __init__(self, **options):
+            pass
+
+        def get(self, url, headers=None, timeout=None, **kwargs):
+            calls.append(url)
+            if url.startswith("https://public.example"):
+                return Resp(302, location="https://8.8.8.8/seg.mp4")
+            return Resp(200, b"0123456789")
+
+        def close(self):
+            pass
+
+    class Plat(BasePlatform):
+        def __init__(self):
+            self.session = None
+            self.settings = {}
+            self.headers = {"User-Agent": "test"}
+
+        async def get_stream_url(self, username):
+            return None
+
+    monkeypatch.setattr(base_module, "SyncBrowserSession", Session)
+    status, _, body = asyncio.run(Plat()._media_fetch("https://public.example/seg.mp4"))
+    assert status == 200 and body == b"0123456789"
+    assert len(calls) == 2 and calls[1].startswith("https://8.8.8.8/")
+
+    # Un cuerpo de lista más grande que el tope se rechaza sin devolverlo.
+    monkeypatch.setattr(base_module, "MAX_PLAYLIST_BYTES", 5)
+    class Big(Session):
+        def get(self, url, headers=None, timeout=None, **kwargs):
+            return Resp(200, b"1234567890")
+    monkeypatch.setattr(base_module, "SyncBrowserSession", Big)
+    status, _, body = asyncio.run(Plat()._media_fetch("https://public.example/live.m3u8"))
+    assert (status, body) == (0, b"")

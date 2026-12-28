@@ -30,6 +30,7 @@ except ImportError:  # sin el paquete se sigue usando aiohttp (con los CDN que n
 
 from core import i18n
 from core.fmp4_fix import init_resolution
+from core.url_safety import safe_remote_url
 
 # Claves conocidas de Mouflon (extraídas de bundle de producción de Stripchat)
 KNOWN_MOUFLON_KEYS: dict[str, str] = {
@@ -79,6 +80,9 @@ MEDIA_PLAYLIST_WORKERS = 24
 MEDIA_SEGMENT_WORKERS = 32
 MEDIA_VIEWER_SEGMENT_WORKERS = 8
 MEDIA_REQUEST_GRACE = 0.5  # margen sobre el timeout de curl para esperas en cola
+MAX_PLAYLIST_BYTES = 1 << 20
+MAX_SEGMENT_BYTES = 64 * 1024 * 1024
+REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _MEDIA_PLAYLIST_POOL = _DaemonExecutor(MEDIA_PLAYLIST_WORKERS, "media-playlist")
 _MEDIA_SEGMENT_POOL = _DaemonExecutor(MEDIA_SEGMENT_WORKERS, "media-segment")
 # Los segmentos del visor no deben quitar hilos de descarga a las grabaciones.
@@ -113,11 +117,35 @@ def _sync_media_session(proxy: str, dns: tuple[str, ...]):
 
 
 def _sync_media_fetch(url: str, headers: dict, timeout: float, proxy: str,
-                      dns: tuple[str, ...]) -> tuple[int, str, bytes]:
+                      dns: tuple[str, ...], max_bytes: int | None = None
+                      ) -> tuple[int, str, bytes, str]:
     session = _sync_media_session(proxy, dns)
-    resp = session.get(url, headers=headers, timeout=timeout)
-    ctype = str(resp.headers.get("content-type") or "")
-    return int(resp.status_code), ctype, bytes(resp.content)
+    resp = session.get(url, headers=headers, timeout=timeout,
+                       allow_redirects=False, stream=True)
+    try:
+        status = int(resp.status_code)
+        ctype = str(resp.headers.get("content-type") or "")
+        location = str(resp.headers.get("location") or "")
+        if status in REDIRECT_STATUSES:
+            return status, ctype, b"", location
+        if hasattr(resp, "iter_content"):
+            out = bytearray()
+            for chunk in resp.iter_content():
+                if not chunk:
+                    continue
+                out.extend(chunk)
+                if max_bytes is not None and len(out) > max_bytes:
+                    raise ValueError(f"respuesta demasiado grande (> {max_bytes} bytes)")
+            return status, ctype, bytes(out), ""
+        body = bytes(getattr(resp, "content", b""))
+        if max_bytes is not None and len(body) > max_bytes:
+            raise ValueError(f"respuesta demasiado grande (> {max_bytes} bytes)")
+        return status, ctype, body, ""
+    finally:
+        try:
+            resp.close()
+        except Exception:
+            pass
 
 
 async def _await_media_future(fut: Future, timeout: float):
@@ -539,23 +567,37 @@ class BasePlatform(ABC):
         if SyncBrowserSession is None:
             return await self._media_fetch_async(url, headers, timeout)
         proxy, dns = self._media_network()
-        if _is_media_playlist(url):
+        is_playlist = _is_media_playlist(url)
+        if is_playlist:
             pool = _MEDIA_PLAYLIST_POOL
         elif lane == "viewer":
             pool = _MEDIA_VIEWER_SEGMENT_POOL
         else:
             pool = _MEDIA_SEGMENT_POOL
-        fut = pool.submit(_sync_media_fetch, url, headers, timeout, proxy, dns)
-        try:
-            return await _await_media_future(fut, timeout)
-        except asyncio.CancelledError:
-            raise
-        except asyncio.TimeoutError:
-            self._warn_media_error(TimeoutError("media request timed out waiting for a worker"))
-            return 0, "", b""
-        except Exception as exc:
-            self._warn_media_error(exc)
-            return 0, "", b""
+        max_bytes = MAX_PLAYLIST_BYTES if is_playlist else MAX_SEGMENT_BYTES
+        current_url = url
+        for hop in range(6):
+            fut = pool.submit(_sync_media_fetch, current_url, headers, timeout, proxy, dns, max_bytes)
+            try:
+                status, ctype, body, location = await _await_media_future(fut, timeout)
+            except asyncio.CancelledError:
+                raise
+            except asyncio.TimeoutError:
+                self._warn_media_error(TimeoutError("media request timed out waiting for a worker"))
+                return 0, "", b""
+            except Exception as exc:
+                self._warn_media_error(exc)
+                return 0, "", b""
+            if status in REDIRECT_STATUSES and location:
+                next_url = urljoin(current_url, location)
+                if not await safe_remote_url(next_url):
+                    self._warn_media_error(ValueError("destino no permitido tras redirección"))
+                    return 0, "", b""
+                current_url = next_url
+                continue
+            return status, ctype, body
+        self._warn_media_error(ValueError("demasiadas redirecciones"))
+        return 0, "", b""
 
     def _warn_media_error(self, exc: Exception) -> None:
         """Explica un «HTTP 0» una vez cada minuto por plataforma (antes se perdía el motivo)."""
@@ -850,6 +892,8 @@ class BasePlatform(ABC):
                 return False, i18n.tr("tipo de contenido no multimedia ({content_type})", content_type=content_type)
             if not data or len(data) < 100:
                 return False, i18n.tr("fragmento vacío o demasiado corto ({size} bytes)", size=len(data) if data else 0)
+            if len(data) > MAX_SEGMENT_BYTES:
+                return False, i18n.tr("fragmento demasiado grande ({size} bytes)", size=len(data))
 
             # Descartar respuestas de error HTML disfrazadas
             head_sample = data[:64].lower()

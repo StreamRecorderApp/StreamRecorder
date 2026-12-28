@@ -578,6 +578,7 @@
   "fragmento fMP4 truncado en la cabecera de una caja": "fMP4 fragment truncated in a box header",
   "fragmento vacío o demasiado corto ({n} bytes)": "empty or too-short fragment ({n} bytes)",
   "fragmento vacío o demasiado corto ({size} bytes)": "empty or too-small segment ({size} bytes)",
+  "fragmento demasiado grande ({size} bytes)": "segment too large ({size} bytes)",
   "francés": "French",
   "fuera del horario de grabación ({start}–{end})": "outside the recording schedule ({start}–{end})",
   "grabaciones": "recordings",

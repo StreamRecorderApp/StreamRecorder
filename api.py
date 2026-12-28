@@ -30,6 +30,7 @@ from core import auth, auto_tags, encoders, hwaccel, i18n, library, log_buffer, 
 from core.config_manager import ConfigManager, bundled_ffmpeg, ffmpeg_proxy_args, proxy_url
 from core.encoders import CODECS
 from core.session_manager import SessionManager
+from core.url_safety import ip_is_global as _ip_is_global, safe_remote_url as _safe_remote_url
 
 # Orígenes permitidos: WebView de Tauri en Windows y el servidor de desarrollo de Vite
 ALLOWED_ORIGINS = {
@@ -83,86 +84,6 @@ def _login_page(error: str = "") -> str:
 </form>
 </body>
 </html>"""
-
-
-_IP_CACHE: dict[str, tuple[bool, float]] = {}
-_IP_CACHE_TTL = 300.0
-
-
-def _same_origin(request: web.Request, origin: str) -> bool:
-    return origin.rstrip("/").lower() == f"{request.scheme}://{request.host}".lower()
-
-
-def _cors_headers(request: web.Request) -> dict[str, str]:
-    """Cabeceras CORS para un origen permitido (vacías si el origen no lo es).
-
-    Hay que añadirlas antes de `prepare()` en las respuestas en streaming (segmentos del visor
-    y eventos SSE): una vez enviadas las cabeceras, ya no se pueden modificar desde el
-    middleware y el navegador rechazaría la respuesta (XHR con estado 0).
-    """
-    origin = request.headers.get("Origin")
-    if not origin or not (origin in ALLOWED_ORIGINS or _same_origin(request, origin)):
-        return {}
-    return {
-        "Access-Control-Allow-Origin": origin,
-        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type, Range, X-SR-Token, X-SR-Lang",
-        "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
-        "Vary": "Origin",
-    }
-
-
-def _ip_is_global(addr: str) -> bool:
-    try:
-        ip = ipaddress.ip_address(addr.split("%", 1)[0])
-    except ValueError:
-        return False
-    try:
-        return ip.is_global
-    except ValueError:
-        return False
-
-
-async def _safe_remote_url(url: str) -> bool:
-    """True solo si la URL es http(s) y apunta a un destino público.
-
-    Las listas y segmentos del visor salen de la plataforma, pero una lista manipulada podría
-    intentar que el motor pidiera a 127.0.0.1 o a la red local (SSRF). Se rechazan esquemas que
-    no sean HTTP(S), IPs no públicas y nombres locales. La resolución DNS se cachea 5 minutos.
-    """
-    try:
-        pu = urlsplit(url)
-    except ValueError:
-        return False
-    if pu.scheme not in ("http", "https") or not pu.hostname:
-        return False
-    host = pu.hostname.lower().rstrip(".")
-    if host in {"localhost", "localhost.localdomain"} or host.endswith(
-        (".local", ".internal", ".home.arpa", ".localhost")
-    ):
-        return False
-    try:
-        ipaddress.ip_address(host)
-        return _ip_is_global(host)
-    except ValueError:
-        pass
-    if "." not in host:
-        return False
-    now = time.monotonic()
-    cached = _IP_CACHE.get(host)
-    if cached and now - cached[1] < _IP_CACHE_TTL:
-        return cached[0]
-    try:
-        infos = await asyncio.get_running_loop().getaddrinfo(
-            host, pu.port or (443 if pu.scheme == "https" else 80), type=socket.SOCK_STREAM
-        )
-        ok = bool(infos) and all(_ip_is_global(info[4][0]) for info in infos)
-    except (OSError, UnicodeError):
-        ok = False
-    if len(_IP_CACHE) > 512:
-        _IP_CACHE.clear()
-    _IP_CACHE[host] = (ok, now)
-    return ok
 
 
 @contextlib.asynccontextmanager
