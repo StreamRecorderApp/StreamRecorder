@@ -3,21 +3,31 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
-## 0.15.0-beta.6 - 2026-12-28
+## 0.15.0-beta.7 - 2026-12-28
 
 ### Fixed
-- Live detection no longer crawls through every watched model serially: the poller now runs
-  bounded concurrent checks per platform (Chaturbate keeps its 2.5 s API spacing while
-  Stripchat/AmateurTV check several models in parallel), rechecks a model immediately when a
-  recording ends or its token expires, and prioritizes sessions recovered after a restart.
-  This fixes online models near the end of the list (`thecosmicgirl`, `_be11a`...) waiting
-  10-15+ minutes or not being recorded.
-- Background loops (posts, profiles/avatars) no longer steal Chaturbate API rate-limit slots
-  from live detection: the host throttle now supports priorities and fairness (background
-  work still gets a turn after 30 s), and profile page fetches are throttled separately.
-- Expired playlist links during recording now renew silently instead of logging a warning on
-  the first 403/404, and an open time gap found when merging is logged as a warning (`[aviso]`)
-  like closed gaps, not as an error.
+- Recorder robustness under rate limits and flaky CDNs: shared host cooldowns for HTTP 429
+  across Chaturbate, Stripchat, AmateurTV and CamSoda; transient 5xx/WAF/invalid responses no
+  longer count as the model being offline; Chaturbate offline backoff adapts to the number of
+  watched models and their priority budget; Stripchat/AmateurTV/CamSoda requests are throttled
+  and their caches (encryption probe, viewers, posts pagination) are bounded.
+- Playlist and segment handling: media redirects are validated hop by hop against local/private
+  destinations (SSRF) with response size caps; HLS state and anonymous sequence maps are bounded;
+  stale playlist refreshes are ignored; rotating tokens without `MEDIA-SEQUENCE` no longer
+  duplicate segments; huge sequence jumps are handled in bulk; obsolete init downloads are
+  cancelled; fMP4/TS classification uses the URL path; explicit `null` keys in `parts.json` are
+  respected by live remux and segment lookups; metadata/HTML answers are rejected.
+- Audio/video sessions bind each audio playlist to the selected video variant, stop cleanly when
+  audio fails, and never render video-less sessions. EasyStream ignores empty/incomplete binary
+  keepalives, queues fragments received while requesting a key, and preserves unrecordable reasons.
+- Viewer: remux processes and proxy tokens are tied to the session generation, LRU-capped and
+  awaited before cleanup; prefetched segments use canonical sequence keys with failed-segment
+  cooldowns, actor deadlines and a dedicated pool; playlists are resolved once per request,
+  require `#EXTM3U`, and diagnostics now report upstream statuses and client disconnects cleanly.
+- Background work: config reloads are throttled in the poll loop; profile/gallery scans run in
+  batches without O(N^2) scans; posts/profile downloads stay off the event loop with bounded
+  pagination, size caps and explicit `RateLimited` handling; profile locks are cleaned up and
+  avatar checks/listing are capped and thread-safe.
 
 ## 0.15.0-beta.5 - 2026-12-28
 
