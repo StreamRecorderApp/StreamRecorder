@@ -16,11 +16,14 @@ va por el mismo freno que el resto.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import html
 import json
+import os
 import re
 import shutil
+import threading
 import time
 from html.parser import HTMLParser
 from pathlib import Path
@@ -37,6 +40,33 @@ MAX_TAG_LEN = 30
 VALID_USER = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
 VALID_MEDIA_ID = re.compile(r"^[a-f0-9]{8,40}$")
 _locks: dict[str, asyncio.Lock] = {}
+_LOCK_USERS: dict[str, int] = {}
+LOCKS_MAX = 512
+
+
+@contextlib.asynccontextmanager
+async def _profile_lock(key: str):
+    """Lock por modelo con contador de usuarios; se borra en cuanto nadie lo espera."""
+    lock = _locks.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _locks[key] = lock
+    _LOCK_USERS[key] = _LOCK_USERS.get(key, 0) + 1
+    try:
+        async with lock:
+            yield
+    finally:
+        left = _LOCK_USERS.get(key, 1) - 1
+        if left <= 0:
+            _LOCK_USERS.pop(key, None)
+            if _locks.get(key) is lock:
+                _locks.pop(key, None)
+        else:
+            _LOCK_USERS[key] = left
+        if len(_locks) > LOCKS_MAX:
+            for old_key, old_lock in list(_locks.items()):
+                if not old_lock.locked() and _LOCK_USERS.get(old_key, 0) <= 0:
+                    _locks.pop(old_key, None)
 
 PLATFORM_LABELS = {"chaturbate": "Chaturbate", "stripchat": "Stripchat", "amateurtv": "AmateurTV"}
 PLATFORM_ALIASES = {"amateur": "amateurtv", "es.amateur": "amateurtv"}
@@ -102,7 +132,9 @@ _GENERIC_AVATAR_SHA256 = {
     "bd1e7963d2d705590db5bb5a1b5842cc6d2154508229a70b8bcbb62daa0f17bf",
     "3f3140a6f9a28b03915d7d3d161c0c1103eba71a102ec443a2e09261699cc481",
 }
+AVATAR_CHECK_MAX = 1024
 _AVATAR_CHECK: dict[str, tuple[int, int, bool]] = {}
+_AVATAR_CHECK_LOCK = threading.Lock()
 
 
 def avatar_is_generic(platform: str, user: str) -> bool:
@@ -113,11 +145,15 @@ def avatar_is_generic(platform: str, user: str) -> bool:
     try:
         st = f.stat()
         key = str(f.resolve())
-        hit = _AVATAR_CHECK.get(key)
+        with _AVATAR_CHECK_LOCK:
+            hit = _AVATAR_CHECK.get(key)
         if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
             return hit[2]
         result = hashlib.sha256(f.read_bytes()).hexdigest() in _GENERIC_AVATAR_SHA256
-        _AVATAR_CHECK[key] = (st.st_mtime_ns, st.st_size, result)
+        with _AVATAR_CHECK_LOCK:
+            if key not in _AVATAR_CHECK and len(_AVATAR_CHECK) >= AVATAR_CHECK_MAX:
+                _AVATAR_CHECK.pop(next(iter(_AVATAR_CHECK), None), None)
+            _AVATAR_CHECK[key] = (st.st_mtime_ns, st.st_size, result)
         return result
     except OSError:
         return False
@@ -127,12 +163,24 @@ def avatar_keys() -> list[str]:
     """Modelos con foto guardada, como 'plataforma::usuario'."""
     if not CACHE_DIR.exists():
         return []
-    out = []
-    for p in CACHE_DIR.glob("*.img"):
-        if p.stat().st_size > 0 and "__" in p.stem:
-            plat, user = p.stem.split("__", 1)
-            out.append(f"{plat}::{user}")
-    return out
+    out: set[str] = set()
+    try:
+        with os.scandir(CACHE_DIR) as entries:
+            for entry in entries:
+                name = entry.name
+                if not name.endswith(".img") or "__" not in name:
+                    continue
+                try:
+                    if not entry.is_file() or entry.stat().st_size <= 0:
+                        continue
+                except OSError:
+                    continue
+                plat, user = name[:-4].split("__", 1)
+                if plat and user:
+                    out.add(f"{plat}::{user}")
+    except OSError:
+        return []
+    return sorted(out)
 
 
 class _Text(HTMLParser):
@@ -1261,9 +1309,8 @@ async def _get_profile(connectors: dict, platform: str, user: str, refresh: bool
     conn = connectors.get(platform)
     if conn is None:
         return {**_without_online(old), "cached": True, "stale": True} if old else {"ok": False, "msg": "El motor aún está arrancando."}
-    lock = _locks.setdefault(_key(platform, user), asyncio.Lock())
     started = time.time()
-    async with lock:
+    async with _profile_lock(_key(platform, user)):
         again = cached(platform, user)
         # Solo se reutiliza si otra petición en paralelo acaba de escribir la caché mientras esperábamos
         # (con «Actualizar» se fuerza una descarga nueva aunque la caché tenga segundos).

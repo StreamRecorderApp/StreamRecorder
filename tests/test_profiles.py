@@ -690,3 +690,92 @@ def test_get_profile_timeout_al_expandir_devuelve_error_sin_cuelgue(tmp_path, mo
     res = asyncio.run(pr.get_profile({"chaturbate": object()}, "chaturbate", "Modelo", refresh=True))
     assert res.get("ok") is False
     assert "tardó demasiado" in res.get("msg", "")
+
+
+def test_profile_locks_se_liberan_al_terminar():
+    import asyncio
+    from core import profiles
+
+    profiles._locks.clear()
+    profiles._LOCK_USERS.clear()
+
+    async def scenario():
+        order = []
+
+        async def task(name: str):
+            async with profiles._profile_lock("chaturbate__modelo"):
+                order.append(name)
+                await asyncio.sleep(0.01)
+                order.append(name + "-fin")
+
+        await asyncio.gather(task("a"), task("b"))
+        return order
+
+    order = asyncio.run(scenario())
+    assert order in (["a", "a-fin", "b", "b-fin"], ["b", "b-fin", "a", "a-fin"])
+    assert profiles._locks == {}
+    assert profiles._LOCK_USERS == {}
+
+
+def test_avatar_check_cache_se_capa(tmp_path, monkeypatch):
+    import hashlib
+    from core import profiles
+
+    monkeypatch.setattr(profiles, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(profiles, "AVATAR_CHECK_MAX", 2)
+    monkeypatch.setattr(profiles, "_GENERIC_AVATAR_SHA256",
+                        {hashlib.sha256(b"generic").hexdigest()})
+    profiles._AVATAR_CHECK.clear()
+    try:
+        for i in range(5):
+            p = tmp_path / f"chat__u{i}.img"
+            p.write_bytes(b"generic" if i == 0 else f"real{i}".encode())
+            profiles.avatar_is_generic("chat", f"u{i}")
+        assert len(profiles._AVATAR_CHECK) <= 2
+    finally:
+        profiles._AVATAR_CHECK.clear()
+
+
+def test_avatar_keys_ignora_entradas_rotas(tmp_path, monkeypatch):
+    from core import profiles
+
+    monkeypatch.setattr(profiles, "CACHE_DIR", tmp_path)
+    (tmp_path / "strip__b.img").write_bytes(b"ok")
+    (tmp_path / "chat__a.img").write_bytes(b"ok")
+    (tmp_path / "chat__vacio.img").write_bytes(b"")
+    (tmp_path / "chat__dir.img").mkdir()
+    (tmp_path / "sin_separador.img").write_bytes(b"ok")
+    (tmp_path / "chat__nota.txt").write_bytes(b"ok")
+    assert profiles.avatar_keys() == ["chat::a", "strip::b"]
+
+
+def test_avatar_keys_es_seguro_con_hilos(tmp_path, monkeypatch):
+    import threading
+    from core import profiles
+
+    monkeypatch.setattr(profiles, "CACHE_DIR", tmp_path)
+    errors = []
+
+    def writer(slot: int):
+        for i in range(80):
+            p = tmp_path / f"chat__u{slot}_{i}.img"
+            try:
+                p.write_bytes(b"x")
+                p.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def reader():
+        try:
+            for _ in range(150):
+                profiles.avatar_keys()
+        except Exception as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=writer, args=(k,)) for k in range(3)]
+    threads += [threading.Thread(target=reader) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
