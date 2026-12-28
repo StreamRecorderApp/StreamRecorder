@@ -3,6 +3,13 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.14.8 - 2026-12-28
+
+### Fixed
+- Live view quality label for vertical streams: the resolution now uses the video height instead
+  of the shorter side. A 720x960 vertical Stripchat stream is shown as `960p` instead of `720p`,
+  matching the quality label shown by the platform (issue #21).
+
 ## 0.14.7 - 2026-12-28
 
 ### Fixed
