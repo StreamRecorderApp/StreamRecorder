@@ -1029,6 +1029,7 @@ class BasePlatform(ABC):
         next_anon = 0
         last_raw_seq: int | None = None
         seq_offset = 0
+        stale_refresh_logged = False
         real_segments_count = 0
         missing_count = 0
         recovered_count = 0
@@ -1129,6 +1130,7 @@ class BasePlatform(ABC):
         init_dest: Path | None = None
         init_done = False
         init_task: asyncio.Task | None = None
+        init_generation = 0
         init_attempts = 0
         init_next_try = 0.0
         init_last_error = ""
@@ -1139,6 +1141,7 @@ class BasePlatform(ABC):
             nonlocal init_task, init_done, init_attempts, init_next_try, init_last_error, init_logged, resolution_checked
             ext = _init_extension(url)
             dest = target_dir / f"000000_init{ext}"
+            generation = init_generation
 
             async def run() -> tuple[bool, str]:
                 return await self._download_bytes_result(url, dest)
@@ -1150,6 +1153,8 @@ class BasePlatform(ABC):
                 nonlocal init_task, init_done, init_attempts, init_next_try, init_last_error, init_logged, resolution_checked
                 if init_task is t:
                     init_task = None
+                if generation != init_generation:
+                    return  # inicio obsoleto: otra URL lo sustituyó
                 try:
                     ok, reason = t.result()
                 except asyncio.CancelledError:
@@ -1329,6 +1334,13 @@ class BasePlatform(ABC):
                         print(i18n.tr("[i] {session}: cambia la dirección del segmento de inicio de "
                                       "{track}; se reintenta con la nueva",
                                       session=session_name, track=track_label))
+                    old_init_task = init_task
+                    init_task = None
+                    init_generation += 1
+                    if old_init_task is not None:
+                        if not old_init_task.done():
+                            old_init_task.cancel()
+                        await asyncio.gather(old_init_task, return_exceptions=True)
                     init_url = new_init
                     init_attempts = 0
                     init_next_try = 0.0
@@ -1372,31 +1384,50 @@ class BasePlatform(ABC):
 
                 entries: list[tuple[int, str, float | None]] = []
                 if media_seq is not None:
-                    if last_raw_seq is not None and media_seq < last_raw_seq and max_seq_seen is not None:
-                        # La lista retrocede (el directo se reinició o el CDN reempezó a contar):
-                        # se sigue numerando por encima de lo ya visto para no pisar archivos.
-                        seq_offset = (max_seq_seen + 1) - media_seq
-                        print(i18n.tr("[aviso] {session}: la lista de {track} retrocede a la secuencia "
-                                      "{seq} (posible reinicio de la emisión); se continúa la numeración",
-                                      session=session_name, track=track_label, seq=media_seq))
-                    last_raw_seq = media_seq
-                    for i, (url, dur) in enumerate(raw_entries):
-                        entries.append((media_seq + i + seq_offset, url, dur))
+                    regressed = (
+                        last_raw_seq is not None and media_seq < last_raw_seq
+                        and max_seq_seen is not None
+                    )
+                    stale = regressed and media_seq >= last_raw_seq - max(1, len(raw_entries))
+                    if stale:
+                        # Un nodo del CDN sirve una copia anterior de la lista: si el retroceso
+                        # es de una ventana cercana, se ignora en vez de renumerar y duplicar.
+                        if not stale_refresh_logged:
+                            stale_refresh_logged = True
+                            print(i18n.tr("[aviso] {session}: la lista de {track} llega atrasada "
+                                          "(secuencia {seq}); se ignora este refresco",
+                                          session=session_name, track=track_label, seq=media_seq))
+                    else:
+                        stale_refresh_logged = False
+                        if regressed:
+                            # La lista retrocede de verdad (reinicio del directo): se sigue
+                            # numerando por encima de lo ya visto para no pisar archivos.
+                            seq_offset = (max_seq_seen + 1) - media_seq
+                            print(i18n.tr("[aviso] {session}: la lista de {track} retrocede a la secuencia "
+                                          "{seq} (posible reinicio de la emisión); se continúa la numeración",
+                                          session=session_name, track=track_label, seq=media_seq))
+                        if last_raw_seq is None or media_seq > last_raw_seq or regressed:
+                            last_raw_seq = media_seq
+                        for i, (url, dur) in enumerate(raw_entries):
+                            entries.append((media_seq + i + seq_offset, url, dur))
                 else:
-                    current_urls: set[str] = set()
+                    stale_refresh_logged = False
+                    current_keys: set[str] = set()
                     for url, dur in raw_entries:
-                        current_urls.add(url)
-                        seq = anon_seq.get(url)
+                        pu = urlparse(url)
+                        key = f"{pu.scheme}://{pu.netloc}{pu.path}"
+                        current_keys.add(key)
+                        seq = anon_seq.get(key)
                         if seq is None:
                             seq = next_anon
                             next_anon += 1
-                            anon_seq[url] = seq
+                            anon_seq[key] = seq
                         entries.append((seq, url, dur))
                     # La lista sin MEDIA-SEQUENCE manda solo su ventana actual: no guardar
                     # URLs antiguas indefinidamente.
-                    for old_url in list(anon_seq):
-                        if old_url not in current_urls:
-                            anon_seq.pop(old_url, None)
+                    for old_key in list(anon_seq):
+                        if old_key not in current_keys:
+                            anon_seq.pop(old_key, None)
 
                 if not entries:
                     if stop_event is not None:
@@ -1499,6 +1530,7 @@ class BasePlatform(ABC):
                         child.cancel()
                 await asyncio.gather(*pending_tasks, return_exceptions=True)
             current_init = init_task
+            init_generation += 1
             if current_init is not None:
                 if not cancelled and not current_init.done():
                     await asyncio.wait([current_init], timeout=2.0)
