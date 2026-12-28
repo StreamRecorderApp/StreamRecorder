@@ -8,6 +8,7 @@ clave con `-decryption_key`.
 """
 import asyncio
 import base64
+from collections import deque
 import json
 from dataclasses import dataclass
 
@@ -34,6 +35,36 @@ class Access:
 def is_init(data: bytes) -> bool:
     """True para el segmento de inicio de un fMP4 (ftyp + moov)."""
     return len(data) >= 8 and data[4:8] in (b"ftyp", b"moov")
+
+
+_MEDIA_BOX_TYPES = {
+    b"moof", b"mdat", b"styp", b"sidx", b"emsg", b"prft", b"free", b"skip", b"uuid",
+}
+
+
+def is_media_fragment(data: bytes) -> bool:
+    """True si el binario parece un fragmento fMP4 completo (cajas de nivel superior)."""
+    if len(data) < 8:
+        return False
+    offset = 0
+    seen = False
+    total = len(data)
+    while offset + 8 <= total:
+        size = int.from_bytes(data[offset:offset + 4], "big")
+        typ = data[offset + 4:offset + 8]
+        header = 8
+        if size == 1:
+            if offset + 16 > total:
+                return False
+            size = int.from_bytes(data[offset + 8:offset + 16], "big")
+            header = 16
+        elif size == 0:
+            size = total - offset
+        if size < header or offset + size > total or typ not in _MEDIA_BOX_TYPES:
+            return False
+        seen = True
+        offset += size
+    return seen and offset == total
 
 
 def has_moov(data: bytes) -> bool:
@@ -170,6 +201,8 @@ class EasyStreamClient:
         self.selected_layer = 0
         self.layer_confirmed = False
         self.init: bytes | None = None
+        # Fragmentos que llegan mientras se espera la clave de una licencia.
+        self._pending_binary: deque[bytes] = deque()
 
     async def close(self) -> None:
         if self.ws is not None and not self.ws.closed:
@@ -276,6 +309,9 @@ class EasyStreamClient:
             if msg.type != aiohttp.WSMsgType.TEXT:
                 if msg.type != aiohttp.WSMsgType.BINARY:
                     raise EasyStreamError(i18n.tr("WebSocket cerrado ({state})", state=msg.type.name))
+                data = bytes(msg.data)
+                if data:
+                    self._pending_binary.append(data)
                 continue
             doc = self._decode(msg)
             kind = doc.get("type")
@@ -293,38 +329,46 @@ class EasyStreamClient:
         Si se pasa `on_init` (una función asíncrona), un cambio real de inicio no corta la
         grabación: se avisa con `await on_init(data)` y se sigue con los fragmentos. Así una
         emisión que cambia de capa o resolución a mitad se puede seguir grabando por tramos.
+
+        Los mensajes binarios vacíos o que no son un fragmento fMP4 completo (latidos o
+        datos sueltos) se ignoran y no cuentan como actividad para el plazo de inactividad.
         """
         loop = asyncio.get_running_loop()
         last_data = loop.time()
         while True:
             if stop_event is not None and stop_event.is_set():
                 return
-            elapsed = loop.time() - last_data
-            if elapsed > self.media_timeout:
-                return
-            try:
-                # Despertar al menos una vez por segundo para mirar stop_event, pero sin
-                # pasarse del plazo de medios: si el servidor solo manda latidos o textos,
-                # la emisión ya no tiene vídeo y hay que cerrar para reconectar.
-                wait = max(0.05, min(1.0, self.media_timeout - elapsed))
-                msg = await self.ws.receive(timeout=wait)
-            except asyncio.TimeoutError:
-                # Sin datos durante media_timeout: la emisión se cortó. Mientras tanto se
-                # revisa stop_event cada segundo para que parar sea inmediato.
-                if loop.time() - last_data > self.media_timeout:
+            if self._pending_binary:
+                data = self._pending_binary.popleft()
+            else:
+                elapsed = loop.time() - last_data
+                if elapsed > self.media_timeout:
                     return
-                continue
-            if msg.type == aiohttp.WSMsgType.TEXT:
-                doc = self._decode(msg)
-                kind = doc.get("type")
-                if kind == "end":
+                try:
+                    # Despertar al menos una vez por segundo para mirar stop_event, pero sin
+                    # pasarse del plazo de medios: si el servidor solo manda latidos o textos,
+                    # la emisión ya no tiene vídeo y hay que cerrar para reconectar.
+                    wait = max(0.05, min(1.0, self.media_timeout - elapsed))
+                    msg = await self.ws.receive(timeout=wait)
+                except asyncio.TimeoutError:
+                    # Sin datos durante media_timeout: la emisión se cortó. Mientras tanto se
+                    # revisa stop_event cada segundo para que parar sea inmediato.
+                    if loop.time() - last_data > self.media_timeout:
+                        return
+                    continue
+                if msg.type == aiohttp.WSMsgType.TEXT:
+                    doc = self._decode(msg)
+                    kind = doc.get("type")
+                    if kind == "end":
+                        return
+                    if kind == "error":
+                        raise self._control_error(doc)
+                    continue
+                if msg.type != aiohttp.WSMsgType.BINARY:
                     return
-                if kind == "error":
-                    raise self._control_error(doc)
-                continue
-            if msg.type != aiohttp.WSMsgType.BINARY:
-                return
-            data = bytes(msg.data)
+                data = bytes(msg.data)
+            if not data:
+                continue  # latido binario vacío
             if is_init(data):
                 # El servidor reenvía el inicio cada pocos minutos para quien entra tarde.
                 # Si describe la misma emisión, se ignora; si cambia de verdad (capa,
@@ -338,6 +382,8 @@ class EasyStreamClient:
                 self.init = data
                 await on_init(data)
                 continue
+            if not is_media_fragment(data):
+                continue  # datos sueltos/latidos: ni se graban ni reinician la inactividad
             # Solo un fragmento de vídeo real cuenta como actividad de medios; los textos,
             # inicios reenviados o latidos no deben mantener viva una emisión parada.
             last_data = loop.time()

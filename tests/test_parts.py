@@ -293,3 +293,60 @@ def test_fallo_al_escribir_un_lote_se_reintenta_sin_perder_datos(tmp_path, monke
     assert files[1].read_bytes() == b"tail"
     assert not list(video.glob("*.part"))
     assert calls["n"] >= 2
+
+
+def test_amateurtv_easystream_conserva_motivo_hasta_grabar(monkeypatch):
+    from tests.test_platforms_limits import _Resp, _UrlSession
+
+    async def no_wait(cls, host, min_interval, priority=0):
+        pass
+
+    monkeypatch.setattr(amateurtv._HostThrottle, "wait", classmethod(no_wait))
+    show_url = "https://www.amateur.tv/v3/readmodel/show/Modelo/es"
+    session = _UrlSession({
+        show_url: _Resp(200, {
+            "status": "online", "isPublic": True, "piece": "easystream",
+            "easystream": {"sub": "sub1"}, "viewers": {"totalNumber": 1},
+        }),
+    })
+    p = AmateurTVPlatform(session, {})
+    reason = "En directo, pero solo se puede ver audio: no se puede grabar"
+    p.unrecordable["modelo"] = reason
+    assert asyncio.run(p.get_stream_url("Modelo")) == "easystream://sub1/Modelo"
+    assert p.unrecordable["modelo"] == reason
+
+
+def test_record_easy_limpia_motivo_al_llegar_medios(tmp_path, monkeypatch):
+    monkeypatch.setattr(amateurtv, "EasyStreamClient", _FakeClient)
+    monkeypatch.setattr(_FakeClient, "script", [b"uno"], raising=False)
+
+    async def fake_viewer(self, username):
+        return "wss://edge", "token"
+
+    monkeypatch.setattr(AmateurTVPlatform, "_viewer_ref", fake_viewer)
+    platform = AmateurTVPlatform(None, {})
+    platform.unrecordable["laugarcia"] = "motivo viejo"
+    session = tmp_path / "LauGarcia-AmateurTV-2026-12-14T12_45_15+01_00"
+    asyncio.run(platform._record_easy("sub", "LauGarcia", session, asyncio.Event()))
+    assert "laugarcia" not in platform.unrecordable
+
+
+def test_record_easy_conserva_motivo_previo_si_no_llegan_datos(tmp_path, monkeypatch):
+    class Silent(_FakeClient):
+        async def frames(self, stop_event=None, on_init=None):
+            if False:
+                yield b""
+
+    monkeypatch.setattr(amateurtv, "EasyStreamClient", Silent)
+    monkeypatch.setattr(amateurtv, "_retry_delay", lambda n: 0.0)
+
+    async def fake_viewer(self, username):
+        return "wss://edge", "token"
+
+    monkeypatch.setattr(AmateurTVPlatform, "_viewer_ref", fake_viewer)
+    platform = AmateurTVPlatform(None, {"stall_seconds": 90})
+    reason = "En directo, pero solo se puede ver audio: no se puede grabar"
+    platform.unrecordable["laugarcia"] = reason
+    session = tmp_path / "LauGarcia-AmateurTV-2026-12-14T12_45_15+01_00"
+    asyncio.run(platform._record_easy("sub", "LauGarcia", session, asyncio.Event()))
+    assert platform.unrecordable["laugarcia"] == reason

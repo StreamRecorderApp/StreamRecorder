@@ -1,4 +1,5 @@
 import asyncio
+import json
 import struct
 from types import SimpleNamespace
 
@@ -98,9 +99,21 @@ class _FakeWS:
             return SimpleNamespace(type=aiohttp.WSMsgType.CLOSED, data=None)
         return self.messages.pop(0)
 
+    async def send_str(self, data):
+        pass
+
 
 def _binary(data: bytes):
     return SimpleNamespace(type=aiohttp.WSMsgType.BINARY, data=data)
+
+
+def _text(doc: dict):
+    return SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data=json.dumps(doc))
+
+
+def _frag(tag: bytes) -> bytes:
+    """Fragmento fMP4 válido mínimo (una caja moof completa)."""
+    return struct.pack(">I4s", 8 + len(tag), b"moof") + tag
 
 
 def _frames(init: bytes, incoming: list, on_init=None) -> list[bytes]:
@@ -115,17 +128,17 @@ def _frames(init: bytes, incoming: list, on_init=None) -> list[bytes]:
 
 
 def test_los_fragmentos_se_entregan_en_orden():
-    assert _frames(_init(), [_binary(b"uno"), _binary(b"dos")]) == [b"uno", b"dos"]
+    assert _frames(_init(), [_binary(_frag(b"uno")), _binary(_frag(b"dos"))]) == [_frag(b"uno"), _frag(b"dos")]
 
 
 def test_el_reenvio_del_inicio_no_corta_la_grabacion():
     repeated = _init(extra=_box(b"mvex", _box(b"mehd", b"\x00" * 8)))
-    assert _frames(_init(), [_binary(repeated), _binary(b"tres")]) == [b"tres"]
+    assert _frames(_init(), [_binary(repeated), _binary(_frag(b"tres"))]) == [_frag(b"tres")]
 
 
 def test_un_cambio_real_de_inicio_corta_los_fragmentos():
     changed = _init(kid=bytes(16))
-    assert _frames(_init(), [_binary(changed), _binary(b"cuatro")]) == []
+    assert _frames(_init(), [_binary(changed), _binary(_frag(b"cuatro"))]) == []
 
 
 def test_un_cambio_de_resolucion_puede_seguir_en_otro_tramo():
@@ -136,7 +149,7 @@ def test_un_cambio_de_resolucion_puede_seguir_en_otro_tramo():
     async def keep(data: bytes) -> None:
         seen.append(data)
 
-    assert _frames(_init(), [_binary(changed), _binary(b"despues")], on_init=keep) == [b"despues"]
+    assert _frames(_init(), [_binary(changed), _binary(_frag(b"despues"))], on_init=keep) == [_frag(b"despues")]
     assert seen == [changed]
 
 
@@ -147,7 +160,7 @@ def test_el_reenvio_del_inicio_no_avisa_de_un_tramo_nuevo():
     async def keep(data: bytes) -> None:
         seen.append(data)
 
-    assert _frames(_init(), [_binary(repeated), _binary(b"sigue")], on_init=keep) == [b"sigue"]
+    assert _frames(_init(), [_binary(repeated), _binary(_frag(b"sigue"))], on_init=keep) == [_frag(b"sigue")]
     assert seen == []
 
 def test_un_inicio_sin_moov_se_ignora():
@@ -156,7 +169,7 @@ def test_un_inicio_sin_moov_se_ignora():
     assert not has_moov(medio)
     assert has_moov(_init())
     # no se entrega como fragmento ni corta la grabación
-    assert _frames(_init(), [_binary(medio), _binary(b"despues")]) == [b"despues"]
+    assert _frames(_init(), [_binary(medio), _binary(_frag(b"despues"))]) == [_frag(b"despues")]
 
 def test_has_video_distingue_video_de_solo_audio():
     from core.fmp4_fix import has_video
@@ -183,3 +196,101 @@ def test_los_latidos_no_impiden_cerrar_una_emision_parada():
     t0 = time.monotonic()
     assert asyncio.run(run()) == []
     assert time.monotonic() - t0 < 0.5
+
+
+def test_binarios_vacios_o_incompletos_no_mantienen_viva_la_emision():
+    import time
+
+    class _TrickleWS:
+        closed = False
+
+        def __init__(self):
+            self.n = 0
+
+        async def receive(self, timeout=None):
+            self.n += 1
+            if self.n % 3 == 0:
+                return _binary(b"")           # latido binario vacío
+            if self.n % 3 == 1:
+                return _binary(b"xx")         # datos sueltos, no un fragmento fMP4
+            return _text({"type": "ping"})
+
+    client = EasyStreamClient(None, "", "", "", {}, media_timeout=0.05)
+    client.init = _init()
+    client.ws = _TrickleWS()
+
+    async def run():
+        return [data async for data in client.frames()]
+
+    t0 = time.monotonic()
+    assert asyncio.run(run()) == []
+    assert time.monotonic() - t0 < 0.5
+
+
+def test_fragmentos_binarios_durante_la_clave_se_encolan_sin_perderse():
+    import base64
+    from platforms.easystream import b64url
+
+    key_hex = "11" * 16
+    payload = base64.b64encode(json.dumps({
+        "keys": [{"kid": KID.hex(), "k": b64url(bytes.fromhex(key_hex))}]
+    }).encode()).decode()
+    frag = _frag(b"datos")
+
+    client = EasyStreamClient(None, "", "", "", {})
+    client.stream = "s"
+    client.ws = _FakeWS([
+        _binary(frag),
+        _binary(b""),
+        _text({"type": "license", "payload": payload}),
+    ])
+
+    async def run_key():
+        key = await client._request_key(KID)
+        client.init = _init()
+        client.ws = _FakeWS([])
+        frames = [data async for data in client.frames()]
+        return key, frames
+
+    key, frames = asyncio.run(run_key())
+    assert key == key_hex
+    assert frames == [frag]
+
+
+def test_prepare_encola_fragmentos_que_llegan_antes_de_la_licencia():
+    import base64
+    from platforms.easystream import b64url
+
+    key_hex = "22" * 16
+    payload = base64.b64encode(json.dumps({
+        "keys": [{"kid": KID.hex(), "k": b64url(bytes.fromhex(key_hex))}]
+    }).encode()).decode()
+    frag = _frag(b"antes")
+    init = _init()
+
+    class _WS(_FakeWS):
+        def __init__(self, messages):
+            super().__init__(messages)
+            self.sent = []
+
+        async def send_str(self, data):
+            self.sent.append(data)
+
+    client = EasyStreamClient(None, "", "", "", {})
+    client.stream = "s"
+    client.layer_confirmed = True
+    client.ws = _WS([
+        _binary(init),
+        _binary(frag),
+        _text({"type": "license", "payload": payload}),
+    ])
+
+    async def run():
+        got_init, key = await client.prepare(timeout=2.0)
+        client.ws = _FakeWS([])
+        frames = [data async for data in client.frames()]
+        return got_init, key, frames
+
+    got_init, key, frames = asyncio.run(run())
+    assert got_init == init and key == key_hex
+    assert frames == [frag]

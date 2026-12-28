@@ -214,7 +214,6 @@ class AmateurTVPlatform(BasePlatform):
         if str(data.get("piece") or "").lower() == "easystream":
             if sub:
                 # Su HLS no es grabable: la emisión real va por WebSocket
-                self.unrecordable.pop(key, None)
                 self._diag(clean_user, "")
                 return f"{EASY_SCHEME}{sub}/{clean_user}"
             self.unrecordable[key] = "En directo por EasyStream, pero la API no da el identificador de la emisión"
@@ -526,6 +525,8 @@ class AmateurTVPlatform(BasePlatform):
                     if not await start_pending_part():
                         continue  # tramo solo de audio: no se guarda
                     got += 1
+                    # Ya hay medios reales: el motivo de "no grabable" anterior ya no aplica.
+                    self.unrecordable.pop(username.lower(), None)
                     if not batch:
                         batch_started = time.monotonic()
                     batch.extend(data)
@@ -585,10 +586,10 @@ class AmateurTVPlatform(BasePlatform):
                 return
             idle_rounds = 0 if got else idle_rounds + 1
             if idle_rounds >= 2:
-                self.unrecordable[username.lower()] = (
-                    "En directo, pero AmateurTV no ofrece la emisión (el show puede haber terminado o estar en privado)"
-                )
-                print(i18n.tr("[i] {user}: sin datos tras varios intentos; se cierra la grabación",
+                self.unrecordable.setdefault(username.lower(), (
+                    "En directo, pero AmateurTV no ofrece la emisi\u00f3n (el show puede haber terminado o estar en privado)"
+                ))
+                print(i18n.tr("[i] {user}: sin datos tras varios intentos; se cierra la grabaci\u00f3n",
                               user=username))
                 return
             await asyncio.sleep(_retry_delay(idle_rounds))
