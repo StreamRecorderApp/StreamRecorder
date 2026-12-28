@@ -544,3 +544,46 @@ def test_200_invalido_repetido_abandona_pronto(tmp_path):
     assert count == 0
     assert calls == 5
     assert time.monotonic() - t0 < 1.0
+
+
+def test_init_resolution_se_ejecuta_fuera_del_bucle(tmp_path, monkeypatch):
+    import asyncio
+    import threading
+    import platforms.base as base_module
+
+    seen_threads = []
+    checked = asyncio.Event()
+
+    def fake_init(data):
+        seen_threads.append(threading.current_thread().name)
+        try:
+            checked.set()
+        except Exception:
+            pass
+        return None
+
+    monkeypatch.setattr(base_module, "init_resolution", fake_init)
+
+    async def handler(url: str):
+        if url.endswith(".m3u8"):
+            return 200, "application/vnd.apple.mpegurl", _playlist([1])
+        if "init.mp4" in url:
+            return 200, "video/mp4", _init()
+        if "seg1" in url:
+            return 200, "video/mp4", _fmp4(b"x")
+        return 404, "text/plain", b""
+
+    async def run():
+        plat = _PollPlatform(handler)
+        video = tmp_path / "Modelo-Init" / "video"
+        await plat._poll_playlist("https://cdn.example/live.m3u8", video,
+                                  grace_period=0.15, poll_interval=0.02,
+                                  expected_resolution=(1280, 720))
+        try:
+            await asyncio.wait_for(checked.wait(), timeout=1.0)
+        except asyncio.TimeoutError:
+            pass
+
+    asyncio.run(run())
+    assert seen_threads
+    assert all(name != "MainThread" for name in seen_threads)

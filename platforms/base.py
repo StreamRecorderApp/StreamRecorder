@@ -1087,15 +1087,20 @@ class BasePlatform(ABC):
                                       session=session_name, track=track_label))
                     if expected_resolution and not resolution_checked:
                         resolution_checked = True
-                        try:
-                            real = init_resolution(dest.read_bytes())
-                        except OSError:
-                            real = None
-                        if real and tuple(real) != tuple(expected_resolution):
-                            print(i18n.tr("[!] {session}: la lista anuncia {ew}x{eh} pero la emisión "
-                                          "real es {rw}x{rh}: se graba la calidad real",
-                                          session=session_name, ew=expected_resolution[0],
-                                          eh=expected_resolution[1], rw=real[0], rh=real[1]))
+
+                        async def _check_resolution() -> None:
+                            try:
+                                raw = await asyncio.to_thread(dest.read_bytes)
+                                real = await asyncio.to_thread(init_resolution, raw)
+                            except OSError:
+                                real = None
+                            if real and tuple(real) != tuple(expected_resolution):
+                                print(i18n.tr("[!] {session}: la lista anuncia {ew}x{eh} pero la emisión "
+                                              "real es {rw}x{rh}: se graba la calidad real",
+                                              session=session_name, ew=expected_resolution[0],
+                                              eh=expected_resolution[1], rw=real[0], rh=real[1]))
+
+                        asyncio.create_task(_check_resolution())
                 else:
                     init_attempts += 1
                     init_last_error = reason

@@ -326,7 +326,6 @@ def _remux_tail(r: dict, limit: int = 240) -> str:
     return text[-limit:] if text else i18n.tr("sin errores en el registro de ffmpeg")
 
 
-@web.middleware
 def _proxy_matches_session(entry: dict, live_urls: dict, session_dirs: dict) -> bool:
     """True si el proxy del visor sigue perteneciendo a la grabación activa actual."""
     if not isinstance(entry, dict):
@@ -367,6 +366,37 @@ async def _stop_remux_entry(r: dict) -> None:
     await asyncio.to_thread(shutil.rmtree, r["dir"], ignore_errors=True)
 
 
+def _finite_segments_enabled(conn) -> bool:
+    """Solo los CDN que exigen huella TLS de navegador sirven segmentos finitos cacheables."""
+    return bool(getattr(conn, "media_needs_browser_tls", False))
+
+
+def _canonical_segment_key(stream_id: str, playlist_base: str, seq: int | None, url: str) -> str:
+    """Clave estable de un segmento: secuencia/ruta, nunca el token firmado que rota."""
+    base_path = urlparse(playlist_base).path or "/"
+    if seq is not None:
+        return f"{stream_id}|{base_path}|seq:{seq}"
+    return f"{stream_id}|{urlparse(url).path}"
+
+
+def _segment_payload_ok(data: bytes, ctype: str = "") -> bool:
+    """Rechaza HTML/errores y cuerpos vacíos antes de guardar un segmento en la caché."""
+    if not data or len(data) < 100:
+        return False
+    low = (ctype or "").lower()
+    if "html" in low or "text" in low:
+        return False
+    head = data[:256].lower()
+    if b"<!doctype" in head[:64] or b"<html" in head[:64]:
+        return False
+    if b"#extm3u" in head[:32]:
+        return False
+    if data[0] == 0x47:
+        return True
+    return any(tag in head for tag in (b"ftyp", b"styp", b"moof", b"sidx", b"mdat"))
+
+
+@web.middleware
 async def lang_guard(request: web.Request, handler):
     """Idioma de la petición: cabecera X-SR-Lang (la app) o ?lang= (eventos SSE).
 
@@ -1071,6 +1101,7 @@ def register_api(
     live_prefetch_sem = asyncio.Semaphore(16)  # descargas de segmentos en segundo plano (todos los visores)
     remuxes: dict[tuple[str, str], dict] = {}  # (clave de modelo, sesión) -> ffmpeg del visor
     remux_locks: dict[tuple[str, str], asyncio.Lock] = {}
+    viewer_seg_cache = LiveSegmentCache(max_entries=80, max_bytes=32 * 1024 * 1024)
 
     def _live_proxy_alive(e: dict | None) -> bool:
         return _proxy_matches_session(e or {}, session_mgr.live_urls, session_mgr.session_dirs)
@@ -1088,7 +1119,7 @@ def register_api(
             if not task.done():
                 task.cancel()
         tasks.clear()
-        e.pop("seg_cache", None)
+        e.pop("seg_failed", None)
 
     def _put_live_proxy(tok: str, entry: dict) -> None:
         live_proxies[tok] = entry
@@ -1171,25 +1202,32 @@ def register_api(
             e["url_version"] = int(e.get("url_version", 0)) + 1
             return True
 
-    def _schedule_live_prefetch(e: dict, conn, urls: list[str]) -> None:
+    def _schedule_live_prefetch(e: dict, conn, segments: list[tuple[str, str]]) -> None:
         """Descarga en segundo plano los segmentos nuevos de la lista (solo CDN finitos).
 
-        Chaturbate (huella de navegador) sirve segmentos fMP4 finitos que caducan pronto.
-        Stripchat y similares sirven un flujo continuo que no se puede cachear así.
+        La caché y las tareas se indexan por clave canónica (secuencia/ruta), de modo que un
+        token firmado nuevo para el mismo segmento no vuelve a descargarlo ni multiplica la
+        memoria entre tokens. Los fallos tienen un pequeño cooldown para no reintentarlos
+        en cada refresco de la lista.
         """
-        browser = getattr(conn, "_browser", None)
-        if not callable(browser) or browser() is None:
+        if not _finite_segments_enabled(conn):
             return
-        cache: LiveSegmentCache = e.setdefault("seg_cache", LiveSegmentCache())
         tasks: dict[str, asyncio.Task] = e.setdefault("seg_tasks", {})
+        failed: dict[str, float] = e.setdefault("seg_failed", {})
+        now = time.time()
+        for key, until in list(failed.items()):
+            if until <= now:
+                failed.pop(key, None)
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return
 
-        async def fetch_one(url: str) -> None:
+        async def fetch_one(url: str, key: str) -> None:
             async with live_prefetch_sem:
-                if cache.get(url) is not None:
+                if viewer_seg_cache.get(key) is not None:
+                    return
+                if failed.get(key, 0.0) > time.time():
                     return
                 if not await _safe_remote_url(url):
                     return
@@ -1200,19 +1238,25 @@ def register_api(
                 except asyncio.CancelledError:
                     raise
                 except Exception:
+                    failed[key] = time.time() + 5.0
                     return
-                if status == 200 and data:
-                    cache.put(url, data, ctype or "application/octet-stream")
+                if status == 200 and _segment_payload_ok(data, ctype):
+                    failed.pop(key, None)
+                    viewer_seg_cache.put(key, data, ctype or "application/octet-stream")
+                else:
+                    failed[key] = time.time() + (15.0 if status in (403, 404, 410) else 5.0)
 
-        for url in urls:
-            if cache.get(url) is not None or url in tasks:
+        for url, key in segments:
+            if viewer_seg_cache.get(key) is not None or key in tasks:
                 continue
-            task = loop.create_task(fetch_one(url))
-            tasks[url] = task
+            if failed.get(key, 0.0) > time.time():
+                continue
+            task = loop.create_task(fetch_one(url, key))
+            tasks[key] = task
 
-            def cleanup(done: asyncio.Task, u: str = url) -> None:
-                if tasks.get(u) is done:
-                    tasks.pop(u, None)
+            def cleanup(done: asyncio.Task, k: str = key) -> None:
+                if tasks.get(k) is done:
+                    tasks.pop(k, None)
 
             task.add_done_callback(cleanup)
 
@@ -1221,26 +1265,36 @@ def register_api(
 
         El navegador no puede poner cabeceras como Referer en un <video>, así que la lista,
         la clave y los segmentos los pide el motor, que sí las manda. Al mismo tiempo se
-        precargan los segmentos nuevos para que el reproductor los reciba al instante aunque
-        el CDN los caduque mientras tanto.
+        precargan los segmentos nuevos por su clave canónica (secuencia/ruta) para no
+        confundir un token firmado nuevo con un segmento nuevo.
         """
         import base64
         import re
         from urllib.parse import urljoin
 
         e = live_proxies[tok]
-        allowed: dict[str, None] = e.setdefault("urls", {})
-        prefetch: list[str] = []
+        allowed: dict[str, str] = e.setdefault("urls", {})
+        prefetch: list[tuple[str, str]] = []
+        stream_id = f"{e.get('key')}::{e.get('session')}"
+        seq_match = re.search(r"^#EXT-X-MEDIA-SEQUENCE:(\d+)", playlist, re.MULTILINE)
+        seq = int(seq_match.group(1)) if seq_match else None
+        segment_index = 0
 
-        def wrap(uri: str, ext: str) -> str:
+        def wrap(uri: str, ext: str, is_segment: bool = False) -> str:
+            nonlocal segment_index
             # ffmpeg solo acepta segmentos con una extensión multimedia conocida: la del proxy
             # es fija aunque la real venga sin extensión.
             absolute = urljoin(base, uri)
-            allowed[absolute] = None
+            if is_segment:
+                key = _canonical_segment_key(stream_id, base, seq + segment_index if seq is not None else None, absolute)
+                segment_index += 1
+                if ext == ".mp4":
+                    prefetch.append((absolute, key))
+            else:
+                key = absolute
+            allowed[absolute] = key
             if len(allowed) > 2000:
                 allowed.pop(next(iter(allowed)))
-            if ext == ".mp4":
-                prefetch.append(absolute)
             encoded = base64.urlsafe_b64encode(absolute.encode()).decode().rstrip("=")
             return f"{origin}/api/live/seg/{tok}/s{ext}?u={encoded}"
 
@@ -1258,7 +1312,7 @@ def register_api(
             elif line.startswith("#"):
                 out.append(line)
             else:
-                out.append(wrap(line, ".mp4"))
+                out.append(wrap(line, ".mp4", is_segment=True))
         if prefetch:
             _schedule_live_prefetch(e, e.get("connector"), prefetch)
         return "\n".join(out) + "\n"
@@ -1390,17 +1444,18 @@ def register_api(
             u = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode()
         except (ValueError, UnicodeDecodeError):
             raise web.HTTPBadRequest()
-        if u not in e.get("urls", {}):
+        seg_key = e.get("urls", {}).get(u)
+        if not seg_key:
             raise web.HTTPForbidden()
-        cache: LiveSegmentCache | None = e.get("seg_cache")
-        item = cache.get(u) if cache else None
+        cache = viewer_seg_cache
+        item = cache.get(seg_key)
         if item:
             return web.Response(body=item["data"], headers={
                 "Content-Type": item["ctype"],
                 "Cache-Control": "no-store",
                 **_cors_headers(request),
             })
-        pending = (e.get("seg_tasks") or {}).get(u)
+        pending = (e.get("seg_tasks") or {}).get(seg_key)
         if pending is not None and not pending.done():
             # La precarga puede estar en curso: esperar un poco a que termine en vez de
             # pedir el mismo segmento dos veces (y arriesgarse a que ya haya caducado).
@@ -1412,7 +1467,7 @@ def register_api(
                 raise
             except Exception:
                 pass
-            item = cache.get(u) if cache else None
+            item = cache.get(seg_key)
             if item:
                 return web.Response(body=item["data"], headers={
                     "Content-Type": item["ctype"],
@@ -1421,7 +1476,7 @@ def register_api(
                 })
         conn = e["connector"]
         seg = u.split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1][:60] or i18n.tr("segmento")
-        if bool(getattr(conn, "media_needs_browser_tls", False)) or getattr(conn, "_browser_session", None) is not None:
+        if _finite_segments_enabled(conn):
             # CDN que filtra por huella TLS (Chaturbate): el segmento es finito, se pide
             # entero con el cliente de navegador y se devuelve tal cual.
             try:
@@ -1446,11 +1501,11 @@ def register_api(
                 why = f"HTTP {status}" if status else i18n.tr("sin respuesta (red o tiempo de espera)")
                 _live_diag(e, "segmento", False, f"{seg}: {why}")
                 raise web.HTTPBadGateway()
-            if not data:
+            if not data or not _segment_payload_ok(data, ctype):
                 _live_diag(e, "segmento", False, f"{seg}: {i18n.tr('respuesta vacía')}")
                 raise web.HTTPBadGateway()
             _live_diag(e, "segmento", True)
-            e.setdefault("seg_cache", LiveSegmentCache()).put(u, data, ctype or "application/octet-stream")
+            cache.put(seg_key, data, ctype or "application/octet-stream")
             return web.Response(body=data, headers={
                 "Content-Type": ctype or "application/octet-stream",
                 "Cache-Control": "no-store",
