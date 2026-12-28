@@ -86,6 +86,29 @@ def _login_page(error: str = "") -> str:
 </html>"""
 
 
+def _same_origin(request: web.Request, origin: str) -> bool:
+    return origin.rstrip("/").lower() == f"{request.scheme}://{request.host}".lower()
+
+
+def _cors_headers(request: web.Request) -> dict[str, str]:
+    """Cabeceras CORS para un origen permitido (vacías si el origen no lo es).
+
+    Hay que añadirlas antes de `prepare()` en las respuestas en streaming (segmentos del visor
+    y eventos SSE): una vez enviadas las cabeceras, ya no se pueden modificar desde el
+    middleware y el navegador rechazaría la respuesta (XHR con estado 0).
+    """
+    origin = request.headers.get("Origin")
+    if not origin or not (origin in ALLOWED_ORIGINS or _same_origin(request, origin)):
+        return {}
+    return {
+        "Access-Control-Allow-Origin": origin,
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Range, X-SR-Token, X-SR-Lang",
+        "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
+        "Vary": "Origin",
+    }
+
+
 @contextlib.asynccontextmanager
 async def _open_remote(conn, url: str, headers: dict, timeout):
     """GET remoto validando cada salto de una redirección.
