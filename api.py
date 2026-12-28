@@ -151,12 +151,12 @@ async def _live_playlists_usable(fetch, video_url: str, audio_url: str | None) -
     """
     if not video_url or not video_url.startswith(("http://", "https://")):
         return False
-    if not await fetch(video_url):
+    if not _is_hls_playlist(await fetch(video_url)):
         return False
     if audio_url:
         if not audio_url.startswith(("http://", "https://")):
             return False
-        if not await fetch(audio_url):
+        if not _is_hls_playlist(await fetch(audio_url)):
             return False
     return True
 
@@ -173,6 +173,86 @@ def _live_playlist_expired(why: str) -> bool:
     """True si el fallo es de un enlace caducado/agotado y conviene pedir uno nuevo."""
     from platforms.base import EXPIRED_PLAYLIST_STATUSES
     return any(why.startswith(f"HTTP {code}") for code in EXPIRED_PLAYLIST_STATUSES)
+
+
+def _is_hls_playlist(text: object) -> bool:
+    """True solo si el texto empieza por #EXTM3U (una lista HLS de verdad)."""
+    return isinstance(text, str) and text.lstrip("\ufeff \t\r\n").startswith("#EXTM3U")
+
+
+def _is_client_disconnect(exc: BaseException) -> bool:
+    """Errores de escritura al reproductor cuando cierra o cambia de canal."""
+    return (isinstance(exc, (ConnectionResetError, BrokenPipeError, ConnectionAbortedError))
+            or type(exc).__name__ in ("ClientConnectionResetError", "ConnectionResetError"))
+
+
+def _upstream_status_reason(status: int) -> str:
+    return f"HTTP {status}" if status else i18n.tr("sin respuesta (red o tiempo de espera)")
+
+
+def _live_headers(conn, url: str) -> dict:
+    pu = urlparse(url)
+    return {**conn.headers,
+            "Referer": f"{pu.scheme}://{pu.netloc}/",
+            "Origin": f"{pu.scheme}://{pu.netloc}"}
+
+
+async def _fetch_playlist_result(conn, url: str) -> tuple[str, str]:
+    """(texto, motivo) de una lista del visor; el texto queda vacío si falló."""
+    if not await _safe_remote_url(url):
+        return "", i18n.tr("destino no permitido")
+    try:
+        status, _, body = await conn._media_fetch(url, _live_headers(conn, url), timeout=10)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        text = str(exc).strip()
+        return "", (f"{type(exc).__name__}: {text[:120]}" if text else type(exc).__name__)
+    if status != 200:
+        return "", _upstream_status_reason(status)
+    if not body:
+        return "", i18n.tr("respuesta vacía")
+    # Una lista de reproducción nunca es grande: se corta para que una respuesta
+    # manipulada no llene la memoria.
+    return body[: 1 << 20].decode("utf-8", errors="replace"), ""
+
+
+async def _fetch_playlist(conn, url: str) -> str:
+    text, _ = await _fetch_playlist_result(conn, url)
+    return text
+
+
+async def _resolve_live_playlist(e: dict) -> tuple[str, str, str] | None:
+    """Resuelve una sola vez la lista maestra del proxy y reutiliza el texto si es media.
+
+    Devuelve (url, texto, motivo) de la primera petición para que quien la pida no
+    tenga que volver a descargarla; None si ya estaba resuelta o cambió de variante.
+    """
+    if e.get("resolved"):
+        return None
+    url = e["url"]
+    text, why = await _fetch_playlist_result(e["connector"], url)
+    if not _is_hls_playlist(text):
+        return url, "", why or i18n.tr("la respuesta no es una lista HLS (#EXTM3U ausente)")
+    if "#EXT-X-STREAM-INF" in text:
+        resolution = await e["connector"]._resolve_playlists(url, text)
+        if resolution.mouflon_secret:
+            e["mouflon_secret"] = resolution.mouflon_secret
+        if resolution.video_url:
+            e["url"] = resolution.video_url
+        if resolution.audio_url:
+            e["audio"] = resolution.audio_url
+        if resolution.ok or resolution.video_url:
+            e["resolved"] = True
+        if e.get("url") != url:
+            return None  # hay que pedir la variante concreta (una sola vez)
+        if not e["resolved"]:
+            return url, "", i18n.tr("no se pudo resolver la lista maestra")
+        if not e.get("audio"):
+            return url, text, ""
+        return None
+    e["resolved"] = True
+    return url, text, ""
 
 
 def _live_label(e: dict) -> str:
@@ -1108,35 +1188,6 @@ def register_api(
     def _remux_key(e: dict) -> tuple[str, str]:
         return (str(e.get("key") or ""), str(e.get("session") or ""))
 
-    def _live_headers(conn, url: str) -> dict:
-        pu = urlparse(url)
-        return {**conn.headers,
-                "Referer": f"{pu.scheme}://{pu.netloc}/",
-                "Origin": f"{pu.scheme}://{pu.netloc}"}
-
-    async def _fetch_playlist_result(conn, url: str) -> tuple[str, str]:
-        """(texto, motivo) de una lista del visor; el texto queda vacío si falló."""
-        if not await _safe_remote_url(url):
-            return "", i18n.tr("destino no permitido")
-        try:
-            status, _, body = await conn._media_fetch(url, _live_headers(conn, url), timeout=10)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            text = str(exc).strip()
-            return "", (f"{type(exc).__name__}: {text[:120]}" if text else type(exc).__name__)
-        if status != 200:
-            return "", (f"HTTP {status}" if status else i18n.tr("sin respuesta (red o tiempo de espera)"))
-        if not body:
-            return "", i18n.tr("respuesta vacía")
-        # Una lista de reproducción nunca es grande: se corta para que una respuesta
-        # manipulada no llene la memoria.
-        return body[: 1 << 20].decode("utf-8", errors="replace"), ""
-
-    async def _fetch_playlist(conn, url: str) -> str:
-        text, _ = await _fetch_playlist_result(conn, url)
-        return text
-
     async def _refresh_live_proxy(e: dict) -> bool:
         """Pide un enlace nuevo para el visor cuando el CDN caduca la URL (403/404)."""
         if not _live_proxy_alive(e):
@@ -1164,9 +1215,13 @@ def register_api(
             if not fresh or str(fresh).startswith("easystream://"):
                 return False
             video_url, audio_url = fresh, None
-            text = await _fetch_playlist(conn, fresh)
-            if text and "#EXT-X-STREAM-INF" in text:
+            text, _why = await _fetch_playlist_result(conn, fresh)
+            if not _is_hls_playlist(text):
+                return False
+            if "#EXT-X-STREAM-INF" in text:
                 resolution = await conn._resolve_playlists(fresh, text)
+                if not resolution.ok and not resolution.video_url:
+                    return False
                 if resolution.video_url:
                     video_url = resolution.video_url
                 if resolution.audio_url:
@@ -1294,7 +1349,8 @@ def register_api(
             _schedule_live_prefetch(e, e.get("connector"), prefetch)
         return "\n".join(out) + "\n"
 
-    async def _serve_media(request: web.Request, tok: str, track: str) -> web.Response:
+    async def _serve_media(request: web.Request, tok: str, track: str,
+                           first_result: tuple[str, str, str] | None = None) -> web.Response:
         """Sirve una lista de medios (vídeo o audio) con sus enlaces pasados por el proxy."""
         e = _get_live_proxy(tok)
         if not e:
@@ -1306,12 +1362,17 @@ def register_api(
         failures = 0
         refreshed = 0
         seen_version = int(e.get("url_version", 0))
+        initial = first_result if track == "video" else None
         for _ in range(15):  # al empezar puede dar el anuncio unos segundos
             attempts += 1
             url = e["url"] if track == "video" else e.get("audio")
             if not url:
                 raise web.HTTPNotFound()
-            text, why = await _fetch_playlist_result(conn, url)
+            if initial is not None and initial[0] == url:
+                _, text, why = initial
+                initial = None
+            else:
+                text, why = await _fetch_playlist_result(conn, url)
             if not text:
                 last_why = why
                 if _live_playlist_expired(why) and refreshed < 2:
@@ -1330,7 +1391,7 @@ def register_api(
                 failures += 1
                 if _live_playlist_should_abort(why, failures):
                     break
-            elif "#EXTM3U" not in text:
+            elif not _is_hls_playlist(text):
                 last_why = i18n.tr("la respuesta no es una lista HLS (#EXTM3U ausente)")
                 _live_diag(e, slot, False, last_why)
                 failures += 1
@@ -1348,6 +1409,8 @@ def register_api(
                         e["url"] = url = resolution.video_url
                     if resolution.audio_url:
                         e["audio"] = resolution.audio_url
+                    if resolution.ok or resolution.video_url:
+                        e["resolved"] = True
                     await asyncio.sleep(0.3)
                     continue
                 out = conn.live_rewrite(text, url, e.get("mouflon_secret"))
@@ -1372,19 +1435,7 @@ def register_api(
         e = _get_live_proxy(tok)
         if not e:
             raise web.HTTPNotFound()
-        if not e.get("resolved"):
-            url = e["url"]
-            text = await _fetch_playlist(e["connector"], url)
-            if text and "#EXT-X-STREAM-INF" in text:
-                resolution = await e["connector"]._resolve_playlists(url, text)
-                if resolution.mouflon_secret:
-                    e["mouflon_secret"] = resolution.mouflon_secret
-                if resolution.video_url and resolution.video_url != url:
-                    e["url"] = resolution.video_url
-                    e["resolved"] = True
-                e["audio"] = resolution.audio_url or e.get("audio")
-            elif text:
-                e["resolved"] = True
+        first = await _resolve_live_playlist(e)
         if e.get("audio"):
             base = f"{request.url.origin()}/api/live/hls/{tok}"
             body = "\n".join([
@@ -1398,7 +1449,7 @@ def register_api(
             ])
             return web.Response(text=body, content_type="application/vnd.apple.mpegurl",
                                 headers={"Cache-Control": "no-store"})
-        return await _serve_media(request, tok, "video")
+        return await _serve_media(request, tok, "video", first_result=first)
 
     async def live_video(request: web.Request) -> web.Response:
         return await _serve_media(request, request.match_info["tok"], "video")
@@ -1492,6 +1543,8 @@ def register_api(
         try:
             async with _open_remote(conn, u, _live_headers(conn, u), timeout) as resp:
                 if resp.status != 200:
+                    why = _upstream_status_reason(resp.status)
+                    _live_diag(e, "segmento", False, f"{seg}: {why}")
                     raise web.HTTPBadGateway()
                 _live_diag(e, "segmento", True)
                 response = web.StreamResponse(headers={
@@ -1500,19 +1553,29 @@ def register_api(
                     # El visor pide los segmentos con XHR desde otro origen (WebView de Tauri).
                     **_cors_headers(request),
                 })
-                await response.prepare(request)
+                try:
+                    await response.prepare(request)
+                except asyncio.CancelledError:
+                    return response
+                except Exception as exc:
+                    if _is_client_disconnect(exc):
+                        return response  # el reproductor cerró antes de empezar
+                    raise
                 try:
                     async for chunk in resp.content.iter_chunked(65536):
                         try:
                             await response.write(chunk)
                         except asyncio.CancelledError:
                             return response
-                        except Exception:
-                            # El reproductor se ha desconectado (cambio de canal o cierre del visor)
+                        except Exception as exc:
+                            if _is_client_disconnect(exc):
+                                return response  # desconexión normal del reproductor
                             return response
                 except asyncio.CancelledError:
                     return response
                 except Exception as exc:
+                    if _is_client_disconnect(exc):
+                        return response
                     # El CDN cortó el segmento a mitad: el reproductor verá el error y reintentará.
                     detail = f"{type(exc).__name__}: {str(exc)[:100]}"
                     _live_diag(e, "segmento", False,

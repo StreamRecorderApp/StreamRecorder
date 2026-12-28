@@ -96,3 +96,108 @@ def test_live_playlist_expired_solo_para_enlaces_caducados():
         assert api._live_playlist_expired(f"HTTP {code}") is True
     assert api._live_playlist_expired("HTTP 503") is False
     assert api._live_playlist_expired("sin respuesta (red o tiempo de espera)") is False
+
+
+def test_visor_exige_extm3u_en_listas_y_cacheadas():
+    assert api._is_hls_playlist("#EXTM3U\n#EXTINF:2,\nseg.ts\n")
+    assert api._is_hls_playlist(chr(0xFEFF) + " \n#EXTM3U\n")
+    assert not api._is_hls_playlist("<html>#EXTM3U</html>")
+    assert not api._is_hls_playlist("")
+    assert not api._is_hls_playlist(None)
+
+    async def html_fetch(url: str) -> str:
+        return "<html>bloqueado</html>"
+
+    assert asyncio.run(api._live_playlists_usable(
+        html_fetch, "https://cdn.example/video.m3u8", None)) is False
+
+
+def test_visor_resuelve_lista_media_una_sola_vez(monkeypatch):
+    async def yes(url):
+        return True
+
+    monkeypatch.setattr(api, "_safe_remote_url", yes)
+    calls = []
+
+    class Conn:
+        headers = {}
+
+        async def _media_fetch(self, url, headers=None, timeout=10):
+            calls.append(url)
+            return 200, "application/vnd.apple.mpegurl", b"#EXTM3U\n#EXTINF:2,\nseg.ts\n"
+
+    e = {"connector": Conn(), "url": "https://cdn.example/video.m3u8"}
+    first = asyncio.run(api._resolve_live_playlist(e))
+    assert first is not None
+    assert first[0] == "https://cdn.example/video.m3u8"
+    assert first[1].startswith("#EXTM3U")
+    assert first[2] == ""
+    assert e["resolved"] is True
+    assert asyncio.run(api._resolve_live_playlist(e)) is None
+    assert calls == ["https://cdn.example/video.m3u8"]
+
+
+def test_visor_resuelve_lista_maestra_y_guarda_audio_y_secreto(monkeypatch):
+    async def yes(url):
+        return True
+
+    monkeypatch.setattr(api, "_safe_remote_url", yes)
+    from platforms.base import PlaylistResolution
+
+    calls = []
+
+    class Conn:
+        headers = {}
+
+        async def _media_fetch(self, url, headers=None, timeout=10):
+            calls.append(url)
+            return 200, "application/vnd.apple.mpegurl", (
+                b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nlow.m3u8\n")
+
+        async def _resolve_playlists(self, url, text):
+            return PlaylistResolution(
+                "https://cdn.example/low.m3u8",
+                "https://cdn.example/audio.m3u8",
+                [{"url": "https://cdn.example/low.m3u8", "audio_url": "https://cdn.example/audio.m3u8"}],
+                True, mouflon_secret="sec",
+            )
+
+    e = {"connector": Conn(), "url": "https://cdn.example/master.m3u8"}
+    assert asyncio.run(api._resolve_live_playlist(e)) is None
+    assert e["url"] == "https://cdn.example/low.m3u8"
+    assert e["audio"] == "https://cdn.example/audio.m3u8"
+    assert e["mouflon_secret"] == "sec"
+    assert e["resolved"] is True
+    assert calls == ["https://cdn.example/master.m3u8"]
+
+
+def test_visor_lista_html_no_se_da_por_resuelta(monkeypatch):
+    async def yes(url):
+        return True
+
+    monkeypatch.setattr(api, "_safe_remote_url", yes)
+    class Conn:
+        headers = {}
+
+        async def _media_fetch(self, url, headers=None, timeout=10):
+            return 200, "text/html", b"<html><body>error</body></html>" * 10
+
+    e = {"connector": Conn(), "url": "https://cdn.example/video.m3u8"}
+    first = asyncio.run(api._resolve_live_playlist(e))
+    assert first is not None
+    assert first[1] == ""
+    assert "#EXTM3U" in first[2]
+    assert not e.get("resolved")
+
+
+def test_visor_distingue_desconexion_del_cliente_y_estado_upstream():
+    class ClientConnectionResetError(Exception):
+        pass
+
+    assert api._is_client_disconnect(ConnectionResetError())
+    assert api._is_client_disconnect(BrokenPipeError())
+    assert api._is_client_disconnect(ConnectionAbortedError())
+    assert api._is_client_disconnect(ClientConnectionResetError())
+    assert not api._is_client_disconnect(TimeoutError())
+    assert api._upstream_status_reason(404) == "HTTP 404"
+    assert "sin respuesta" in api._upstream_status_reason(0)
