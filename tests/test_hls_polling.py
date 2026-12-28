@@ -682,3 +682,69 @@ def test_cancelar_sondeo_con_inicio_en_curso_no_deja_tareas_ni_part(tmp_path):
 
     asyncio.run(run())
     assert not list(video.glob("*.part"))
+
+
+def test_descarga_rechaza_tamano_excesivo_y_tipos_no_multimedia(tmp_path, monkeypatch):
+    import platforms.base as base_module
+
+    async def handler(url: str):
+        if "grande" in url:
+            return 200, "video/mp4", _fmp4(b"z" * 600)
+        if "json" in url:
+            return 200, "application/json", b'{"error":"no"}' * 30
+        if "htmlespaciado" in url:
+            return 200, "video/mp4", b"  \\n<!DOCTYPE html><html>" + b"x" * 100
+        if "texto" in url:
+            return 200, "text/plain", b"x" * 300
+        return 200, "video/mp4", _fmp4(b"ok")
+
+    plat = _PollPlatform(handler)
+    monkeypatch.setattr(base_module, "MAX_SEGMENT_BYTES", 500)
+
+    def check(name: str, ext: str = ".mp4"):
+        dest = tmp_path / f"{name}{ext}"
+        ok, why = asyncio.run(plat._download_bytes_result(
+            f"https://cdn.example/{name}", dest))
+        assert not ok, name
+        assert not dest.exists()
+        return why
+
+    assert "demasiado grande" in check("grande")
+    assert "no multimedia" in check("json")
+    assert "no multimedia" in check("texto")
+    assert "HTML" in check("htmlespaciado")
+    assert not list(tmp_path.glob("*.part"))
+    ok, why = asyncio.run(plat._download_bytes_result(
+        "https://cdn.example/ok", tmp_path / "ok.mp4"))
+    assert ok and why == ""
+
+
+def test_descarga_reutiliza_el_directorio_sin_recrearlo(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    async def handler(url: str):
+        return 200, "video/mp4", _fmp4(b"ok")
+
+    plat = _PollPlatform(handler)
+    dest_dir = tmp_path / "video"
+    dest_dir.mkdir()
+    calls = []
+    real_mkdir = Path.mkdir
+
+    def spy_mkdir(self, *args, **kwargs):
+        calls.append(str(self))
+        return real_mkdir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", spy_mkdir)
+    for i in (1, 2, 3):
+        ok, why = asyncio.run(plat._download_bytes_result(
+            f"https://cdn.example/seg{i}.mp4", dest_dir / f"{i:06d}.mp4"))
+        assert ok, why
+    assert calls == []  # el directorio ya existe y se reutiliza
+
+    new_dir = tmp_path / "nuevo"
+    for i in (1, 2):
+        ok, why = asyncio.run(plat._download_bytes_result(
+            f"https://cdn.example/seg{i}.mp4", new_dir / f"{i:06d}.mp4"))
+        assert ok, why
+    assert calls.count(str(new_dir)) == 1  # se crea una sola vez

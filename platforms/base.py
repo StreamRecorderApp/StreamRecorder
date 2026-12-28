@@ -911,23 +911,30 @@ class BasePlatform(ABC):
             status, content_type, data = await self._media_fetch(url, headers, timeout=20)
             if status != 200:
                 return False, (f"HTTP {status}" if status else i18n.tr("sin respuesta (red o tiempo de espera)"))
-            content_type = (content_type or "").lower()
-            if "html" in content_type or "text" in content_type:
-                return False, i18n.tr("tipo de contenido no multimedia ({content_type})", content_type=content_type)
-            if not data or len(data) < 100:
-                return False, i18n.tr("fragmento vacío o demasiado corto ({size} bytes)", size=len(data) if data else 0)
-            if len(data) > MAX_SEGMENT_BYTES:
-                return False, i18n.tr("fragmento demasiado grande ({size} bytes)", size=len(data))
+            content_type = (content_type or "").strip().lower()
+            if not isinstance(data, (bytes, bytearray)):
+                return False, i18n.tr("la respuesta no es binaria")
+            size = len(data)
+            if any(bad in content_type for bad in
+                   ("html", "text/", "json", "xml", "javascript")):
+                return False, i18n.tr("tipo de contenido no multimedia ({content_type})",
+                                      content_type=content_type)
+            if size > MAX_SEGMENT_BYTES:
+                return False, i18n.tr("fragmento demasiado grande ({size} bytes)", size=size)
+            if size < 100:
+                return False, i18n.tr("fragmento vac\u00edo o demasiado corto ({size} bytes)", size=size)
 
-            # Descartar respuestas de error HTML disfrazadas
-            head_sample = data[:64].lower()
-            if b"<!doctype" in head_sample or b"<html" in head_sample or b"<error" in head_sample:
-                return False, i18n.tr("la respuesta es HTML, no vídeo")
-            # Una playlist (p. ej. el anuncio previo de Stripchat) no es vídeo
-            if data.lstrip()[:7] == b"#EXTM3U":
+            # Descartar respuestas de error HTML/JSON disfrazadas de v\u00eddeo
+            head_sample = bytes(data[:512]).lstrip().lower()
+            if (b"<!doctype" in head_sample or b"<html" in head_sample
+                    or b"<error" in head_sample or b"<body" in head_sample
+                    or head_sample.startswith(b"{")):
+                return False, i18n.tr("la respuesta es HTML, no v\u00eddeo")
+            # Una playlist (p. ej. el anuncio previo de Stripchat) no es v\u00eddeo
+            if head_sample[:7] == b"#EXTM3U":
                 return False, i18n.tr("la respuesta es una lista HLS, no un fragmento")
 
-            # Verificación de integridad elemental para contenedores multimedia
+            # Verificaci\u00f3n de integridad elemental para contenedores multimedia
             dest_suffix = dest_file.suffix.lower()
             if dest_suffix == ".ts":
                 why = _ts_validation_error(data)
@@ -942,7 +949,9 @@ class BasePlatform(ABC):
             # Todo el par escribir+rename va junto; si cancelan la tarea se espera a que el hilo
             # termine para no dejar un .part huérfano ni una escritura viva al renderizar.
             def _write_atomic() -> None:
-                dest_file.parent.mkdir(parents=True, exist_ok=True)
+                parent = dest_file.parent
+                if not parent.is_dir():
+                    parent.mkdir(parents=True, exist_ok=True)
                 tmp_file.write_bytes(data)
                 os.replace(tmp_file, dest_file)
 

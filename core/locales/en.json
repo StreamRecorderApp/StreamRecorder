@@ -600,6 +600,7 @@
   "la licencia no trae la clave pedida": "the license doesn't include the requested key",
   "la lista ya no lo incluye": "no longer listed in the playlist",
   "la plataforma tardó demasiado en responder (se reintenta en la siguiente vuelta)": "the platform took too long to respond (it will be retried on the next round)",
+  "la respuesta no es binaria": "the response is not binary",
   "la respuesta es HTML, no vídeo": "the response is HTML, not video",
   "la respuesta es una lista HLS, no un fragmento": "the response is an HLS playlist, not a fragment",
   "la respuesta no es una lista HLS (#EXTM3U ausente)": "response is not an HLS playlist (missing #EXTM3U)",
