@@ -148,7 +148,7 @@ def test_secuencia_que_sale_de_la_lista_se_registra_como_hueco(tmp_path, capsys)
         "000001.mp4", "000003.mp4", "000004.mp4", "000005.mp4", "000006.mp4",
     ]
     out = capsys.readouterr().out
-    assert "[!] Modelo-Stripchat-session: hueco de continuidad en vídeo: falta el segmento 31" in out
+    assert "[aviso] Modelo-Stripchat-session: hueco de continuidad en vídeo: falta el segmento 31" in out
     assert "5 segmento(s) descargado(s)" in out
     assert "1 perdido(s)" in out
 

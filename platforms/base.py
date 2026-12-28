@@ -1067,7 +1067,7 @@ class BasePlatform(ABC):
                 return
             dur = f", ~{st['dur']:.1f}s" if st.get("dur") else ""
             why = i18n.tr(reason or st.get("last_error") or "no disponible")
-            print(i18n.tr("[!] {session}: hueco de continuidad en {track}: "
+            print(i18n.tr("[aviso] {session}: hueco de continuidad en {track}: "
                           "falta el segmento {seq}{dur} ({why})",
                           session=session_name, track=track_label, seq=seq, dur=dur, why=why))
 

@@ -829,7 +829,7 @@ async def _check_target(
         cooldown = max(30.0, float(getattr(exc, "retry_after", 90.0) or 90.0))
         session_mgr.platform_cooldown[platform_name.lower()] = now + cooldown
         session_mgr.check_backoff[key] = now + cooldown
-        print(i18n.tr("[!] {reason}. Se deja de comprobar {platform} un rato.",
+        print(i18n.tr("[aviso] {reason}. Se deja de comprobar {platform} un rato.",
                       reason=describe_error(exc), platform=platform_name))
         return
     except asyncio.CancelledError:
@@ -874,7 +874,7 @@ async def _check_target(
     reason = getattr(connector, "unrecordable", {}).get(username.strip().lower())
     if reason:
         if session_mgr.unrecordable.get(key) != reason:
-            print(i18n.tr("[!] {username} ({platform}): {reason}",
+            print(i18n.tr("[i] {username} ({platform}): {reason}",
                           username=username, platform=platform_name, reason=i18n.tr(reason)))
         session_mgr.unrecordable[key] = reason
     else:
