@@ -28,7 +28,7 @@ from platforms import (
     ChaturbatePlatform,
     StripchatPlatform,
 )
-from platforms.base import RateLimited, quality_override
+from platforms.base import RateLimited, TransientPlatformError, quality_override
 from web_panel import (
     cleanup_partial_renders,
     forget_orphan_dir,
@@ -183,14 +183,25 @@ async def record_worker(
     # El barrido de miles de fragmentos va en otro hilo: hacerlo aquí congelaba el motor
     # varios segundos y abría huecos en todas las grabaciones a la vez.
     valid_count = await asyncio.to_thread(_count_recording_segments, session_dir)
+    outcomes = getattr(platform_connector, "record_outcomes", None)
+    outcome = ""
+    if isinstance(outcomes, dict):
+        outcome = str(outcomes.pop(formatted_name, "") or "")
 
     if valid_count:
         print(i18n.tr("[>] Captura finalizada ({n} segs) -> Cola de render: {name}",
                       n=valid_count, name=formatted_name))
         await session_mgr.enqueue_render(session_dir, formatted_name)
+    elif outcome == "link_expired":
+        # El enlace de la emisión había caducado antes del primer segmento: pedir otro
+        # enlace en unos segundos en vez de castigar al modelo dos minutos.
+        session_mgr.check_backoff[key] = time.time() + 5.0
+        print(i18n.tr("[i] {name}: el enlace de la emisión había caducado; se reintentará con uno nuevo en unos segundos",
+                      name=formatted_name))
+        await asyncio.to_thread(shutil.rmtree, session_dir, ignore_errors=True)
     else:
-        # Nada grabado: no reintentar en bucle (enlace caducado, CDN que rechaza...); se da
-        # un respiro a este modelo y se vuelve a probar en unos minutos.
+        # Nada grabado: no reintentar en bucle (CDN que rechaza...); se da un respiro al
+        # modelo y se vuelve a probar en unos minutos.
         session_mgr.check_backoff[key] = time.time() + 120
         print(i18n.tr("[i] Sin segmentos reales en {name}, limpiando temporal.", name=formatted_name))
         await asyncio.to_thread(shutil.rmtree, session_dir, ignore_errors=True)
@@ -761,12 +772,24 @@ async def _check_target(
         return
     except asyncio.CancelledError:
         raise
+    except TransientPlatformError as exc:
+        now = time.time()
+        warned = float(session_mgr.transient_warned.get(key, 0.0) or 0.0)
+        if now - warned >= 120.0:
+            session_mgr.transient_warned[key] = now
+            print(i18n.tr("[aviso] No se pudo comprobar {username} ({platform}) ahora mismo: "
+                          "{reason}; se reintentará pronto",
+                          username=username, platform=platform_name,
+                          reason=describe_error(exc)))
+        session_mgr.check_backoff[key] = now + max(15.0, min(60.0, interval))
+        return
     except Exception as exc:
         print(i18n.tr("[!] Error comprobando {username} ({platform}): {reason}",
                       username=username, platform=platform_name,
                       reason=describe_error(exc)))
         session_mgr.check_backoff[key] = time.time() + max(30.0, interval)
         return
+    session_mgr.transient_warned.pop(key, None)
 
     if stop_event.is_set() or not session_mgr.recording_enabled:
         return

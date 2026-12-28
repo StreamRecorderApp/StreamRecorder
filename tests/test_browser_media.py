@@ -246,3 +246,43 @@ def test_viewer_usa_pool_de_segmentos_aparte(monkeypatch):
         Plat()._media_fetch("https://cdn.example/seg.mp4", lane="viewer"))
     assert (status, body) == (200, b"ok")
     assert (viewer_pool.calls, recording_pool.calls) == (1, 0)
+
+
+def test_stripchat_429_activa_enfriamiento_y_no_es_offline():
+    import platforms.stripchat as stripchat_module
+    from platforms.base import RateLimited
+    from platforms.stripchat import StripchatPlatform
+
+    class Resp:
+        status = 429
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class Session:
+        def __init__(self):
+            self.calls = 0
+
+        def get(self, *args, **kwargs):
+            self.calls += 1
+            return Resp()
+
+    async def run():
+        session = Session()
+        plat = StripchatPlatform(session, {})
+        for _ in range(2):
+            try:
+                await plat.get_stream_url("Modelo")
+            except RateLimited:
+                pass
+            else:
+                raise AssertionError("429 debe lanzar RateLimited")
+        # El enfriamiento evita la segunda petición HTTP.
+        assert session.calls == 1
+        # Queda limpio el enfriamiento del host para no afectar a otros tests/llamadas.
+        stripchat_module._HostThrottle._state.clear()
+
+    asyncio.run(run())

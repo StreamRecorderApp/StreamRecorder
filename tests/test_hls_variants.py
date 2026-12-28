@@ -130,7 +130,7 @@ def test_lista_que_no_responde_se_abandona_pronto(tmp_path):
     got = asyncio.run(plat._poll_playlist("https://cdn.example/x.m3u8", tmp_path,
                                          grace_period=40, poll_interval=0.01))
     assert got == 0
-    assert plat.calls == 5  # no espera los 40 s de gracia
+    assert plat.calls == 2  # un 403 de enlace caducado se corta aún antes
 
 
 def _mouflon_token(token: str, secret: str) -> str:

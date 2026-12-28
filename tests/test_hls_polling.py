@@ -423,3 +423,28 @@ def test_cancelar_descarga_a_mitad_descarta_part(tmp_path, monkeypatch):
     asyncio.run(run())
     assert not list(tmp_path.glob("*.part"))
     assert dest.read_bytes() == _fmp4(b"ok")
+
+
+def test_403_antes_del_primer_segmento_pide_enlace_nuevo_rapido(tmp_path, capsys):
+    calls = 0
+
+    async def handler(url: str):
+        nonlocal calls
+        if url.endswith(".m3u8"):
+            calls += 1
+            return 403, "text/plain", b""
+        return 200, "video/mp4", _fmp4(b"x")
+
+    plat = _PollPlatform(handler)
+    video = tmp_path / "Modelo-403" / "video"
+    outcome: dict = {}
+    t0 = time.monotonic()
+    count = asyncio.run(plat._poll_playlist(
+        "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.01,
+        outcome=outcome))
+    assert count == 0
+    assert calls == 2  # no espera los 5 errores ni la gracia entera
+    assert time.monotonic() - t0 < 1.0
+    assert outcome["expired"] is True
+    out = capsys.readouterr().out
+    assert "se pide un enlace nuevo" in out

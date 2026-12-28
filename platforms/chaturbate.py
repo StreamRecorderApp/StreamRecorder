@@ -1,4 +1,4 @@
-from platforms.base import BasePlatform
+from platforms.base import BasePlatform, TransientPlatformError
 
 
 class ChaturbatePlatform(BasePlatform):
@@ -20,10 +20,18 @@ class ChaturbatePlatform(BasePlatform):
         status, data = await self._api_get_json(api_url, priority=10)
         key = clean_user.lower()
         if status != 200 or not isinstance(data, dict):
-            self.viewer_counts.pop(key, None)
             # 403 con motivo (sala baneada, eliminada...) se muestra en el panel
             if status == 403 and isinstance(data, dict) and data.get("detail"):
+                self.viewer_counts.pop(key, None)
                 self.unrecordable[key] = str(data["detail"])
+                return None
+            # Un 5xx, un 403 de WAF sin detalle o un 200 sin JSON válido son fallos
+            # pasajeros: no convierten a la modelo en "offline" ni pisan su estado.
+            if status == 200 or (isinstance(status, int) and status >= 500) or status in (403, 408, 409, 425):
+                raise TransientPlatformError(
+                    f"Chaturbate respondió HTTP {status if status else 'sin respuesta'}"
+                )
+            self.viewer_counts.pop(key, None)
             return None
         self.unrecordable.pop(key, None)
         self._remember_viewers(clean_user, data)

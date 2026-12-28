@@ -201,3 +201,34 @@ def test_posts_y_perfiles_no_se_tragan_rate_limited(monkeypatch):
         pass
     else:
         raise AssertionError("perfiles debe propagar RateLimited")
+
+
+def test_errores_transitorios_no_marcan_offline():
+    from platforms.base import TransientPlatformError
+
+    for status, data in ((500, None), (503, None), (403, None), (200, None)):
+        plat = _platform(status, data)
+        try:
+            asyncio.run(plat.get_stream_url("Ana"))
+        except TransientPlatformError:
+            pass
+        else:
+            raise AssertionError(f"HTTP {status} sin datos debería ser transitorio")
+        assert "ana" not in plat.unrecordable
+
+
+def test_error_transitorio_conserva_ultimo_estado_conocido():
+    from platforms.base import TransientPlatformError
+
+    plat = _platform(200, {"room_status": "public", "hls_source": "https://edge.example/a.m3u8",
+                           "num_viewers": 42})
+    assert asyncio.run(plat.get_stream_url("Ana")) == "https://edge.example/a.m3u8"
+    assert plat.viewer_counts["ana"] == 42
+    plat.session = _Session(503, None)
+    try:
+        asyncio.run(plat.get_stream_url("Ana"))
+    except TransientPlatformError:
+        pass
+    else:
+        raise AssertionError("503 debe ser transitorio")
+    assert plat.viewer_counts["ana"] == 42

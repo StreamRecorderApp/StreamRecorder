@@ -89,3 +89,38 @@ def test_focus_new_models_setting(data_dir):
     assert cm.data["settings"]["focus_new_models"] is True
     apply_settings_mapping(cm, {}, manage_autostart=False)
     assert cm.data["settings"]["focus_new_models"] is False
+
+
+def test_record_worker_reintenta_pronto_si_el_enlace_caduco(data_dir):
+    import time
+    from pathlib import Path
+
+    async def scenario():
+        render_queue = asyncio.Queue()
+        mgr = SessionManager(render_queue)
+        cm = ConfigManager(data_dir / "config.yaml")
+        cm.data["paths"]["temp_dir"] = str(data_dir / "temp")
+
+        class FakeConnector:
+            headers = {}
+            media_urls = {}
+            media_variants = {}
+            record_outcomes = {}
+
+            async def record_stream(self, stream_url, session_dir, stop_event=None):
+                self.record_outcomes[Path(session_dir).name] = "link_expired"
+                return session_dir
+
+        connector = FakeConnector()
+        t0 = time.time()
+        await record_worker(
+            connector, {"username": "Modelo", "platform": "Chaturbate"},
+            "http://live", cm, mgr, mgr.record_stop_event,
+        )
+        assert render_queue.empty()
+        backoff = mgr.check_backoff["chaturbate::modelo"]
+        assert t0 + 3.0 <= backoff <= time.time() + 8.0
+        assert connector.record_outcomes == {}
+        assert not any((Path(cm.data["paths"]["temp_dir"])).glob("Modelo-Chaturbate-*"))
+
+    asyncio.run(scenario())

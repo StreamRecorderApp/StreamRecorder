@@ -36,6 +36,8 @@ KNOWN_MOUFLON_KEYS: dict[str, str] = {
     "test": "secret",
 }
 
+EXPIRED_PLAYLIST_STATUSES = frozenset({401, 403, 404, 410})
+
 
 class _DaemonExecutor:
     """Hilos daemon para sacar las descargas de medios del bucle de asyncio.
@@ -319,6 +321,14 @@ class RateLimited(Exception):
         self.retry_after = float(retry_after)
 
 
+class TransientPlatformError(Exception):
+    """Fallo pasajero al comprobar una sala (5xx, WAF, red, respuesta inválida).
+
+    No significa que la modelo esté desconectada: no debe hacer crecer el backoff de
+    offline ni borrar el último estado conocido.
+    """
+
+
 class BasePlatform(ABC):
     name: str = "Base"
     api_host: str = ""
@@ -351,6 +361,7 @@ class BasePlatform(ABC):
         self.viewer_counts: dict[str, int] = {}
         # la última resolución de lista maestra salió bien (para no reintentar un enlace muerto)
         self.last_resolve_ok: bool = True
+        self.record_outcomes: dict[str, str] = {}
 
     def _remember_viewers(self, username: str, data: object) -> None:
         """Guarda los espectadores si la respuesta de la plataforma los incluye."""
@@ -642,7 +653,8 @@ class BasePlatform(ABC):
         return list(variants)
 
     async def _resolve_playlists(
-        self, master_url: str, text: str | None = None, out_variants: list | None = None
+        self, master_url: str, text: str | None = None, out_variants: list | None = None,
+        out_result: dict | None = None,
     ) -> tuple[str, str | None]:
         """Resuelve la variante de vídeo de mayor resolución (el bitrate desempata) y, si existe,
         su playlist de audio.
@@ -657,6 +669,9 @@ class BasePlatform(ABC):
         """
         self.last_master_variants = []
         self.last_resolve_ok = False
+        if out_result is not None:
+            out_result["ok"] = False
+            out_result["expired"] = False
         if not text:
             parsed_master = urlparse(master_url)
             headers = {
@@ -668,6 +683,8 @@ class BasePlatform(ABC):
             try:
                 status, _, body = await self._media_fetch(master_url, headers, timeout=15)
                 if status != 200:
+                    if out_result is not None and status in EXPIRED_PLAYLIST_STATUSES:
+                        out_result["expired"] = True
                     print(i18n.tr("[!] Error HTTP {status} al solicitar master playlist: {url}",
                                   status=status, url=master_url))
                     return (master_url, None)
@@ -682,6 +699,8 @@ class BasePlatform(ABC):
                           url=master_url))
             return (master_url, None)
         self.last_resolve_ok = True
+        if out_result is not None:
+            out_result["ok"] = True
 
         # Detectar tokens Mouflon PSCH en master playlist
         mouflon_schemes = re.findall(r"^#EXT-X-MOUFLON:PSCH:([^:\r\n]+):([^\r\n]+)", text, re.MULTILINE)
@@ -872,6 +891,7 @@ class BasePlatform(ABC):
         poll_interval: float,
         stop_event: asyncio.Event | None = None,
         expected_resolution: tuple[int, int] | None = None,
+        outcome: dict | None = None,
     ) -> int:
         """Descarga los segmentos de una lista. Devuelve cuántos segmentos reales bajó.
 
@@ -1066,6 +1086,8 @@ class BasePlatform(ABC):
         http_errors = 0
         playlist_fail_logged = False
         cancelled = False
+        if outcome is not None:
+            outcome["expired"] = False
 
         def _remove_parts() -> None:
             for part in target_dir.glob("*.part"):
@@ -1088,21 +1110,31 @@ class BasePlatform(ABC):
                     status, body = 0, b""
                 if status != 200:
                     http_errors += 1
-                    quiet_expiry = real_segments_count > 0 and status in (401, 403, 404, 410)
-                    if status in (401, 403, 404, 410):
+                    expired_status = status in EXPIRED_PLAYLIST_STATUSES
+                    quiet_expiry = real_segments_count > 0 and expired_status
+                    if expired_status:
                         expired_errors += 1
                     if not playlist_fail_logged and not quiet_expiry:
                         playlist_fail_logged = True
                         why = f"HTTP {status}" if status else i18n.tr("sin respuesta (red o tiempo de espera)")
                         print(i18n.tr("[aviso] {session}: la lista de {track} devolvió {why}; se reintenta",
                                       session=session_name, track=track_label, why=why))
-                    # El CDN caduca el token de la lista a mitad de una emisión larga (403/404).
-                    # Seguir con la misma URL pierde hasta el periodo de gracia entero: se cierra
-                    # la captura y el motor reabre la sesión enseguida con un enlace nuevo.
-                    if quiet_expiry and expired_errors >= 2:
-                        print(i18n.tr("[i] {session}: la lista de {track} devolvió HTTP {status}; "
-                                      "se renueva el enlace de la emisión",
-                                      session=session_name, track=track_label, status=status))
+                    # El CDN caduca o agota el enlace de la lista (403/404): no insistir con la
+                    # misma URL ni esperar la gracia entera. Se pide otro enlace al momento.
+                    if expired_status and (
+                        (real_segments_count > 0 and expired_errors >= 2)
+                        or (real_segments_count == 0 and http_errors >= 2)
+                    ):
+                        if outcome is not None:
+                            outcome["expired"] = True
+                        if real_segments_count > 0:
+                            print(i18n.tr("[i] {session}: la lista de {track} devolvió HTTP {status}; "
+                                          "se renueva el enlace de la emisión",
+                                          session=session_name, track=track_label, status=status))
+                        else:
+                            print(i18n.tr("[i] {session}: la lista de {track} devolvió HTTP {status}; "
+                                          "se pide un enlace nuevo",
+                                          session=session_name, track=track_label, status=status))
                         break
                     if http_errors >= 5 and real_segments_count == 0 and not active:
                         print(i18n.tr("[!] La lista de {track} responde HTTP {status}: se deja de intentar ({url})",
@@ -1359,12 +1391,21 @@ class BasePlatform(ABC):
         video_dir.mkdir(parents=True, exist_ok=True)
 
         variants: list[dict] = []
+        resolve_result: dict = {}
         video_playlist_url, audio_playlist_url = await self._resolve_playlists(
-            stream_url, out_variants=variants
+            stream_url, out_variants=variants, out_result=resolve_result
         )
         session_name = Path(session_dir).name
+        outcomes = getattr(self, "record_outcomes", None)
+        if outcomes is None:
+            outcomes = {}
+            self.record_outcomes = outcomes
+        outcomes.pop(session_name, None)
         self.media_urls[session_name] = (video_playlist_url, audio_playlist_url)
-        if not self.last_resolve_ok and not variants:
+        resolved_ok = resolve_result.get("ok", self.last_resolve_ok)
+        if not resolved_ok and not variants:
+            if resolve_result.get("expired"):
+                outcomes[session_name] = "link_expired"
             # El enlace ya no vale (token de un solo uso o caducado): no insistir con la misma
             # URL. El motor dará un respiro al modelo y lo reintentará más tarde.
             print(i18n.tr("[!] {session}: no se pudo leer la lista de emisión; se reintentará más tarde",
@@ -1404,10 +1445,12 @@ class BasePlatform(ABC):
             )
 
         video_task: asyncio.Task | None = None
+        link_expired = False
         try:
             for i, variant in enumerate(attempts):
                 expected = ((variant["width"], variant["height"])
                             if variant.get("width") and variant.get("height") else None)
+                poll_outcome: dict = {}
                 video_task = asyncio.create_task(
                     self._poll_playlist(
                         playlist_url=variant["url"],
@@ -1416,10 +1459,14 @@ class BasePlatform(ABC):
                         poll_interval=poll_interval,
                         stop_event=stop_event,
                         expected_resolution=expected,
+                        outcome=poll_outcome,
                     )
                 )
                 segs = await video_task
                 if segs or (stop_event is not None and stop_event.is_set()):
+                    break
+                if poll_outcome.get("expired"):
+                    link_expired = True
                     break
                 # Nada grabado: se quita el inicio de este intento antes de probar otra variante
                 for f in video_dir.glob("000000_init*"):
@@ -1448,6 +1495,8 @@ class BasePlatform(ABC):
             if children:
                 await asyncio.gather(*children, return_exceptions=True)
 
+        if link_expired:
+            outcomes[session_name] = "link_expired"
         # Si no se descargó ningún fragmento en audio/, elimina la carpeta vacía
         if audio_dir.exists() and not any(audio_dir.iterdir()):
             audio_dir.rmdir()

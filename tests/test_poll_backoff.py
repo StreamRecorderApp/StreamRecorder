@@ -167,3 +167,34 @@ def test_el_freno_respeta_el_enfriamiento_compartido():
         assert base_module._HostThrottle.cooldown_remaining(host) == 0.0
 
     asyncio.run(run())
+
+
+def test_check_target_transitorio_no_cuenta_como_offline(tmp_path):
+    import time
+    from types import SimpleNamespace
+    import main
+    from platforms.base import TransientPlatformError
+
+    async def run():
+        class Conn:
+            headers = {}
+            unrecordable = {}
+
+            async def get_stream_url(self, user):
+                raise TransientPlatformError("HTTP 503")
+
+        cm = SimpleNamespace(data={
+            "settings": {"check_interval_seconds": 30},
+            "paths": {"temp_dir": str(tmp_path), "output_dir": str(tmp_path)},
+        })
+        mgr = main.SessionManager(asyncio.Queue())
+        mgr.recording_enabled = True
+        mgr.state = SimpleNamespace(in_focus=lambda key: True, focus_models=set())
+        await main._check_target(
+            {"platform": "Chaturbate", "username": "Modelo"}, Conn(), cm, mgr,
+            asyncio.Event(), 30)
+        key = "chaturbate::modelo"
+        assert key not in mgr.check_failures
+        assert 10.0 <= mgr.check_backoff[key] - time.time() <= 35.0
+
+    asyncio.run(run())

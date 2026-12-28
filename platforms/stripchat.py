@@ -4,11 +4,12 @@ import re
 from typing import Any
 import aiohttp
 
-from .base import BasePlatform, _HostThrottle
+from .base import BasePlatform, RateLimited, TransientPlatformError, _HostThrottle
 
 
 class StripchatPlatform(BasePlatform):
     name = "Stripchat"
+    api_host = "es.stripchat.com"
 
     def __init__(self, session: aiohttp.ClientSession, settings: dict[str, Any] | None = None):
         super().__init__(session, settings or {})
@@ -40,13 +41,27 @@ class StripchatPlatform(BasePlatform):
         try:
             # El sondeo de varias modelos a la vez se limita para no disparar el anti-bot
             # de Stripchat; las consultas de vigilancia tienen prioridad sobre perfiles/fotos.
+            remaining = _HostThrottle.cooldown_remaining("es.stripchat.com")
+            if remaining > 0:
+                raise RateLimited("Stripchat está en enfriamiento por límite de peticiones",
+                                  retry_after=remaining)
             await _HostThrottle.wait("es.stripchat.com", 0.4, priority=10)
             async with self.session.get(page_url, headers=page_headers, timeout=15) as resp:
-                if resp.status != 200:
+                status = int(resp.status)
+                if status == 429:
+                    _HostThrottle.set_cooldown("es.stripchat.com", 90.0)
+                    raise RateLimited("Stripchat bloquea por exceso de peticiones (429)",
+                                      retry_after=90.0)
+                if status >= 500 or status in (403, 408, 409, 425):
+                    raise TransientPlatformError(f"Stripchat respondió HTTP {status}")
+                if status != 200:
                     return None
                 html_text = await resp.text(errors="ignore")
-        except Exception:
-            return None
+        except (RateLimited, TransientPlatformError):
+            raise
+        except Exception as exc:
+            raise TransientPlatformError(
+                f"{type(exc).__name__}: {str(exc)[:120]}") from exc
 
         if not html_text:
             return None
