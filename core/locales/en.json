@@ -483,6 +483,7 @@
   "[aviso] {session}: fallo al bajar el inicio de {track} ({reason}); se reintenta": "[warn] {session}: failed to download the {track} init segment ({reason}); retrying",
   "[aviso] {session}: fallo al bajar el segmento de {track} {seq} ({reason}); se reintenta mientras siga en la lista": "[warn] {session}: failed to download {track} segment {seq} ({reason}); retrying while it remains in the playlist",
   "[aviso] {session}: la lista de {track} devolvió {why}; se reintenta": "[warn] {session}: the {track} playlist returned {why}; retrying",
+  "[aviso] {session}: salto grande en {track}: se perdieron {n} segmento(s) (secuencias {a}-{b})": "[warn] {session}: large jump in {track}: {n} segment(s) lost (sequences {a}-{b})",
   "[aviso] No se pudo comprobar {username} ({platform}) ahora mismo: {reason}; se reintentará pronto": "[warn] Could not check {username} ({platform}) right now: {reason}; retrying soon",
   "[aviso] {session}: la lista de {track} retrocede a la secuencia {seq} (posible reinicio de la emisión); se continúa la numeración": "[warn] {session}: the {track} playlist goes back to sequence {seq} (possible stream restart); continuing numbering",
   "[i] Acción al terminar lanzada para {name}": "[i] Post-action launched for {name}",

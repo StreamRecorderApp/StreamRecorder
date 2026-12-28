@@ -82,6 +82,7 @@ MEDIA_VIEWER_SEGMENT_WORKERS = 8
 MEDIA_REQUEST_GRACE = 0.5  # margen sobre el timeout de curl para esperas en cola
 MAX_PLAYLIST_BYTES = 1 << 20
 MAX_SEGMENT_BYTES = 64 * 1024 * 1024
+MAX_GAP_STATES = 500
 REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _MEDIA_PLAYLIST_POOL = _DaemonExecutor(MEDIA_PLAYLIST_WORKERS, "media-playlist")
 _MEDIA_SEGMENT_POOL = _DaemonExecutor(MEDIA_SEGMENT_WORKERS, "media-segment")
@@ -1349,13 +1350,20 @@ class BasePlatform(ABC):
                     for i, (url, dur) in enumerate(raw_entries):
                         entries.append((media_seq + i + seq_offset, url, dur))
                 else:
+                    current_urls: set[str] = set()
                     for url, dur in raw_entries:
+                        current_urls.add(url)
                         seq = anon_seq.get(url)
                         if seq is None:
                             seq = next_anon
                             next_anon += 1
                             anon_seq[url] = seq
                         entries.append((seq, url, dur))
+                    # La lista sin MEDIA-SEQUENCE manda solo su ventana actual: no guardar
+                    # URLs antiguas indefinidamente.
+                    for old_url in list(anon_seq):
+                        if old_url not in current_urls:
+                            anon_seq.pop(old_url, None)
 
                 if not entries:
                     if stop_event is not None:
@@ -1372,13 +1380,30 @@ class BasePlatform(ABC):
                     next_expected_seq = min_seq
                 # La ventana de la lista ya pasó por secuencias sin descargar: huecos reales.
                 elif min_seq > next_expected_seq:
-                    for skipped in range(next_expected_seq, min_seq):
-                        st = states.get(skipped)
-                        if st is None:
-                            declare_missing(skipped, "la secuencia nunca llegó a estar disponible")
-                        elif st["state"] == "pending" and skipped not in active:
-                            declare_missing(skipped, "la lista ya no lo incluye")
-                    next_expected_seq = min_seq
+                    gap = min_seq - next_expected_seq
+                    if gap > MAX_GAP_STATES:
+                        existing = [s for s in list(states) if next_expected_seq <= s < min_seq]
+                        for skipped in existing:
+                            st = states[skipped]
+                            if st["state"] == "pending" and skipped not in active:
+                                declare_missing(skipped, "la lista ya no lo incluye")
+                        unaccounted = gap - len(existing)
+                        if unaccounted > 0:
+                            missing_count += unaccounted
+                            hidden_gaps += unaccounted
+                            print(i18n.tr("[aviso] {session}: salto grande en {track}: se perdieron "
+                                          "{n} segmento(s) (secuencias {a}-{b})",
+                                          session=session_name, track=track_label, n=unaccounted,
+                                          a=next_expected_seq, b=min_seq - 1))
+                        next_expected_seq = min_seq
+                    else:
+                        for skipped in range(next_expected_seq, min_seq):
+                            st = states.get(skipped)
+                            if st is None:
+                                declare_missing(skipped, "la secuencia nunca llegó a estar disponible")
+                            elif st["state"] == "pending" and skipped not in active:
+                                declare_missing(skipped, "la lista ya no lo incluye")
+                        next_expected_seq = min_seq
 
                 for seq, url, dur in entries:
                     had = seq in states
@@ -1413,6 +1438,12 @@ class BasePlatform(ABC):
                     if len(active) >= max_parallel:
                         break
                     schedule_segment(seq)
+
+                # Podar estados ya cerrados que quedaron fuera de la ventana actual.
+                for old_seq in [seq for seq, st in states.items()
+                                if seq < min_seq and seq not in active
+                                and st["state"] in ("done", "missing")]:
+                    states.pop(old_seq, None)
 
                 if stop_event is not None:
                     try:

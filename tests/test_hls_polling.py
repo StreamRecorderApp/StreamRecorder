@@ -587,3 +587,32 @@ def test_init_resolution_se_ejecuta_fuera_del_bucle(tmp_path, monkeypatch):
     asyncio.run(run())
     assert seen_threads
     assert all(name != "MainThread" for name in seen_threads)
+
+
+def test_salto_gigante_de_secuencia_no_bloquea_ni_crea_estados(tmp_path, capsys):
+    calls = 0
+
+    async def handler(url: str):
+        nonlocal calls
+        if url.endswith(".m3u8"):
+            calls += 1
+            if calls == 1:
+                return 200, "application/vnd.apple.mpegurl", _playlist([1, 2])
+            return 200, "application/vnd.apple.mpegurl", _playlist([1_000_000])
+        if "init.mp4" in url:
+            return 200, "video/mp4", _init()
+        seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
+        return 200, "video/mp4", _fmp4(str(seq).encode())
+
+    plat = _PollPlatform(handler)
+    video = tmp_path / "Modelo-Salto" / "video"
+    t0 = time.monotonic()
+    count = asyncio.run(plat._poll_playlist(
+        "https://cdn.example/live.m3u8", video, grace_period=0.2, poll_interval=0.02))
+    assert time.monotonic() - t0 < 1.5
+    assert count == 3
+    out = capsys.readouterr().out
+    assert "salto grande" in out
+    assert "999997" in out
+    files = sorted(f.name for f in video.glob("*.mp4") if "_init" not in f.name)
+    assert files == ["000001.mp4", "000002.mp4", "000003.mp4"]
