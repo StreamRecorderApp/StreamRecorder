@@ -39,6 +39,7 @@ class _PollPlatform(BasePlatform):
     def __init__(self, handler):
         self.handler = handler
         self.headers = {}
+        self.settings = {}
         self._mouflon_secret = None
         self.calls: list[str] = []
         self.in_flight = 0
@@ -448,3 +449,98 @@ def test_403_antes_del_primer_segmento_pide_enlace_nuevo_rapido(tmp_path, capsys
     assert outcome["expired"] is True
     out = capsys.readouterr().out
     assert "se pide un enlace nuevo" in out
+
+
+def test_424_tambien_renueva_rapido(tmp_path):
+    calls = 0
+
+    async def handler(url: str):
+        nonlocal calls
+        if url.endswith(".m3u8"):
+            calls += 1
+            if calls == 1:
+                return 200, "application/vnd.apple.mpegurl", _playlist([1, 2])
+            return 424, "text/plain", b""
+        if "init.mp4" in url:
+            return 200, "video/mp4", _init()
+        seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
+        return 200, "video/mp4", _fmp4(str(seq).encode())
+
+    plat = _PollPlatform(handler)
+    video = tmp_path / "Modelo-424" / "video"
+    t0 = time.monotonic()
+    outcome: dict = {}
+    count = asyncio.run(plat._poll_playlist(
+        "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.01,
+        outcome=outcome))
+    assert count == 2
+    assert time.monotonic() - t0 < 1.0
+    assert outcome["expired"] is True
+
+
+def test_un_200_html_entre_403_no_resetea_la_caducidad(tmp_path):
+    calls = 0
+
+    async def handler(url: str):
+        nonlocal calls
+        if url.endswith(".m3u8"):
+            calls += 1
+            if calls == 1:
+                return 200, "application/vnd.apple.mpegurl", _playlist([1, 2])
+            if calls == 3:
+                return 200, "text/html", b"<html>WAF</html>"
+            return 403, "text/plain", b""
+        if "init.mp4" in url:
+            return 200, "video/mp4", _init()
+        seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
+        return 200, "video/mp4", _fmp4(str(seq).encode())
+
+    plat = _PollPlatform(handler)
+    video = tmp_path / "Modelo-HTML" / "video"
+    t0 = time.monotonic()
+    outcome: dict = {}
+    count = asyncio.run(plat._poll_playlist(
+        "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.01,
+        outcome=outcome))
+    assert count == 2
+    assert time.monotonic() - t0 < 1.0
+    assert calls == 4  # lista ok, 403, 200 inválido, 403
+    assert outcome["expired"] is True
+
+
+def test_stop_event_despierta_esperas_de_master_o_anuncio(tmp_path):
+    async def handler(url: str):
+        return 200, "application/vnd.apple.mpegurl", (
+            b"#EXTM3U\\n#EXT-X-STREAM-INF:BANDWIDTH=1\\n360.m3u8\\n")
+
+    async def run():
+        plat = _PollPlatform(handler)
+        stop = asyncio.Event()
+        task = asyncio.create_task(plat._poll_playlist(
+            "https://cdn.example/master.m3u8", tmp_path / "video",
+            grace_period=40, poll_interval=5.0, stop_event=stop))
+        await asyncio.sleep(0.05)
+        stop.set()
+        t0 = time.monotonic()
+        await asyncio.wait_for(task, timeout=0.8)
+        return time.monotonic() - t0
+
+    assert asyncio.run(run()) < 0.5
+
+
+def test_200_invalido_repetido_abandona_pronto(tmp_path):
+    calls = 0
+
+    async def handler(url: str):
+        nonlocal calls
+        calls += 1
+        return 200, "text/html", b"<html>no hls</html>"
+
+    plat = _PollPlatform(handler)
+    t0 = time.monotonic()
+    count = asyncio.run(plat._poll_playlist(
+        "https://cdn.example/live.m3u8", tmp_path / "video",
+        grace_period=40, poll_interval=0.01))
+    assert count == 0
+    assert calls == 5
+    assert time.monotonic() - t0 < 1.0

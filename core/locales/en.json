@@ -431,6 +431,7 @@
   "[!] No se pudo unir sin recodificar {name}: se recodifica": "[!] Could not merge without re-encoding {name}: re-encoding",
   "[!] Puesto de render {slot} reiniciado tras un error: {exc}": "[!] Render slot {slot} restarted after an error: {exc}",
   "[!] Respuesta no válida como HLS (#EXTM3U ausente): {url}": "[!] Invalid HLS response (#EXTM3U missing): {url}",
+  "respuesta no válida como HLS (#EXTM3U ausente)": "invalid HLS response (#EXTM3U missing)",
   "[!] Sin conector para plataforma '{platform}' ({username})": "[!] No connector for platform '{platform}' ({username})",
   "[!] Sin fragmentos reales de video en: {name}": "[!] No real video fragments in: {name}",
   "[!] Vigilante: {key} lleva {secs}s sin segmentos nuevos": "[!] Watchdog: {key} has had no new segments for {secs}s",

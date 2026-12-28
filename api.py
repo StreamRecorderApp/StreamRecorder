@@ -227,8 +227,8 @@ def _live_playlist_should_abort(why: str, failures: int) -> bool:
 
 def _live_playlist_expired(why: str) -> bool:
     """True si el fallo es de un enlace caducado/agotado y conviene pedir uno nuevo."""
-    return any(why.startswith(f"HTTP {code}")
-               for code in (401, 403, 404, 410, 424))
+    from platforms.base import EXPIRED_PLAYLIST_STATUSES
+    return any(why.startswith(f"HTTP {code}") for code in EXPIRED_PLAYLIST_STATUSES)
 
 
 def _live_label(e: dict) -> str:

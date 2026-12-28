@@ -36,7 +36,7 @@ KNOWN_MOUFLON_KEYS: dict[str, str] = {
     "test": "secret",
 }
 
-EXPIRED_PLAYLIST_STATUSES = frozenset({401, 403, 404, 410})
+EXPIRED_PLAYLIST_STATUSES = frozenset({401, 403, 404, 410, 424})
 
 
 class _DaemonExecutor:
@@ -1096,6 +1096,15 @@ class BasePlatform(ABC):
                 except OSError:
                     pass
 
+        async def _pause_poll() -> None:
+            if stop_event is not None:
+                try:
+                    await asyncio.wait_for(stop_event.wait(), timeout=poll_interval)
+                except asyncio.TimeoutError:
+                    pass
+            else:
+                await asyncio.sleep(poll_interval)
+
         try:
             while True:
                 if stop_event and stop_event.is_set():
@@ -1146,25 +1155,31 @@ class BasePlatform(ABC):
                         except asyncio.TimeoutError:
                             pass
                     else:
-                        await asyncio.sleep(poll_interval)
+                        await _pause_poll()
                     continue
+                playlist_text = body.decode("utf-8", "replace")
+                if not playlist_text or "#EXTM3U" not in playlist_text:
+                    # Un 200 con HTML/WAF no es una lista válida: no resetea los contadores
+                    # de caducidad y cuenta como fallo para no quemar toda la gracia.
+                    http_errors += 1
+                    if not playlist_fail_logged:
+                        playlist_fail_logged = True
+                        why = i18n.tr("respuesta no válida como HLS (#EXTM3U ausente)")
+                        print(i18n.tr("[aviso] {session}: la lista de {track} devolvió {why}; se reintenta",
+                                      session=session_name, track=track_label, why=why))
+                    if http_errors >= 5 and real_segments_count == 0 and not active:
+                        print(i18n.tr("[!] La lista de {track} responde HTTP {status}: se deja de intentar ({url})",
+                                      track=track_label, status=status, url=playlist_url[:90]))
+                        break
+                    await _pause_poll()
+                    continue
+
                 http_errors = 0
                 expired_errors = 0
                 if playlist_fail_logged:
                     playlist_fail_logged = False
                     print(i18n.tr("[i] {session}: la lista de {track} vuelve a responder",
                                   session=session_name, track=track_label))
-
-                playlist_text = body.decode("utf-8", "replace")
-                if not playlist_text or "#EXTM3U" not in playlist_text:
-                    if stop_event is not None:
-                        try:
-                            await asyncio.wait_for(stop_event.wait(), timeout=poll_interval)
-                        except asyncio.TimeoutError:
-                            pass
-                    else:
-                        await asyncio.sleep(poll_interval)
-                    continue
 
                 # Si nos dan una master playlist (lista de calidades), pasar a la mejor variante
                 if "#EXT-X-STREAM-INF" in playlist_text:
@@ -1177,12 +1192,12 @@ class BasePlatform(ABC):
                             "Referer": f"{parsed_pl.scheme}://{parsed_pl.netloc}/",
                             "Origin": f"{parsed_pl.scheme}://{parsed_pl.netloc}",
                         }
-                    await asyncio.sleep(poll_interval)
+                    await _pause_poll()
                     continue
 
                 # Si devuelve anuncio pre-roll (#EXT-X-MOUFLON-ADVERT), esperar a que pase al directo real
                 if "#EXT-X-MOUFLON-ADVERT" in playlist_text:
-                    await asyncio.sleep(poll_interval)
+                    await _pause_poll()
                     continue
 
                 lines = [line.strip() for line in playlist_text.splitlines() if line.strip()]
@@ -1272,7 +1287,7 @@ class BasePlatform(ABC):
                         except asyncio.TimeoutError:
                             pass
                     else:
-                        await asyncio.sleep(poll_interval)
+                        await _pause_poll()
                     continue
 
                 min_seq = min(e[0] for e in entries)
@@ -1328,7 +1343,7 @@ class BasePlatform(ABC):
                     except asyncio.TimeoutError:
                         pass
                 else:
-                    await asyncio.sleep(poll_interval)
+                    await _pause_poll()
 
         except asyncio.CancelledError:
             cancelled = True
