@@ -322,3 +322,104 @@ def test_token_caducado_en_lista_renueva_rapido_sin_esperar_la_gracia(tmp_path, 
     assert elapsed < 1.0  # no espera los 5 s de gracia con un 403 permanente
     out = capsys.readouterr().out
     assert "se renueva el enlace de la emisión" in out
+
+
+def test_cancelar_poll_playlist_cancela_hijos_y_limpia_part(tmp_path):
+    """Al cancelar la captura no pueden quedar descargas hijas escribiendo ni .part."""
+    from platforms.base import BasePlatform
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+    child_tasks = []
+
+    class Plat(BasePlatform):
+        def __init__(self):
+            self.headers = {}
+            self._mouflon_secret = None
+
+        async def get_stream_url(self, username):
+            return None
+
+        async def _media_fetch(self, url, headers=None, timeout=20):
+            if url.endswith(".m3u8"):
+                return 200, "application/vnd.apple.mpegurl", _playlist([10, 11])
+            if "init.mp4" in url:
+                return 200, "video/mp4", _init()
+            started.set()
+            await release.wait()
+            return 0, "", b""
+
+    plat = Plat()
+    video = tmp_path / "Modelo-Cancel" / "video"
+
+    async def run():
+        task = asyncio.create_task(plat._poll_playlist(
+            "https://cdn.example/live.m3u8", video, grace_period=5, poll_interval=0.01))
+        await asyncio.wait_for(started.wait(), timeout=2.0)
+        # deja un .part simulado como el que habría a mitad de escritura
+        (video / "000001.mp4.part").write_bytes(b"parcial")
+        child_tasks.extend(list(asyncio.all_tasks()))
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        # el hijo no debe seguir vivo después de cancelar al padre
+        current = asyncio.current_task()
+        leftovers = [t for t in asyncio.all_tasks()
+                     if t is not current and not t.done() and t is not task]
+        return leftovers, list(video.glob("*.part"))
+
+    leftovers, parts = asyncio.run(run())
+    assert leftovers == []
+    assert parts == []
+
+
+def test_cancelar_descarga_a_mitad_descarta_part(tmp_path, monkeypatch):
+    import threading
+    import platforms.base as base_module
+    from platforms.base import BasePlatform
+
+    started = threading.Event()
+    release = threading.Event()
+    real_replace = base_module.os.replace
+
+    def blocking_replace(src, dst):
+        started.set()
+        release.wait(timeout=2.0)
+        real_replace(src, dst)
+
+    monkeypatch.setattr(base_module.os, "replace", blocking_replace)
+
+    class Plat(BasePlatform):
+        def __init__(self):
+            self.headers = {}
+            self._mouflon_secret = None
+
+        async def get_stream_url(self, username):
+            return None
+
+        async def _media_fetch(self, url, headers=None, timeout=20):
+            return 200, "video/mp4", _fmp4(b"ok")
+
+    plat = Plat()
+    dest = tmp_path / "000001.mp4"
+
+    async def run():
+        task = asyncio.create_task(plat._download_bytes_result("https://cdn.example/seg.mp4", dest))
+        while not started.is_set():
+            await asyncio.sleep(0.01)
+        task.cancel()
+        await asyncio.sleep(0.05)
+        assert not task.done()  # espera a que termine el hilo de escritura
+        release.set()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("se esperaba CancelledError")
+
+    asyncio.run(run())
+    assert not list(tmp_path.glob("*.part"))
+    assert dest.read_bytes() == _fmp4(b"ok")

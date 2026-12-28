@@ -123,3 +123,31 @@ def test_poll_loop_no_bloquea_un_platform_por_otro(tmp_path, monkeypatch):
         assert ("end", "cb1") not in events  # el lento no ha frenado a los demás
 
     asyncio.run(run())
+
+
+def test_el_freno_no_se_bloquea_si_la_tarea_de_fondo_queda_obsoleta(monkeypatch):
+    """Regresión: una tarea de fondo que pasa a ser prioritaria mientras el sondeo
+    espera su turno no puede dejar dormidos a los dos."""
+    import platforms.base as base_module
+
+    async def run():
+        host = "throttle-test-overdue"
+        throttle = base_module._HostThrottle
+        monkeypatch.setattr(throttle, "FAIR_WAIT", 0.08)
+        await throttle.wait(host, 0.2, priority=10)  # ocupa el turno inicial
+        order = []
+
+        async def waiter(name: str, prio: int):
+            await throttle.wait(host, 0.2, priority=prio)
+            order.append(name)
+
+        low = asyncio.create_task(waiter("fondo", 0))
+        await asyncio.sleep(0.01)
+        high = asyncio.create_task(waiter("vigilancia", 10))
+        # Antes se quedaba colgado: el de fondo pasaba a ser prioritario por FAIR_WAIT
+        # justo mientras el de vigilancia dormía hasta su siguiente turno.
+        await asyncio.wait_for(asyncio.gather(low, high), timeout=1.5)
+        return order
+
+    order = asyncio.run(run())
+    assert order == ["fondo", "vigilancia"]
