@@ -891,17 +891,58 @@ def image_mime(path: Path) -> str:
         return "image/jpeg"
 
 
+async def _write_atomic_async(dest: Path, data: bytes, tmp: Path | None = None) -> bool:
+    """Escribe en un hilo a temporal + rename, limpiando el temporal si falla o cancelan."""
+    tmp = tmp if tmp is not None else dest.with_name(dest.name + ".part")
+
+    def _write() -> None:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_bytes(data)
+        tmp.replace(dest)
+
+    loop = asyncio.get_running_loop()
+    fut = loop.run_in_executor(None, _write)
+    try:
+        await asyncio.shield(fut)
+        return True
+    except asyncio.CancelledError:
+        try:
+            await fut
+        except Exception:
+            pass
+        try:
+            await asyncio.to_thread(tmp.unlink, missing_ok=True)
+        except OSError:
+            pass
+        raise
+    except Exception:
+        try:
+            await asyncio.to_thread(tmp.unlink, missing_ok=True)
+        except OSError:
+            pass
+        return False
+
+
 async def _download_avatar(conn, url: str, dest: Path) -> None:
+    tmp = dest.with_name(dest.name + ".imgpart")
     try:
         async with conn.session.get(url, headers={"User-Agent": conn.headers.get("User-Agent", "Mozilla/5.0")}, timeout=20) as resp:
             if resp.status != 200:
                 return
-            data = await resp.read()
+            data = bytearray()
+            async for chunk in resp.content.iter_chunked(64 * 1024):
+                data.extend(chunk)
+                if len(data) >= 3 * 1024 * 1024:
+                    return  # avatar razonable: no se descarga un cuerpo enorme
         # Algunos CDN sirven la imagen como application/octet-stream: manda la firma del archivo.
-        if 0 < len(data) < 3 * 1024 * 1024 and _image_complete(data):
-            tmp = dest.with_suffix(".imgpart")
-            tmp.write_bytes(data)
-            tmp.replace(dest)
+        if 0 < len(data) < 3 * 1024 * 1024 and _image_complete(bytes(data)):
+            await _write_atomic_async(dest, bytes(data), tmp)
+    except asyncio.CancelledError:
+        try:
+            await asyncio.to_thread(tmp.unlink, missing_ok=True)
+        except OSError:
+            pass
+        raise
     except Exception:
         pass
 
@@ -934,13 +975,24 @@ async def _download_media(conn, url: str, dest: Path, referer: str = "") -> bool
         data = bytes(buf)
         if not data or not _image_complete(data):
             return False
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_suffix(".part")
-        tmp.write_bytes(data)
-        tmp.replace(dest)
-        return True
+        return await _write_atomic_async(dest, data, dest.with_suffix(".part"))
+    except asyncio.CancelledError:
+        raise
     except Exception:
         return False
+
+
+async def _write_chunk(fh, chunk: bytes) -> None:
+    loop = asyncio.get_running_loop()
+    fut = loop.run_in_executor(None, fh.write, chunk)
+    try:
+        await asyncio.shield(fut)
+    except asyncio.CancelledError:
+        try:
+            await fut
+        except Exception:
+            pass
+        raise
 
 
 async def _download_video(conn, url: str, dest: Path, referer: str = "") -> bool:
@@ -951,6 +1003,20 @@ async def _download_video(conn, url: str, dest: Path, referer: str = "") -> bool
     if _http_url(referer):
         headers["Referer"] = referer
     tmp = dest.with_suffix(".part")
+    fh = None
+
+    async def _close_and_cleanup() -> None:
+        nonlocal fh
+        if fh is not None:
+            try:
+                await asyncio.to_thread(fh.close)
+            finally:
+                fh = None
+        try:
+            await asyncio.to_thread(tmp.unlink, missing_ok=True)
+        except OSError:
+            pass
+
     try:
         async with conn.session.get(url, headers=headers, timeout=300) as resp:
             if resp.status != 200:
@@ -958,29 +1024,32 @@ async def _download_video(conn, url: str, dest: Path, referer: str = "") -> bool
             ctype = (resp.headers.get("Content-Type") or "").lower()
             if ctype and not (ctype.startswith("video/") or "octet-stream" in ctype):
                 return False
-            dest.parent.mkdir(parents=True, exist_ok=True)
+            await asyncio.to_thread(dest.parent.mkdir, parents=True, exist_ok=True)
+            fh = await asyncio.to_thread(open, tmp, "wb")
             total = 0
             head = b""
-            with open(tmp, "wb") as fh:
-                async for chunk in resp.content.iter_chunked(256 * 1024):
-                    if not chunk:
-                        continue
-                    total += len(chunk)
-                    if total > MAX_VIDEO_BYTES:
-                        raise ValueError("vídeo demasiado grande")
-                    if len(head) < 32:
-                        head += chunk[:32 - len(head)]
-                    fh.write(chunk)
+            async for chunk in resp.content.iter_chunked(256 * 1024):
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > MAX_VIDEO_BYTES:
+                    raise ValueError("vídeo demasiado grande")
+                if len(head) < 32:
+                    head += chunk[:32 - len(head)]
+                await _write_chunk(fh, chunk)
+        if fh is not None:
+            await asyncio.to_thread(fh.close)
+            fh = None
         if total <= 0 or b"ftyp" not in head:
-            tmp.unlink(missing_ok=True)
+            await _close_and_cleanup()
             return False
-        tmp.replace(dest)
+        await asyncio.to_thread(tmp.replace, dest)
         return True
+    except asyncio.CancelledError:
+        await _close_and_cleanup()
+        raise
     except Exception:
-        try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
+        await _close_and_cleanup()
         return False
 
 
@@ -1215,24 +1284,26 @@ async def _get_profile(connectors: dict, platform: str, user: str, refresh: bool
         prof["media_pending"] = bool(failed_sets)
         prof["schema"] = PROFILE_SCHEMA
         prof["fetched_at"] = time.time()
-        CACHE_DIR.mkdir(exist_ok=True)
+        await asyncio.to_thread(CACHE_DIR.mkdir, parents=True, exist_ok=True)
         jp, ip = _paths(platform, user)
         if prof.get("avatar_url"):
             await _download_avatar(conn, prof["avatar_url"], ip)
-        if not avatar_file(platform, user):
+        if await asyncio.to_thread(avatar_file, platform, user) is None:
             # Sin foto en esta plataforma: se usa la de otra donde la sigas con el mismo nombre
-            other = _other_avatar(platform, user)
+            other = await asyncio.to_thread(_other_avatar, platform, user)
             if other:
                 other_platform, other_file = other
                 try:
-                    shutil.copyfile(other_file, ip)
+                    await asyncio.to_thread(shutil.copyfile, other_file, ip)
                     prof["avatar_from"] = other_platform
                 except OSError:
                     pass
-        _cleanup_media(platform, user, {m["id"] for m in media if isinstance(m, dict) and m.get("id")})
+        await asyncio.to_thread(
+            _cleanup_media, platform, user,
+            {m["id"] for m in media if isinstance(m, dict) and m.get("id")})
         tmp = jp.with_suffix(".jsonpart")
-        tmp.write_text(json.dumps(prof, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(jp)
+        data = json.dumps(prof, ensure_ascii=False).encode("utf-8")
+        await _write_atomic_async(jp, data, tmp)
         return {**prof, "cached": False}
 
 

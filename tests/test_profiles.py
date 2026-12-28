@@ -444,3 +444,164 @@ def test_auth_routes_for_profile_files_exist():
     # la ruta de avatar/media valida plataforma, usuario e id antes de servir archivos
     assert "profiles.media_file(plat, user" in src
     assert "profiles.PLATFORM_LABELS" in src
+
+
+def test_download_video_no_bloquea_el_bucle_al_escribir(tmp_path, monkeypatch):
+    import asyncio
+    import builtins
+    import time
+    from core import profiles
+
+    class Content:
+        async def iter_chunked(self, size):
+            for part in (b"ftyp" + b"a" * (256 * 1024 - 4), b"b" * 256 * 1024, b"c" * 200):
+                yield part
+
+    class Resp:
+        status = 200
+        headers = {"Content-Type": "video/mp4"}
+        content = Content()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class Session:
+        def get(self, *args, **kwargs):
+            return Resp()
+
+    class Conn:
+        session = Session()
+        headers = {}
+
+    real_open = builtins.open
+
+    class SlowFile:
+        def __init__(self, fh):
+            self._fh = fh
+
+        def write(self, data):
+            time.sleep(0.08)
+            return self._fh.write(data)
+
+        def close(self):
+            return self._fh.close()
+
+    def slow_open(*args, **kwargs):
+        return SlowFile(real_open(*args, **kwargs))
+
+    monkeypatch.setattr(profiles, "open", slow_open, raising=False)
+    dest = tmp_path / "video.mp4"
+
+    async def run():
+        ticks = 0
+
+        async def heartbeat():
+            nonlocal ticks
+            while True:
+                await asyncio.sleep(0.01)
+                ticks += 1
+
+        hb = asyncio.create_task(heartbeat())
+        try:
+            ok = await profiles._download_video(Conn(), "https://cdn.example/v.mp4", dest)
+        finally:
+            hb.cancel()
+            try:
+                await hb
+            except asyncio.CancelledError:
+                pass
+        return ok, ticks
+
+    ok, ticks = asyncio.run(run())
+    assert ok is True
+    assert dest.stat().st_size > 500 * 1024
+    assert ticks >= 5  # el corazón del bucle siguió latiendo durante las escrituras lentas
+    assert not list(tmp_path.glob("*.part"))
+
+
+def test_download_avatar_corta_si_es_demasiado_grande(tmp_path):
+    import asyncio
+    from core import profiles
+
+    class Content:
+        async def iter_chunked(self, size):
+            for _ in range(4):
+                yield b"x" * (1024 * 1024)
+
+    class Resp:
+        status = 200
+        headers = {"Content-Type": "image/jpeg"}
+        content = Content()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class Session:
+        def get(self, *args, **kwargs):
+            return Resp()
+
+    class Conn:
+        session = Session()
+        headers = {}
+
+    dest = tmp_path / "avatar.jpg"
+    asyncio.run(profiles._download_avatar(Conn(), "https://cdn.example/a.jpg", dest))
+    assert not dest.exists()
+    assert not (tmp_path / "avatar.imgpart").exists()
+
+
+def test_download_video_limpia_part_al_cancelar(tmp_path):
+    import asyncio
+    from core import profiles
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class Content:
+        async def iter_chunked(self, size):
+            yield b"a" * 1024
+            started.set()
+            await release.wait()
+
+    class Resp:
+        status = 200
+        headers = {"Content-Type": "video/mp4"}
+        content = Content()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class Session:
+        def get(self, *args, **kwargs):
+            return Resp()
+
+    class Conn:
+        session = Session()
+        headers = {}
+
+    async def run():
+        dest = tmp_path / "v.mp4"
+        task = asyncio.create_task(profiles._download_video(Conn(), "https://cdn.example/v.mp4", dest))
+        await asyncio.wait_for(started.wait(), timeout=2)
+        await asyncio.sleep(0.02)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("se esperaba cancela")
+        return dest
+
+    dest = asyncio.run(run())
+    assert not dest.exists()
+    assert not (tmp_path / "v.part").exists()
