@@ -3,6 +3,17 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.14.8 - 2026-12-28
+
+### Fixed
+- Live view quality label for vertical streams: the resolution now uses the video height instead
+  of the shorter side. A 720x960 vertical Stripchat stream is shown as `960p` instead of `720p`,
+  matching the quality label shown by the platform, while horizontal Chaturbate streams such as
+  960x540 still show `540p` (issue #21).
+- Viewer model names: usernames whose characters are removed from session folder names, such as a
+  leading underscore (`_NataliA`), now show the full username in the Viewer and other session
+  views instead of the sanitized session name (issue #24).
+
 ## 0.14.7 - 2026-12-28
 
 ### Fixed
