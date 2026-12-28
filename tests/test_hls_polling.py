@@ -616,3 +616,69 @@ def test_salto_gigante_de_secuencia_no_bloquea_ni_crea_estados(tmp_path, capsys)
     assert "999997" in out
     files = sorted(f.name for f in video.glob("*.mp4") if "_init" not in f.name)
     assert files == ["000001.mp4", "000002.mp4", "000003.mp4"]
+
+
+def _ts_packet() -> bytes:
+    return bytes([0x47]) + b"\x00" * 187
+
+
+def test_clasifica_ts_fmp4_por_la_ruta_y_no_por_la_query(tmp_path, capsys):
+    from platforms.base import _init_extension, _is_fmp4_url
+
+    assert _init_extension("https://cdn.example/init.ts?tok=clip.mp4") == ".ts"
+    assert _init_extension("https://cdn.example/init.mp4?tok=clip.ts") == ".mp4"
+    assert _is_fmp4_url("https://cdn.example/seg1.ts?tok=clip.mp4") is False
+    assert _is_fmp4_url("https://cdn.example/seg1.m4s?tok=clip.ts") is True
+
+    async def handler(url: str):
+        path = url.split("?", 1)[0]
+        if path.endswith(".m3u8"):
+            body = "\n".join([
+                "#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-TARGETDURATION:2",
+                "#EXT-X-MEDIA-SEQUENCE:1",
+                "#EXTINF:2.0,", "seg1.ts?tok=clip.mp4",
+            ]) + "\n"
+            return 200, "application/vnd.apple.mpegurl", body.encode()
+        if path.endswith(".ts"):
+            return 200, "video/mp2t", _ts_packet() * 2
+        return 404, "text/plain", b""
+
+    plat = _PollPlatform(handler)
+    video = tmp_path / "Modelo-Stripchat-ts" / "video"
+    count = asyncio.run(plat._poll_playlist(
+        "https://cdn.example/live.m3u8", video, grace_period=0.12, poll_interval=0.02))
+    assert count == 1
+    assert (video / "000001.ts").read_bytes() == _ts_packet() * 2
+    assert not (video / "000001.mp4").exists()
+
+
+def test_cancelar_sondeo_con_inicio_en_curso_no_deja_tareas_ni_part(tmp_path):
+    init_started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def handler(url: str):
+        if url.endswith(".m3u8"):
+            return 200, "application/vnd.apple.mpegurl", _playlist([1, 2])
+        if "init.mp4" in url:
+            init_started.set()
+            await release.wait()
+            return 200, "video/mp4", _init()
+        return 200, "video/mp4", _fmp4(b"x")
+
+    plat = _PollPlatform(handler)
+    video = tmp_path / "Modelo-Cancel" / "video"
+
+    async def run():
+        task = asyncio.create_task(plat._poll_playlist(
+            "https://cdn.example/live.m3u8", video, grace_period=2.0, poll_interval=0.02))
+        await asyncio.wait_for(init_started.wait(), timeout=1.0)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        release.set()
+        await asyncio.sleep(0.05)
+
+    asyncio.run(run())
+    assert not list(video.glob("*.part"))

@@ -91,6 +91,27 @@ _MEDIA_VIEWER_SEGMENT_POOL = _DaemonExecutor(MEDIA_VIEWER_SEGMENT_WORKERS, "medi
 _THREAD_MEDIA_SESSION = threading.local()
 
 
+def _url_path_lower(url: str) -> str:
+    try:
+        return urlparse(url).path.lower()
+    except ValueError:
+        return url.split("?", 1)[0].lower()
+
+
+def _is_fmp4_url(url: str, has_map: bool = False) -> bool:
+    if has_map:
+        return True
+    path = _url_path_lower(url)
+    return ".mp4" in path or ".m4s" in path or "fmp4" in path
+
+
+def _init_extension(url: str) -> str:
+    path = _url_path_lower(url)
+    if ".ts" in path and not any(x in path for x in (".mp4", ".m4s", "fmp4")):
+        return ".ts"
+    return ".mp4"
+
+
 def _is_media_playlist(url: str) -> bool:
     path = urlparse(url).path.lower()
     return path.endswith((".m3u8", ".m3u")) or "playlist" in path
@@ -1043,7 +1064,7 @@ class BasePlatform(ABC):
         def schedule_segment(seq: int) -> None:
             nonlocal last_new_segment_time, real_segments_count, recovered_count
             st = states[seq]
-            fmp4 = bool(st.get("fmp4")) or ".mp4" in st["url"].lower() or ".m4s" in st["url"].lower()
+            fmp4 = bool(st.get("fmp4")) or _is_fmp4_url(st["url"])
             ext = ".mp4" if fmp4 else ".ts"
             dest = target_dir / f"{st['file']:06d}{ext}"
             url = st["url"]
@@ -1107,8 +1128,7 @@ class BasePlatform(ABC):
 
         def schedule_init(url: str) -> None:
             nonlocal init_task, init_done, init_attempts, init_next_try, init_last_error, init_logged, resolution_checked
-            low = url.lower()
-            ext = ".ts" if (".ts" in low and not any(x in low for x in (".mp4", ".m4s", "fmp4"))) else ".mp4"
+            ext = _init_extension(url)
             dest = target_dir / f"000000_init{ext}"
 
             async def run() -> tuple[bool, str]:
@@ -1316,9 +1336,10 @@ class BasePlatform(ABC):
                                 pending_dur = None
                         if line.startswith("#EXT-X-MOUFLON:URI:"):
                             cand = line.replace("#EXT-X-MOUFLON:URI:", "", 1).strip()
-                            if cand and not cand.endswith("media.mp4"):
+                            cand_path = _url_path_lower(urljoin(playlist_url, cand)) if cand else ""
+                            if cand and not cand_path.endswith("media.mp4") and ".m3u8" not in cand_path:
                                 processed = cand
-                                if secret and ".mp4" in cand:
+                                if secret and ".mp4" in _url_path_lower(cand):
                                     processed = self._decrypt_mouflon_v2_url(cand, secret)
                                 raw_entries.append((urljoin(playlist_url, processed), pending_dur))
                                 pending_dur = None
@@ -1331,10 +1352,11 @@ class BasePlatform(ABC):
                                 pending_dur = None
                         elif not line.startswith("#"):
                             cand = line.strip()
-                            # ignorar sub-playlists (.m3u8) y el placeholder media.mp4
-                            if cand and not cand.endswith("media.mp4") and ".m3u8" not in cand.lower():
+                            # ignorar sub-playlists (.m3u8) y el placeholder media.mp4 (solo la ruta)
+                            cand_path = _url_path_lower(urljoin(playlist_url, cand)) if cand else ""
+                            if cand and not cand_path.endswith("media.mp4") and ".m3u8" not in cand_path:
                                 processed = cand
-                                if secret and ".mp4" in cand:
+                                if secret and ".mp4" in _url_path_lower(cand):
                                     processed = self._decrypt_mouflon_v2_url(cand, secret)
                                 raw_entries.append((urljoin(playlist_url, processed), pending_dur))
                                 pending_dur = None
@@ -1411,7 +1433,7 @@ class BasePlatform(ABC):
                     had = seq in states
                     st = ensure_state(
                         seq, url, dur,
-                        has_map or ".mp4" in url.lower() or ".m4s" in url.lower(),
+                        _is_fmp4_url(url, has_map),
                     )
                     if had and st["state"] == "pending":
                         if url != st["url"]:
