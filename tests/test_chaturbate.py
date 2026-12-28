@@ -232,3 +232,64 @@ def test_error_transitorio_conserva_ultimo_estado_conocido():
     else:
         raise AssertionError("503 debe ser transitorio")
     assert plat.viewer_counts["ana"] == 42
+
+
+def test_host_throttle_estado_es_weakkey_por_event_loop():
+    import weakref
+    from platforms.base import _HostThrottle
+
+    assert isinstance(_HostThrottle._state, weakref.WeakKeyDictionary)
+
+    async def set_cd():
+        _HostThrottle.set_cooldown("weak-test-host", 30.0)
+        return _HostThrottle.cooldown_remaining("weak-test-host")
+
+    assert asyncio.run(set_cd()) > 0.0
+
+    async def read_cd():
+        return _HostThrottle.cooldown_remaining("weak-test-host")
+
+    assert asyncio.run(read_cd()) == 0.0
+
+
+def test_api_get_json_429_sale_de_la_respuesta_sin_dormir(monkeypatch):
+    import platforms.base as base
+    from platforms.base import RateLimited, _HostThrottle
+
+    closed = []
+
+    class Resp:
+        status = 429
+        headers = {"Retry-After": "7"}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            closed.append(True)
+            return False
+
+        async def json(self, content_type=None):
+            raise AssertionError("no debe leer JSON de un 429")
+
+    class Session:
+        def get(self, *args, **kwargs):
+            return Resp()
+
+    async def forbidden_sleep(_delay):
+        raise AssertionError("no debe dormir con la respuesta abierta")
+
+    async def run():
+        plat = ChaturbatePlatform(Session(), {})
+        plat.api_min_interval = 0
+        monkeypatch.setattr(base.asyncio, "sleep", forbidden_sleep)
+        try:
+            await plat._api_get_json("https://chaturbate.com/api/x/", priority=10)
+        except RateLimited as exc:
+            assert exc.retry_after == 7.0
+        else:
+            raise AssertionError("429 debe lanzar RateLimited")
+        _HostThrottle._state.clear()
+
+    asyncio.run(run())
+    assert closed == [True]
