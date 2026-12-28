@@ -12,10 +12,13 @@ por WebSocket (ver platforms/easystream.py); su dirección se representa con el 
 """
 import asyncio
 import json
+import os
 from pathlib import Path
 import re
 import time
 from urllib.parse import urljoin
+
+import aiohttp
 
 from platforms.base import BasePlatform
 from platforms.easystream import (
@@ -35,6 +38,26 @@ EASY_SCHEME = "easystream://"
 def _retry_delay(idle_rounds: int) -> float:
     """Espera entre intentos de reconexión: 2 s si acaba de llegar algo, y sube si no llega nada."""
     return 2.0 if idle_rounds <= 0 else min(8.0, 2.0 ** idle_rounds)
+
+
+def _easy_timeouts(stall_seconds: float) -> tuple[float, float]:
+    """(setup_timeout, media_timeout) para que dos intentos sin medios no superen el vigilante.
+
+    El vigilante de atascos cuenta desde el último fragmento escrito; con el presupuesto
+    repartido entre conexión/preparación y espera de medios, incluso dos reintentos
+    completos terminan antes de `stall_seconds` (con margen para los sleeps).
+    """
+    try:
+        stall = float(stall_seconds or 0)
+    except (TypeError, ValueError):
+        stall = 90.0
+    if stall > 0:
+        budget = max(5.0, min(30.0, (stall - 8.0) / 2.8))
+    else:
+        budget = 30.0
+    setup = max(2.0, budget * 0.35)
+    media = max(3.0, budget - setup)
+    return setup, media
 
 
 def _write_parts_manifest(video: Path, parts: list[dict]) -> None:
@@ -257,12 +280,22 @@ class AmateurTVPlatform(BasePlatform):
         if status != 200 or not isinstance(data, dict):
             detail = f"HTTP {status}" if status not in (None, 0, 200) else self._error_text(error)
             raise EasyStreamError(i18n.tr("viewer-token devolvió {detail}", detail=detail))
-        body = (data or {}).get("body") or {}
-        token = str(body.get("token") or "")
-        edges = [e for e in body.get("edges") or [] if isinstance(e, dict) and e.get("url")]
+        body = data.get("body") if isinstance(data.get("body"), dict) else {}
+        token = str(body.get("token") or "").strip()
+        raw_edges = body.get("edges")
+        if not isinstance(raw_edges, list):
+            raw_edges = []
+        edges = [e for e in raw_edges if isinstance(e, dict) and str(e.get("url") or "").strip()]
         if not token or not edges:
             raise EasyStreamError(i18n.tr("viewer-token sin token o sin servidores"))
-        edge = max(edges, key=lambda e: float(e.get("weight") or 0))
+
+        def _weight(edge: dict) -> float:
+            try:
+                return float(edge.get("weight") or 0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        edge = max(edges, key=_weight)
         return str(edge["url"]), token
 
     async def _record_easy(self, sub: str, username: str, session_dir: Path,
@@ -283,10 +316,8 @@ class AmateurTVPlatform(BasePlatform):
         video = session_dir / "video"
         video.mkdir(parents=True, exist_ok=True)
         grace = float(self.settings.get("grace_period_seconds", 40))
-        # Varios intentos seguidos sin medios tienen que terminar antes del vigilante de
-        # atascos (90 s por defecto); 25 s por intento deja margen aunque el servidor tarde
-        # en cerrar o admita la conexión sin mandar vídeo.
-        media_timeout = max(5.0, min(grace, 25.0))
+        setup_timeout, media_timeout = _easy_timeouts(
+            float(self.settings.get("stall_seconds", 90) or 0))
         headers = {
             **self.headers,
             "Referer": f"https://www.amateur.tv/{username}",
@@ -309,15 +340,45 @@ class AmateurTVPlatform(BasePlatform):
         discard = False  # el servidor manda solo audio: se tira hasta que vuelva el vídeo
 
         async def flush_batch() -> None:
-            """Vuelca los fragmentos acumulados en el siguiente .m4s (2 s o 4 MB)."""
+            """Vuelca los fragmentos acumulados en el siguiente .m4s (2 s o 4 MB).
+
+            Escribe a temporal y renombra de forma atómica; solo avanza el número de fichero
+            cuando el disco confirma la escritura, para no dejar huecos ni ficheros a medias.
+            """
             nonlocal written_files, batch_started
             if not batch:
                 return
             data = bytes(batch)
+            dest = video / f"{written_files + 1:06d}.m4s"
+            tmp = dest.with_name(dest.name + ".part")
+
+            def _write() -> None:
+                tmp.write_bytes(data)
+                os.replace(tmp, dest)
+
+            loop = asyncio.get_running_loop()
+            write_future = loop.run_in_executor(None, _write)
+            try:
+                await asyncio.shield(write_future)
+            except asyncio.CancelledError:
+                try:
+                    await write_future
+                except Exception:
+                    pass
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
+            except BaseException:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
             batch.clear()
             written_files += 1
             batch_started = 0.0
-            await asyncio.to_thread((video / f"{written_files:06d}.m4s").write_bytes, data)
 
         def stage(init: bytes, key: str | None) -> None:
             """Deja un inicio pendiente hasta que llegue el primer fragmento que le toca."""
@@ -375,10 +436,19 @@ class AmateurTVPlatform(BasePlatform):
             client: EasyStreamClient | None = None
             got = 0
             try:
-                edge_url, token = await self._viewer_ref(username)
-                client = EasyStreamClient(self.session, edge_url, token, sub, headers,
-                                          media_timeout=media_timeout)
-                access = await client.connect()
+                async def _setup():
+                    nonlocal client
+                    edge_url, token = await self._viewer_ref(username)
+                    client = EasyStreamClient(self.session, edge_url, token, sub, headers,
+                                              media_timeout=media_timeout)
+                    access = await client.connect(timeout=setup_timeout)
+                    if not access.recordable:
+                        return access
+                    init, key = await client.prepare(timeout=setup_timeout)
+                    stage(init, key)
+                    return access
+
+                access = await asyncio.wait_for(_setup(), timeout=setup_timeout)
                 if not access.recordable:
                     why = access.reason or access.media or i18n.tr("sin acceso")
                     if str(access.media or "").lower() in ("", "none"):
@@ -390,8 +460,6 @@ class AmateurTVPlatform(BasePlatform):
                             f"En directo, pero solo se puede ver {access.media}: no se puede grabar"
                         )
                     return
-                init, key = await client.prepare()
-                stage(init, key)
 
                 async def on_init(new_init: bytes, easy: EasyStreamClient = client) -> None:
                     base_init = pending_init if pending_init is not None else current_init
@@ -410,7 +478,18 @@ class AmateurTVPlatform(BasePlatform):
                         batch_started = time.monotonic()
                     batch.extend(data)
                     if len(batch) >= batch_max_bytes or time.monotonic() - batch_started >= batch_seconds:
-                        await flush_batch()
+                        try:
+                            await flush_batch()
+                        except OSError as exc:
+                            print(i18n.tr("[!] {user}: error guardando un fragmento de AmateurTV ({exc}); se reintenta",
+                                          user=username, exc=exc))
+                            await asyncio.sleep(0.5)
+                            try:
+                                await flush_batch()
+                            except OSError as exc2:
+                                print(i18n.tr("[!] {user}: no se pudo guardar la grabación de AmateurTV ({exc}); se cierra",
+                                              user=username, exc=exc2))
+                                return
             except EasyStreamError as exc:
                 text = str(exc)
                 if any(w in text for w in (
@@ -424,6 +503,20 @@ class AmateurTVPlatform(BasePlatform):
                 else:
                     print(i18n.tr("[!] {user}: conexión de AmateurTV interrumpida ({text}); se reintenta",
                                   user=username, text=text))
+            except asyncio.CancelledError:
+                raise
+            except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                raw = str(exc).strip()
+                if isinstance(exc, asyncio.TimeoutError):
+                    text = i18n.tr("tiempo de espera agotado")
+                else:
+                    text = f"{type(exc).__name__}: {raw}" if raw else type(exc).__name__
+                print(i18n.tr("[!] {user}: conexión de AmateurTV interrumpida ({text}); se reintenta",
+                              user=username, text=text))
+            except OSError as exc:
+                print(i18n.tr("[!] {user}: no se pudo guardar la grabación de AmateurTV ({exc}); se cierra",
+                              user=username, exc=exc))
+                return
             finally:
                 try:
                     await flush_batch()
@@ -432,7 +525,10 @@ class AmateurTVPlatform(BasePlatform):
                                   user=username, exc=exc))
                 finally:
                     if client is not None:
-                        await client.close()
+                        try:
+                            await client.close()
+                        except Exception:
+                            pass
             if stop_event is not None and stop_event.is_set():
                 return
             idle_rounds = 0 if got else idle_rounds + 1

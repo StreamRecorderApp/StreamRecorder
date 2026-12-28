@@ -2,6 +2,8 @@
 import asyncio
 import json
 import struct
+
+import aiohttp
 from types import SimpleNamespace
 
 from platforms import amateurtv
@@ -62,10 +64,10 @@ class _FakeClient:
     def __init__(self, *args, **kwargs):
         self.closed = False
 
-    async def connect(self):
+    async def connect(self, timeout=20):
         return Access(access="public", reason="public", media="all")
 
-    async def prepare(self):
+    async def prepare(self, timeout=20):
         return INIT_A, KEY
 
     async def close(self):
@@ -187,3 +189,107 @@ def test_muchos_fragmentos_se_agrupan_en_un_fichero(tmp_path, monkeypatch):
     files = sorted(video.glob("*.m4s"))
     assert [f.name for f in files] == ["000001.m4s"]
     assert files[0].read_bytes() == b"".join(payloads)
+
+
+def test_presupuesto_de_tiempo_encaja_antes_del_vigilante():
+    from platforms.amateurtv import _easy_timeouts
+
+    for stall in (90, 60, 45, 20):
+        setup, media = _easy_timeouts(stall)
+        # Peor caso: un intento con datos que se queda parado + dos reintentos vacíos.
+        peor = media + 2 * (setup + media) + 4.0
+        assert peor < stall, (stall, setup, media, peor)
+    assert _easy_timeouts(0)[0] + _easy_timeouts(0)[1] <= 30.0
+
+
+def test_error_de_red_al_conectar_se_reintenta(tmp_path, monkeypatch):
+    attempts = {"n": 0}
+
+    class Flaky(_FakeClient):
+        def __init__(self, *args, **kwargs):
+            self.closed = False
+
+        async def connect(self, *args, **kwargs):
+            attempts["n"] += 1
+            if attempts["n"] == 1:
+                raise aiohttp.ClientConnectionError("reset")
+            return await super().connect()
+
+    Flaky.script = [b"uno"]
+    monkeypatch.setattr(amateurtv, "EasyStreamClient", Flaky)
+    monkeypatch.setattr(amateurtv, "_retry_delay", lambda n: 0.0)
+
+    async def fake_viewer(self, username):
+        return "wss://edge", "token"
+
+    monkeypatch.setattr(AmateurTVPlatform, "_viewer_ref", fake_viewer)
+    platform = AmateurTVPlatform(None, {"stall_seconds": 90})
+    session = tmp_path / "LauGarcia-AmateurTV-2026-12-14T12_45_15+01_00"
+    asyncio.run(platform._record_easy("sub", "LauGarcia", session, asyncio.Event()))
+
+    assert attempts["n"] == 2
+    files = sorted((session / "video").glob("*.m4s"))
+    assert [f.name for f in files] == ["000001.m4s"]
+    assert files[0].read_bytes() == b"uno"
+
+
+def test_viewer_ref_tolera_respuestas_mal_formadas():
+    from platforms.easystream import EasyStreamError
+
+    p = AmateurTVPlatform(None, {})
+
+    async def bad_json(url, headers):
+        return 200, {"body": ["no-es-un-dict"]}, None
+
+    p._get_json = bad_json
+    try:
+        asyncio.run(p._viewer_ref("Modelo"))
+    except EasyStreamError:
+        pass
+    else:
+        raise AssertionError("debe lanzar EasyStreamError, no AttributeError")
+
+    async def weights(url, headers):
+        return 200, {"body": {"token": "t", "edges": [
+            {"url": "wss://a", "weight": "no-numero"}, {"url": "wss://b", "weight": 2}
+        ]}}, None
+
+    p._get_json = weights
+    assert asyncio.run(p._viewer_ref("Modelo")) == ("wss://b", "t")
+
+
+def test_timeout_de_conexion_se_reintenta_y_cierra_limpio(tmp_path, monkeypatch):
+    monkeypatch.setattr(amateurtv, "_easy_timeouts", lambda stall: (0.05, 0.03))
+    monkeypatch.setattr(amateurtv, "_retry_delay", lambda n: 0.0)
+
+    async def colgada(self, username):
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(AmateurTVPlatform, "_viewer_ref", colgada)
+    platform = AmateurTVPlatform(None, {"stall_seconds": 90})
+    session = tmp_path / "Modelo-AmateurTV-2026-12-14T12_45_15+01_00"
+    asyncio.run(platform._record_easy("sub", "Modelo", session, asyncio.Event()))
+    assert "no ofrece la emisión" in platform.unrecordable["modelo"]
+
+
+def test_fallo_al_escribir_un_lote_se_reintenta_sin_perder_datos(tmp_path, monkeypatch):
+    # Un fallo transitorio de os.replace no debe perder el lote ni crear un hueco de numeración.
+    real_replace = amateurtv.os.replace
+    calls = {"n": 0}
+
+    def flaky_replace(src, dst):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise OSError("disco lleno")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(amateurtv.os, "replace", flaky_replace)
+    big = b"A" * (4 * 1024 * 1024)
+    video = _record(tmp_path, monkeypatch, [big, b"tail"])
+
+    files = sorted(video.glob("*.m4s"))
+    assert [f.name for f in files] == ["000001.m4s", "000002.m4s"]
+    assert files[0].read_bytes() == big
+    assert files[1].read_bytes() == b"tail"
+    assert not list(video.glob("*.part"))
+    assert calls["n"] >= 2
