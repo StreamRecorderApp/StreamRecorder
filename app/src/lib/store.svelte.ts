@@ -107,7 +107,14 @@ export const covered = () => !!app.confirm || app.popup || app.palette;
 /** "usuario-Plataforma-fecha" -> { user, platform } */
 export const parseSession = (name: string) => {
   const m = name.match(/^(.+)-(Chaturbate|Stripchat|AmateurTV|CamSoda)-\d{4}-/i);
-  return m ? { user: m[1], platform: m[2] } : { user: name, platform: "" };
+  if (!m) return { user: name, platform: "" };
+  const raw = { user: m[1], platform: m[2] };
+  // El nombre de la sesión va saneado para el disco (sin `_` inicial, por ejemplo).
+  // Si la modelo está en la lista, se muestra su usuario exacto en la interfaz.
+  const canon = app.engine?.models.find(
+    (x) => sameUser(x.user, raw.user) && samePlatform(x.platform, raw.platform),
+  );
+  return canon ? { user: canon.user, platform: canon.platform } : raw;
 };
 
 /** Normaliza un usuario igual que `safe_component` del motor (para nombres de sesión). */
