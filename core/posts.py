@@ -24,7 +24,7 @@ from typing import Any
 from urllib.parse import quote, urlparse
 
 from core import filenames, i18n, models_store, profiles
-from platforms.base import RateLimited
+from platforms.base import RateLimited, _HostThrottle
 from core.names import safe_component
 
 STATE_FILE = Path(".posts_state.json")
@@ -346,15 +346,34 @@ async def _download_video(
 
 
 async def _json_get(conn, url: str, headers: dict) -> Any:
+    host = urlparse(url).netloc
+    remaining = _HostThrottle.cooldown_remaining(host)
+    if remaining > 0:
+        raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
+                                  platform="Stripchat"), retry_after=remaining)
     status: int | None = None
     try:
         async with conn.session.get(url, headers=headers, timeout=20) as resp:
-            status = resp.status
+            status = int(resp.status)
+            if status == 429:
+                headers_obj = getattr(resp, "headers", None) or {}
+                retry_after = 90.0
+                try:
+                    raw = headers_obj.get("Retry-After") or headers_obj.get("retry-after")
+                    if raw is not None:
+                        retry_after = max(5.0, min(600.0, float(raw)))
+                except (TypeError, ValueError):
+                    pass
+                _HostThrottle.set_cooldown(host, retry_after)
+                raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
+                                          platform="Stripchat"), retry_after=retry_after)
             if status == 200:
                 return await resp.json(content_type=None)
+    except RateLimited:
+        raise
     except Exception:
         status = None
-    if status in (None, 403, 429, 503):
+    if status in (None, 403, 503):
         fetch = getattr(conn, "_browser_fetch", None)
         if callable(fetch):
             try:
@@ -366,6 +385,10 @@ async def _json_get(conn, url: str, headers: dict) -> Any:
                     return json.loads(fetched[2].decode("utf-8", "replace"))
                 except ValueError:
                     return None
+            if fetched and fetched[0] == 429:
+                _HostThrottle.set_cooldown(host, 90.0)
+                raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
+                                          platform="Stripchat"), retry_after=90.0)
     return None
 
 
@@ -414,6 +437,12 @@ async def _fetch_chaturbate(conn, username: str) -> dict[str, Any]:
 
 
 async def _stripchat_json(conn, url: str, referer: str) -> Any:
+    host = "es.stripchat.com"
+    remaining = _HostThrottle.cooldown_remaining(host)
+    if remaining > 0:
+        raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
+                                  platform="Stripchat"), retry_after=remaining)
+    await _HostThrottle.wait(host, 0.4, priority=0)
     headers = {
         "User-Agent": str(conn.headers.get("User-Agent") or profiles.SEARCH_UA),
         "Accept": "application/json, text/plain, */*",

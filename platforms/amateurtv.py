@@ -16,11 +16,11 @@ import os
 from pathlib import Path
 import re
 import time
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import aiohttp
 
-from platforms.base import BasePlatform
+from platforms.base import BasePlatform, RateLimited, _HostThrottle
 from platforms.easystream import (
     EasyStreamClient, EasyStreamError, format_signature, kid_from_init,
 )
@@ -33,6 +33,9 @@ CACHE_URL = "https://www.amateur.tv/v3/readmodel/cache/show/{user}/es"
 VIEWER_TOKEN_URL = "https://www.amateur.tv/v3/readmodel/easystream/viewer-token"
 ORIGIN = "https://www.amateur.tv"
 EASY_SCHEME = "easystream://"
+ENCRYPTION_CACHE_TTL = 60.0
+VIEWER_CACHE_TTL = 60.0
+VIEWER_FIELDS = ("num_viewers", "viewers", "viewersCount", "viewerCount", "viewer_count")
 
 
 def _retry_delay(idle_rounds: int) -> float:
@@ -75,19 +78,45 @@ def _write_parts_manifest(video: Path, parts: list[dict]) -> None:
 
 class AmateurTVPlatform(BasePlatform):
     name = "AmateurTV"
+    api_min_interval = 0.4
 
-    async def _get_json(self, url: str, headers: dict) -> tuple[int | None, dict | None, Exception | None]:
-        """GET JSON con aiohttp; ante 403/429/503 o error de red reintenta con huella de navegador.
+    async def _get_json(self, url: str, headers: dict, browser_fallback: bool = True,
+                        priority: int = 10) -> tuple[int | None, dict | None, Exception | None]:
+        """GET JSON con aiohttp; ante 403/503 o error de red reintenta con huella de navegador.
 
-        Algunas redes/Cloudflare rechazan clientes de script con 403 aunque las cabeceras sean
-        las de Chrome; la sesión curl_cffi (la misma que se usa para Chaturbate) sí pasa.
+        Respeta el espaciado por host y el enfriamiento compartido ante 429. Algunas redes
+        rechazan clientes de script con 403; la sesión curl_cffi (la misma que se usa para
+        Chaturbate) sí pasa.
         """
+        host = urlsplit(url).netloc
+        remaining = _HostThrottle.cooldown_remaining(host)
+        if remaining > 0:
+            raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
+                                      platform=self.name), retry_after=remaining)
+        if self.api_min_interval > 0:
+            await _HostThrottle.wait(host, self.api_min_interval, priority=priority)
+        remaining = _HostThrottle.cooldown_remaining(host)
+        if remaining > 0:
+            raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
+                                      platform=self.name), retry_after=remaining)
         status: int | None = None
         data: dict | None = None
         error: Exception | None = None
         try:
             async with self.session.get(url, headers=headers, timeout=15) as resp:
                 status = resp.status
+                if status == 429:
+                    headers_obj = getattr(resp, "headers", None) or {}
+                    retry_after = 90.0
+                    try:
+                        raw = headers_obj.get("Retry-After") or headers_obj.get("retry-after")
+                        if raw is not None:
+                            retry_after = max(5.0, min(600.0, float(raw)))
+                    except (TypeError, ValueError):
+                        pass
+                    _HostThrottle.set_cooldown(host, retry_after)
+                    raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
+                                              platform=self.name), retry_after=retry_after)
                 if status == 200:
                     try:
                         parsed = await resp.json(content_type=None)
@@ -95,11 +124,13 @@ class AmateurTVPlatform(BasePlatform):
                             data = parsed
                     except Exception as exc:
                         error = exc
+        except RateLimited:
+            raise
         except Exception as exc:
             error = exc
         if data is not None:
             return status, data, None
-        if status is None or status in (403, 429, 503) or (status == 200 and error is not None):
+        if browser_fallback and (status is None or status in (403, 503) or (status == 200 and error is not None)):
             fallback = await self._browser_fetch(url, headers=headers, timeout=15)
             if fallback is not None:
                 b_status, _, raw = fallback
@@ -120,6 +151,12 @@ class AmateurTVPlatform(BasePlatform):
         text = str(error).strip()
         return f"{type(error).__name__}: {text}" if text else type(error).__name__
 
+    def _forget_viewers(self, key: str) -> None:
+        self.viewer_counts.pop(key, None)
+        cache = getattr(self, "_viewer_cache_at", None)
+        if isinstance(cache, dict):
+            cache.pop(key, None)
+
     async def get_stream_url(self, username: str) -> str | None:
         clean_user = username.strip().strip("/")
         headers = {
@@ -129,7 +166,7 @@ class AmateurTVPlatform(BasePlatform):
         }
         status, data, error = await self._get_json(API_URL.format(user=clean_user), headers)
         if status != 200 or not isinstance(data, dict):
-            self.viewer_counts.pop(clean_user.lower(), None)
+            self._forget_viewers(clean_user.lower())
             self.unrecordable.pop(clean_user.lower(), None)
             if status is not None and status != 200 and status != 0:
                 self._diag(clean_user, i18n.tr(
@@ -142,23 +179,37 @@ class AmateurTVPlatform(BasePlatform):
             return None
 
         if not isinstance(data, dict) or str(data.get("status", "")).lower() != "online":
-            self.viewer_counts.pop(clean_user.lower(), None)
+            self._forget_viewers(clean_user.lower())
             self.unrecordable.pop(clean_user.lower(), None)
             self._diag(clean_user, "")
             return None
         key = clean_user.lower()
         if data.get("isPublic") is False:
             # En privado no hay emisión pública: se explica en la ficha en vez de parecer desconectada
+            self._forget_viewers(key)
             self.unrecordable[key] = "En directo, pero está en privado: no hay emisión pública que grabar"
             self._diag(clean_user, "")
             return None
 
-        cache_status, cache_data, _cache_error = await self._get_json(
-            CACHE_URL.format(user=clean_user), headers)
-        if cache_status == 200 and isinstance(cache_data, dict):
-            self._remember_viewers(clean_user, cache_data)
+        # La ficha de la emisión a veces ya trae espectadores: si no, se pide a la API de
+        # caché como mucho una vez por minuto (no en cada sondeo de cada modelo).
+        if any(field in data for field in VIEWER_FIELDS):
+            self._remember_viewers(clean_user, data)
         else:
-            self.viewer_counts.pop(key, None)
+            vcache = getattr(self, "_viewer_cache_at", None)
+            if not isinstance(vcache, dict):
+                vcache = {}
+                self._viewer_cache_at = vcache
+            now = time.monotonic()
+            if now - float(vcache.get(key) or 0.0) >= VIEWER_CACHE_TTL:
+                vcache[key] = now
+                cache_status, cache_data, _cache_error = await self._get_json(
+                    CACHE_URL.format(user=clean_user), headers,
+                    browser_fallback=False, priority=0)
+                if cache_status == 200 and isinstance(cache_data, dict):
+                    self._remember_viewers(clean_user, cache_data)
+                else:
+                    self.viewer_counts.pop(key, None)
         sub = str((data.get("easystream") or {}).get("sub") or "").strip()
         if str(data.get("piece") or "").lower() == "easystream":
             if sub:
@@ -198,6 +249,7 @@ class AmateurTVPlatform(BasePlatform):
             self.unrecordable.pop(key, None)
             self._diag(clean_user, "")
             return url
+        self._forget_viewers(key)
         if encrypted:
             # Todas las variantes llevan cifrado sin clave pública: no se graba
             self.unrecordable[key] = "En directo, pero AmateurTV cifra la emisión sin clave pública: no se puede grabar"
@@ -542,24 +594,64 @@ class AmateurTVPlatform(BasePlatform):
             await asyncio.sleep(_retry_delay(idle_rounds))
 
     async def _fetch_text(self, url: str) -> str | None:
+        host = urlsplit(url).netloc
+        remaining = _HostThrottle.cooldown_remaining(host)
+        if remaining > 0:
+            raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
+                                      platform=self.name), retry_after=remaining)
+        if self.api_min_interval > 0:
+            await _HostThrottle.wait(host, self.api_min_interval, priority=10)
         status: int | None = None
         try:
             async with self.session.get(url, headers=self.headers, timeout=15) as resp:
                 status = resp.status
+                if status == 429:
+                    _HostThrottle.set_cooldown(host, 90.0)
+                    raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
+                                              platform=self.name), retry_after=90.0)
                 if status == 200:
                     return await resp.text()
+        except RateLimited:
+            raise
         except Exception:
             status = None
-        if status is None or status in (403, 429, 503):
+        if status is None or status in (403, 503):
             fetched = await self._browser_fetch(url, headers=self.headers, timeout=15)
             if fetched is not None and fetched[0] == 200:
                 return fetched[2].decode("utf-8", "replace")
         return None
 
+    @staticmethod
+    def _playlist_cache_key(playlist_url: str) -> str:
+        """Clave sin query: el servidor rota tokens en la URL de la misma lista."""
+        try:
+            parts = urlsplit(playlist_url)
+            return f"{parts.scheme}://{parts.netloc}{parts.path}"
+        except ValueError:
+            return playlist_url.split("?", 1)[0]
+
     async def _is_encrypted(self, playlist_url: str) -> bool | None:
         """True si la emisión lleva cifrado. Si es una playlist maestra, la clave suele ir en la
         variante, así que se mira también la primera. None si no se pudo leer la lista (red o
         bloqueo); False solo si se leyó y se puede descargar sin cifrado."""
+        key = self._playlist_cache_key(playlist_url)
+        cache = getattr(self, "_encryption_cache", None)
+        if not isinstance(cache, dict):
+            cache = {}
+            self._encryption_cache = cache
+        now = time.monotonic()
+        hit = cache.get(key)
+        if isinstance(hit, tuple) and hit[1] > now:
+            return bool(hit[0])
+
+        result = await self._probe_encrypted(playlist_url)
+        if result is not None:
+            if len(cache) > 512:
+                cache.clear()
+            cache[key] = (result, now + ENCRYPTION_CACHE_TTL)
+        return result
+
+    async def _probe_encrypted(self, playlist_url: str) -> bool | None:
         text = await self._fetch_text(playlist_url)
         if text is None:
             return None
