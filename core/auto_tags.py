@@ -1,6 +1,6 @@
 """Etiquetas automáticas de los modelos, sacadas de su perfil público.
 
-Se guardan aparte de `models.yaml` y de las etiquetas de la Biblioteca, en
+Se guardan aparte de `models.db` y de las etiquetas de la Biblioteca, en
 `auto_tags.json` dentro de la carpeta de datos: {clave del modelo: [etiquetas]}.
 Nunca pisan las etiquetas que escribe el usuario; solo se muestran y se filtran
 junto a ellas cuando la interfaz lo pide.

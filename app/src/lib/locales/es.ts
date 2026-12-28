@@ -353,7 +353,7 @@ export const es: Record<string, string> = {
   "set.ffmpegBundledNow": "Usando el ffmpeg integrado en el programa.",
   "set.ffmpegBundledHint": "Déjalo vacío para usar el ffmpeg integrado.",
   "set.ffmpegPlaceholder": "Vacío = ffmpeg integrado",
-  "set.dataDir": "Carpeta de datos (config.yaml, models.yaml):",
+  "set.dataDir": "Carpeta de datos (config.yaml, models.db):",
   "set.unsaved": "Hay cambios sin guardar",
   "set.discard": "Descartar",
   "set.save": "Guardar",

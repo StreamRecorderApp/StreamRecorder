@@ -86,7 +86,7 @@ class NvencWorker:
     def apply_settings(self, config: dict, overrides: dict | None = None) -> None:
         """Relee ajustes (se llama antes de cada render para aplicar cambios del panel).
 
-        `overrides` son los ajustes propios de una modelo (models.yaml) y pisan a los globales.
+        `overrides` son los ajustes propios de una modelo (models.db) y pisan a los globales.
         """
         st = config["settings"]
         ov = overrides if isinstance(overrides, dict) else {}

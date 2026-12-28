@@ -26,7 +26,7 @@ plataformas y la legislación de tu país.
 
 ## Qué hace
 
-- Vigila los modelos de `models.yaml` y graba cuando están en directo y en público.
+- Vigila los modelos de `models.db` y graba cuando están en directo y en público.
 - Guarda el stream en segmentos, de modo que una interrupción, un cierre inesperado o un corte de
   luz no suponga perderlo todo.
 - Une los fragmentos en un MP4, ya sea remuxeando sin recodificar o recodificando con la GPU cuando

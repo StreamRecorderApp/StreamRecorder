@@ -13,7 +13,7 @@ the first two. See [Rendering](/docs/rendering) for what happens after the strea
 
 Every `check_interval_seconds` (30 by default) the engine:
 
-1. loads `models.yaml` if it changed;
+1. loads `models.db` if it changed;
 2. skips paused models and models outside focus mode;
 3. asks the platform whether the model is live and public;
 4. starts a recording if there is room and the model is recordable;

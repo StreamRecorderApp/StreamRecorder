@@ -678,7 +678,7 @@ HTML_TEMPLATE = """<!doctype html>
             <button type="submit">Añadir</button>
           </form>
           <p class="muted" style="margin: 10px 0 0 0;">
-            Si pegas una URL completa, se detecta la plataforma automáticamente. Si ya está en <code>models.yaml</code>, te avisará.
+            Si pegas una URL completa, se detecta la plataforma automáticamente. Si ya está en <code>models.db</code>, te avisará.
           </p>
         </div>
 
@@ -2161,7 +2161,7 @@ async def _extract_nvenc_progress(
 
 
 def _find_existing_entry(platform: str, username: str) -> str | None:
-    return "models.yaml" if models_store.get_store().has(platform, username) else None
+    return "models.db" if models_store.get_store().has(platform, username) else None
 
 
 _ICON_BELL = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>'
@@ -2201,8 +2201,8 @@ def _model_state(session_mgr: SessionManager, key: str, active_sessions: list[st
 
 
 def _remove_model_everywhere(platform: str, username: str) -> list[str]:
-    """Quita el modelo de models.yaml. Devuelve de dónde se quitó."""
-    return ["models.yaml"] if models_store.get_store().remove(platform, username) else []
+    """Quita el modelo de models.db. Devuelve de dónde se quitó."""
+    return ["models.db"] if models_store.get_store().remove(platform, username) else []
 
 
 def _disk_pills_html(config_mgr: ConfigManager) -> str:
@@ -2731,7 +2731,7 @@ def create_web_app(
         for m in models_store.get_store().all():
             key = m.key
             state = _model_state(session_mgr, key, active_sessions)
-            combined.append((m.platform, m.username, "models.yaml", state))
+            combined.append((m.platform, m.username, "models.db", state))
 
         combined.sort(
             key=lambda item: (
@@ -2905,7 +2905,7 @@ def create_web_app(
         except ValueError:
             raise web.HTTPFound("/?msg_type=warn&msg=" + quote(i18n.tr("Nombre de usuario o plataforma no válido")))
 
-        msg = i18n.tr("Añadido {username} ({platform}) a models.yaml.", username=username, platform=platform)
+        msg = i18n.tr("Añadido {username} ({platform}) a models.db.", username=username, platform=platform)
         raise web.HTTPFound(f"/?msg_type=ok&msg={quote(msg)}")
 
     async def recording_start(request: web.Request) -> web.Response:

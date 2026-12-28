@@ -6,8 +6,10 @@ description: Add, pause, prioritize and organize the models StreamRecorder watch
 
 # Models and platforms
 
-A model is one room on one platform. StreamRecorder stores the list in `models.yaml` and reloads
-it automatically when the file changes, so you can edit it by hand while the engine is running.
+A model is one room on one platform. StreamRecorder stores the list in a `models.db` SQLite
+database, indexed for fast lookups and per-model writes, so it scales to thousands of models.
+An existing legacy `models.yaml` is migrated automatically on first start and kept as
+`models.yaml.migrated`.
 
 ## Add a model
 
@@ -18,10 +20,8 @@ In the desktop app:
 3. Paste a room URL or type a username.
 4. If you typed only a username, choose the platform in the selector.
 
-You can also edit `models.yaml` directly, or import a YAML/JSON backup from the import/export
-button next to **Add model** in Live.
-
-You can also edit `models.yaml` directly:
+You can also import a YAML/JSON backup from the import/export button next to **Add model** in
+Live, keep a YAML backup, or edit the exported YAML and import it again. The YAML format is:
 
 ```yaml
 models:
@@ -34,20 +34,20 @@ models:
     notes: ""
 ```
 
-The app writes the file with the same structure. Save it and the engine will pick up the change
-on its next check.
+The app exports and accepts this same structure. Imported models are added to `models.db`
+immediately.
 
 ## Import and export the list
 
 In **Live**, press the **Import or export models** button next to **Add model**:
 
-- **Fill with current list** puts the whole `models.yaml` (with pauses, notifications,
+- **Fill with current list** puts the whole list as YAML (with pauses, notifications,
   priorities, tags and notes) in the text box. Copy it as a backup or to another machine.
 - Paste YAML in the text box and press **Import** to add models. Existing models are never
   changed; entries that already exist are skipped, so an import cannot undo your pauses or
   priorities.
 
-The import accepts the same shape as `models.yaml`, or a plain list of entries. It also accepts
+The import accepts the same shape as a backup YAML, or a plain list of entries. It also accepts
 JSON, since YAML is a superset of JSON.
 
 ## Fields
@@ -80,7 +80,7 @@ settings for one model:
 | `folder_per_model` | `true` or `false`. |
 | `filename_template` | Final video name template. |
 
-Empty or absent means "use the global setting". They are stored in `models.yaml` under the
+Empty or absent means "use the global setting". They are stored in `models.db` under the
 model's `settings:`. Other keys are ignored.
 
 ## URLs the app understands
@@ -163,7 +163,7 @@ A model can be:
 | **Offline** | Not live right now. |
 | **Online, not recording** | Live, but waiting for a slot or not recordable. |
 | **Recording** | The engine is capturing the stream. |
-| **Paused** | Disabled in `models.yaml`. |
+| **Paused** | Disabled in `models.db`. |
 | **Waiting** | Live, but the recording limit is full and there is no lower-priority recording to preempt. |
 | **Cannot record** | Live but private, password-protected, geo-blocked or otherwise unavailable. |
 
@@ -172,16 +172,16 @@ A model can be:
 - **Pause** keeps the model in the list but stops checking it. If the model is recording at that
   moment, the recording is closed cleanly and queued for rendering, and the model moves to
   **Paused**. **Resume** makes it watched again right away.
-- **Remove** deletes it from `models.yaml`. Existing videos are not deleted.
+- **Remove** deletes it from `models.db`. Existing videos are not deleted.
 - Deleting a video from the library does not remove the model.
 
 ## Migration from `urls.txt`
 
 Older versions kept the list in `urls.txt`. The first time the new engine starts, it creates
-`models.yaml` from `urls.txt`, `config.yaml` and `app_state.json`, and keeps the original as
+`models.db` from `urls.txt`, `config.yaml` and `app_state.json`, and keeps the original as
 `urls.txt.bak`.
 
-The migration is one-way. After it, `models.yaml` is the only source of truth.
+The migration is one-way. After it, `models.db` is the only source of truth; legacy `models.yaml` is imported once and kept as `models.yaml.migrated`.
 
 ## Public profile data
 

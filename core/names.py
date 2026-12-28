@@ -2,7 +2,7 @@
 
 El nombre de una grabación es `usuario-Plataforma-fecha` y se usa tal cual como nombre de
 archivo y de carpeta. Un usuario con `/`, `\\`, `..` o caracteres de control podría escribir
-fuera de la carpeta de grabaciones, así que todo lo que venga de fuera (models.yaml, la API,
+fuera de la carpeta de grabaciones, así que todo lo que venga de fuera (models.db, la API,
 una URL pegada a mano) pasa por aquí antes de llegar al disco.
 """
 from __future__ import annotations

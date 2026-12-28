@@ -45,7 +45,7 @@ Live, Viewer, Models, Library, Rendering, Activity, Schedule, Stats, System and 
 | `platforms/` | One adapter per platform plus the shared base class. |
 | `core/session_manager.py` | Active sessions, focus mode, recording state, render queue. |
 | `core/config_manager.py` | `config.yaml` defaults, path resolution, ffmpeg resolution. |
-| `core/models_store.py` | `models.yaml` parsing, reloading and atomic writes. |
+| `core/models_store.py` | `models.db` parsing, reloading and atomic writes. |
 | `core/encoders.py` | GPU encoder detection and flags (NVENC, AMF, QSV, VA-API, VideoToolbox) with CPU fallback. |
 | `core/nvenc_worker.py` | Remux and GPU/CPU re-encode render pipeline, output naming. |
 | `core/postprocess.py` | Merge gap, short-video discard, candidate tracking. |
@@ -104,7 +104,7 @@ in the engine.
 
 | Location | Contents |
 | --- | --- |
-| Data folder | `config.yaml`, `models.yaml`, `app_state.json`, `favorites.json`, `playlists.json`, `watched.json`, `tags.json`. |
+| Data folder | `config.yaml`, `models.db`, `app_state.json`, `favorites.json`, `playlists.json`, `watched.json`, `tags.json`. |
 | Temporary folder | One directory per active or pending session, plus render intermediates. |
 | Recordings folder | Final MP4 files, optionally one subfolder per model. |
 | App resources (Windows) | Bundled `ffmpeg.exe` and `ffprobe.exe`. |
@@ -142,4 +142,4 @@ without notice. Keep error messages specific and log the HTTP status.
 - **Local only.** No cloud, no account, no telemetry.
 - **Files are the source of truth.** The library reads the recordings folder; metadata is a
   sidecar, not a database.
-- **One model list.** `models.yaml` is the only place models live, editable by hand or by the app.
+- **One model list.** `models.db` is the only place models live, editable by hand or by the app.

@@ -1,6 +1,6 @@
 """Estado de la sesión (no es configuración): modo solo y si la grabación estaba activa.
 
-Los ajustes de cada modelo (pausado, aviso, prioridad) viven en models.yaml
+Los ajustes de cada modelo (pausado, aviso, prioridad) viven en models.db
 (core/models_store.py).
 """
 from __future__ import annotations

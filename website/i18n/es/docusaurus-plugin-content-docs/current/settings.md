@@ -301,7 +301,7 @@ Consulta [Biblioteca y estadísticas](/docs/library#automatic-cleanup).
 Las rutas nuevas se aplican a las siguientes grabaciones y renderizados. Los archivos existentes no se
 mueven.
 
-La línea **Carpeta de datos** muestra dónde están `config.yaml` y `models.yaml`. No se puede editar desde
+La línea **Carpeta de datos** muestra dónde están `config.yaml` y `models.db`. No se puede editar desde
 la aplicación; usa `STREAMRECORDER_DATA` o el modo portátil para cambiarla. Consulta
 [Instalación](/docs/install#data-folders).
 

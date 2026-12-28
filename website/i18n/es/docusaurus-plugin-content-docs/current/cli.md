@@ -23,7 +23,7 @@ python engine.py --data-dir . --port 8085
 
 | Argumento | Predeterminado | Significado |
 | --- | --- | --- |
-| `--data-dir` | Obligatorio | Carpeta que contiene `config.yaml`, `models.yaml` y archivos de estado. |
+| `--data-dir` | Obligatorio | Carpeta que contiene `config.yaml`, `models.db` y archivos de estado. |
 | `--port` | `8085` | Puerto HTTP. |
 | `--host` | `127.0.0.1` | Dirección de escucha. Usa `0.0.0.0` para llegar al panel desde otras máquinas. |
 | `--start-recording` | Desactivado | Empezar a vigilar de inmediato en lugar de esperar al estado guardado. |

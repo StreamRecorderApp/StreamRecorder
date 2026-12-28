@@ -6,6 +6,10 @@ offering an update).
 ## 0.15.0-beta.7 - 2026-12-28
 
 ### Fixed
+- Model list storage moved from a single YAML file to an indexed SQLite database (`models.db`):
+  model lookups are O(1), changes only touch one row, and lists with thousands of models no
+  longer stall the engine or panel. Existing `models.yaml` is migrated automatically once and
+  kept as `models.yaml.migrated`; YAML import/export remains available in the app.
 - Recorder robustness under rate limits and flaky CDNs: shared host cooldowns for HTTP 429
   across Chaturbate, Stripchat, AmateurTV and CamSoda; transient 5xx/WAF/invalid responses no
   longer count as the model being offline; Chaturbate offline backoff adapts to the number of

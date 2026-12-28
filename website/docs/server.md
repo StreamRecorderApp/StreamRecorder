@@ -50,7 +50,7 @@ was when closed**) so it resumes after a restart.
 
 | Volume | Contents |
 | --- | --- |
-| `./data` | `config.yaml`, `models.yaml`, engine token, temporary segments and logs. |
+| `./data` | `config.yaml`, `models.db`, engine token, temporary segments and logs. |
 | `./recordings` | Finished videos (`/recordings/StreamRecorder`). |
 
 Back up `./data` to keep your model list and settings, and `./recordings` for the videos.

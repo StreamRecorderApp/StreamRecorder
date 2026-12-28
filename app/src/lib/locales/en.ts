@@ -353,7 +353,7 @@ export const en: Record<string, string> = {
   "set.ffmpegBundledNow": "Using the ffmpeg bundled with the program.",
   "set.ffmpegBundledHint": "Leave it empty to use the bundled ffmpeg.",
   "set.ffmpegPlaceholder": "Empty = bundled ffmpeg",
-  "set.dataDir": "Data folder (config.yaml, models.yaml):",
+  "set.dataDir": "Data folder (config.yaml, models.db):",
   "set.unsaved": "Unsaved changes",
   "set.discard": "Discard",
   "set.save": "Save",

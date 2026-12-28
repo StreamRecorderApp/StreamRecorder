@@ -118,7 +118,7 @@ def parse_stream_url(raw_url: str) -> tuple[str, str] | None:
 
 
 def load_targets() -> list[dict]:
-    """Modelos vigilados, leídos de models.yaml (se recarga si se editó a mano)."""
+    """Modelos vigilados, leídos de models.db (se recarga si se editó a mano)."""
     store = models_store.get_store()
     store.reload_if_changed()
     return [model.to_target() for model in store.enabled()]
@@ -1180,11 +1180,11 @@ async def main(start_recording: bool = False, port: int = 8085, host: str = "127
     stop_event = asyncio.Event()
     temp_root = Path(config_mgr.data["paths"]["temp_dir"])
 
-    # La lista vive en models.yaml; la primera vez se migra desde urls.txt/config/app_state.json
+    # La lista vive en models.db; la primera vez se migra desde urls.txt/config/app_state.json
     store = models_store.get_store()
     if store.migrate(parse_stream_url, Path("urls.txt"), Path("app_state.json"),
                      config_mgr.get_models(enabled_only=False)):
-        print(i18n.tr("[i] Lista de modelos migrada a models.yaml (el urls.txt original queda en urls.txt.bak)"))
+        print(i18n.tr("[i] Lista de modelos migrada a la base de datos (el urls.txt original queda en urls.txt.bak)"))
 
     # Varios puestos de render; cuántos trabajan lo decide el ajuste "renders a la vez" (en vivo)
     consumer_task = asyncio.gather(*(

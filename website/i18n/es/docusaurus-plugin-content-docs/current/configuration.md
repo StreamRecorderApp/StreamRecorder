@@ -60,7 +60,7 @@ settings:
 models: []
 ```
 
-`models` es una clave heredada. La lista de modelos está en `models.yaml`; consulta
+`models` es una clave heredada. La lista de modelos está en `models.db`; consulta
 [Modelos y plataformas](/docs/models).
 
 ## Rutas
@@ -166,7 +166,7 @@ línea del mensaje no rompen el cuerpo.
 
 | Variable | La usa | Significado |
 | --- | --- | --- |
-| `STREAMRECORDER_DATA` | Aplicación de escritorio | Carpeta de datos con `config.yaml`, `models.yaml` y archivos de estado. |
+| `STREAMRECORDER_DATA` | Aplicación de escritorio | Carpeta de datos con `config.yaml`, `models.db` y archivos de estado. |
 | `STREAMRECORDER_PORT` | Aplicación de escritorio | Puerto del motor. Predeterminado `8085`. |
 | `STREAMRECORDER_ENGINE_PY` | Aplicación de escritorio | Ejecutar `engine.py` directamente en lugar del sidecar empaquetado (desarrollo). |
 | `SR_FFMPEG_DIR` | Motor | Carpeta que contiene `ffmpeg`/`ffprobe` incluidos. La define la aplicación. |
@@ -175,7 +175,7 @@ línea del mensaje no rompen el cuerpo.
 ## Cómo funciona la recarga
 
 - El motor recarga `config.yaml` antes de cada renderizado y antes de cada ciclo de vigilancia.
-- `models.yaml` se recarga cuando cambia su hora de modificación.
+- `models.db` se recarga cuando cambia su hora de modificación.
 - Los ajustes cambiados en la aplicación se escriben en disco inmediatamente después de **Guardar**.
 - Los ajustes cambiados a mano se recogen en la siguiente recarga; la aplicación puede mostrar valores
   antiguos hasta que vuelvas a abrir la vista.
@@ -187,7 +187,7 @@ línea del mensaje no rompen el cuerpo.
   o `"123"`. La aplicación los entrecomilla automáticamente al escribir el archivo.
 - Las rutas con barras invertidas en Windows pueden usar barras normales (`C:/Users/me/Videos`) para evitar
   problemas de escape.
-- Mantén `models.yaml` como la única lista de modelos. No pongas modelos en `config.yaml`.
+- Mantén `models.db` como la única lista de modelos. No pongas modelos en `config.yaml`.
 
 ## Copias de seguridad
 

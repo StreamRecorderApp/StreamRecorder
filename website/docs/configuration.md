@@ -60,7 +60,7 @@ settings:
 models: []
 ```
 
-`models` is a legacy key. The model list lives in `models.yaml`; see
+`models` is a legacy key. The model list lives in `models.db`; see
 [Models and platforms](/docs/models).
 
 ## Paths
@@ -167,7 +167,7 @@ message do not break the body.
 
 | Variable | Used by | Meaning |
 | --- | --- | --- |
-| `STREAMRECORDER_DATA` | Desktop app | Data folder with `config.yaml`, `models.yaml` and state files. |
+| `STREAMRECORDER_DATA` | Desktop app | Data folder with `config.yaml`, `models.db` and state files. |
 | `STREAMRECORDER_PORT` | Desktop app | Engine port. Default `8085`. |
 | `STREAMRECORDER_ENGINE_PY` | Desktop app | Run `engine.py` directly instead of the packaged sidecar (development). |
 | `SR_FFMPEG_DIR` | Engine | Folder containing the bundled `ffmpeg`/`ffprobe`. Set by the app. |
@@ -176,7 +176,7 @@ message do not break the body.
 ## How reloading works
 
 - The engine reloads `config.yaml` before each render and before each watch cycle.
-- `models.yaml` is reloaded when its modification time changes.
+- `models.db` is reloaded when its modification time changes.
 - Settings changed in the app are written to disk immediately after **Save**.
 - Settings changed by hand are picked up on the next reload; the app may show stale values until
   you reopen the view.
@@ -188,7 +188,7 @@ message do not break the body.
   The app quotes them automatically when it writes the file.
 - Paths with backslashes on Windows can use forward slashes (`C:/Users/me/Videos`) to avoid
   escaping issues.
-- Keep `models.yaml` as the only model list. Do not put models in `config.yaml`.
+- Keep `models.db` as the only model list. Do not put models in `config.yaml`.
 
 ## Backups
 

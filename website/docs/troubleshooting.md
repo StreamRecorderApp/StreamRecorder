@@ -243,7 +243,7 @@ Back up the data folder first. Then:
 3. Start the app. It creates a new default configuration.
 4. Re-add your paths and settings.
 
-Do not delete `models.yaml` unless you want to lose the model list. Do not delete the recordings
+Do not delete `models.db` unless you want to lose the model list. Do not delete the recordings
 folder unless you want to lose the videos.
 
 ## Get help

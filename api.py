@@ -766,7 +766,7 @@ def register_api(
                     if isinstance(value, (int, float)) and not isinstance(value, bool):
                         viewers = max(0, int(value))
             models.append({
-                "key": key, "platform": m.platform, "user": m.username, "source": "models.yaml",
+                "key": key, "platform": m.platform, "user": m.username, "source": "models.db",
                 "state": state, "paused": not m.enabled, "notify": m.notify,
                 "focus": key in session_mgr.state.focus_models,
                 "priority": m.priority,

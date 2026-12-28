@@ -88,7 +88,7 @@ Mention what you tested and on which platform.
 - Keep commits focused.
 - Use a short imperative subject, for example `Fix live viewer audio on Chaturbate`.
 - Explain the why in the body when it is not obvious.
-- Do not commit `config.yaml`, `models.yaml`, logs, recordings or personal data.
+- Do not commit `config.yaml`, `models.db`, logs, recordings or personal data.
 
 ## Platform adapters
 
