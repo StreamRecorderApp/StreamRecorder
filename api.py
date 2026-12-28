@@ -384,6 +384,125 @@ async def origin_guard(request: web.Request, handler):
     return resp
 
 
+async def _feed_easy(proc, video: Path, spawn=None) -> None:
+    """Pasa al ffmpeg los fragmentos cifrados que la grabación EasyStream va dejando.
+
+    Empieza cerca del final (no recorre horas de grabación antes de llegar al directo),
+    salta huecos de numeración y cachea parts.json para no leerlo en cada fragmento.
+    Si la emisión cambia de formato a mitad (otra capa o resolución), ffmpeg no admite
+    un segundo `moov` dentro del mismo flujo: se cierra ese proceso y `spawn` arranca
+    otro con el inicio del tramo nuevo, continuando la numeración del HLS.
+    """
+    tail_margin = 30  # ~60 s con ficheros de 2 s
+
+    def _fragment_numbers() -> list[int]:
+        numbers: list[int] = []
+        try:
+            for path in video.glob("*.m4s"):
+                try:
+                    numbers.append(int(path.stem))
+                except ValueError:
+                    continue
+        except OSError:
+            pass
+        numbers.sort()
+        return numbers
+
+    parts_cache: list[dict] = []
+    parts_checked = 0.0
+
+    async def refresh_parts() -> None:
+        nonlocal parts_cache, parts_checked
+
+        def _read() -> list[dict]:
+            manifest = video / "parts.json"
+            if not manifest.exists():
+                return []
+            try:
+                data = json.loads(manifest.read_text(encoding="utf-8"))
+                return data.get("parts") or [] if isinstance(data, dict) else []
+            except (OSError, ValueError, AttributeError, TypeError):
+                return []
+
+        parts_cache = await asyncio.to_thread(_read)
+        parts_checked = time.monotonic()
+
+    async def part_of(number: int) -> int:
+        if time.monotonic() - parts_checked >= 2.0:
+            await refresh_parts()
+        chosen = 0
+        for item in parts_cache:
+            if not isinstance(item, dict):
+                continue
+            try:
+                if int(item.get("first") or 0) <= number:
+                    chosen = int(str(item.get("init") or "000000_init.mp4")[:6])
+            except (TypeError, ValueError):
+                continue
+        return chosen
+
+    def _next_existing(after: int) -> int | None:
+        best: int | None = None
+        try:
+            for path in video.glob("*.m4s"):
+                try:
+                    number = int(path.stem)
+                except ValueError:
+                    continue
+                if number > after and (best is None or number < best):
+                    best = number
+        except OSError:
+            pass
+        return best
+
+    async def write_init(current: int) -> None:
+        init = video / (f"{current:06d}_init.mp4" if current else "000000_init.mp4")
+        for _ in range(50):
+            if init.exists():
+                break
+            await asyncio.sleep(0.2)
+        if init.exists():
+            proc.stdin.write(await asyncio.to_thread(init.read_bytes))
+            await proc.stdin.drain()
+
+    try:
+        numbers = await asyncio.to_thread(_fragment_numbers)
+        n = max(0, numbers[-1] - tail_margin) if numbers else 0
+        current = 0
+        await write_init(0)
+        while proc.returncode is None:
+            frag = video / f"{n + 1:06d}.m4s"
+            if not frag.exists():
+                nxt = await asyncio.to_thread(_next_existing, n + 1)
+                if nxt is None:
+                    await asyncio.sleep(0.3)
+                    continue
+                n = nxt - 1
+                continue
+            if spawn is not None:
+                wanted = await part_of(n + 1)
+                if wanted != current:
+                    with contextlib.suppress(Exception):
+                        proc.stdin.close()
+                    with contextlib.suppress(Exception):
+                        await asyncio.wait_for(proc.wait(), timeout=10)
+                    if proc.returncode is None:
+                        with contextlib.suppress(Exception):
+                            proc.kill()
+                    proc = await spawn(wanted)
+                    current = wanted
+                    await write_init(wanted)
+                    continue
+            proc.stdin.write(await asyncio.to_thread(frag.read_bytes))
+            await proc.stdin.drain()
+            n += 1
+    except (BrokenPipeError, ConnectionResetError, OSError):
+        pass
+    finally:
+        with contextlib.suppress(Exception):
+            proc.stdin.close()
+
+
 def register_api(
     app: web.Application,
     config_mgr: ConfigManager,
@@ -1317,71 +1436,6 @@ def register_api(
     def _remux_dir(key: str) -> Path:
         safe = re.sub(r"[^\w.-]+", "_", key)
         return Path(config_mgr.data["paths"]["temp_dir"]) / ".live" / safe
-
-    async def _feed_easy(proc, video: Path, spawn=None) -> None:
-        """Pasa al ffmpeg los fragmentos cifrados que la grabación EasyStream va dejando.
-
-        Si la emisión cambia de formato a mitad (otra capa o resolución), ffmpeg no admite
-        un segundo `moov` dentro del mismo flujo: se cierra ese proceso y `spawn` arranca
-        otro con el inicio del tramo nuevo, continuando la numeración del HLS.
-        """
-        def part_of(number: int) -> int:
-            manifest = video / "parts.json"
-            if not manifest.exists():
-                return 0
-            try:
-                parts = json.loads(manifest.read_text(encoding="utf-8")).get("parts") or []
-            except (OSError, ValueError, AttributeError):
-                return 0
-            chosen = 0
-            for item in parts:
-                try:
-                    if int(item.get("first") or 0) <= number:
-                        chosen = int(str(item.get("init") or "000000_init.mp4")[:6])
-                except (TypeError, ValueError):
-                    continue
-            return chosen
-
-        async def write_init(current: int) -> None:
-            init = video / (f"{current:06d}_init.mp4" if current else "000000_init.mp4")
-            for _ in range(50):
-                if init.exists():
-                    break
-                await asyncio.sleep(0.2)
-            if init.exists():
-                proc.stdin.write(await asyncio.to_thread(init.read_bytes))
-                await proc.stdin.drain()
-
-        try:
-            current = 0
-            await write_init(0)
-            n = 0
-            while proc.returncode is None:
-                frag = video / f"{n + 1:06d}.m4s"
-                if not frag.exists():
-                    await asyncio.sleep(0.3)
-                    continue
-                wanted = part_of(n + 1)
-                if spawn is not None and wanted != current:
-                    with contextlib.suppress(Exception):
-                        proc.stdin.close()
-                    with contextlib.suppress(Exception):
-                        await asyncio.wait_for(proc.wait(), timeout=10)
-                    if proc.returncode is None:
-                        with contextlib.suppress(Exception):
-                            proc.kill()
-                    proc = await spawn(wanted)
-                    current = wanted
-                    await write_init(wanted)
-                    continue
-                proc.stdin.write(await asyncio.to_thread(frag.read_bytes))
-                await proc.stdin.drain()
-                n += 1
-        except (BrokenPipeError, ConnectionResetError, OSError):
-            pass
-        finally:
-            with contextlib.suppress(Exception):
-                proc.stdin.close()
 
     async def _reap_remux(key: str, r: dict) -> None:
         """Cierra el ffmpeg cuando el visor deja de pedir la lista."""
