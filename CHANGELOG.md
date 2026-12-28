@@ -10,6 +10,10 @@ offering an update).
   model lookups are O(1), changes only touch one row, and lists with thousands of models no
   longer stall the engine or panel. Existing `models.yaml` is migrated automatically once and
   kept as `models.yaml.migrated`; YAML import/export remains available in the app.
+- Live detection runs bounded concurrent checks per platform (Chaturbate keeps its 2.5 s API
+  spacing), rechecks a model right after its recording ends, and gives priority/fairness to live
+  polling so background profiles/avatars do not steal Chaturbate API slots. Expired playlist
+  links renew silently and open merge gaps are logged as warnings.
 - Recorder robustness under rate limits and flaky CDNs: shared host cooldowns for HTTP 429
   across Chaturbate, Stripchat, AmateurTV and CamSoda; transient 5xx/WAF/invalid responses no
   longer count as the model being offline; Chaturbate offline backoff adapts to the number of
