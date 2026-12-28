@@ -31,6 +31,16 @@ export function mb(v: number | null): string {
   return v >= 1024 ? `${(v / 1024).toFixed(2)} GB` : `${Math.round(v)} MB`;
 }
 
+/** Espectadores: 2.3K por defecto, 2,286 si se piden exactos. */
+export function formatViewers(n: number | null | undefined, exact = false): string {
+  if (n == null || !isFinite(n) || n < 0) return "—";
+  const v = Math.round(n);
+  if (exact) return v.toLocaleString(localeTag(i18n.lang));
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  if (v >= 1000) return `${(v / 1000).toFixed(1).replace(/\.0$/, "")}K`;
+  return String(v);
+}
+
 export const platformName = (p: string) =>
   ({ chaturbate: "Chaturbate", stripchat: "Stripchat", amateurtv: "AmateurTV", camsoda: "CamSoda" })[p.toLowerCase()] ?? p;
 

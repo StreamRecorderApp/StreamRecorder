@@ -22,6 +22,7 @@ class CamSodaPlatform(BasePlatform):
                     )
                     return None
                 if resp.status != 200:
+                    self.viewer_counts.pop(clean_user.lower(), None)
                     return None
                 self.unrecordable.pop(clean_user.lower(), None)
                 data = await resp.json(content_type=None)
@@ -29,7 +30,9 @@ class CamSodaPlatform(BasePlatform):
             return None
 
         if not isinstance(data, dict):
+            self.viewer_counts.pop(clean_user.lower(), None)
             return None
+        self._remember_viewers(clean_user, data)
 
         status = str(data.get("status", "")).lower()
         if status and status not in ("online", "public", "1", "true"):

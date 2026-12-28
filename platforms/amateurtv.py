@@ -105,6 +105,7 @@ class AmateurTVPlatform(BasePlatform):
         }
         status, data, error = await self._get_json(API_URL.format(user=clean_user), headers)
         if status != 200 or not isinstance(data, dict):
+            self.viewer_counts.pop(clean_user.lower(), None)
             self.unrecordable.pop(clean_user.lower(), None)
             if status is not None and status != 200 and status != 0:
                 self._diag(clean_user, i18n.tr(
@@ -117,10 +118,12 @@ class AmateurTVPlatform(BasePlatform):
             return None
 
         if not isinstance(data, dict) or str(data.get("status", "")).lower() != "online":
+            self.viewer_counts.pop(clean_user.lower(), None)
             self.unrecordable.pop(clean_user.lower(), None)
             self._diag(clean_user, "")
             return None
         key = clean_user.lower()
+        self._remember_viewers(clean_user, data)
         if data.get("isPublic") is False:
             # En privado no hay emisión pública: se explica en la ficha en vez de parecer desconectada
             self.unrecordable[key] = "En directo, pero está en privado: no hay emisión pública que grabar"

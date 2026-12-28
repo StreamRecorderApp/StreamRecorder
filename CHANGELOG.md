@@ -14,6 +14,12 @@ offering an update).
   provides it). The app remembers what it already downloaded even if you delete the files;
   "Re-download deleted posts" downloads missing files again. Paused models and models outside
   focus mode are ignored.
+- Live view table: click any column header to sort by model, platform, status, quality, viewers
+  or priority; click again to reverse the order. Platform labels keep their colors and online
+  models show a green "Online" status.
+- Viewer counts: the Live view table shows current viewers when the platform publishes them
+  (Chaturbate). A new "Show exact viewer counts" setting switches between `2.3K` and `2,286`;
+  sorting always uses the real number.
 
 ## 0.14.8 - 2026-12-28
 

@@ -2570,7 +2570,7 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
     channel = str(form.get("update_channel", st.get("update_channel", "stable")) or "stable").lower()
     st["update_channel"] = channel if channel in ("stable", "beta") else "stable"
     for flag in ("notify_on_live", "notify_on_render", "close_to_tray", "focus_new_models",
-             "download_posts", "posts_redownload_missing"):
+             "download_posts", "posts_redownload_missing", "viewers_exact"):
         st[flag] = form.get(flag) is not None
     st["low_priority"] = form.get("low_priority") is not None
     st["record_schedule_enabled"] = form.get("record_schedule_enabled") is not None

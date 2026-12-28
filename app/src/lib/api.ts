@@ -7,6 +7,7 @@ export type Model = {
   paused: boolean; notify: boolean; focus: boolean; priority: number; reason: string | null; thumb: string | null;
   auto_tags?: string[];
   settings?: Record<string, string | boolean>;
+  viewers?: number | null;
 };
 export type RenderItem = {
   name: string; pct: number | null; label: string; elapsed_str: string; duration_str: string; is_working: boolean;
@@ -30,6 +31,7 @@ export type EngineState = {
   };
   disks: Disk[];
   log_errors: number;
+  viewers_exact?: boolean;
 };
 export type ModelStats = {
   key: string; user: string; platform: string; count: number; bytes: number; size: string;

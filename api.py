@@ -479,6 +479,7 @@ def register_api(
             return store, auto_tags.load()
 
         store, auto = await asyncio.to_thread(_load_store)
+        runtime_connectors = _main.RUNTIME.get("connectors") or {}
         models = []
         for m in store.all():
             key = m.key
@@ -488,6 +489,14 @@ def register_api(
                 latest = wp._find_latest_session_for_model(rows, m.platform, m.username)
                 if latest and thumb_by_session.get(latest) is not None:
                     thumb = f"/thumb/{wp.quote(latest)}?t={bucket}"
+            viewers = None
+            if state in ("Grabando", "En espera (límite)", "No grabable"):
+                connector = runtime_connectors.get(str(m.platform).lower())
+                counts = getattr(connector, "viewer_counts", None)
+                if isinstance(counts, dict):
+                    value = counts.get(str(m.username).lower())
+                    if isinstance(value, (int, float)) and not isinstance(value, bool):
+                        viewers = max(0, int(value))
             models.append({
                 "key": key, "platform": m.platform, "user": m.username, "source": "models.yaml",
                 "state": state, "paused": not m.enabled, "notify": m.notify,
@@ -497,6 +506,7 @@ def register_api(
                 "settings": m.settings,
                 "reason": i18n.tr(reason) if (reason := session_mgr.unrecordable.get(key)) else None,
                 "thumb": thumb,
+                "viewers": viewers,
             })
 
         # Render
@@ -569,6 +579,7 @@ def register_api(
             },
             "disks": disks,
             "log_errors": log_buffer.error_count(),
+            "viewers_exact": bool(st.get("viewers_exact", False)),
         }
 
     async def _state_producer() -> None:

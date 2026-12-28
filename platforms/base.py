@@ -150,8 +150,25 @@ class BasePlatform(ABC):
         self.last_master_variants: list[dict] = []
         # usuario (minúsculas) -> motivo por el que no se puede grabar aunque esté en directo
         self.unrecordable: dict[str, str] = {}
+        # Espectadores actuales por usuario (cuando la plataforma los publica)
+        self.viewer_counts: dict[str, int] = {}
         # la última resolución de lista maestra salió bien (para no reintentar un enlace muerto)
         self.last_resolve_ok: bool = True
+
+    def _remember_viewers(self, username: str, data: object) -> None:
+        """Guarda los espectadores si la respuesta de la plataforma los incluye."""
+        key = str(username or "").strip().lower()
+        if not key:
+            return
+        if not isinstance(data, dict):
+            self.viewer_counts.pop(key, None)
+            return
+        for field in ("num_viewers", "viewers", "viewersCount", "viewerCount", "viewer_count"):
+            value = data.get(field)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                self.viewer_counts[key] = max(0, int(value))
+                return
+        self.viewer_counts.pop(key, None)
 
     async def _api_get_json(self, url: str, headers: dict | None = None, retries: int = 3):
         """GET de una API con espaciado por host y reintentos ante 429 (demasiadas peticiones).

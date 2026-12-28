@@ -203,6 +203,10 @@
               <option value="beta">{t("set.channelBeta")}</option>
             </select></div>
           </div>
+          <div class="fld">
+            <div><b>{t("set.viewersExact")}</b><small>{t("set.viewersExactHint")}</small></div>
+            <div class="in"><button type="button" class="sw" class:on={s.viewers_exact} role="switch" aria-checked={!!s.viewers_exact} aria-label={t("set.viewersExact")} onclick={() => (s!.viewers_exact = !s!.viewers_exact)}></button></div>
+          </div>
         </section>
 
         <section id="set-rec">

@@ -192,12 +192,16 @@ def test_posts_settings_defaults_and_save(tmp_path):
     cm = ConfigManager(tmp_path / "config.yaml")
     assert cm.data["settings"]["download_posts"] is False
     assert cm.data["settings"]["posts_redownload_missing"] is False
-    wp.apply_settings_mapping(cm, {"download_posts": True, "posts_redownload_missing": True})
+    assert cm.data["settings"]["viewers_exact"] is False
+    wp.apply_settings_mapping(cm, {"download_posts": True, "posts_redownload_missing": True,
+                                   "viewers_exact": True})
     assert cm.data["settings"]["download_posts"] is True
     assert cm.data["settings"]["posts_redownload_missing"] is True
+    assert cm.data["settings"]["viewers_exact"] is True
     wp.apply_settings_mapping(cm, {})
     assert cm.data["settings"]["download_posts"] is False
     assert cm.data["settings"]["posts_redownload_missing"] is False
+    assert cm.data["settings"]["viewers_exact"] is False
 
 
 def test_posts_loop_skips_paused_out_of_focus_and_override_false(tmp_path, monkeypatch):

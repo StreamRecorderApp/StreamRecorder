@@ -17,11 +17,13 @@ class ChaturbatePlatform(BasePlatform):
         status, data = await self._api_get_json(api_url)
         key = clean_user.lower()
         if status != 200 or not isinstance(data, dict):
+            self.viewer_counts.pop(key, None)
             # 403 con motivo (sala baneada, eliminada...) se muestra en el panel
             if status == 403 and isinstance(data, dict) and data.get("detail"):
                 self.unrecordable[key] = str(data["detail"])
             return None
         self.unrecordable.pop(key, None)
+        self._remember_viewers(clean_user, data)
 
         room_status = str(data.get("room_status", "")).lower()
         hls_source = data.get("hls_source") or ""

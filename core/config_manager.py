@@ -115,6 +115,7 @@ DEFAULT_CONFIG = {
         "low_priority": True,             # motor y ffmpeg con prioridad baja (no quitan fps a juegos)
         "download_posts": False,          # descargar automáticamente posts públicos de cada modelo
         "posts_redownload_missing": False,  # volver a bajar posts borrados manualmente
+        "viewers_exact": False,            # mostrar número exacto de espectadores (si no, 2.3K)
     },
     "models": [],
 }

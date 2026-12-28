@@ -110,3 +110,17 @@ def test_nvenc_worker_applies_model_overrides(tmp_path):
     assert worker.render_mode == "nvenc"
     assert worker.codec == "hevc"
     assert worker.watermark_text == "Marca"
+
+
+def test_chaturbate_guarda_los_espectadores():
+    plat = _platform(200, {"room_status": "public", "hls_source": "https://edge.example/llhls.m3u8",
+                           "num_viewers": 1234})
+    assert asyncio.run(plat.get_stream_url("Ana")) == "https://edge.example/llhls.m3u8"
+    assert plat.viewer_counts["ana"] == 1234
+    # Si la sala deja de responder o no está pública, no se queda un número viejo
+    plat_z = _platform(200, {"room_status": "offline", "num_viewers": 0})
+    assert asyncio.run(plat_z.get_stream_url("Ana")) is None
+    assert plat_z.viewer_counts["ana"] == 0
+    plat_403 = _platform(403, {"detail": "banned"})
+    assert asyncio.run(plat_403.get_stream_url("Ana")) is None
+    assert "ana" not in plat_403.viewer_counts
