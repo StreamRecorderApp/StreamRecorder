@@ -811,18 +811,20 @@ class BasePlatform(ABC):
                     qs["preferredVideoCodec"] = ["h264"]
                 v["url"] = urlunparse(p._replace(query=urlencode(qs, doseq=True)))
 
+        audio_for_group: dict[str, str] = {}
+        for group_id, candidates in audio_groups.items():
+            default_matches = [url for is_def, url in candidates if is_def]
+            audio_for_group[group_id] = default_matches[0] if default_matches else candidates[0][1]
+        for v in variants:
+            v["audio_url"] = audio_for_group.get(str(v.get("audio_group") or ""))
+
         variants_found = list(variants)
         self.last_master_variants = variants
         ordered = self._quality_order(variants, recording_quality(self.settings))
         best = ordered[0] if ordered else {"url": master_url, "audio_group": None}
         best_video_url = best["url"]
         best_audio_group = best.get("audio_group")
-
-        audio_url: str | None = None
-        if best_audio_group and best_audio_group in audio_groups:
-            candidates = audio_groups[best_audio_group]
-            default_matches = [url for is_def, url in candidates if is_def]
-            audio_url = default_matches[0] if default_matches else candidates[0][1]
+        audio_url = audio_for_group.get(best_audio_group) if best_audio_group else None
 
         return _result(best_video_url, audio_url)
 
@@ -1563,26 +1565,50 @@ class BasePlatform(ABC):
                 attempts.append(v)
         attempts = attempts[:3]
 
-        audio_task: asyncio.Task | None = None
-        if audio_playlist_url:
-            audio_task = asyncio.create_task(
-                self._poll_playlist(
-                    playlist_url=audio_playlist_url,
-                    target_dir=audio_dir,
-                    grace_period=grace_period,
-                    poll_interval=poll_interval,
-                    stop_event=stop_event,
-                    mouflon_secret=playlist_secret,
-                )
-            )
-
         video_task: asyncio.Task | None = None
+        audio_task: asyncio.Task | None = None
         link_expired = False
+        selected_variant: dict | None = None
+        selected_audio_url: str | None = None
+
+        def _has_media_files(directory: Path) -> bool:
+            try:
+                for entry in directory.iterdir():
+                    if not entry.is_file() or "_init." in entry.name:
+                        continue
+                    if entry.suffix.lower() in (".ts", ".mp4", ".m4s"):
+                        return True
+            except OSError:
+                pass
+            return False
+
+        async def _clean_audio() -> None:
+            if audio_dir.exists():
+                for p in list(audio_dir.iterdir()):
+                    if p.is_file():
+                        try:
+                            await asyncio.to_thread(p.unlink, missing_ok=True)
+                        except OSError:
+                            pass
+
+        def _clear_audio() -> None:
+            if audio_dir.exists():
+                for p in list(audio_dir.iterdir()):
+                    if p.is_file():
+                        try:
+                            p.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+
         try:
             for i, variant in enumerate(attempts):
                 expected = ((variant["width"], variant["height"])
                             if variant.get("width") and variant.get("height") else None)
+                variant_audio_url = (
+                    variant.get("audio_url") if "audio_url" in variant else audio_playlist_url
+                )
                 poll_outcome: dict = {}
+                audio_outcome: dict = {}
                 video_task = asyncio.create_task(
                     self._poll_playlist(
                         playlist_url=variant["url"],
@@ -1595,13 +1621,85 @@ class BasePlatform(ABC):
                         mouflon_secret=playlist_secret,
                     )
                 )
-                segs = await video_task
+                audio_task = None
+                if variant_audio_url:
+                    audio_task = asyncio.create_task(
+                        self._poll_playlist(
+                            playlist_url=variant_audio_url,
+                            target_dir=audio_dir,
+                            grace_period=grace_period,
+                            poll_interval=poll_interval,
+                            stop_event=stop_event,
+                            outcome=audio_outcome,
+                            mouflon_secret=playlist_secret,
+                        )
+                    )
+
+                segs = 0
+                audio_ended_early = False
+                while True:
+                    wait_for_tasks = {video_task}
+                    if audio_task is not None:
+                        wait_for_tasks.add(audio_task)
+                    done, _ = await asyncio.wait(wait_for_tasks, return_when=asyncio.FIRST_COMPLETED)
+                    if video_task in done:
+                        segs = video_task.result()
+                        break
+                    if audio_task is not None and audio_task in done:
+                        audio_task.result()  # consume resultado/errores
+                        if stop_event is not None and stop_event.is_set():
+                            video_task.cancel()
+                            await asyncio.gather(video_task, return_exceptions=True)
+                            video_task = None
+                            break
+                        audio_ended_early = True
+                        video_task.cancel()
+                        await asyncio.gather(video_task, return_exceptions=True)
+                        video_task = None
+                        break
+
+                if audio_ended_early:
+                    # El audio terminó antes que el vídeo: se corta la sesión para renovar
+                    # ambos enlaces; se conserva solo si ya había vídeo real.
+                    if _has_media_files(video_dir):
+                        selected_variant = variant
+                        selected_audio_url = None
+                        if audio_outcome.get("expired"):
+                            link_expired = False
+                        break
+                    _clear_audio()
+                    audio_task = None
+                    if audio_outcome.get("expired") or poll_outcome.get("expired"):
+                        link_expired = True
+                        break
+                    for f in video_dir.glob("000000_init*"):
+                        f.unlink(missing_ok=True)
+                    if i + 1 < len(attempts):
+                        nxt = attempts[i + 1]
+                        nxt_q = (f'{nxt["width"]}x{nxt["height"]}' if nxt.get("height")
+                                 else f'{nxt.get("bandwidth", 0) // 1000} kbps')
+                        print(i18n.tr("[!] {session}: esa variante no dio segmentos; se prueba {quality}",
+                                      session=session_name, quality=nxt_q))
+                    continue
+
                 if segs or (stop_event is not None and stop_event.is_set()):
+                    if segs:
+                        selected_variant = variant
+                        selected_audio_url = variant_audio_url
+                    if audio_task is not None and audio_task.done():
+                        audio_task.result()
                     break
-                if poll_outcome.get("expired"):
+
+                # Nada grabado: se para el audio de esta variante y se limpia antes de probar otra
+                if audio_task is not None:
+                    if not audio_task.done():
+                        audio_task.cancel()
+                    await asyncio.gather(audio_task, return_exceptions=True)
+                    audio_task = None
+                await _clean_audio()
+                if poll_outcome.get("expired") or audio_outcome.get("expired"):
                     link_expired = True
                     break
-                # Nada grabado: se quita el inicio de este intento antes de probar otra variante
                 for f in video_dir.glob("000000_init*"):
                     f.unlink(missing_ok=True)
                 if i + 1 < len(attempts):
@@ -1610,16 +1708,16 @@ class BasePlatform(ABC):
                              else f'{nxt.get("bandwidth", 0) // 1000} kbps')
                     print(i18n.tr("[!] {session}: esa variante no dio segmentos; se prueba {quality}",
                                   session=session_name, quality=nxt_q))
-            if audio_task:
-                # La lista de vídeo puede cerrarse antes que la de audio (token caducado,
-                # variante caída): no esperar el periodo de gracia entero del audio para
-                # reabrir la sesión con un enlace nuevo.
+
+            if selected_variant is not None:
+                self.media_urls[session_name] = (selected_variant["url"], selected_audio_url)
+            if audio_task is not None and not audio_task.done():
+                # La lista de vídeo se cerró antes que la de audio (token caducado, fin de
+                # emisión): no esperar el periodo de gracia entero del audio.
                 done, _pending = await asyncio.wait({audio_task}, timeout=5.0)
                 if not done:
                     audio_task.cancel()
-                    await asyncio.gather(audio_task, return_exceptions=True)
-                else:
-                    await asyncio.gather(audio_task, return_exceptions=True)
+                await asyncio.gather(audio_task, return_exceptions=True)
         finally:
             children = [t for t in (video_task, audio_task) if t is not None]
             for t in children:

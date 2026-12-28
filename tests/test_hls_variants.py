@@ -163,3 +163,110 @@ def test_live_rewrite_mouflon_conserva_token_en_segmento():
     out = plat.live_rewrite(text, "https://cdn.example/live.m3u8")
     assert out is not None
     assert "https://cdn.example/seg_real_7.mp4?tok=zz" in out
+
+
+def test_record_stream_usa_el_audio_de_la_variante_que_funciona(tmp_path):
+    import asyncio
+    import platforms.base as base_module
+    from platforms.base import BasePlatform
+
+    calls = []
+
+    class Plat(BasePlatform):
+        def __init__(self):
+            self.headers = {}
+            self.settings = {"grace_period_seconds": 0.1, "segment_poll_seconds": 0.01}
+            self.media_urls = {}
+            self.media_variants = {}
+            self.media_secrets = {}
+            self.record_outcomes = {}
+            self.last_resolve_ok = True
+            self.last_master_variants = []
+
+        async def get_stream_url(self, username):
+            return None
+
+        async def _resolve_playlists(self, stream_url, **kwargs):
+            variants = [
+                {"url": "https://cdn/bad", "audio_url": "https://cdn/audio-bad",
+                 "width": 1280, "height": 720, "bandwidth": 1},
+                {"url": "https://cdn/good", "audio_url": "https://cdn/audio-good",
+                 "width": 640, "height": 360, "bandwidth": 1},
+            ]
+            return base_module.PlaylistResolution(
+                "https://cdn/bad", "https://cdn/audio-bad", variants, True)
+
+        async def _poll_playlist(self, playlist_url, target_dir, **kwargs):
+            calls.append(playlist_url)
+            target_dir.mkdir(parents=True, exist_ok=True)
+            if playlist_url == "https://cdn/audio-bad":
+                (target_dir / "bad.mp4").write_bytes(b"bad")
+                await asyncio.sleep(5)
+                return 1
+            if playlist_url == "https://cdn/bad":
+                await asyncio.sleep(0.02)
+                return 0
+            if playlist_url == "https://cdn/good":
+                (target_dir / "good.mp4").write_bytes(b"g")
+                return 2
+            if playlist_url == "https://cdn/audio-good":
+                (target_dir / "agood.mp4").write_bytes(b"a")
+                return 2
+            return 0
+
+    plat = Plat()
+    session = tmp_path / "Modelo-Chaturbate-2026-12-28T21_00_00+01_00"
+    asyncio.run(plat.record_stream("https://stream.example", session))
+    assert (session / "video" / "good.mp4").exists()
+    assert (session / "audio" / "agood.mp4").exists()
+    assert not (session / "audio" / "bad.mp4").exists()
+    assert plat.media_urls[session.name] == ("https://cdn/good", "https://cdn/audio-good")
+
+
+def test_record_stream_corta_si_falla_el_audio_y_conserva_video(tmp_path):
+    import asyncio
+    import time
+    import platforms.base as base_module
+    from platforms.base import BasePlatform
+
+    started_audio = asyncio.Event()
+
+    class Plat(BasePlatform):
+        def __init__(self):
+            self.headers = {}
+            self.settings = {"grace_period_seconds": 1.0, "segment_poll_seconds": 0.01}
+            self.media_urls = {}
+            self.media_variants = {}
+            self.media_secrets = {}
+            self.record_outcomes = {}
+            self.last_resolve_ok = True
+            self.last_master_variants = []
+
+        async def get_stream_url(self, username):
+            return None
+
+        async def _resolve_playlists(self, stream_url, **kwargs):
+            v = {"url": "https://cdn/v", "audio_url": "https://cdn/a",
+                 "width": 640, "height": 360, "bandwidth": 1}
+            return base_module.PlaylistResolution("https://cdn/v", "https://cdn/a", [v], True)
+
+        async def _poll_playlist(self, playlist_url, target_dir, **kwargs):
+            target_dir.mkdir(parents=True, exist_ok=True)
+            if playlist_url == "https://cdn/a":
+                started_audio.set()
+                return 0
+            (target_dir / "v.mp4").write_bytes(b"v")
+            await asyncio.sleep(5)  # el vídeo seguiría; debe cortarse al fallar el audio
+            return 1
+
+    async def run():
+        plat = Plat()
+        session = tmp_path / "Modelo-Chaturbate-2026-12-28T21_00_00+01_00"
+        t0 = time.monotonic()
+        await plat.record_stream("https://stream.example", session)
+        return time.monotonic() - t0, session, plat
+
+    elapsed, session, plat = asyncio.run(run())
+    assert elapsed < 0.6
+    assert (session / "video" / "v.mp4").exists()
+    assert plat.media_urls[session.name] == ("https://cdn/v", None)

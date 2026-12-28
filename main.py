@@ -184,12 +184,14 @@ async def record_worker(
     # El barrido de miles de fragmentos va en otro hilo: hacerlo aquí congelaba el motor
     # varios segundos y abría huecos en todas las grabaciones a la vez.
     valid_count = await asyncio.to_thread(_count_recording_segments, session_dir)
+    video_count = await asyncio.to_thread(
+        _count_recording_segments, session_dir / "video")
     outcomes = getattr(platform_connector, "record_outcomes", None)
     outcome = ""
     if isinstance(outcomes, dict):
         outcome = str(outcomes.pop(formatted_name, "") or "")
 
-    if valid_count:
+    if valid_count and video_count:
         print(i18n.tr("[>] Captura finalizada ({n} segs) -> Cola de render: {name}",
                       n=valid_count, name=formatted_name))
         await session_mgr.enqueue_render(session_dir, formatted_name)

@@ -124,3 +124,35 @@ def test_record_worker_reintenta_pronto_si_el_enlace_caduco(data_dir):
         assert not any((Path(cm.data["paths"]["temp_dir"])).glob("Modelo-Chaturbate-*"))
 
     asyncio.run(scenario())
+
+
+def test_record_worker_no_renderiza_sesion_solo_audio(data_dir):
+    import asyncio
+    from pathlib import Path
+
+    async def scenario():
+        render_queue = asyncio.Queue()
+        mgr = SessionManager(render_queue)
+        cm = ConfigManager(data_dir / "config.yaml")
+        cm.data["paths"]["temp_dir"] = str(data_dir / "temp")
+
+        class FakeConnector:
+            headers = {}
+            media_urls = {}
+            media_variants = {}
+            record_outcomes = {}
+
+            async def record_stream(self, stream_url, session_dir, stop_event=None):
+                (session_dir / "audio").mkdir(parents=True, exist_ok=True)
+                (session_dir / "audio" / "000001.mp4").write_bytes(b"audio")
+                return session_dir
+
+        await record_worker(
+            FakeConnector(), {"username": "Modelo", "platform": "Chaturbate"},
+            "http://live", cm, mgr, mgr.record_stop_event,
+        )
+        assert render_queue.empty()
+        assert "chaturbate::modelo" in mgr.check_backoff
+        assert not any(Path(cm.data["paths"]["temp_dir"]).glob("Modelo-Chaturbate-*"))
+
+    asyncio.run(scenario())
