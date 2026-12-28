@@ -350,3 +350,53 @@ def test_record_easy_conserva_motivo_previo_si_no_llegan_datos(tmp_path, monkeyp
     session = tmp_path / "LauGarcia-AmateurTV-2026-12-14T12_45_15+01_00"
     asyncio.run(platform._record_easy("sub", "LauGarcia", session, asyncio.Event()))
     assert platform.unrecordable["laugarcia"] == reason
+
+
+def test_init_and_key_respeta_key_null_explicita_en_parts_json(tmp_path):
+    import web_panel as wp
+    v = tmp_path / "video"
+    v.mkdir()
+    (v / "000000_init.mp4").write_bytes(INIT_A)
+    (v / "000000_key.bin").write_text(KEY)
+    (v / "000001_init.mp4").write_bytes(INIT_B)
+    (v / "parts.json").write_text(json.dumps({"parts": [
+        {"first": 1, "init": "000000_init.mp4", "key": "000000_key.bin"},
+        {"first": 5, "init": "000001_init.mp4", "key": None},
+    ]}))
+    init, key = wp._init_and_key_for_segment(v, v / "000006.m4s")
+    assert init.name == "000001_init.mp4"
+    assert key is None  # el tramo nuevo va sin cifrar: no hereda 000000_key.bin
+
+    init, key = wp._init_and_key_for_segment(v, v / "000002.m4s")
+    assert init.name == "000000_init.mp4"
+    assert key == v / "000000_key.bin"
+
+    # Manifiesto antiguo sin campo key: se mantiene el comportamiento clásico.
+    (v / "parts.json").write_text(json.dumps({"parts": [
+        {"first": 1, "init": "000001_init.mp4"},
+    ]}))
+    _init, key = wp._init_and_key_for_segment(v, v / "000006.m4s")
+    assert key == v / "000000_key.bin"
+
+
+def test_api_easy_part_key_file_respeta_key_null_explicita(tmp_path):
+    import api
+    v = tmp_path / "video"
+    v.mkdir()
+    (v / "000000_init.mp4").write_bytes(INIT_A)
+    (v / "000000_key.bin").write_text(KEY)
+    (v / "000001_init.mp4").write_bytes(INIT_B)
+    (v / "parts.json").write_text(json.dumps({"parts": [
+        {"first": 1, "init": "000000_init.mp4", "key": "000000_key.bin"},
+        {"first": 5, "init": "000001_init.mp4", "key": None},
+    ]}))
+    assert api._easy_part_key_file(v, 0) == v / "000000_key.bin"
+    assert api._easy_part_key_file(v, 1) is None
+    assert api._easy_part_key_file(v, 7) == v / "000000_key.bin"  # sin entrada: legado
+
+    # Un key con nombre explícito se usa tal cual, aunque exista el default anterior.
+    (v / "000001_key.bin").write_text("22" * 16)
+    (v / "parts.json").write_text(json.dumps({"parts": [
+        {"first": 1, "init": "000001_init.mp4", "key": "000001_key.bin"},
+    ]}))
+    assert api._easy_part_key_file(v, 1) == v / "000001_key.bin"

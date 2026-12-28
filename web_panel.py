@@ -1320,9 +1320,13 @@ def _init_and_key_for_segment(
                     chosen = item
             if chosen:
                 init = v_dir / str(chosen.get("init") or "")
-                key = v_dir / str(chosen["key"]) if chosen.get("key") else default_key
+                if "key" in chosen:
+                    key_name = chosen.get("key")
+                    key = v_dir / str(key_name) if key_name else None
+                else:
+                    key = default_key
                 if init.is_file() and init.stat().st_size > 0:
-                    return init, key if key.is_file() else None
+                    return init, key if key is not None and key.is_file() else None
         except (OSError, ValueError, TypeError):
             pass
     return default_init, default_key if default_key.exists() else None

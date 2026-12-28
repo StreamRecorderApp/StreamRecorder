@@ -398,6 +398,39 @@ async def origin_guard(request: web.Request, handler):
     return resp
 
 
+def _easy_part_key_file(video: Path, part: int) -> Path | None:
+    """Clave de un tramo EasyStream según `parts.json` (null explícito = sin clave)."""
+    manifest = video / "parts.json"
+    entry: dict | None = None
+    try:
+        doc = json.loads(manifest.read_text(encoding="utf-8"))
+        items = doc.get("parts") if isinstance(doc, dict) else None
+    except (OSError, ValueError, TypeError):
+        items = None
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        init = str(item.get("init") or "")
+        try:
+            prefix = int(init[:6])
+        except ValueError:
+            continue
+        if prefix == part or (part == 0 and init == "000000_init.mp4"):
+            entry = item
+    if entry is not None and "key" in entry:
+        key_name = entry.get("key")
+        if not key_name:
+            return None
+        cand = video / str(key_name)
+        return cand if cand.is_file() else None
+    if part:
+        cand = video / f"{part:06d}_key.bin"
+        if cand.is_file():
+            return cand
+    cand = video / "000000_key.bin"
+    return cand if cand.is_file() else None
+
+
 async def _feed_easy(proc, video: Path, spawn=None) -> None:
     """Pasa al ffmpeg los fragmentos cifrados que la grabación EasyStream va dejando.
 
@@ -1583,11 +1616,9 @@ def register_api(
                         segs_now = [int(m.group(1)) for p in out.iterdir()
                                     if (m := re.fullmatch(r"seg(\d+)\.ts", p.name))]
                         number = max(segs_now, default=-1) + 1
-                        key_file = video / (f"{part:06d}_key.bin" if part else "000000_key.bin")
-                        if not key_file.exists():
-                            key_file = video / "000000_key.bin"
+                        key_file = _easy_part_key_file(video, part)
                         key_hex = ((await asyncio.to_thread(key_file.read_text)).strip()
-                                   if key_file.exists() else "")
+                                   if key_file is not None else "")
                         cmd = [ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y",
                                *(["-decryption_key", key_hex] if key_hex else []),
                                "-f", "mp4", "-i", "pipe:0",
