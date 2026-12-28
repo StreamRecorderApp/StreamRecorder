@@ -171,6 +171,10 @@ async def record_worker(
         session_mgr.session_started.pop(key, None)
         session_mgr.live_urls.pop(key, None)
         session_mgr.recently_ended[key] = time.time()
+        # Si la emisión sigue en directo (p. ej. caducó el token), se vuelve a comprobar
+        # en cuanto haya turno en su plataforma para reabrirla sin esperar al backoff.
+        session_mgr.check_backoff.pop(key, None)
+        session_mgr.check_failures.pop(key, None)
         getattr(platform_connector, "media_urls", {}).pop(formatted_name, None)
         getattr(platform_connector, "media_variants", {}).pop(formatted_name, None)
         # Volver a comprobar ya los canales: si sigue en directo se reabre sin esperar al intervalo
@@ -425,6 +429,16 @@ async def orphan_recovery_loop(
             if added:
                 print(i18n.tr("[Render] Recuperadas {n} sesión(es) de temporales: {names}",
                               n=len(added), names=", ".join(added)))
+                # Las modelos de sesiones recuperadas tras un reinicio pasan primero en la
+                # siguiente comprobación: es probable que sigan en directo.
+                now_recovered = time.time()
+                for session_name in added:
+                    parsed = parse_session_name(session_name)
+                    if parsed:
+                        recovered_key = parsed[0]
+                        session_mgr.recently_ended[recovered_key] = now_recovered
+                        session_mgr.check_backoff.pop(recovered_key, None)
+                        session_mgr.check_failures.pop(recovered_key, None)
         except Exception as exc:
             print(i18n.tr("[Render] Error al revisar temporales: {exc}", exc=exc))
 
@@ -702,190 +716,294 @@ async def _wait_poll_interval(session_mgr: SessionManager, stop_event: asyncio.E
         wake_task.cancel()
 
 
+# Cuántas comprobaciones de cada plataforma pueden ir a la vez. Chaturbate va de una en
+# una porque su API bloquea si se piden demasiadas seguidas; el resto se paraleliza para
+# que un modelo del final de la lista no espere minutos.
+POLL_CONCURRENCY = {"chaturbate": 1, "stripchat": 4, "amateurtv": 3, "camsoda": 2}
+POLL_DEFAULT_CONCURRENCY = 2
+POLL_TIMEOUTS = {"chaturbate": 45.0}
+POLL_DEFAULT_TIMEOUT = 20.0
+
+
+async def _sleep_or_stop(stop_event: asyncio.Event, timeout: float) -> None:
+    try:
+        await asyncio.wait_for(stop_event.wait(), timeout=max(0.05, timeout))
+    except asyncio.TimeoutError:
+        pass
+
+
+async def _check_target(
+    model: dict,
+    connector,
+    config_mgr: ConfigManager,
+    session_mgr: SessionManager,
+    stop_event: asyncio.Event,
+    interval: float,
+) -> None:
+    """Comprueba un modelo y, si está en directo, arranca su grabación."""
+    username = model["username"]
+    platform_name = model["platform"]
+    key = model_key(platform_name, username)
+    store = models_store.get_store()
+    quality = store.get_settings(key).get("recording_quality")
+    timeout = POLL_TIMEOUTS.get(platform_name.lower(), POLL_DEFAULT_TIMEOUT)
+    try:
+        with quality_override(quality):
+            stream_url = await asyncio.wait_for(
+                connector.get_stream_url(username), timeout=timeout)
+    except RateLimited as exc:
+        now = time.time()
+        session_mgr.platform_cooldown[platform_name.lower()] = now + 90
+        session_mgr.check_backoff[key] = now + 90
+        print(i18n.tr("[!] {reason}. Se deja de comprobar {platform} un rato.",
+                      reason=describe_error(exc), platform=platform_name))
+        return
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        print(i18n.tr("[!] Error comprobando {username} ({platform}): {reason}",
+                      username=username, platform=platform_name,
+                      reason=describe_error(exc)))
+        session_mgr.check_backoff[key] = time.time() + max(30.0, interval)
+        return
+
+    if stop_event.is_set() or not session_mgr.recording_enabled:
+        return
+    allowed, _note = schedule_state(config_mgr.data["settings"], datetime.now().time())
+    if not allowed:
+        return
+    if not session_mgr.state.in_focus(key):
+        return
+
+    if stream_url:
+        session_mgr.check_backoff.pop(key, None)
+        session_mgr.check_failures.pop(key, None)
+    else:
+        fails = session_mgr.check_failures.get(key, 0) + 1
+        session_mgr.check_failures[key] = fails
+        session_mgr.check_backoff[key] = time.time() + offline_backoff(interval, fails)
+
+    reason = getattr(connector, "unrecordable", {}).get(username.strip().lower())
+    if reason:
+        if session_mgr.unrecordable.get(key) != reason:
+            print(i18n.tr("[!] {username} ({platform}): {reason}",
+                          username=username, platform=platform_name, reason=i18n.tr(reason)))
+        session_mgr.unrecordable[key] = reason
+    else:
+        session_mgr.unrecordable.pop(key, None)
+
+    if not stream_url:
+        return
+    if await session_mgr.is_recording(username, platform_name):
+        return
+    limit = int(float(config_mgr.data["settings"].get("max_concurrent_recordings", 0) or 0))
+    if limit > 0 and not _make_room(session_mgr, key, limit, username):
+        session_mgr.waiting_limit.add(key)
+        session_mgr.check_backoff[key] = time.time() + max(1.0, interval)
+        return
+    session_mgr.waiting_limit.discard(key)
+
+    if (
+        config_mgr.data["settings"].get("notify_on_live", True)
+        and store.wants_notify(key)
+    ):
+        session_mgr.notify(i18n.tr("En directo"),
+                           i18n.tr("{username} ({platform_name}) está emitiendo. Grabando.",
+                                   username=username, platform_name=platform_name),
+                           f"model:{platform_name}::{username}")
+
+    with quality_override(quality):
+        await session_mgr.register_session(
+            username=username,
+            platform=platform_name,
+            coro=record_worker(
+                platform_connector=connector,
+                model=model,
+                stream_url=stream_url,
+                config_mgr=config_mgr,
+                session_mgr=session_mgr,
+                stop_event=session_mgr.record_stop_event,
+            ),
+        )
+    session_mgr.check_backoff[key] = time.time() + max(30.0, interval)
+
+
 async def poll_loop(
     config_mgr: ConfigManager,
     session_mgr: SessionManager,
     connectors: dict,
     stop_event: asyncio.Event,
 ):
+    """Vigila los canales sin bloquearse en recorridos largos.
+
+    Cada plataforma tiene su propio cupo de comprobaciones simultáneas: Stripchat/AmateurTV
+    van en paralelo y Chaturbate sigue su ritmo (una cada ~2,5 s), pero sin que las tareas
+    de fondo de posts/perfiles le quiten turnos. Un modelo que termina de grabar se vuelve a
+    comprobar al momento (por si solo cambió el enlace) y las sesiones recuperadas tras un
+    reinicio pasan primero.
+    """
+    in_flight: dict[str, asyncio.Task] = {}
+    in_platform: dict[str, str] = {}
     last_summary = ""
+    last_disk_check = 0.0
 
-    while not stop_event.is_set():
-        config_mgr.reload()
-        interval = float(config_mgr.data["settings"].get("check_interval_seconds", 30))
-
-        if session_mgr.recording_enabled:
-            min_free = float(config_mgr.data["settings"].get("min_free_gb", 20))
-
-            def _low_disks() -> list[str]:
-                lows = []
-                for label, path in (("grabaciones", config_mgr.data["paths"]["output_dir"]), ("temporales", config_mgr.data["paths"]["temp_dir"])):
-                    gb = free_gb(path)
-                    if gb is not None and min_free > 0 and gb < min_free:
-                        lows.append(f"{drive_label(path)} ({label}): {gb:.1f} GB libres")
-                return lows
-
-            low = await asyncio.to_thread(_low_disks)
-            if low:
-                session_mgr.stop_recording(remember=False)
-                session_mgr.disk_warning = (
-                    f"Grabación pausada por poco espacio (mínimo {min_free:.0f} GB): " + "; ".join(low)
-                )
-                session_mgr.notify(i18n.tr("Poco espacio en disco"),
-                                   i18n.tr(session_mgr.disk_warning), "view:settings")
-
-        if not session_mgr.recording_enabled:
-            session_mgr.waiting_limit = set()
-            if last_summary != "paused":
-                print(i18n.tr("[~] Vigilancia y grabación en pausa (pulsa Iniciar en el panel)."))
-                last_summary = "paused"
-            await _wait_poll_interval(session_mgr, stop_event, interval)
-            continue
-
-        # Horario de grabación: fuera de la ventana no se empiezan grabaciones nuevas (las
-        # que ya están en marcha siguen hasta que la emisión termina).
-        allowed, schedule_note = schedule_state(config_mgr.data["settings"], datetime.now().time())
-        session_mgr.schedule_paused = None if allowed else schedule_note
-        if not allowed:
-            session_mgr.waiting_limit = set()
-            if last_summary != "schedule":
-                print(i18n.tr("[~] Grabación en pausa: {note}.", note=i18n.tr(schedule_note)))
-                last_summary = "schedule"
-            await _wait_poll_interval(session_mgr, stop_event, interval)
-            continue
-
-        models = load_targets()
-        session_mgr.watching_count = len(models)
-
-        active_keys = [
-            key for key, task in session_mgr.active_sessions.items() if not task.done()
-        ]
-        active_labels = [k.replace("::", " @ ") for k in active_keys]
-
-        focus = session_mgr.state.focus_models
-        if focus:
-            head = i18n.tr("[~] Modo solo: {names}",
-                           names=", ".join(sorted(k.split("::")[-1] for k in focus)))
-        else:
-            head = i18n.tr("[~] Vigilando {n} canal(es)", n=len(models))
-        summary = i18n.tr(
-            "{head} | Grabando ({n}): {names}",
-            head=head,
-            n=len(active_labels),
-            names=", ".join(active_labels) if active_labels else i18n.tr("ninguno"),
-        )
-        if summary != last_summary:
-            print(summary)
-            last_summary = summary
-
-        # Las de prioridad alta se comprueban (y ocupan hueco) antes; y las que acaban de
-        # terminar una grabación, las primeras: si siguen en directo se reabren sin esperar
-        # a recorrer los demás canales.
-        store = models_store.get_store()
-        now = time.time()
-        session_mgr.recently_ended = {
-            k: t for k, t in session_mgr.recently_ended.items() if now - t < 300
-        }
-        models.sort(key=lambda m: (
-            0 if model_key(m["platform"], m["username"]) in session_mgr.recently_ended else 1,
-            -store.get_priority(model_key(m["platform"], m["username"])),
-        ))
-        models = interleave_platforms(models)
-        limit = int(float(config_mgr.data["settings"].get("max_concurrent_recordings", 0) or 0))
-        waiting: set[str] = set()
-
-        for model in models:
-            if stop_event.is_set() or not session_mgr.recording_enabled:
-                break
-
-            username = model["username"]
-            platform_name = model["platform"]
-            connector = connectors.get(platform_name.lower())
-            m_key = model_key(platform_name, username)
-
-            if connector is None:
-                print(i18n.tr("[!] Sin conector para plataforma '{platform}' ({username})",
-                              platform=platform_name, username=username))
+    async def reap_done() -> None:
+        for key, task in list(in_flight.items()):
+            if not task.done():
                 continue
-
-            if not session_mgr.state.in_focus(m_key):
-                continue  # modo solo activo y este modelo no está incluido
-
-            # Retroceso: los modelos que llevan un rato sin directo se comprueban menos y
-            # una plataforma que ha bloqueado por exceso de peticiones descansa un poco.
-            if session_mgr.check_backoff.get(m_key, 0) > time.time():
-                continue
-            if session_mgr.platform_cooldown.get(platform_name.lower(), 0) > time.time():
-                continue
-
-            if await session_mgr.is_recording(username, platform_name):
-                continue
-
-            quality = store.get_settings(m_key).get("recording_quality")
+            in_flight.pop(key, None)
+            in_platform.pop(key, None)
             try:
-                with quality_override(quality):
-                    stream_url = await connector.get_stream_url(username)
-            except RateLimited as exc:
-                session_mgr.platform_cooldown[platform_name.lower()] = time.time() + 90
-                print(i18n.tr("[!] {reason}. Se deja de comprobar {platform} un rato.",
-                              reason=describe_error(exc), platform=platform_name))
-                continue
-            except Exception as exc:
-                print(i18n.tr("[!] Error comprobando {username} ({platform}): {reason}",
-                              username=username, platform=platform_name,
-                              reason=describe_error(exc)))
+                task.result()
+            except asyncio.CancelledError:
+                pass
+            except Exception as exc:  # _check_target ya registra lo suyo; red de seguridad
+                print(i18n.tr("[!] Error en la comprobación de {key}: {exc}", key=key, exc=exc))
+
+    try:
+        while not stop_event.is_set():
+            config_mgr.reload()
+            interval = float(config_mgr.data["settings"].get("check_interval_seconds", 30))
+            now = time.time()
+
+            if session_mgr.recording_enabled and now - last_disk_check >= 30.0:
+                last_disk_check = now
+                min_free = float(config_mgr.data["settings"].get("min_free_gb", 20))
+
+                def _low_disks() -> list[str]:
+                    lows = []
+                    for label, path in (
+                        ("grabaciones", config_mgr.data["paths"]["output_dir"]),
+                        ("temporales", config_mgr.data["paths"]["temp_dir"]),
+                    ):
+                        gb = free_gb(path)
+                        if gb is not None and min_free > 0 and gb < min_free:
+                            lows.append(f"{drive_label(path)} ({label}): {gb:.1f} GB libres")
+                    return lows
+
+                low = await asyncio.to_thread(_low_disks)
+                if low:
+                    session_mgr.stop_recording(remember=False)
+                    session_mgr.disk_warning = (
+                        f"Grabación pausada por poco espacio (mínimo {min_free:.0f} GB): "
+                        + "; ".join(low)
+                    )
+                    session_mgr.notify(i18n.tr("Poco espacio en disco"),
+                                       i18n.tr(session_mgr.disk_warning), "view:settings")
+
+            if not session_mgr.recording_enabled:
+                session_mgr.waiting_limit = set()
+                if last_summary != "paused":
+                    print(i18n.tr("[~] Vigilancia y grabación en pausa (pulsa Iniciar en el panel)."))
+                    last_summary = "paused"
+                await _sleep_or_stop(stop_event, 0.4)
                 continue
 
-            if stream_url:
-                session_mgr.check_backoff.pop(m_key, None)
-                session_mgr.check_failures.pop(m_key, None)
+            allowed, schedule_note = schedule_state(
+                config_mgr.data["settings"], datetime.now().time())
+            session_mgr.schedule_paused = None if allowed else schedule_note
+            if not allowed:
+                session_mgr.waiting_limit = set()
+                if last_summary != "schedule":
+                    print(i18n.tr("[~] Grabación en pausa: {note}.", note=i18n.tr(schedule_note)))
+                    last_summary = "schedule"
+                await _sleep_or_stop(stop_event, 0.4)
+                continue
+
+            await reap_done()
+            models = load_targets()
+            session_mgr.watching_count = len(models)
+            active_keys = {
+                key for key, task in session_mgr.active_sessions.items() if not task.done()
+            }
+            active_labels = [k.replace("::", " @ ") for k in active_keys]
+
+            focus = session_mgr.state.focus_models
+            if focus:
+                head = i18n.tr("[~] Modo solo: {names}",
+                               names=", ".join(sorted(k.split("::")[-1] for k in focus)))
             else:
-                fails = session_mgr.check_failures.get(m_key, 0) + 1
-                session_mgr.check_failures[m_key] = fails
-                session_mgr.check_backoff[m_key] = time.time() + offline_backoff(interval, fails)
+                head = i18n.tr("[~] Vigilando {n} canal(es)", n=len(models))
+            summary = i18n.tr(
+                "{head} | Grabando ({n}): {names}",
+                head=head,
+                n=len(active_labels),
+                names=", ".join(active_labels) if active_labels else i18n.tr("ninguno"),
+            )
+            if summary != last_summary:
+                print(summary)
+                last_summary = summary
 
-            reason = getattr(connector, "unrecordable", {}).get(username.strip().lower())
-            if reason:
-                if session_mgr.unrecordable.get(m_key) != reason:
-                    print(i18n.tr("[!] {username} ({platform}): {reason}",
-                                  username=username, platform=platform_name, reason=i18n.tr(reason)))
-                session_mgr.unrecordable[m_key] = reason
-            else:
-                session_mgr.unrecordable.pop(m_key, None)
+            session_mgr.recently_ended = {
+                k: t for k, t in session_mgr.recently_ended.items() if now - t < 300
+            }
+            limit = int(float(
+                config_mgr.data["settings"].get("max_concurrent_recordings", 0) or 0))
+            if limit > 0 and len(active_keys) < limit and session_mgr.waiting_limit:
+                # Se liberó un hueco: los modelos en espera vuelven a ser candidatos ya.
+                for waiting_key in list(session_mgr.waiting_limit):
+                    session_mgr.check_backoff.pop(waiting_key, None)
+                session_mgr.waiting_limit.clear()
 
-            if not stream_url:
-                continue
-
-            if limit > 0 and not _make_room(session_mgr, m_key, limit, username):
-                waiting.add(m_key)  # en directo, pero no hay hueco y no tiene más prioridad que nadie
-                continue
-
-            if (
-                config_mgr.data["settings"].get("notify_on_live", True)
-                and store.wants_notify(model_key(platform_name, username))
-            ):
-                session_mgr.notify(i18n.tr("En directo"),
-                                   i18n.tr("{username} ({platform_name}) está emitiendo. Grabando.",
-                                           username=username, platform_name=platform_name),
-                                   f"model:{platform_name}::{username}")
-
-            with quality_override(quality):
-                await session_mgr.register_session(
-                    username=username,
-                    platform=platform_name,
-                    coro=record_worker(
-                        platform_connector=connector,
-                        model=model,
-                        stream_url=stream_url,
-                        config_mgr=config_mgr,
-                        session_mgr=session_mgr,
-                        stop_event=session_mgr.record_stop_event,
-                    ),
+            store = models_store.get_store()
+            candidates: dict[str, list] = {}
+            for idx, model in enumerate(models):
+                platform_name = model["platform"]
+                platform_key = platform_name.lower()
+                username = model["username"]
+                key = model_key(platform_name, username)
+                if key in active_keys or key in in_flight:
+                    continue
+                if not session_mgr.state.in_focus(key):
+                    continue
+                if connectors.get(platform_key) is None:
+                    continue
+                if session_mgr.check_backoff.get(key, 0.0) > now:
+                    continue
+                if session_mgr.platform_cooldown.get(platform_key, 0.0) > now:
+                    continue
+                clean_key = clean_model_key(key)
+                recent = key in session_mgr.recently_ended or clean_key in session_mgr.recently_ended
+                priority = store.get_priority(key)
+                sort_key = (
+                    0 if recent else 1,
+                    -int(priority),
+                    float(session_mgr.check_backoff.get(key, 0.0)),
+                    idx,
                 )
+                candidates.setdefault(platform_key, []).append((sort_key, model, connectors[platform_key]))
 
-        if session_mgr.recording_enabled and not stop_event.is_set():
-            session_mgr.waiting_limit = waiting
-        await _wait_poll_interval(session_mgr, stop_event, interval)
+            for platform_key, entries in candidates.items():
+                if session_mgr.platform_cooldown.get(platform_key, 0.0) > time.time():
+                    continue
+                running = sum(1 for p in in_platform.values() if p == platform_key)
+                slots = POLL_CONCURRENCY.get(platform_key, POLL_DEFAULT_CONCURRENCY) - running
+                if slots <= 0:
+                    continue
+                entries.sort(key=lambda item: item[0])
+                for _sort_key, model, connector in entries[:slots]:
+                    key = model_key(model["platform"], model["username"])
+                    if key in in_flight:
+                        continue
+                    task = asyncio.create_task(
+                        _check_target(model, connector, config_mgr, session_mgr,
+                                      stop_event, interval),
+                        name=f"check:{key}",
+                    )
+                    in_flight[key] = task
+                    in_platform[key] = platform_key
+
+            if in_flight:
+                await asyncio.wait(list(in_flight.values()), timeout=0.25,
+                                   return_when=asyncio.FIRST_COMPLETED)
+            else:
+                await _sleep_or_stop(stop_event, 0.4)
+    finally:
+        pending = [task for task in in_flight.values() if not task.done()]
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
 
 
 def _make_room(session_mgr: SessionManager, key: str, limit: int, username: str) -> bool:

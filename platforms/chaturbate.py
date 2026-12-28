@@ -13,8 +13,10 @@ class ChaturbatePlatform(BasePlatform):
         clean_user = username.strip()
         api_url = f"https://chaturbate.com/api/chatvideocontext/{clean_user}/"
 
-        # RateLimited se propaga: el bucle lo registra en vez de tomarlo como "desconectada"
-        status, data = await self._api_get_json(api_url)
+        # RateLimited se propaga: el bucle lo registra en vez de tomarlo como "desconectada".
+        # Prioridad alta: es la consulta que decide si hay que grabar; las tareas de fondo
+        # (posts, perfiles, fotos) esperan su turno sin robarle huecos.
+        status, data = await self._api_get_json(api_url, priority=10)
         key = clean_user.lower()
         if status != 200 or not isinstance(data, dict):
             self.viewer_counts.pop(key, None)

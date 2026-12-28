@@ -214,13 +214,13 @@ class NvencWorker:
         closed = [g for g in gaps if g.get("closed")]
         opened = [g for g in gaps if not g.get("closed")]
         for g in opened[:8]:
-            print(i18n.tr("[!] {label}{suffix}: hueco de tiempo de {secs}s en la pista "
+            print(i18n.tr("[aviso] {label}{suffix}: hueco de tiempo de {secs}s en la pista "
                           "{track} en t={at}s sin cerrar (puede verse una pausa; no se "
                           "toca para no desincronizar el audio y el vídeo)",
                           label=label, suffix=suffix, secs=f"{g['seconds']:.2f}",
                           track=g['track'], at=f"{g['at']:.2f}"))
         if len(opened) > 8:
-            print(i18n.tr("[!] {label}{suffix}: y {n} hueco(s) de tiempo más sin cerrar",
+            print(i18n.tr("[aviso] {label}{suffix}: y {n} hueco(s) de tiempo más sin cerrar",
                           label=label, suffix=suffix, n=len(opened) - 8))
         if closed:
             tracks = ", ".join(str(t) for t in sorted({int(g["track"]) for g in closed}))

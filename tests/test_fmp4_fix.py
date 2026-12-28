@@ -159,7 +159,7 @@ def test_reporte_de_huecos_incluye_sesion_pista_y_si_se_cerro(capsys):
         {"track": 1, "seconds": 1.5, "at": 3.0, "closed": False},
     ], "audio")
     out = capsys.readouterr().out
-    assert "[!] Modelo-Chaturbate-session (audio): hueco de tiempo de 1.50s en la pista 1 " \
+    assert "[aviso] Modelo-Chaturbate-session (audio): hueco de tiempo de 1.50s en la pista 1 " \
            "en t=3.00s sin cerrar" in out
 
 

@@ -3,6 +3,22 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.15.0-beta.6 - 2026-12-28
+
+### Fixed
+- Live detection no longer crawls through every watched model serially: the poller now runs
+  bounded concurrent checks per platform (Chaturbate keeps its 2.5 s API spacing while
+  Stripchat/AmateurTV check several models in parallel), rechecks a model immediately when a
+  recording ends or its token expires, and prioritizes sessions recovered after a restart.
+  This fixes online models near the end of the list (`thecosmicgirl`, `_be11a`...) waiting
+  10-15+ minutes or not being recorded.
+- Background loops (posts, profiles/avatars) no longer steal Chaturbate API rate-limit slots
+  from live detection: the host throttle now supports priorities and fairness (background
+  work still gets a turn after 30 s), and profile page fetches are throttled separately.
+- Expired playlist links during recording now renew silently instead of logging a warning on
+  the first 403/404, and an open time gap found when merging is logged as a warning (`[aviso]`)
+  like closed gaps, not as an error.
+
 ## 0.15.0-beta.5 - 2026-12-28
 
 ### Fixed

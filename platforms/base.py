@@ -185,19 +185,58 @@ def recording_quality(settings: dict) -> str:
 
 
 class _HostThrottle:
-    """Espaciado mínimo entre peticiones a un mismo host (compartido por toda la app)."""
+    """Espaciado mínimo entre peticiones a un mismo host (compartido por toda la app).
 
-    _state: dict[str, tuple[asyncio.Lock, list[float]]] = {}
+    Las consultas de vigilancia (prioridad alta) pasan antes que las tareas de fondo
+    (fotos, perfiles, posts). Una petición de fondo que lleva mucho esperando recibe un
+    turno igualmente para que ninguna tarea quede parada del todo.
+    """
+
+    _state: dict[tuple[int, str], dict] = {}
+    FAIR_WAIT = 30.0
 
     @classmethod
-    async def wait(cls, host: str, min_interval: float) -> None:
-        lock, last = cls._state.setdefault(host, (asyncio.Lock(), [0.0]))
-        async with lock:
-            loop = asyncio.get_running_loop()
-            delay = last[0] + min_interval - loop.time()
-            if delay > 0:
-                await asyncio.sleep(delay)
-            last[0] = loop.time()
+    async def wait(cls, host: str, min_interval: float, priority: int = 0) -> None:
+        if min_interval <= 0:
+            return
+        loop = asyncio.get_running_loop()
+        key = (id(loop), host)
+        state = cls._state.get(key)
+        if state is None:
+            state = {"cond": asyncio.Condition(), "waiters": [], "last": 0.0, "seq": 0}
+            cls._state[key] = state
+        cond = state["cond"]
+        async with cond:
+            state["seq"] += 1
+            entry = (int(priority), state["seq"], loop.time())
+            state["waiters"].append(entry)
+            try:
+                while True:
+                    now = loop.time()
+                    waiters = state["waiters"]
+                    overdue = [w for w in waiters if now - w[2] >= cls.FAIR_WAIT]
+                    if overdue:
+                        best = min(overdue, key=lambda w: (w[2], -w[0], w[1]))
+                    else:
+                        best = min(waiters, key=lambda w: (-w[0], w[1]))
+                    if best == entry:
+                        delay = state["last"] + min_interval - now
+                        if delay <= 0:
+                            state["last"] = now
+                            waiters.remove(entry)
+                            cond.notify_all()
+                            return
+                        try:
+                            await asyncio.wait_for(cond.wait(), timeout=delay)
+                        except asyncio.TimeoutError:
+                            continue
+                    else:
+                        await cond.wait()
+            except BaseException:
+                if entry in state["waiters"]:
+                    state["waiters"].remove(entry)
+                    cond.notify_all()
+                raise
 
 
 class RateLimited(Exception):
@@ -257,7 +296,8 @@ class BasePlatform(ABC):
                         return
         self.viewer_counts.pop(key, None)
 
-    async def _api_get_json(self, url: str, headers: dict | None = None, retries: int = 3):
+    async def _api_get_json(self, url: str, headers: dict | None = None, retries: int = 3,
+                            priority: int = 0):
         """GET de una API con espaciado por host y reintentos ante 429 (demasiadas peticiones).
         Devuelve (status, json|None). Lanza RateLimited si sigue bloqueando o si la respuesta
         llega corrupta (el WAF de la plataforma a veces devuelve una página mal comprimida)."""
@@ -265,7 +305,7 @@ class BasePlatform(ABC):
         backoff = 3.0
         for attempt in range(retries + 1):
             if self.api_min_interval > 0:
-                await _HostThrottle.wait(host, self.api_min_interval)
+                await _HostThrottle.wait(host, self.api_min_interval, priority)
             try:
                 async with self.session.get(url, headers=headers or self.headers, timeout=15) as resp:
                     if resp.status == 429:
@@ -918,9 +958,10 @@ class BasePlatform(ABC):
                 status, body = 0, b""
             if status != 200:
                 http_errors += 1
+                quiet_expiry = real_segments_count > 0 and status in (401, 403, 404, 410)
                 if status in (401, 403, 404, 410):
                     expired_errors += 1
-                if not playlist_fail_logged:
+                if not playlist_fail_logged and not quiet_expiry:
                     playlist_fail_logged = True
                     why = f"HTTP {status}" if status else i18n.tr("sin respuesta (red o tiempo de espera)")
                     print(i18n.tr("[aviso] {session}: la lista de {track} devolvió {why}; se reintenta",
@@ -928,7 +969,7 @@ class BasePlatform(ABC):
                 # El CDN caduca el token de la lista a mitad de una emisión larga (403/404).
                 # Seguir con la misma URL pierde hasta el periodo de gracia entero: se cierra
                 # la captura y el motor reabre la sesión enseguida con un enlace nuevo.
-                if real_segments_count > 0 and status in (401, 403, 404, 410) and expired_errors >= 2:
+                if quiet_expiry and expired_errors >= 2:
                     print(i18n.tr("[i] {session}: la lista de {track} devolvió HTTP {status}; "
                                   "se renueva el enlace de la emisión",
                                   session=session_name, track=track_label, status=status))

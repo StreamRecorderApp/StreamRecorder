@@ -420,6 +420,9 @@ async def _chaturbate(conn, user: str) -> dict:
             "Referer": "https://chaturbate.com/",
         }
         try:
+            # Esta página no pasaba por el freno del host y competía con la vigilancia.
+            from platforms.base import _HostThrottle
+            await _HostThrottle.wait("chaturbate.com/page", 4.0)
             async with conn.session.get(page_url, headers=headers, timeout=20) as resp:
                 return await resp.text(errors="ignore") if resp.status == 200 else ""
         except Exception:

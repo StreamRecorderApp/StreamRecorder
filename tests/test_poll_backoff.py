@@ -11,3 +11,115 @@ def test_offline_backoff_crece_y_se_capa():
     assert offline_backoff(30, 5) == 300
     assert offline_backoff(30, 20) == 300
     assert offline_backoff(5, 1) == 30  # nunca menos de 30 s
+
+
+def test_chaturbate_prioridad_alta_pasa_delante_de_tareas_de_fondo():
+    import platforms.base as base_module
+
+    async def run():
+        host = "throttle-test-priority"
+        throttle = base_module._HostThrottle
+        await throttle.wait(host, 0.05, priority=10)  # ocupa el primer turno
+        order = []
+
+        async def waiter(name: str, prio: int):
+            await throttle.wait(host, 0.05, priority=prio)
+            order.append(name)
+
+        low = asyncio.create_task(waiter("fondo", 0))
+        await asyncio.sleep(0)
+        high = asyncio.create_task(waiter("vigilancia", 10))
+        await asyncio.gather(low, high)
+        order.append("fin")
+        return order
+
+    order = asyncio.run(run())
+    assert order.index("vigilancia") < order.index("fondo")
+
+
+def test_peticion_de_fondo_no_se_queda_sin_turno(monkeypatch):
+    import platforms.base as base_module
+
+    async def run():
+        host = "throttle-test-fair"
+        throttle = base_module._HostThrottle
+        monkeypatch.setattr(throttle, "FAIR_WAIT", 0.03)
+        await throttle.wait(host, 0.06, priority=10)
+        order = []
+
+        async def waiter(name: str, prio: int):
+            await throttle.wait(host, 0.06, priority=prio)
+            order.append(name)
+
+        low = asyncio.create_task(waiter("fondo", 0))
+        await asyncio.sleep(0.035)  # ya lleva más de FAIR_WAIT esperando
+        high = asyncio.create_task(waiter("vigilancia", 10))
+        await asyncio.gather(low, high)
+        order.append("fin")
+        return order
+
+    order = asyncio.run(run())
+    assert order.index("fondo") < order.index("vigilancia")
+
+
+def test_poll_loop_no_bloquea_un_platform_por_otro(tmp_path, monkeypatch):
+    import asyncio
+    import time
+    from types import SimpleNamespace
+    import main
+
+    async def run():
+        models = [{"platform": "Chaturbate", "username": "cb1"}] + [
+            {"platform": "Stripchat", "username": f"s{i}"} for i in range(4)
+        ]
+        monkeypatch.setattr(main, "load_targets", lambda: models)
+
+        class Store:
+            def get_priority(self, key):
+                return 1
+
+            def get_settings(self, key):
+                return {}
+
+            def wants_notify(self, key):
+                return False
+
+        monkeypatch.setattr(main.models_store, "get_store", lambda: Store())
+        events = []
+
+        class Conn:
+            def __init__(self, delay):
+                self.delay = delay
+                self.unrecordable = {}
+
+            async def get_stream_url(self, user):
+                events.append(("start", user))
+                try:
+                    await asyncio.sleep(self.delay)
+                except asyncio.CancelledError:
+                    raise
+                events.append(("end", user))
+                return None
+
+        config = SimpleNamespace(
+            data={
+                "settings": {"check_interval_seconds": 30, "min_free_gb": 0,
+                             "max_concurrent_recordings": 0},
+                "paths": {"temp_dir": str(tmp_path), "output_dir": str(tmp_path)},
+            },
+            reload=lambda: None,
+        )
+        mgr = main.SessionManager(asyncio.Queue())
+        mgr.recording_enabled = True
+        mgr.state = SimpleNamespace(focus_models=set(), in_focus=lambda key: True)
+        connectors = {"chaturbate": Conn(5.0), "stripchat": Conn(0.01)}
+        stop = asyncio.Event()
+        task = asyncio.create_task(main.poll_loop(config, mgr, connectors, stop))
+        await asyncio.sleep(0.12)
+        stop.set()
+        await asyncio.wait_for(task, 2.0)
+        stripe_done = [u for kind, u in events if kind == "end" and u.startswith("s")]
+        assert stripe_done == ["s0", "s1", "s2", "s3"]
+        assert ("end", "cb1") not in events  # el lento no ha frenado a los demás
+
+    asyncio.run(run())
