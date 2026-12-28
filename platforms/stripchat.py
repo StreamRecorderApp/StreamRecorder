@@ -121,7 +121,8 @@ class StripchatPlatform(BasePlatform):
     async def live_playlist_url(self, stream_url: str) -> str | None:
         # Sin los parámetros Mouflon solo se recibe el anuncio, y con ellos los segmentos van
         # ofuscados: el motor hace de intermediario (ver /api/live/hls)
-        video_url, _ = await self._resolve_playlists(stream_url)
+        resolution = await self._resolve_playlists(stream_url)
+        video_url = resolution.video_url
         return video_url if video_url and video_url != stream_url else None
 
     async def record_stream(

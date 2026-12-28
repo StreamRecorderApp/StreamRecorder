@@ -286,3 +286,74 @@ def test_stripchat_429_activa_enfriamiento_y_no_es_offline():
         stripchat_module._HostThrottle._state.clear()
 
     asyncio.run(run())
+
+
+def test_resolve_playlists_resultado_por_llamada_no_se_mezcla():
+    import platforms.base as base_module
+    from platforms.base import BasePlatform
+
+    gate = None
+
+    class Plat(BasePlatform):
+        def __init__(self):
+            self.headers = {}
+            self.settings = {}
+            self._mouflon_secret = None
+
+        async def get_stream_url(self, username):
+            return None
+
+        async def _media_fetch(self, url, headers=None, timeout=20):
+            if "slow" in url:
+                await gate.wait()
+                return 403, "text/plain", b""
+            return 200, "application/vnd.apple.mpegurl", MASTER.encode()
+
+    async def run():
+        nonlocal gate
+        gate = asyncio.Event()
+        plat = Plat()
+        slow = asyncio.create_task(plat._resolve_playlists("https://edge.example/slow.m3u8"))
+        await asyncio.sleep(0)
+        fast = await plat._resolve_playlists("https://edge.example/fast.m3u8")
+        gate.set()
+        bad = await slow
+        return fast, bad
+
+    fast, bad = asyncio.run(run())
+    assert fast.ok and fast.video_url == "https://edge.example/720/index.m3u8"
+    assert not bad.ok and bad.expired
+    assert bad.video_url == "https://edge.example/slow.m3u8"
+
+
+def test_resolve_playlists_no_mezcla_secreto_mouflon():
+    import platforms.base as base_module
+    from platforms.base import BasePlatform
+
+    class Plat(BasePlatform):
+        def __init__(self):
+            self.headers = {}
+            self.settings = {}
+            self._mouflon_secret = None
+
+        async def get_stream_url(self, username):
+            return None
+
+        async def _media_fetch(self, url, headers=None, timeout=20):
+            if "uno" in url:
+                txt = "#EXTM3U" + chr(10) + "#EXT-X-MOUFLON:PSCH:1:NTK9aqcLmNFMWrpQ" + chr(10)
+            else:
+                txt = "#EXTM3U" + chr(10) + "#EXT-X-MOUFLON:PSCH:1:test" + chr(10)
+            return 200, "application/vnd.apple.mpegurl", txt.encode()
+
+    async def run():
+        plat = Plat()
+        return await asyncio.gather(
+            plat._resolve_playlists("https://edge.example/uno.m3u8"),
+            plat._resolve_playlists("https://edge.example/dos.m3u8"),
+        )
+
+    uno, dos = asyncio.run(run())
+    assert uno.ok and dos.ok
+    assert uno.mouflon_secret == base_module.KNOWN_MOUFLON_KEYS["NTK9aqcLmNFMWrpQ"]
+    assert dos.mouflon_secret == base_module.KNOWN_MOUFLON_KEYS["test"]

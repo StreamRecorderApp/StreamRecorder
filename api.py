@@ -1091,11 +1091,13 @@ def register_api(
             video_url, audio_url = fresh, None
             text = await _fetch_playlist(conn, fresh)
             if text and "#EXT-X-STREAM-INF" in text:
-                variant, audio = await conn._resolve_playlists(fresh, text)
-                if variant:
-                    video_url = variant
-                if audio:
-                    audio_url = audio
+                resolution = await conn._resolve_playlists(fresh, text)
+                if resolution.video_url:
+                    video_url = resolution.video_url
+                if resolution.audio_url:
+                    audio_url = resolution.audio_url
+                if resolution.mouflon_secret:
+                    e["mouflon_secret"] = resolution.mouflon_secret
             e["url"] = video_url
             e["audio"] = audio_url
             e["resolved"] = True
@@ -1241,14 +1243,16 @@ def register_api(
                 _live_diag(e, slot, True)
                 if "#EXT-X-STREAM-INF" in text and track == "video":
                     # Lista maestra: pasar a la mejor variante y seguir con ella
-                    variant, audio = await conn._resolve_playlists(url, text)
-                    if variant and variant != url:
-                        e["url"] = url = variant
-                    if audio:
-                        e["audio"] = audio
+                    resolution = await conn._resolve_playlists(url, text)
+                    if resolution.mouflon_secret:
+                        e["mouflon_secret"] = resolution.mouflon_secret
+                    if resolution.video_url and resolution.video_url != url:
+                        e["url"] = url = resolution.video_url
+                    if resolution.audio_url:
+                        e["audio"] = resolution.audio_url
                     await asyncio.sleep(0.3)
                     continue
-                out = conn.live_rewrite(text, url)
+                out = conn.live_rewrite(text, url, e.get("mouflon_secret"))
                 if out:
                     out = _proxy_urls(tok, out, url, request.url.origin())
                     return web.Response(text=out, content_type="application/vnd.apple.mpegurl",
@@ -1274,11 +1278,13 @@ def register_api(
             url = e["url"]
             text = await _fetch_playlist(e["connector"], url)
             if text and "#EXT-X-STREAM-INF" in text:
-                variant, audio = await e["connector"]._resolve_playlists(url, text)
-                if variant and variant != url:
-                    e["url"] = variant
+                resolution = await e["connector"]._resolve_playlists(url, text)
+                if resolution.mouflon_secret:
+                    e["mouflon_secret"] = resolution.mouflon_secret
+                if resolution.video_url and resolution.video_url != url:
+                    e["url"] = resolution.video_url
                     e["resolved"] = True
-                e["audio"] = audio or e.get("audio")
+                e["audio"] = resolution.audio_url or e.get("audio")
             elif text:
                 e["resolved"] = True
         if e.get("audio"):
@@ -1635,8 +1641,10 @@ def register_api(
                         lambda u: _fetch_playlist(connector, u), video_url, cached[1],
                     ):
                         tok = secrets.token_urlsafe(12)
+                        secret = getattr(connector, "media_secrets", {}).get(name)
                         live_proxies[tok] = {"connector": connector, "url": video_url, "key": key,
                                              "session": name,
+                                             "mouflon_secret": secret,
                                              "urls": {}, "audio": cached[1], "resolved": True}
                         while len(live_proxies) > 24:
                             live_proxies.pop(next(iter(live_proxies)))

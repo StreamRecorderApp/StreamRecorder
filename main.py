@@ -177,6 +177,7 @@ async def record_worker(
         session_mgr.check_failures.pop(key, None)
         getattr(platform_connector, "media_urls", {}).pop(formatted_name, None)
         getattr(platform_connector, "media_variants", {}).pop(formatted_name, None)
+        getattr(platform_connector, "media_secrets", {}).pop(formatted_name, None)
         # Volver a comprobar ya los canales: si sigue en directo se reabre sin esperar al intervalo
         session_mgr.wake_event.set()
 

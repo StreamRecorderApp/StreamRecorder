@@ -3,6 +3,7 @@ import asyncio
 import base64
 from concurrent.futures import Future
 from contextlib import contextmanager
+from dataclasses import dataclass
 import os
 from contextvars import ContextVar
 import hashlib
@@ -329,6 +330,22 @@ class TransientPlatformError(Exception):
     """
 
 
+@dataclass
+class PlaylistResolution:
+    """Resultado de resolver una lista maestra, propio de cada llamada (sin estado compartido)."""
+    video_url: str
+    audio_url: str | None
+    variants: list[dict]
+    ok: bool
+    expired: bool = False
+    mouflon_secret: str | None = None
+
+    def __iter__(self):
+        # Compatibilidad con `url, audio = await _resolve_playlists(...)`.
+        yield self.video_url
+        yield self.audio_url
+
+
 class BasePlatform(ABC):
     name: str = "Base"
     api_host: str = ""
@@ -362,6 +379,7 @@ class BasePlatform(ABC):
         # la última resolución de lista maestra salió bien (para no reintentar un enlace muerto)
         self.last_resolve_ok: bool = True
         self.record_outcomes: dict[str, str] = {}
+        self.media_secrets: dict[str, str] = {}
 
     def _remember_viewers(self, username: str, data: object) -> None:
         """Guarda los espectadores si la respuesta de la plataforma los incluye."""
@@ -655,23 +673,29 @@ class BasePlatform(ABC):
     async def _resolve_playlists(
         self, master_url: str, text: str | None = None, out_variants: list | None = None,
         out_result: dict | None = None,
-    ) -> tuple[str, str | None]:
-        """Resuelve la variante de vídeo de mayor resolución (el bitrate desempata) y, si existe,
-        su playlist de audio.
+    ) -> PlaylistResolution:
+        """Resuelve la variante de vídeo de mayor resolución y su playlist de audio.
 
-        Valida que sea una lista HLS válida (#EXTM3U) y gestiona esquemas anti-adblock como Mouflon.
-        Si ya se descargó la lista (`text`), no se vuelve a pedir: hay plataformas (Chaturbate)
-        que dan enlaces de un solo uso y la segunda petición devolvería 403.
-
-        Las variantes se devuelven en `out_variants` cuando se pasa una lista: el conector es
-        compartido por todas las grabaciones de la plataforma, así que `last_master_variants`
-        puede haberlo cambiado otra sesión mientras esta esperaba a la red.
+        El resultado es por llamada (no depende de atributos compartidos del conector), para
+        que dos grabaciones o el visor resolviendo a la vez no se pisen `ok`, variantes ni
+        la clave Mouflon. `last_master_variants` y `out_variants`/`out_result` se mantienen
+        como compatibilidad/diagnóstico.
         """
+        variants_found: list[dict] = []
+        expired = False
+        secret: str | None = None
+
+        def _result(video_url: str, audio_url: str | None = None, ok: bool = True) -> PlaylistResolution:
+            res = PlaylistResolution(video_url, audio_url, list(variants_found), ok, expired, secret)
+            if out_variants is not None and ok:
+                out_variants.extend(res.variants)
+            if out_result is not None:
+                out_result["ok"] = ok
+                out_result["expired"] = expired
+            return res
+
         self.last_master_variants = []
         self.last_resolve_ok = False
-        if out_result is not None:
-            out_result["ok"] = False
-            out_result["expired"] = False
         if not text:
             parsed_master = urlparse(master_url)
             headers = {
@@ -683,26 +707,23 @@ class BasePlatform(ABC):
             try:
                 status, _, body = await self._media_fetch(master_url, headers, timeout=15)
                 if status != 200:
-                    if out_result is not None and status in EXPIRED_PLAYLIST_STATUSES:
-                        out_result["expired"] = True
+                    expired = status in EXPIRED_PLAYLIST_STATUSES
                     print(i18n.tr("[!] Error HTTP {status} al solicitar master playlist: {url}",
                                   status=status, url=master_url))
-                    return (master_url, None)
+                    return _result(master_url, ok=False)
                 text = body.decode("utf-8", "replace")
             except Exception as exc:
                 print(i18n.tr("[!] Excepción de red al resolver master playlist: {exc}",
                               exc=exc))
-                return (master_url, None)
+                return _result(master_url, ok=False)
 
         if not text or "#EXTM3U" not in text:
             print(i18n.tr("[!] Respuesta no válida como HLS (#EXTM3U ausente): {url}",
                           url=master_url))
-            return (master_url, None)
+            return _result(master_url, ok=False)
         self.last_resolve_ok = True
-        if out_result is not None:
-            out_result["ok"] = True
 
-        # Detectar tokens Mouflon PSCH en master playlist
+        # Detectar tokens Mouflon PSCH en master playlist (secreto local de esta llamada)
         mouflon_schemes = re.findall(r"^#EXT-X-MOUFLON:PSCH:([^:\r\n]+):([^\r\n]+)", text, re.MULTILINE)
         matched_scheme = None
         matched_key = None
@@ -710,14 +731,16 @@ class BasePlatform(ABC):
             if key_id in KNOWN_MOUFLON_KEYS:
                 matched_scheme = scheme_ver
                 matched_key = key_id
-                self._mouflon_secret = KNOWN_MOUFLON_KEYS[key_id]
+                secret = KNOWN_MOUFLON_KEYS[key_id]
                 break
 
         if not matched_key and mouflon_schemes:
             # Fallback a la primera clave conocida si ninguna coincidió exactamente
             matched_scheme = mouflon_schemes[0][0]
             matched_key = "NTK9aqcLmNFMWrpQ"
-            self._mouflon_secret = KNOWN_MOUFLON_KEYS.get(matched_key)
+            secret = KNOWN_MOUFLON_KEYS.get(matched_key)
+        if secret:
+            self._mouflon_secret = secret
 
         if "#EXT-X-STREAM-INF" not in text:
             # No es multivariante, devolver la URL original con tokens si aplica
@@ -728,7 +751,7 @@ class BasePlatform(ABC):
                 qs["psch"] = [matched_scheme]
                 qs["pkey"] = [matched_key]
                 final_url = urlunparse(p._replace(query=urlencode(qs, doseq=True)))
-            return (final_url, None)
+            return _result(final_url)
 
         variants, audio_groups = self._parse_stream_variants(master_url, text)
 
@@ -745,9 +768,8 @@ class BasePlatform(ABC):
                     qs["preferredVideoCodec"] = ["h264"]
                 v["url"] = urlunparse(p._replace(query=urlencode(qs, doseq=True)))
 
+        variants_found = list(variants)
         self.last_master_variants = variants
-        if out_variants is not None:
-            out_variants.extend(variants)
         ordered = self._quality_order(variants, recording_quality(self.settings))
         best = ordered[0] if ordered else {"url": master_url, "audio_group": None}
         best_video_url = best["url"]
@@ -759,9 +781,10 @@ class BasePlatform(ABC):
             default_matches = [url for is_def, url in candidates if is_def]
             audio_url = default_matches[0] if default_matches else candidates[0][1]
 
-        return (best_video_url, audio_url)
+        return _result(best_video_url, audio_url)
 
-    def live_rewrite(self, text: str, playlist_url: str) -> str | None:
+    def live_rewrite(self, text: str, playlist_url: str,
+                     mouflon_secret: str | None = None) -> str | None:
         """Convierte una media playlist en una que un reproductor externo (mpv) puede seguir:
         segmentos con su dirección real (Mouflon descifrado) y rutas absolutas. None si es el
         anuncio previo o no es una lista válida."""
@@ -770,6 +793,7 @@ class BasePlatform(ABC):
         skip = ("#EXT-X-MOUFLON", "#EXT-X-PART", "#EXT-X-PRELOAD-HINT", "#EXT-X-SERVER-CONTROL",
                 "#EXT-X-RENDITION-REPORT", "#EXT-X-SKIP", "#EXT-X-PART-INF")
         out: list[str] = []
+        secret = mouflon_secret if mouflon_secret is not None else getattr(self, "_mouflon_secret", None)
         pending: str | None = None
         segments = 0
         for raw in text.splitlines():
@@ -792,8 +816,8 @@ class BasePlatform(ABC):
                 continue
             uri = pending or line
             pending = None
-            if self._mouflon_secret and ".mp4" in uri:
-                uri = self._decrypt_mouflon_v2_url(uri, self._mouflon_secret)
+            if secret and ".mp4" in uri:
+                uri = self._decrypt_mouflon_v2_url(uri, secret)
             out.append(urljoin(playlist_url, uri))
             segments += 1
         return "\n".join(out) + "\n" if segments else None
@@ -892,6 +916,7 @@ class BasePlatform(ABC):
         stop_event: asyncio.Event | None = None,
         expected_resolution: tuple[int, int] | None = None,
         outcome: dict | None = None,
+        mouflon_secret: str | None = None,
     ) -> int:
         """Descarga los segmentos de una lista. Devuelve cuántos segmentos reales bajó.
 
@@ -917,6 +942,7 @@ class BasePlatform(ABC):
             "Origin": f"{parsed_pl.scheme}://{parsed_pl.netloc}",
         }
 
+        secret = mouflon_secret if mouflon_secret is not None else getattr(self, "_mouflon_secret", None)
         states: dict[int, dict] = {}
         active: dict[int, asyncio.Task] = {}
         next_expected_seq: int | None = None
@@ -1183,9 +1209,11 @@ class BasePlatform(ABC):
 
                 # Si nos dan una master playlist (lista de calidades), pasar a la mejor variante
                 if "#EXT-X-STREAM-INF" in playlist_text:
-                    resolved, _ = await self._resolve_playlists(playlist_url, playlist_text)
-                    if resolved and resolved != playlist_url:
-                        playlist_url = resolved
+                    resolution = await self._resolve_playlists(playlist_url, playlist_text)
+                    if resolution.mouflon_secret:
+                        secret = resolution.mouflon_secret
+                    if resolution.video_url and resolution.video_url != playlist_url:
+                        playlist_url = resolution.video_url
                         parsed_pl = urlparse(playlist_url)
                         headers = {
                             **self.headers,
@@ -1238,8 +1266,8 @@ class BasePlatform(ABC):
                             cand = line.replace("#EXT-X-MOUFLON:URI:", "", 1).strip()
                             if cand and not cand.endswith("media.mp4"):
                                 processed = cand
-                                if self._mouflon_secret and ".mp4" in cand:
-                                    processed = self._decrypt_mouflon_v2_url(cand, self._mouflon_secret)
+                                if secret and ".mp4" in cand:
+                                    processed = self._decrypt_mouflon_v2_url(cand, secret)
                                 raw_entries.append((urljoin(playlist_url, processed), pending_dur))
                                 pending_dur = None
                 else:
@@ -1254,8 +1282,8 @@ class BasePlatform(ABC):
                             # ignorar sub-playlists (.m3u8) y el placeholder media.mp4
                             if cand and not cand.endswith("media.mp4") and ".m3u8" not in cand.lower():
                                 processed = cand
-                                if self._mouflon_secret and ".mp4" in cand:
-                                    processed = self._decrypt_mouflon_v2_url(cand, self._mouflon_secret)
+                                if secret and ".mp4" in cand:
+                                    processed = self._decrypt_mouflon_v2_url(cand, secret)
                                 raw_entries.append((urljoin(playlist_url, processed), pending_dur))
                                 pending_dur = None
 
@@ -1405,11 +1433,11 @@ class BasePlatform(ABC):
         audio_dir = session_dir / "audio"
         video_dir.mkdir(parents=True, exist_ok=True)
 
-        variants: list[dict] = []
-        resolve_result: dict = {}
-        video_playlist_url, audio_playlist_url = await self._resolve_playlists(
-            stream_url, out_variants=variants, out_result=resolve_result
-        )
+        resolution = await self._resolve_playlists(stream_url)
+        variants: list[dict] = list(resolution.variants)
+        video_playlist_url = resolution.video_url
+        audio_playlist_url = resolution.audio_url
+        playlist_secret = resolution.mouflon_secret
         session_name = Path(session_dir).name
         outcomes = getattr(self, "record_outcomes", None)
         if outcomes is None:
@@ -1417,9 +1445,17 @@ class BasePlatform(ABC):
             self.record_outcomes = outcomes
         outcomes.pop(session_name, None)
         self.media_urls[session_name] = (video_playlist_url, audio_playlist_url)
-        resolved_ok = resolve_result.get("ok", self.last_resolve_ok)
+        secrets = getattr(self, "media_secrets", None)
+        if secrets is None:
+            secrets = {}
+            self.media_secrets = secrets
+        if playlist_secret:
+            secrets[session_name] = playlist_secret
+        else:
+            secrets.pop(session_name, None)
+        resolved_ok = resolution.ok
         if not resolved_ok and not variants:
-            if resolve_result.get("expired"):
+            if resolution.expired:
                 outcomes[session_name] = "link_expired"
             # El enlace ya no vale (token de un solo uso o caducado): no insistir con la misma
             # URL. El motor dará un respiro al modelo y lo reintentará más tarde.
@@ -1456,6 +1492,7 @@ class BasePlatform(ABC):
                     grace_period=grace_period,
                     poll_interval=poll_interval,
                     stop_event=stop_event,
+                    mouflon_secret=playlist_secret,
                 )
             )
 
@@ -1475,6 +1512,7 @@ class BasePlatform(ABC):
                         stop_event=stop_event,
                         expected_resolution=expected,
                         outcome=poll_outcome,
+                        mouflon_secret=playlist_secret,
                     )
                 )
                 segs = await video_task
