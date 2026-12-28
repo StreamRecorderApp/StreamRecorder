@@ -3,6 +3,24 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.15.0-beta.5 - 2026-12-28
+
+### Fixed
+- Recording could stall the whole engine when many streams were active: media playlist and
+  segment downloads ran their TLS/HTTP work inside the asyncio event loop, blocking it for
+  3-11 s at a time. That made every HLS playlist refresh late and caused the massive burst of
+  continuity gaps across recordings. Media downloads now use dedicated worker threads (one
+  pool for playlists and one for segments, with per-thread curl_cffi sessions), so the event
+  loop keeps serving playlists, timers and the API even under heavy load.
+- Expired CDN links (HTTP 401/403/404/410) while recording now close the session after two
+  failed polls and reopen it with a fresh link instead of waiting the full 40 s grace period.
+  The live viewer also renews the stream link transparently and retries without showing an
+  error for a token that simply expired mid-view.
+- AmateurTV EasyStream: WebSocket keepalives/text messages no longer reset the media timeout,
+  so a stopped stream reconnects cleanly instead of being killed by the stall watchdog.
+  EasyStream fragments are now grouped into ~2 s `.m4s` files instead of writing ~30 files
+  per second, drastically reducing temporary file counts and render/startup time.
+
 ## 0.15.0-beta.4 - 2026-12-28
 
 ### Added

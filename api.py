@@ -225,6 +225,12 @@ def _live_playlist_should_abort(why: str, failures: int) -> bool:
     return failures >= 3
 
 
+def _live_playlist_expired(why: str) -> bool:
+    """True si el fallo es de un enlace caducado/agotado y conviene pedir uno nuevo."""
+    return any(why.startswith(f"HTTP {code}")
+               for code in (401, 403, 404, 410, 424))
+
+
 def _live_label(e: dict) -> str:
     """Modelo y sesión a los que pertenece un proxy del visor, para los avisos."""
     key = str(e.get("key") or "?")
@@ -937,6 +943,42 @@ def register_api(
         text, _ = await _fetch_playlist_result(conn, url)
         return text
 
+    async def _refresh_live_proxy(e: dict) -> bool:
+        """Pide un enlace nuevo para el visor cuando el CDN caduca la URL (403/404)."""
+        key = str(e.get("key") or "")
+        if key not in session_mgr.live_urls:
+            return False
+        _plat, _, user = key.partition("::")
+        conn = e["connector"]
+        lock = e.setdefault("url_lock", asyncio.Lock())
+        async with lock:
+            if time.time() - float(e.get("last_refresh", 0.0)) < 5.0:
+                return False
+            e["last_refresh"] = time.time()
+            try:
+                fresh = await asyncio.wait_for(conn.get_stream_url(user), timeout=12)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                print(i18n.tr("[i] Visor en directo ({label}): no se pudo renovar el enlace ({exc})",
+                              label=_live_label(e), exc=exc))
+                return False
+            if not fresh or str(fresh).startswith("easystream://"):
+                return False
+            video_url, audio_url = fresh, None
+            text = await _fetch_playlist(conn, fresh)
+            if text and "#EXT-X-STREAM-INF" in text:
+                variant, audio = await conn._resolve_playlists(fresh, text)
+                if variant:
+                    video_url = variant
+                if audio:
+                    audio_url = audio
+            e["url"] = video_url
+            e["audio"] = audio_url
+            e["resolved"] = True
+            e["url_version"] = int(e.get("url_version", 0)) + 1
+            return True
+
     def _schedule_live_prefetch(e: dict, conn, urls: list[str]) -> None:
         """Descarga en segundo plano los segmentos nuevos de la lista (solo CDN finitos).
 
@@ -1039,6 +1081,8 @@ def register_api(
         last_why = ""
         attempts = 0
         failures = 0
+        refreshed = 0
+        seen_version = int(e.get("url_version", 0))
         for _ in range(15):  # al empezar puede dar el anuncio unos segundos
             attempts += 1
             url = e["url"] if track == "video" else e.get("audio")
@@ -1047,6 +1091,18 @@ def register_api(
             text, why = await _fetch_playlist_result(conn, url)
             if not text:
                 last_why = why
+                if _live_playlist_expired(why) and refreshed < 2:
+                    current = int(e.get("url_version", 0))
+                    if current == seen_version:
+                        await _refresh_live_proxy(e)
+                        current = int(e.get("url_version", 0))
+                    if current != seen_version:
+                        # El enlace caducó a mitad de visionado: se reintenta con el nuevo
+                        # sin avisar de un fallo que el usuario no llega a ver.
+                        refreshed += 1
+                        seen_version = current
+                        last_why = ""
+                        continue
                 _live_diag(e, slot, False, why)
                 failures += 1
                 if _live_playlist_should_abort(why, failures):
@@ -1169,7 +1225,7 @@ def register_api(
                 })
         conn = e["connector"]
         seg = u.split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1][:60] or i18n.tr("segmento")
-        if conn._browser() is not None:
+        if bool(getattr(conn, "media_needs_browser_tls", False)) or getattr(conn, "_browser_session", None) is not None:
             # CDN que filtra por huella TLS (Chaturbate): el segmento es finito, se pide
             # entero con el cliente de navegador y se devuelve tal cual.
             try:

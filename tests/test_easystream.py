@@ -162,3 +162,24 @@ def test_has_video_distingue_video_de_solo_audio():
     from core.fmp4_fix import has_video
     assert has_video(_init())
     assert not has_video(_audio_init())
+
+
+def test_los_latidos_no_impiden_cerrar_una_emision_parada():
+    import time
+
+    class _KeepaliveWS:
+        closed = False
+
+        async def receive(self, timeout=None):
+            return SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data='{"type":"ping"}')
+
+    client = EasyStreamClient(None, "", "", "", {}, media_timeout=0.05)
+    client.init = _init()
+    client.ws = _KeepaliveWS()
+
+    async def run():
+        return [data async for data in client.frames()]
+
+    t0 = time.monotonic()
+    assert asyncio.run(run()) == []
+    assert time.monotonic() - t0 < 0.5

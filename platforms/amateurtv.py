@@ -275,6 +275,10 @@ class AmateurTVPlatform(BasePlatform):
         propio inicio en la misma carpeta y el posprocesado los une (mismo formato) o los
         guarda por separado. Antes se cerraba la sesión y un cambio de resolución dejaba
         vídeos de pocos segundos.
+
+        Los fragmentos se agrupan en ficheros de ~2 s: EasyStream manda ~30 fragmentos por
+        segundo y escribir uno por fragmento (miles de ficheros por sesión) hacía muy lento
+        el render y el arranque tras un cierre inesperado.
         """
         video = session_dir / "video"
         video.mkdir(parents=True, exist_ok=True)
@@ -284,7 +288,11 @@ class AmateurTVPlatform(BasePlatform):
             "Referer": f"https://www.amateur.tv/{username}",
             "Origin": ORIGIN,
         }
-        n = 0
+        batch_seconds = 2.0
+        batch_max_bytes = 4 * 1024 * 1024
+        written_files = 0
+        batch = bytearray()
+        batch_started = 0.0
         part = 0
         current_sig: tuple | None = None
         current_key: str | None = None
@@ -295,6 +303,17 @@ class AmateurTVPlatform(BasePlatform):
         parts: list[dict] = []
         idle_rounds = 0
         discard = False  # el servidor manda solo audio: se tira hasta que vuelva el vídeo
+
+        async def flush_batch() -> None:
+            """Vuelca los fragmentos acumulados en el siguiente .m4s (2 s o 4 MB)."""
+            nonlocal written_files, batch_started
+            if not batch:
+                return
+            data = bytes(batch)
+            batch.clear()
+            written_files += 1
+            batch_started = 0.0
+            await asyncio.to_thread((video / f"{written_files:06d}.m4s").write_bytes, data)
 
         def stage(init: bytes, key: str | None) -> None:
             """Deja un inicio pendiente hasta que llegue el primer fragmento que le toca."""
@@ -315,9 +334,13 @@ class AmateurTVPlatform(BasePlatform):
                 return not discard
             init, key = pending_init, pending_key
             sig = format_signature(init)
-            pending_init = pending_key = None
             if part and sig == current_sig and key == current_key:
+                pending_init = pending_key = None
                 return not discard
+            # Un formato nuevo (o un rato solo de audio) empieza después de guardar lo que
+            # quedaba del tramo anterior, para que ningún fragmento caiga en el tramo erróneo.
+            await flush_batch()
+            pending_init = pending_key = None
             if not has_video(init):
                 # Sin pista de vídeo no se puede unir con lo anterior (ffmpeg no encuentra
                 # el stream). Se descarta ese rato de audio y se sigue con el siguiente tramo.
@@ -337,7 +360,7 @@ class AmateurTVPlatform(BasePlatform):
             parts.append({
                 "init": f"{index:06d}_init.mp4",
                 "key": key_name,
-                "first": n + 1,
+                "first": written_files + 1,
                 "started": pending_started or time.time(),
             })
             current_sig, current_key, current_init = sig, key, init
@@ -377,9 +400,12 @@ class AmateurTVPlatform(BasePlatform):
                 async for data in client.frames(stop_event, on_init=on_init):
                     if not await start_pending_part():
                         continue  # tramo solo de audio: no se guarda
-                    n += 1
                     got += 1
-                    await asyncio.to_thread((video / f"{n:06d}.m4s").write_bytes, data)
+                    if not batch:
+                        batch_started = time.monotonic()
+                    batch.extend(data)
+                    if len(batch) >= batch_max_bytes or time.monotonic() - batch_started >= batch_seconds:
+                        await flush_batch()
             except EasyStreamError as exc:
                 text = str(exc)
                 if any(w in text for w in (
@@ -394,8 +420,14 @@ class AmateurTVPlatform(BasePlatform):
                     print(i18n.tr("[!] {user}: conexión de AmateurTV interrumpida ({text}); se reintenta",
                                   user=username, text=text))
             finally:
-                if client is not None:
-                    await client.close()
+                try:
+                    await flush_batch()
+                except OSError as exc:
+                    print(i18n.tr("[!] {user}: no se pudo guardar el último fragmento de AmateurTV ({exc})",
+                                  user=username, exc=exc))
+                finally:
+                    if client is not None:
+                        await client.close()
             if stop_event is not None and stop_event.is_set():
                 return
             idle_rounds = 0 if got else idle_rounds + 1

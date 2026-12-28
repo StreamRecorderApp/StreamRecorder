@@ -106,8 +106,12 @@ def test_el_cambio_de_formato_sigue_en_otro_tramo(tmp_path, monkeypatch):
     assert (video / "000001_init.mp4").read_bytes() == INIT_B
     assert (video / "000000_key.bin").read_text() == KEY
     assert (video / "000001_key.bin").read_text() == KEY
+    # Los fragmentos de cada tramo se agrupan en un fichero (~2 s); el cambio de formato
+    # cierra el tramo anterior antes de abrir el nuevo.
     assert [f.name for f in sorted(video.glob("*.m4s"))] == [
-        "000001.m4s", "000002.m4s", "000003.m4s"]
+        "000001.m4s", "000002.m4s"]
+    assert (video / "000001.m4s").read_bytes() == b"uno"
+    assert (video / "000002.m4s").read_bytes() == b"dostres"
     parts = json.loads((video / "parts.json").read_text())["parts"]
     assert [p["first"] for p in parts] == [1, 2]
     assert [p["init"] for p in parts] == ["000000_init.mp4", "000001_init.mp4"]
@@ -175,3 +179,11 @@ def test_el_rato_solo_de_audio_se_descarta(tmp_path, monkeypatch):
     assert [f.name for f in sorted(video.glob("*.m4s"))] == ["000001.m4s", "000002.m4s"]
     parts = json.loads((video / "parts.json").read_text())["parts"]
     assert [p["first"] for p in parts] == [1, 2]
+
+
+def test_muchos_fragmentos_se_agrupan_en_un_fichero(tmp_path, monkeypatch):
+    payloads = [bytes([65 + (i % 26)]) * 200 for i in range(30)]
+    video = _record(tmp_path, monkeypatch, payloads)
+    files = sorted(video.glob("*.m4s"))
+    assert [f.name for f in files] == ["000001.m4s"]
+    assert files[0].read_bytes() == b"".join(payloads)

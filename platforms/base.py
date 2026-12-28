@@ -1,13 +1,16 @@
 from abc import ABC, abstractmethod
 import asyncio
 import base64
+from concurrent.futures import Future
 from contextlib import contextmanager
 import os
 from contextvars import ContextVar
 import hashlib
 from pathlib import Path
+import queue
 import re
 import struct
+import threading
 import time
 from urllib.parse import parse_qs, urlencode, urljoin, urlparse, urlunparse
 import zlib
@@ -18,8 +21,10 @@ try:
     # Cliente con la huella TLS/HTTP2 de Chrome. Algunos CDN (Chaturbate) responden
     # «403 w3: Forbidden» a cualquier cliente "de script", aunque las cabeceras sean las mismas.
     from curl_cffi.requests import AsyncSession as BrowserSession
+    from curl_cffi.requests import Session as SyncBrowserSession
 except ImportError:  # sin el paquete se sigue usando aiohttp (con los CDN que no filtran)
     BrowserSession = None
+    SyncBrowserSession = None
 
 from core import i18n
 from core.fmp4_fix import init_resolution
@@ -29,6 +34,82 @@ KNOWN_MOUFLON_KEYS: dict[str, str] = {
     "NTK9aqcLmNFMWrpQ": "tOcYOap4Ty1l9Jzb",
     "test": "secret",
 }
+
+
+class _DaemonExecutor:
+    """Hilos daemon para sacar las descargas de medios del bucle de asyncio.
+
+    curl_cffi y el descifrado TLS de aiohttp corrían en el hilo del bucle: con muchas
+    grabaciones a la vez lo bloqueaban varios segundos y todas las listas HLS se quedaban
+    atrás (huecos de continuidad masivos en casi todas las sesiones). Con la red en hilos
+    propios el bucle sigue atendiendo listas, temporizadores y la API aunque haya
+    descargas pesadas, y al cerrar la app no espera a peticiones colgadas.
+    """
+
+    def __init__(self, workers: int, name: str) -> None:
+        self._q: queue.SimpleQueue = queue.SimpleQueue()
+        for i in range(workers):
+            threading.Thread(target=self._worker, name=f"{name}-{i}", daemon=True).start()
+
+    def submit(self, fn, /, *args, **kwargs) -> Future:
+        fut: Future = Future()
+        self._q.put((fut, fn, args, kwargs))
+        return fut
+
+    def _worker(self) -> None:
+        while True:
+            fut, fn, args, kwargs = self._q.get()
+            if not fut.set_running_or_notify_cancel():
+                continue
+            try:
+                result = fn(*args, **kwargs)
+            except BaseException as exc:
+                fut.set_exception(exc)
+            else:
+                fut.set_result(result)
+
+
+# Las listas van en un pool aparte: así una descarga de segmento lenta o atascada no
+# retrasa el refresco de la lista de ninguna emisión.
+MEDIA_PLAYLIST_WORKERS = 24
+MEDIA_SEGMENT_WORKERS = 32
+_MEDIA_PLAYLIST_POOL = _DaemonExecutor(MEDIA_PLAYLIST_WORKERS, "media-playlist")
+_MEDIA_SEGMENT_POOL = _DaemonExecutor(MEDIA_SEGMENT_WORKERS, "media-segment")
+_THREAD_MEDIA_SESSION = threading.local()
+
+
+def _is_media_playlist(url: str) -> bool:
+    path = urlparse(url).path.lower()
+    return path.endswith((".m3u8", ".m3u")) or "playlist" in path
+
+
+def _sync_media_session(proxy: str, dns: tuple[str, ...]):
+    """Sesión síncrona de curl_cffi propia de cada hilo (una conexión reutilizable)."""
+    key = (SyncBrowserSession, proxy, dns)
+    state = getattr(_THREAD_MEDIA_SESSION, "value", None)
+    if state is not None and state[0] == key:
+        return state[1]
+    if state is not None:
+        try:
+            state[1].close()
+        except Exception:
+            pass
+    options: dict = {"impersonate": "chrome"}
+    if proxy:
+        options["proxy"] = proxy
+    if dns:
+        options["dns"] = list(dns)
+    session = SyncBrowserSession(**options)
+    _THREAD_MEDIA_SESSION.value = (key, session)
+    return session
+
+
+def _sync_media_fetch(url: str, headers: dict, timeout: float, proxy: str,
+                      dns: tuple[str, ...]) -> tuple[int, str, bytes]:
+    session = _sync_media_session(proxy, dns)
+    resp = session.get(url, headers=headers, timeout=timeout)
+    ctype = str(resp.headers.get("content-type") or "")
+    return int(resp.status_code), ctype, bytes(resp.content)
 
 
 def _ts_validation_error(data: bytes) -> str | None:
@@ -260,13 +341,14 @@ class BasePlatform(ABC):
         except Exception:
             return None
 
-    async def _media_fetch(self, url: str, headers: dict | None = None, timeout: int = 20):
-        """GET de una lista o un segmento. Devuelve (status, content_type, bytes).
+    def _media_network(self) -> tuple[str, tuple[str, ...]]:
+        settings = getattr(self, "settings", None) or {}
+        proxy = str(settings.get("proxy_url") or "").strip()
+        dns = tuple(str(settings.get("dns_servers") or "").replace(",", " ").split())
+        return proxy, dns
 
-        Con `media_needs_browser_tls` se hace con la huella de un navegador; si no, con la
-        sesión aiohttp compartida. Los errores de red se devuelven como status 0.
-        """
-        headers = headers or self.headers
+    async def _media_fetch_async(self, url: str, headers: dict, timeout: float):
+        """Respaldo con aiohttp si no está instalado curl_cffi (para pruebas o entornos mínimos)."""
         browser = self._browser()
         if browser is not None:
             try:
@@ -279,6 +361,29 @@ class BasePlatform(ABC):
         try:
             async with self.session.get(url, headers=headers, timeout=timeout) as resp:
                 return resp.status, str(resp.content_type or ""), await resp.read()
+        except Exception as exc:
+            self._warn_media_error(exc)
+            return 0, "", b""
+
+    async def _media_fetch(self, url: str, headers: dict | None = None, timeout: int = 20):
+        """GET de una lista o un segmento. Devuelve (status, content_type, bytes).
+
+        La petición se hace en un hilo con una sesión síncrona de curl_cffi (huella TLS de
+        navegador), nunca en el bucle de asyncio: así una descarga pesada o un TLS lento no
+        bloquea el refresco de las listas HLS del resto de grabaciones. Los errores de red
+        se devuelven como status 0.
+        """
+        headers = dict(headers or self.headers)
+        if SyncBrowserSession is None:
+            return await self._media_fetch_async(url, headers, timeout)
+        proxy, dns = self._media_network()
+        pool = _MEDIA_PLAYLIST_POOL if _is_media_playlist(url) else _MEDIA_SEGMENT_POOL
+        loop = asyncio.get_running_loop()
+        fut = pool.submit(_sync_media_fetch, url, headers, timeout, proxy, dns)
+        try:
+            return await asyncio.wrap_future(fut, loop=loop)
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:
             self._warn_media_error(exc)
             return 0, "", b""
@@ -647,6 +752,7 @@ class BasePlatform(ABC):
         retry_logged = 0
         hidden_gaps = 0
         hidden_retries = 0
+        expired_errors = 0
         last_new_segment_time = loop.time()
         max_parallel = 4
 
@@ -812,11 +918,21 @@ class BasePlatform(ABC):
                 status, body = 0, b""
             if status != 200:
                 http_errors += 1
+                if status in (401, 403, 404, 410):
+                    expired_errors += 1
                 if not playlist_fail_logged:
                     playlist_fail_logged = True
                     why = f"HTTP {status}" if status else i18n.tr("sin respuesta (red o tiempo de espera)")
                     print(i18n.tr("[aviso] {session}: la lista de {track} devolvió {why}; se reintenta",
                                   session=session_name, track=track_label, why=why))
+                # El CDN caduca el token de la lista a mitad de una emisión larga (403/404).
+                # Seguir con la misma URL pierde hasta el periodo de gracia entero: se cierra
+                # la captura y el motor reabre la sesión enseguida con un enlace nuevo.
+                if real_segments_count > 0 and status in (401, 403, 404, 410) and expired_errors >= 2:
+                    print(i18n.tr("[i] {session}: la lista de {track} devolvió HTTP {status}; "
+                                  "se renueva el enlace de la emisión",
+                                  session=session_name, track=track_label, status=status))
+                    break
                 if http_errors >= 5 and real_segments_count == 0 and not active:
                     print(i18n.tr("[!] La lista de {track} responde HTTP {status}: se deja de intentar ({url})",
                                   track=track_label, status=status, url=playlist_url[:90]))
@@ -830,6 +946,7 @@ class BasePlatform(ABC):
                     await asyncio.sleep(poll_interval)
                 continue
             http_errors = 0
+            expired_errors = 0
             if playlist_fail_logged:
                 playlist_fail_logged = False
                 print(i18n.tr("[i] {session}: la lista de {track} vuelve a responder",
@@ -1135,7 +1252,15 @@ class BasePlatform(ABC):
                     print(i18n.tr("[!] {session}: esa variante no dio segmentos; se prueba {quality}",
                                   session=session_name, quality=nxt_q))
             if audio_task:
-                await asyncio.gather(audio_task, return_exceptions=True)
+                # La lista de vídeo puede cerrarse antes que la de audio (token caducado,
+                # variante caída): no esperar el periodo de gracia entero del audio para
+                # reabrir la sesión con un enlace nuevo.
+                done, _pending = await asyncio.wait({audio_task}, timeout=5.0)
+                if not done:
+                    audio_task.cancel()
+                    await asyncio.gather(audio_task, return_exceptions=True)
+                else:
+                    await asyncio.gather(audio_task, return_exceptions=True)
         finally:
             for t in (video_task, audio_task):
                 if t and not t.done():

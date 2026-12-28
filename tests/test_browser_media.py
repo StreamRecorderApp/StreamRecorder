@@ -1,4 +1,5 @@
 import asyncio
+import threading
 
 import platforms.base as base_module
 from platforms.base import BasePlatform
@@ -38,24 +39,33 @@ class _AiohttpSession:
         return self.response
 
 
-class _BrowserResp:
-    def __init__(self, status_code, body):
+class _SyncResp:
+    def __init__(self, status_code, body, content_type="application/vnd.apple.mpegurl"):
         self.status_code = status_code
-        self.headers = {"content-type": "application/vnd.apple.mpegurl"}
+        self.headers = {"content-type": content_type}
         self.content = body
 
 
-class _BrowserSession:
-    instances = []
+def _fake_sync_session(monkeypatch, body=MASTER, status=200):
+    class FakeSession:
+        instances = []
+        threads = []
 
-    def __init__(self, **options):
-        self.options = options
-        self.calls = []
-        _BrowserSession.instances.append(self)
+        def __init__(self, **options):
+            self.options = options
+            self.calls = []
+            FakeSession.instances.append(self)
 
-    async def get(self, url, headers=None, timeout=None):
-        self.calls.append((url, headers, timeout))
-        return _BrowserResp(200, MASTER.encode())
+        def get(self, url, headers=None, timeout=None):
+            self.calls.append((url, headers, timeout))
+            FakeSession.threads.append(threading.current_thread().name)
+            return _SyncResp(status, body.encode() if isinstance(body, str) else body)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(base_module, "SyncBrowserSession", FakeSession)
+    return FakeSession
 
 
 class _Plain(BasePlatform):
@@ -63,26 +73,28 @@ class _Plain(BasePlatform):
         return None
 
 
-def test_chaturbate_pide_los_medios_con_huella_de_navegador(monkeypatch):
-    _BrowserSession.instances.clear()
-    monkeypatch.setattr(base_module, "BrowserSession", _BrowserSession)
+def test_chaturbate_pide_los_medios_con_huella_de_navegador_en_otro_hilo(monkeypatch):
+    fake = _fake_sync_session(monkeypatch)
     plat = ChaturbatePlatform(_AiohttpSession(), {"proxy_url": "http://proxy:8080"})
 
     status, _, body = asyncio.run(plat._media_fetch("https://edge.example/master.m3u8"))
 
     assert status == 200
     assert body.startswith(b"#EXTM3U")
-    session = _BrowserSession.instances[0]
+    assert fake.instances
+    session = fake.instances[0]
     assert session.options["impersonate"] == "chrome"
     assert session.options["proxy"] == "http://proxy:8080"
-    # La sesión se reutiliza para no repetir el saludo TLS en cada segmento
+    # La descarga no puede correr en el hilo del bucle: un TLS pesado bloqueaba al resto
+    assert all(not t.startswith("MainThread") for t in fake.threads)
+    assert fake.threads[0].startswith("media-")
+
     asyncio.run(plat._media_fetch("https://edge.example/seg.mp4"))
-    assert len(_BrowserSession.instances) == 1
+    assert len(fake.threads) == 2
 
 
 def test_chaturbate_resuelve_la_lista_maestra_con_el_navegador(monkeypatch):
-    _BrowserSession.instances.clear()
-    monkeypatch.setattr(base_module, "BrowserSession", _BrowserSession)
+    _fake_sync_session(monkeypatch)
     plat = ChaturbatePlatform(_AiohttpSession(), {})
 
     url, audio = asyncio.run(plat._resolve_playlists("https://edge.example/master.m3u8"))
@@ -93,9 +105,8 @@ def test_chaturbate_resuelve_la_lista_maestra_con_el_navegador(monkeypatch):
     assert [v["height"] for v in plat.last_master_variants] == [720, 360]
 
 
-def test_una_plataforma_normal_sigue_usando_aiohttp(monkeypatch):
-    _BrowserSession.instances.clear()
-    monkeypatch.setattr(base_module, "BrowserSession", _BrowserSession)
+def test_una_plataforma_normal_tambien_descarga_en_hilo(monkeypatch):
+    fake = _fake_sync_session(monkeypatch, body=b"#EXTM3U\n")
     session = _AiohttpSession(_AiohttpResp(200, b"#EXTM3U\n"))
     plat = _Plain(session, {})
 
@@ -103,20 +114,38 @@ def test_una_plataforma_normal_sigue_usando_aiohttp(monkeypatch):
 
     assert status == 200
     assert body == b"#EXTM3U\n"
-    assert session.calls
-    assert _BrowserSession.instances == []
+    # El medio ya no usa aiohttp en el bucle principal
+    assert session.calls == []
+    assert fake.instances
+
 
 def test_los_dns_configurados_se_pasan_a_la_sesion(monkeypatch):
-    _BrowserSession.instances.clear()
-    monkeypatch.setattr(base_module, "BrowserSession", _BrowserSession)
+    fake = _fake_sync_session(monkeypatch)
     plat = ChaturbatePlatform(_AiohttpSession(), {"dns_servers": "1.1.1.1, 9.9.9.9"})
     asyncio.run(plat._media_fetch("https://edge.example/master.m3u8"))
-    assert _BrowserSession.instances[0].options["dns"] == ["1.1.1.1", "9.9.9.9"]
+    assert fake.instances[0].options["dns"] == ["1.1.1.1", "9.9.9.9"]
 
 
 def test_sin_dns_configurados_se_usan_los_del_sistema(monkeypatch):
-    _BrowserSession.instances.clear()
-    monkeypatch.setattr(base_module, "BrowserSession", _BrowserSession)
+    fake = _fake_sync_session(monkeypatch)
     plat = ChaturbatePlatform(_AiohttpSession(), {})
     asyncio.run(plat._media_fetch("https://edge.example/master.m3u8"))
-    assert "dns" not in _BrowserSession.instances[0].options
+    assert "dns" not in fake.instances[0].options
+
+
+def test_error_de_red_en_hilo_devuelve_status_cero_y_avisa(monkeypatch, capsys):
+    class FailingSession:
+        def __init__(self, **options):
+            pass
+
+        def get(self, url, headers=None, timeout=None):
+            raise TimeoutError("agotado")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(base_module, "SyncBrowserSession", FailingSession)
+    plat = _Plain(_AiohttpSession(), {})
+    status, ctype, body = asyncio.run(plat._media_fetch("https://cdn.example/live.m3u8"))
+    assert (status, ctype, body) == (0, "", b"")
+    assert "error de red al pedir medios" in capsys.readouterr().out

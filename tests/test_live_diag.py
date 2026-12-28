@@ -89,3 +89,10 @@ def test_remux_tail_resume_el_registro_de_ffmpeg(tmp_path):
     empty.write_bytes(b"")
     with open(empty, "ab") as f:
         assert api._remux_tail({"log": f}) == "sin errores en el registro de ffmpeg"
+
+
+def test_live_playlist_expired_solo_para_enlaces_caducados():
+    for code in (401, 403, 404, 410, 424):
+        assert api._live_playlist_expired(f"HTTP {code}") is True
+    assert api._live_playlist_expired("HTTP 503") is False
+    assert api._live_playlist_expired("sin respuesta (red o tiempo de espera)") is False

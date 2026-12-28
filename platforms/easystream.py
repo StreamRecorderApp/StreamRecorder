@@ -299,15 +299,21 @@ class EasyStreamClient:
         while True:
             if stop_event is not None and stop_event.is_set():
                 return
+            elapsed = loop.time() - last_data
+            if elapsed > self.media_timeout:
+                return
             try:
-                msg = await self.ws.receive(timeout=1.0)
+                # Despertar al menos una vez por segundo para mirar stop_event, pero sin
+                # pasarse del plazo de medios: si el servidor solo manda latidos o textos,
+                # la emisión ya no tiene vídeo y hay que cerrar para reconectar.
+                wait = max(0.05, min(1.0, self.media_timeout - elapsed))
+                msg = await self.ws.receive(timeout=wait)
             except asyncio.TimeoutError:
                 # Sin datos durante media_timeout: la emisión se cortó. Mientras tanto se
                 # revisa stop_event cada segundo para que parar sea inmediato.
                 if loop.time() - last_data > self.media_timeout:
                     return
                 continue
-            last_data = loop.time()
             if msg.type == aiohttp.WSMsgType.TEXT:
                 doc = self._decode(msg)
                 kind = doc.get("type")
@@ -332,4 +338,7 @@ class EasyStreamClient:
                 self.init = data
                 await on_init(data)
                 continue
+            # Solo un fragmento de vídeo real cuenta como actividad de medios; los textos,
+            # inicios reenviados o latidos no deben mantener viva una emisión parada.
+            last_data = loop.time()
             yield data
