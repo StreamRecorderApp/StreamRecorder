@@ -198,3 +198,54 @@ def test_check_target_transitorio_no_cuenta_como_offline(tmp_path):
         assert 10.0 <= mgr.check_backoff[key] - time.time() <= 35.0
 
     asyncio.run(run())
+
+
+def test_offline_backoff_chaturbate_adapta_por_modelos_y_prioridad():
+    assert offline_backoff(30, 1) == 30  # resto de plataformas no cambia
+    mid = offline_backoff(30, 1, platform="Chaturbate", model_count=20, priority=1)
+    high = offline_backoff(30, 1, platform="Chaturbate", model_count=20, priority=2)
+    low = offline_backoff(30, 1, platform="Chaturbate", model_count=20, priority=0)
+    assert mid == 50.0  # 20 modelos * 2,5 s de barrido
+    assert high < mid < low
+    assert offline_backoff(30, 5, platform="Chaturbate", model_count=20, priority=1) == 600.0
+
+
+def test_check_target_usa_backoff_adaptivo_de_chaturbate(monkeypatch, tmp_path):
+    import asyncio
+    import time
+    from types import SimpleNamespace
+    import main
+
+    class Store:
+        def get_priority(self, key):
+            return 1
+
+        def get_settings(self, key):
+            return {}
+
+        def wants_notify(self, key):
+            return False
+
+    monkeypatch.setattr(main.models_store, "get_store", lambda: Store())
+
+    class Conn:
+        unrecordable = {}
+
+        async def get_stream_url(self, username):
+            return None
+
+    mgr = main.SessionManager(asyncio.Queue())
+    mgr.recording_enabled = True
+    mgr.state = SimpleNamespace(focus_models=set(), in_focus=lambda key: True)
+    config = SimpleNamespace(data={
+        "settings": {"check_interval_seconds": 30, "min_free_gb": 0,
+                     "max_concurrent_recordings": 0},
+        "paths": {"temp_dir": str(tmp_path), "output_dir": str(tmp_path)},
+    })
+    t0 = time.time()
+    asyncio.run(main._check_target(
+        {"username": "Ana", "platform": "Chaturbate"}, Conn(), config, mgr,
+        asyncio.Event(), 30, platform_count=20,
+    ))
+    key = main.model_key("Chaturbate", "Ana")
+    assert mgr.check_backoff[key] - t0 >= 45.0

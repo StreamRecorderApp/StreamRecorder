@@ -90,9 +90,17 @@ class StripchatPlatform(BasePlatform):
             # Respaldo: algunos layouts solo exponen el estado público.
             is_live = True
 
+        key = clean_user.lower()
         # Solo capturar transmisiones públicas en directo
         if not is_live or status != "public":
+            if status in ("private", "groupshow", "p2p", "p2pvoice", "p2p_voice"):
+                self.unrecordable[key] = (
+                    "En directo, pero está en privado: no hay emisión pública que grabar"
+                )
+            else:
+                self.unrecordable.pop(key, None)
             return None
+        self.unrecordable.pop(key, None)
 
         # Extraer identificador interno de stream (streamName numérico)
         stream_matches = re.findall(r'"streamName"\s*:\s*"([^"]+)"', html_text)

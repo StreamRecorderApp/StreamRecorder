@@ -53,9 +53,29 @@ def describe_error(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
 
 
-def offline_backoff(interval: float, fails: int) -> float:
-    """Espera antes de recomprobar un modelo sin directo: 30 s, 60 s, 2 min... hasta 5 min."""
-    return min(300.0, max(30.0, interval) * 2 ** max(0, fails - 1))
+CHATURBATE_POLL_INTERVAL = 2.5
+
+
+def offline_backoff(interval: float, fails: int, *, platform: str = "",
+                    model_count: int = 0, priority: int = 1) -> float:
+    """Espera antes de recomprobar un modelo sin directo: 30 s, 60 s, 2 min... hasta 5 min.
+
+    En Chaturbate cada comprobación ocupa ~2,5 s del host compartido. Si hay muchos
+    modelos en la lista, el mínimo se adapta a una fracción del barrido completo y la
+    prioridad de la modelo ajusta ese presupuesto: las prioritarias se reintentan antes.
+    """
+    base = max(30.0, interval)
+    cap = 300.0
+    if str(platform or "").lower() == "chaturbate":
+        sweep = max(0.0, float(model_count)) * CHATURBATE_POLL_INTERVAL
+        base = max(base, sweep)
+        if int(priority) >= 2:
+            base *= 0.75
+        elif int(priority) <= 0:
+            base *= 1.5
+        base = max(30.0, base)
+        cap = 600.0
+    return min(cap, base * 2 ** max(0, fails - 1))
 
 
 def parse_stream_url(raw_url: str) -> tuple[str, str] | None:
@@ -791,6 +811,7 @@ async def _check_target(
     session_mgr: SessionManager,
     stop_event: asyncio.Event,
     interval: float,
+    platform_count: int = 0,
 ) -> None:
     """Comprueba un modelo y, si está en directo, arranca su grabación."""
     username = model["username"]
@@ -846,7 +867,9 @@ async def _check_target(
     else:
         fails = session_mgr.check_failures.get(key, 0) + 1
         session_mgr.check_failures[key] = fails
-        session_mgr.check_backoff[key] = time.time() + offline_backoff(interval, fails)
+        session_mgr.check_backoff[key] = time.time() + offline_backoff(
+            interval, fails, platform=platform_name,
+            model_count=platform_count, priority=store.get_priority(key))
 
     reason = getattr(connector, "unrecordable", {}).get(username.strip().lower())
     if reason:
@@ -1015,6 +1038,10 @@ async def poll_loop(
                 session_mgr.waiting_limit.clear()
 
             store = models_store.get_store()
+            platform_counts: dict[str, int] = {}
+            for m in models:
+                pk = str(m["platform"]).lower()
+                platform_counts[pk] = platform_counts.get(pk, 0) + 1
             candidates: dict[str, list] = {}
             for idx, model in enumerate(models):
                 platform_name = model["platform"]
@@ -1056,7 +1083,8 @@ async def poll_loop(
                         continue
                     task = asyncio.create_task(
                         _check_target(model, connector, config_mgr, session_mgr,
-                                      stop_event, interval),
+                                      stop_event, interval,
+                                      platform_count=platform_counts.get(platform_key, 0)),
                         name=f"check:{key}",
                     )
                     in_flight[key] = task

@@ -453,3 +453,44 @@ def test_media_fetch_sigue_redireccion_publica_y_limita_tamano(monkeypatch):
     monkeypatch.setattr(base_module, "SyncBrowserSession", Big)
     status, _, body = asyncio.run(Plat()._media_fetch("https://public.example/live.m3u8"))
     assert (status, body) == (0, b"")
+
+
+def test_stripchat_privado_explica_motivo_y_limpia(monkeypatch):
+    import platforms.stripchat as stripchat_module
+    from platforms.stripchat import StripchatPlatform
+
+    async def fake_wait(cls, host, min_interval, priority=0):
+        pass
+
+    monkeypatch.setattr(stripchat_module._HostThrottle, "wait", classmethod(fake_wait))
+
+    class Resp:
+        def __init__(self, text):
+            self.status = 200
+            self._text = text
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def text(self, errors="ignore"):
+            return self._text
+
+    class Session:
+        def __init__(self, text):
+            self.text = text
+
+        def get(self, *args, **kwargs):
+            return Resp(self.text)
+
+    private = '{"viewCamBase": {"model": {"status": "private", "isLive": true, "streamName": "123"}}}'
+    plat = StripchatPlatform(Session(private), {})
+    assert asyncio.run(plat.get_stream_url("Modelo")) is None
+    assert "privado" in plat.unrecordable["modelo"]
+
+    offline = '{"viewCamBase": {"model": {"status": "offline", "isLive": false}}}'
+    plat.session = Session(offline)
+    assert asyncio.run(plat.get_stream_url("Modelo")) is None
+    assert "modelo" not in plat.unrecordable

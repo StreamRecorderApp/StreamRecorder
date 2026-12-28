@@ -293,3 +293,18 @@ def test_api_get_json_429_sale_de_la_respuesta_sin_dormir(monkeypatch):
 
     asyncio.run(run())
     assert closed == [True]
+
+
+def test_sala_en_privado_explica_motivo_y_se_limpia():
+    plat = _platform(200, {"room_status": "private"})
+    assert asyncio.run(plat.get_stream_url("Ana")) is None
+    assert "privado" in plat.unrecordable["ana"]
+
+    plat.session = _Session(200, {"room_status": "offline"})
+    assert asyncio.run(plat.get_stream_url("Ana")) is None
+    assert "ana" not in plat.unrecordable
+
+    plat.session = _Session(200, {"room_status": "public",
+                                  "hls_source": "https://edge.example/llhls.m3u8"})
+    assert asyncio.run(plat.get_stream_url("Ana")) == "https://edge.example/llhls.m3u8"
+    assert "ana" not in plat.unrecordable

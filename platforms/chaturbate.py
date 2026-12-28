@@ -40,7 +40,17 @@ class ChaturbatePlatform(BasePlatform):
         hls_source = data.get("hls_source") or ""
 
         if room_status == "public" and hls_source:
+            self.unrecordable.pop(key, None)
             return str(hls_source).strip()
+
+        if room_status and room_status not in ("offline", "public"):
+            # Sigue en directo pero en privado, en grupo, de pago o con contraseña:
+            # no hay emisión pública que grabar y conviene explicarlo en la ficha.
+            self.unrecordable[key] = (
+                "En directo, pero está en privado: no hay emisión pública que grabar"
+            )
+        else:
+            self.unrecordable.pop(key, None)
 
         return None
 
