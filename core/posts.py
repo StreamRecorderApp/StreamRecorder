@@ -24,6 +24,7 @@ from typing import Any
 from urllib.parse import quote, urlparse
 
 from core import filenames, i18n, models_store, profiles
+from platforms.base import RateLimited
 from core.names import safe_component
 
 STATE_FILE = Path(".posts_state.json")
@@ -388,6 +389,8 @@ async def _fetch_chaturbate(conn, username: str) -> dict[str, Any]:
         if callable(resolver):
             try:
                 links = await resolver(set_id)
+            except RateLimited:
+                raise
             except Exception:
                 links = []
         for index, link in enumerate(links):

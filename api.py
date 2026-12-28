@@ -950,6 +950,10 @@ def register_api(
             return False
         _plat, _, user = key.partition("::")
         conn = e["connector"]
+        from platforms.base import _HostThrottle
+        api_host = str(getattr(conn, "api_host", "") or "")
+        if api_host and _HostThrottle.cooldown_remaining(api_host) > 0:
+            return False
         lock = e.setdefault("url_lock", asyncio.Lock())
         async with lock:
             if time.time() - float(e.get("last_refresh", 0.0)) < 5.0:
@@ -1003,7 +1007,7 @@ def register_api(
                     return
                 try:
                     status, ctype, data = await conn._media_fetch(
-                        url, _live_headers(conn, url), timeout=20
+                        url, _live_headers(conn, url), timeout=20, lane="viewer"
                     )
                 except asyncio.CancelledError:
                     raise
@@ -1232,7 +1236,7 @@ def register_api(
                 if not await _safe_remote_url(u):
                     raise web.HTTPForbidden()
                 status, ctype, data = await conn._media_fetch(
-                    u, _live_headers(conn, u), timeout=60
+                    u, _live_headers(conn, u), timeout=30, lane="viewer"
                 )
             except web.HTTPException as exc:
                 _live_diag(e, "segmento", False,

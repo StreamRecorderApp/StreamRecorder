@@ -124,3 +124,80 @@ def test_chaturbate_guarda_los_espectadores():
     plat_403 = _platform(403, {"detail": "banned"})
     assert asyncio.run(plat_403.get_stream_url("Ana")) is None
     assert "ana" not in plat_403.viewer_counts
+
+
+def test_429_corta_rapido_y_comparte_enfriamiento():
+    from platforms.base import RateLimited
+
+    class _Resp429:
+        status = 429
+        headers = {"Retry-After": "5"}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def json(self, content_type=None):
+            return {}
+
+    class _Session429:
+        def __init__(self):
+            self.calls = 0
+
+        def get(self, *args, **kwargs):
+            self.calls += 1
+            return _Resp429()
+
+    async def run():
+        session = _Session429()
+        plat = ChaturbatePlatform(session, {})
+        plat.api_min_interval = 0
+        try:
+            await plat.get_stream_url("Ana")
+        except RateLimited as first:
+            assert first.retry_after == 5.0
+        else:
+            raise AssertionError("debe lanzar RateLimited")
+        assert session.calls == 1
+        # Durante el enfriamiento ni siquiera se llama a la sesión HTTP.
+        try:
+            await plat.get_stream_url("Ana")
+        except RateLimited as second:
+            assert 0 < second.retry_after <= 5.0
+        else:
+            raise AssertionError("debe respetar el enfriamiento")
+        assert session.calls == 1
+
+    asyncio.run(run())
+
+
+def test_posts_y_perfiles_no_se_tragan_rate_limited(monkeypatch):
+    from platforms.base import RateLimited
+    from core import posts, profiles
+
+    async def fake_api(*args, **kwargs):
+        raise RateLimited("limitado", retry_after=30)
+
+    plat = ChaturbatePlatform(_Session(200, {}), {})
+    monkeypatch.setattr(plat, "_api_get_json", fake_api)
+    try:
+        asyncio.run(posts._fetch_chaturbate(plat, "Ana"))
+    except RateLimited:
+        pass
+    else:
+        raise AssertionError("posts debe propagar RateLimited")
+
+    async def resolver(set_id):
+        raise RateLimited("limitado", retry_after=30)
+
+    class Conn:
+        photo_video_links = staticmethod(resolver)
+
+    try:
+        asyncio.run(profiles._expand_media_sources(Conn(), [{"set_id": 1, "kind": "photo"}]))
+    except RateLimited:
+        pass
+    else:
+        raise AssertionError("perfiles debe propagar RateLimited")

@@ -151,3 +151,19 @@ def test_el_freno_no_se_bloquea_si_la_tarea_de_fondo_queda_obsoleta(monkeypatch)
 
     order = asyncio.run(run())
     assert order == ["fondo", "vigilancia"]
+
+
+def test_el_freno_respeta_el_enfriamiento_compartido():
+    import platforms.base as base_module
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        host = "throttle-test-cooldown"
+        base_module._HostThrottle.set_cooldown(host, 0.08)
+        t0 = loop.time()
+        await base_module._HostThrottle.wait(host, 0.01, priority=10)
+        elapsed = loop.time() - t0
+        assert elapsed >= 0.06
+        assert base_module._HostThrottle.cooldown_remaining(host) == 0.0
+
+    asyncio.run(run())

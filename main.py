@@ -753,8 +753,9 @@ async def _check_target(
                 connector.get_stream_url(username), timeout=timeout)
     except RateLimited as exc:
         now = time.time()
-        session_mgr.platform_cooldown[platform_name.lower()] = now + 90
-        session_mgr.check_backoff[key] = now + 90
+        cooldown = max(30.0, float(getattr(exc, "retry_after", 90.0) or 90.0))
+        session_mgr.platform_cooldown[platform_name.lower()] = now + cooldown
+        session_mgr.check_backoff[key] = now + cooldown
         print(i18n.tr("[!] {reason}. Se deja de comprobar {platform} un rato.",
                       reason=describe_error(exc), platform=platform_name))
         return

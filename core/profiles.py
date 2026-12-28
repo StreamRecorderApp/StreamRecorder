@@ -27,6 +27,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from core.i18n import tr
+from platforms.base import RateLimited
 
 CACHE_DIR = Path("profiles")  # relativa a la carpeta de datos (el motor trabaja allí)
 MEDIA_DIR = CACHE_DIR / "media"
@@ -1003,10 +1004,12 @@ async def _expand_media_sources(conn, items: list[dict]) -> tuple[list[dict], in
                 try:
                     links = await resolver(set_id)
                     break
-                except Exception as exc:
+                except RateLimited:
+                    raise
+                except Exception:
                     links = []
-                    if attempt == 0 and "429" in str(exc):
-                        await asyncio.sleep(20)
+                    if attempt == 0:
+                        await asyncio.sleep(1.0)
         if not links:
             out.append(item)
             if set_id:
@@ -1194,7 +1197,12 @@ async def _get_profile(connectors: dict, platform: str, user: str, refresh: bool
             return ({**_without_online(old), "cached": True, "stale": True, "msg": prof.get("msg")}
                     if old else prof)
         raw_platform_media = prof.pop("_media_sources", []) or []
-        raw_platform_media, failed_sets = await _expand_media_sources(conn, raw_platform_media)
+        try:
+            raw_platform_media, failed_sets = await _expand_media_sources(conn, raw_platform_media)
+        except RateLimited:
+            msg = "La plataforma está limitando las peticiones; se reintentará más tarde."
+            return ({**_without_online(old), "cached": True, "stale": True, "msg": msg}
+                    if old else {"ok": False, "msg": msg})
         has_video = any(isinstance(m, dict) and m.get("video_url") for m in raw_platform_media)
         try:
             media = await asyncio.wait_for(

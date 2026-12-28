@@ -63,7 +63,7 @@ def test_descarga_en_paralelo_identifica_secuencia_y_no_repite(tmp_path, capsys)
             return 200, "video/mp4", _init()
         plat.in_flight += 1
         plat.max_in_flight = max(plat.max_in_flight, plat.in_flight)
-        if plat.in_flight >= 4:
+        if plat.in_flight >= 2:
             gate.set()
         try:
             await asyncio.wait_for(gate.wait(), timeout=1.0)
@@ -80,7 +80,7 @@ def test_descarga_en_paralelo_identifica_secuencia_y_no_repite(tmp_path, capsys)
         "https://cdn.example/live.m3u8", video, grace_period=0.12, poll_interval=0.01))
 
     assert count == 6
-    assert plat.max_in_flight >= 4  # no espera de una en una a que baje cada segmento
+    assert plat.max_in_flight >= 2  # no espera de una en una a que baje cada segmento
     assert (video / "000000_init.mp4").exists()
     assert [f.name for f in sorted(video.glob("*.mp4"))] == [
         "000000_init.mp4", "000001.mp4", "000002.mp4", "000003.mp4",
@@ -256,10 +256,10 @@ def test_al_cerrar_avisa_tambien_de_secuencias_que_no_se_llegaron_a_intentar(tmp
         "https://cdn.example/live.m3u8", video, grace_period=0.12, poll_interval=0.05))
 
     out = capsys.readouterr().out
-    assert count == 4  # solo caben 4 descargas a la vez
-    assert "falta el segmento 54" in out
+    assert count == 2  # solo caben 2 descargas a la vez
+    assert "falta el segmento 52" in out
     assert "no se llegó a intentar" in out
-    assert "4 perdido(s)" in out
+    assert "6 perdido(s)" in out
 
 
 def test_validacion_de_fragmentos(tmp_path):

@@ -178,3 +178,71 @@ def test_stripchat_limita_las_paginas_del_sondeo(monkeypatch):
     plat = StripchatPlatform(Session(), {})
     assert asyncio.run(plat.get_stream_url("Modelo")) is None
     assert calls == [("es.stripchat.com", 0.4, 10)]
+
+
+def test_media_fetch_limita_la_espera_en_cola(monkeypatch):
+    import time
+    from concurrent.futures import Future
+    import platforms.base as base_module
+    from platforms.base import BasePlatform
+
+    class HangingPool:
+        def __init__(self):
+            self.futures = []
+
+        def submit(self, fn, *args, **kwargs):
+            fut = Future()
+            self.futures.append(fut)
+            return fut
+
+    class Plat(BasePlatform):
+        def __init__(self):
+            self.session = None
+            self.settings = {}
+            self.headers = {"User-Agent": "test"}
+
+        async def get_stream_url(self, username):
+            return None
+
+    monkeypatch.setattr(base_module, "_MEDIA_SEGMENT_POOL", HangingPool())
+    monkeypatch.setattr(base_module, "MEDIA_REQUEST_GRACE", 0.01)
+    plat = Plat()
+    t0 = time.monotonic()
+    status, ctype, body = asyncio.run(
+        plat._media_fetch("https://cdn.example/seg.mp4", timeout=0.02))
+    assert time.monotonic() - t0 < 0.5
+    assert (status, ctype, body) == (0, "", b"")
+    assert base_module._MEDIA_SEGMENT_POOL.futures[0].cancelled()
+
+
+def test_viewer_usa_pool_de_segmentos_aparte(monkeypatch):
+    from concurrent.futures import Future
+    import platforms.base as base_module
+    from platforms.base import BasePlatform
+
+    class Pool:
+        def __init__(self):
+            self.calls = 0
+
+        def submit(self, fn, *args, **kwargs):
+            self.calls += 1
+            fut = Future()
+            fut.set_result((200, "video/mp4", b"ok"))
+            return fut
+
+    class Plat(BasePlatform):
+        def __init__(self):
+            self.session = None
+            self.settings = {}
+            self.headers = {"User-Agent": "test"}
+
+        async def get_stream_url(self, username):
+            return None
+
+    viewer_pool, recording_pool = Pool(), Pool()
+    monkeypatch.setattr(base_module, "_MEDIA_VIEWER_SEGMENT_POOL", viewer_pool)
+    monkeypatch.setattr(base_module, "_MEDIA_SEGMENT_POOL", recording_pool)
+    status, _, body = asyncio.run(
+        Plat()._media_fetch("https://cdn.example/seg.mp4", lane="viewer"))
+    assert (status, body) == (200, b"ok")
+    assert (viewer_pool.calls, recording_pool.calls) == (1, 0)

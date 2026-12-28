@@ -3,6 +3,7 @@ from platforms.base import BasePlatform
 
 class ChaturbatePlatform(BasePlatform):
     name = "Chaturbate"
+    api_host = "chaturbate.com"
     # Chaturbate devuelve 429 si se consulta muy seguido (se comprobó: >1 petición/s ya bloquea).
     api_min_interval = 2.5
     # El CDN responde «403 w3: Forbidden» a clientes de script (aiohttp, requests, ffmpeg):

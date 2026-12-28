@@ -12,6 +12,7 @@ import re
 import struct
 import threading
 import time
+import weakref
 from urllib.parse import parse_qs, urlencode, urljoin, urlparse, urlunparse
 import zlib
 
@@ -73,8 +74,12 @@ class _DaemonExecutor:
 # retrasa el refresco de la lista de ninguna emisión.
 MEDIA_PLAYLIST_WORKERS = 24
 MEDIA_SEGMENT_WORKERS = 32
+MEDIA_VIEWER_SEGMENT_WORKERS = 8
+MEDIA_REQUEST_GRACE = 0.5  # margen sobre el timeout de curl para esperas en cola
 _MEDIA_PLAYLIST_POOL = _DaemonExecutor(MEDIA_PLAYLIST_WORKERS, "media-playlist")
 _MEDIA_SEGMENT_POOL = _DaemonExecutor(MEDIA_SEGMENT_WORKERS, "media-segment")
+# Los segmentos del visor no deben quitar hilos de descarga a las grabaciones.
+_MEDIA_VIEWER_SEGMENT_POOL = _DaemonExecutor(MEDIA_VIEWER_SEGMENT_WORKERS, "media-viewer-seg")
 _THREAD_MEDIA_SESSION = threading.local()
 
 
@@ -110,6 +115,40 @@ def _sync_media_fetch(url: str, headers: dict, timeout: float, proxy: str,
     resp = session.get(url, headers=headers, timeout=timeout)
     ctype = str(resp.headers.get("content-type") or "")
     return int(resp.status_code), ctype, bytes(resp.content)
+
+
+async def _await_media_future(fut: Future, timeout: float):
+    """Espera un Future de hilo con límite total (incluye el tiempo en cola)."""
+    loop = asyncio.get_running_loop()
+    waiter = loop.create_future()
+
+    def _deliver(_done) -> None:
+        def _set() -> None:
+            if waiter.done():
+                return
+            if fut.cancelled():
+                waiter.cancel()
+                return
+            exc = fut.exception()
+            if exc is not None:
+                waiter.set_exception(exc)
+            else:
+                waiter.set_result(fut.result())
+        try:
+            loop.call_soon_threadsafe(_set)
+        except RuntimeError:
+            pass
+
+    fut.add_done_callback(_deliver)
+    deadline = max(0.05, float(timeout) + max(0.0, MEDIA_REQUEST_GRACE))
+    try:
+        return await asyncio.wait_for(waiter, timeout=deadline)
+    except asyncio.CancelledError:
+        fut.cancel()
+        raise
+    except asyncio.TimeoutError:
+        fut.cancel()
+        raise
 
 
 def _ts_validation_error(data: bytes) -> str | None:
@@ -189,28 +228,59 @@ class _HostThrottle:
 
     Las consultas de vigilancia (prioridad alta) pasan antes que las tareas de fondo
     (fotos, perfiles, posts). Una petición de fondo que lleva mucho esperando recibe un
-    turno igualmente para que ninguna tarea quede parada del todo.
+    turno igualmente para que ninguna tarea quede parada del todo. También guarda un
+    enfriamiento compartido cuando la plataforma responde 429.
     """
 
-    _state: dict[tuple[int, str], dict] = {}
+    _state: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
     FAIR_WAIT = 30.0
+
+    @classmethod
+    def _host_state(cls, host: str) -> tuple[asyncio.AbstractEventLoop, dict]:
+        loop = asyncio.get_running_loop()
+        hosts = cls._state.get(loop)
+        if hosts is None:
+            hosts = {}
+            cls._state[loop] = hosts
+        state = hosts.get(host)
+        if state is None:
+            state = {"waiters": [], "last": 0.0, "seq": 0, "blocked_until": 0.0}
+            hosts[host] = state
+        return loop, state
+
+    @classmethod
+    def cooldown_remaining(cls, host: str) -> float:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return 0.0
+        hosts = cls._state.get(loop)
+        state = hosts.get(host) if hosts else None
+        if not state:
+            return 0.0
+        return max(0.0, float(state.get("blocked_until", 0.0)) - loop.time())
+
+    @classmethod
+    def set_cooldown(cls, host: str, seconds: float) -> None:
+        loop, state = cls._host_state(host)
+        until = loop.time() + max(0.0, float(seconds))
+        state["blocked_until"] = max(float(state.get("blocked_until", 0.0)), until)
 
     @classmethod
     async def wait(cls, host: str, min_interval: float, priority: int = 0) -> None:
         if min_interval <= 0:
             return
-        loop = asyncio.get_running_loop()
-        key = (id(loop), host)
-        state = cls._state.get(key)
-        if state is None:
-            state = {"waiters": [], "last": 0.0, "seq": 0}
-            cls._state[key] = state
+        loop, state = cls._host_state(host)
         state["seq"] += 1
         entry = (int(priority), state["seq"], loop.time())
         state["waiters"].append(entry)
         try:
             while True:
                 now = loop.time()
+                blocked = float(state.get("blocked_until", 0.0))
+                if blocked > now:
+                    await asyncio.sleep(min(0.2, max(0.01, blocked - now)))
+                    continue
                 waiters = state["waiters"]
                 overdue = [w for w in waiters if now - w[2] >= cls.FAIR_WAIT]
                 if overdue:
@@ -242,11 +312,16 @@ class _HostThrottle:
 
 
 class RateLimited(Exception):
-    """La plataforma sigue bloqueando por exceso de peticiones tras varios reintentos."""
+    """La plataforma bloquea por exceso de peticiones; incluye el tiempo de espera."""
+
+    def __init__(self, message: str = "", retry_after: float = 90.0):
+        super().__init__(message)
+        self.retry_after = float(retry_after)
 
 
 class BasePlatform(ABC):
     name: str = "Base"
+    api_host: str = ""
     api_min_interval: float = 0.0  # segundos mínimos entre consultas a la API de la plataforma
     # ¿Las listas y segmentos solo se pueden pedir con la huella TLS de un navegador?
     media_needs_browser_tls: bool = False
@@ -300,42 +375,57 @@ class BasePlatform(ABC):
 
     async def _api_get_json(self, url: str, headers: dict | None = None, retries: int = 3,
                             priority: int = 0):
-        """GET de una API con espaciado por host y reintentos ante 429 (demasiadas peticiones).
-        Devuelve (status, json|None). Lanza RateLimited si sigue bloqueando o si la respuesta
-        llega corrupta (el WAF de la plataforma a veces devuelve una página mal comprimida)."""
+        """GET de una API con espaciado por host y enfriamiento compartido ante 429.
+
+        Devuelve (status, json|None). Lanza RateLimited si la plataforma bloquea por
+        exceso de peticiones o si la respuesta llega corrupta; el enfriamiento es
+        compartido por todos los que usan el mismo host (sondeo, posts, perfiles, visor).
+        """
         host = urlparse(url).netloc
-        backoff = 3.0
-        for attempt in range(retries + 1):
-            if self.api_min_interval > 0:
-                await _HostThrottle.wait(host, self.api_min_interval, priority)
-            try:
-                async with self.session.get(url, headers=headers or self.headers, timeout=15) as resp:
-                    if resp.status == 429:
-                        if attempt < retries:
-                            await asyncio.sleep(backoff)
-                            backoff *= 2
-                            continue
-                        raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
-                                                  platform=self.name))
-                    if resp.status != 200:
-                        # El cuerpo del error suele traer el motivo («sala baneada»...)
-                        try:
-                            return resp.status, await resp.json(content_type=None)
-                        except zlib.error:
-                            raise
-                        except Exception:
-                            return resp.status, None
+        remaining = _HostThrottle.cooldown_remaining(host)
+        if remaining > 0:
+            raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
+                                      platform=self.name), retry_after=remaining)
+        if self.api_min_interval > 0:
+            await _HostThrottle.wait(host, self.api_min_interval, priority)
+        remaining = _HostThrottle.cooldown_remaining(host)
+        if remaining > 0:
+            raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
+                                      platform=self.name), retry_after=remaining)
+        try:
+            async with self.session.get(url, headers=headers or self.headers, timeout=15) as resp:
+                if resp.status == 429:
+                    headers_obj = getattr(resp, "headers", None) or {}
+                    retry_after = 90.0
                     try:
-                        return 200, await resp.json(content_type=None)
+                        raw = headers_obj.get("Retry-After") or headers_obj.get("retry-after")
+                        if raw is not None:
+                            retry_after = max(5.0, min(600.0, float(raw)))
+                    except (TypeError, ValueError):
+                        pass
+                    _HostThrottle.set_cooldown(host, retry_after)
+                    raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
+                                              platform=self.name), retry_after=retry_after)
+                if resp.status != 200:
+                    # El cuerpo del error suele traer el motivo («sala baneada»...)
+                    try:
+                        return resp.status, await resp.json(content_type=None)
                     except zlib.error:
                         raise
                     except Exception:
-                        return 200, None
-            except zlib.error as exc:
-                # Respuesta con la codificación mal puesta: se trata como bloqueo y se descansa
-                raise RateLimited(i18n.tr("{platform} devolvió una respuesta ilegible ({exc})",
-                                          platform=self.name, exc=exc)) from exc
-        return 429, None
+                        return resp.status, None
+                try:
+                    return 200, await resp.json(content_type=None)
+                except zlib.error:
+                    raise
+                except Exception:
+                    return 200, None
+        except RateLimited:
+            raise
+        except zlib.error as exc:
+            # Respuesta con la codificación mal puesta: se trata como bloqueo y se descansa
+            raise RateLimited(i18n.tr("{platform} devolvió una respuesta ilegible ({exc})",
+                                      platform=self.name, exc=exc)) from exc
 
     def _browser(self, required: bool = False):
         """Sesión con huella de Chrome, creada solo si la plataforma la necesita.
@@ -407,25 +497,33 @@ class BasePlatform(ABC):
             self._warn_media_error(exc)
             return 0, "", b""
 
-    async def _media_fetch(self, url: str, headers: dict | None = None, timeout: int = 20):
+    async def _media_fetch(self, url: str, headers: dict | None = None, timeout: int = 20,
+                           lane: str = "recording"):
         """GET de una lista o un segmento. Devuelve (status, content_type, bytes).
 
         La petición se hace en un hilo con una sesión síncrona de curl_cffi (huella TLS de
         navegador), nunca en el bucle de asyncio: así una descarga pesada o un TLS lento no
-        bloquea el refresco de las listas HLS del resto de grabaciones. Los errores de red
-        se devuelven como status 0.
+        bloquea el refresco de las listas HLS del resto de grabaciones. El timeout cubre
+        también la espera en cola. Los errores de red se devuelven como status 0.
         """
         headers = dict(headers or self.headers)
         if SyncBrowserSession is None:
             return await self._media_fetch_async(url, headers, timeout)
         proxy, dns = self._media_network()
-        pool = _MEDIA_PLAYLIST_POOL if _is_media_playlist(url) else _MEDIA_SEGMENT_POOL
-        loop = asyncio.get_running_loop()
+        if _is_media_playlist(url):
+            pool = _MEDIA_PLAYLIST_POOL
+        elif lane == "viewer":
+            pool = _MEDIA_VIEWER_SEGMENT_POOL
+        else:
+            pool = _MEDIA_SEGMENT_POOL
         fut = pool.submit(_sync_media_fetch, url, headers, timeout, proxy, dns)
         try:
-            return await asyncio.wrap_future(fut, loop=loop)
+            return await _await_media_future(fut, timeout)
         except asyncio.CancelledError:
             raise
+        except asyncio.TimeoutError:
+            self._warn_media_error(TimeoutError("media request timed out waiting for a worker"))
+            return 0, "", b""
         except Exception as exc:
             self._warn_media_error(exc)
             return 0, "", b""
@@ -454,12 +552,11 @@ class BasePlatform(ABC):
     @staticmethod
     def _decrypt_mouflon_v2_url(url: str, secret: str) -> str:
         """Descifra los tokens ofuscados de Mouflon V2 en segmentos fMP4."""
-        pattern = re.compile(r'_([^_]+)_(\d+(?:_part\d+)?)\.mp4(?:[?#].*)?$')
+        pattern = re.compile(r'_([^_]+)_(\d+(?:_part\d+)?)\.mp4(?P<suffix>[?#].*)?$')
         m = pattern.search(url)
         if not m:
             return url
         obf_token = m.group(1)
-        timestamp_or_part = m.group(2)
 
         rev = obf_token[::-1]
         missing_padding = len(rev) % 4
@@ -471,8 +568,11 @@ class BasePlatform(ABC):
             key_hash = hashlib.sha256(secret.encode("utf-8")).digest()
             dec_bytes = bytes([b ^ key_hash[i % len(key_hash)] for i, b in enumerate(raw_bytes)])
             decrypted_token = dec_bytes.decode("utf-8")
-            new_tail = f"_{decrypted_token}_{timestamp_or_part}.mp4"
-            return pattern.sub(new_tail, url)
+            return pattern.sub(
+                lambda match: (f"_{decrypted_token}_{match.group(2)}.mp4"
+                               f"{match.group('suffix') or ''}"),
+                url,
+            )
         except Exception:
             return url
 
@@ -814,7 +914,7 @@ class BasePlatform(ABC):
         hidden_retries = 0
         expired_errors = 0
         last_new_segment_time = loop.time()
-        max_parallel = 4
+        max_parallel = 2
 
         def ensure_state(seq: int, url: str, dur: float | None, fmp4: bool) -> dict:
             nonlocal next_file_index, max_seq_seen

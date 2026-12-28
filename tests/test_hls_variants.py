@@ -131,3 +131,35 @@ def test_lista_que_no_responde_se_abandona_pronto(tmp_path):
                                          grace_period=40, poll_interval=0.01))
     assert got == 0
     assert plat.calls == 5  # no espera los 40 s de gracia
+
+
+def _mouflon_token(token: str, secret: str) -> str:
+    import base64
+    import hashlib
+    key = hashlib.sha256(secret.encode("utf-8")).digest()
+    raw = bytes(b ^ key[i % len(key)] for i, b in enumerate(token.encode("utf-8")))
+    return base64.b64encode(raw).decode("ascii")[::-1]
+
+
+def test_mouflon_conserva_query_y_fragmento():
+    secret = "secreto"
+    obf = _mouflon_token("tokenplano", secret)
+    url = f"https://cdn.example/seg_{obf}_123_part2.mp4?token=abc&exp=9#frag"
+    out = BasePlatform._decrypt_mouflon_v2_url(url, secret)
+    assert out == "https://cdn.example/seg_tokenplano_123_part2.mp4?token=abc&exp=9#frag"
+    assert BasePlatform._decrypt_mouflon_v2_url(
+        "https://cdn.example/no-coincide.mp4?token=abc", secret) == (
+        "https://cdn.example/no-coincide.mp4?token=abc")
+
+
+def test_live_rewrite_mouflon_conserva_token_en_segmento():
+    plat = _platform()
+    secret = "secreto"
+    plat._mouflon_secret = secret
+    obf = _mouflon_token("real", secret)
+    text = ("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\n"
+            f"#EXT-X-MOUFLON:URI:https://cdn.example/seg_{obf}_7.mp4?tok=zz\n"
+            "media.mp4\n")
+    out = plat.live_rewrite(text, "https://cdn.example/live.m3u8")
+    assert out is not None
+    assert "https://cdn.example/seg_real_7.mp4?tok=zz" in out
