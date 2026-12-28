@@ -3,6 +3,13 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.15.0-beta.4 - 2026-12-28
+
+### Added
+- Live view viewers for AmateurTV: its public show cache API exposes `viewers.totalNumber`, so
+  the Viewers column now shows it as it already did for Chaturbate. Stripchat does not expose the
+  viewer count publicly without a logged-in session, so it keeps showing `—`.
+
 ## 0.15.0-beta.3 - 2026-12-28
 
 ### Fixed

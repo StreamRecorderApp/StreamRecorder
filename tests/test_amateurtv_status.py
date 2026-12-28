@@ -150,3 +150,15 @@ def test_playlist_403_retries_with_browser_tls(monkeypatch):
     monkeypatch.setattr(p, "_browser_fetch", fake_browser)
     assert asyncio.run(p._fetch_text("https://cdn.example/live.m3u8")).startswith("#EXTM3U")
     assert calls == ["https://cdn.example/live.m3u8"]
+
+
+def test_remember_viewers_nested_total_number():
+    from platforms.chaturbate import ChaturbatePlatform
+    p = ChaturbatePlatform.__new__(ChaturbatePlatform)
+    p.viewer_counts = {}
+    p._remember_viewers("Ana", {"viewers": {"totalNumber": 1130}})
+    assert p.viewer_counts["ana"] == 1130
+    p._remember_viewers("Ana", {"viewers": {"totalNumber": 900}})
+    assert p.viewer_counts["ana"] == 900
+    p._remember_viewers("Ana", {"status": "offline"})
+    assert "ana" not in p.viewer_counts

@@ -168,6 +168,12 @@ class BasePlatform(ABC):
             if isinstance(value, (int, float)) and not isinstance(value, bool):
                 self.viewer_counts[key] = max(0, int(value))
                 return
+            if isinstance(value, dict):
+                for nested in ("totalNumber", "total", "count"):
+                    num = value.get(nested)
+                    if isinstance(num, (int, float)) and not isinstance(num, bool):
+                        self.viewer_counts[key] = max(0, int(num))
+                        return
         self.viewer_counts.pop(key, None)
 
     async def _api_get_json(self, url: str, headers: dict | None = None, retries: int = 3):

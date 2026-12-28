@@ -26,6 +26,7 @@ from core.config_manager import ffmpeg_proxy_args
 from core.fmp4_fix import has_video
 
 API_URL = "https://www.amateur.tv/v3/readmodel/show/{user}/es"
+CACHE_URL = "https://www.amateur.tv/v3/readmodel/cache/show/{user}/es"
 VIEWER_TOKEN_URL = "https://www.amateur.tv/v3/readmodel/easystream/viewer-token"
 ORIGIN = "https://www.amateur.tv"
 EASY_SCHEME = "easystream://"
@@ -123,13 +124,18 @@ class AmateurTVPlatform(BasePlatform):
             self._diag(clean_user, "")
             return None
         key = clean_user.lower()
-        self._remember_viewers(clean_user, data)
         if data.get("isPublic") is False:
             # En privado no hay emisión pública: se explica en la ficha en vez de parecer desconectada
             self.unrecordable[key] = "En directo, pero está en privado: no hay emisión pública que grabar"
             self._diag(clean_user, "")
             return None
 
+        cache_status, cache_data, _cache_error = await self._get_json(
+            CACHE_URL.format(user=clean_user), headers)
+        if cache_status == 200 and isinstance(cache_data, dict):
+            self._remember_viewers(clean_user, cache_data)
+        else:
+            self.viewer_counts.pop(key, None)
         sub = str((data.get("easystream") or {}).get("sub") or "").strip()
         if str(data.get("piece") or "").lower() == "easystream":
             if sub:
