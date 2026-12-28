@@ -253,3 +253,171 @@ def test_posts_loop_skips_paused_out_of_focus_and_override_false(tmp_path, monke
 
     asyncio.run(run())
     assert calls == ["chaturbate::focuson"]
+
+
+class _JsonResp:
+    def __init__(self, status: int, payload=None):
+        self.status = status
+        self.payload = payload
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def json(self, content_type=None):
+        return self.payload
+
+
+def test_chaturbate_posts_limita_conjuntos_y_enlaces():
+    calls = []
+
+    class Conn:
+        async def _api_get_json(self, url):
+            return 200, {"photo_sets": [
+                {"id": i, "photo_count": 1, "tokens": 0, "fan_club_only": False}
+                for i in range(1, 41)
+            ]}
+
+        async def photo_video_links(self, set_id):
+            calls.append(set_id)
+            return [f"https://cdn.example/{set_id}/{j}.jpg" for j in range(60)]
+
+    res = asyncio.run(posts._fetch_chaturbate(Conn(), "Modelo"))
+    assert res["ok"] is True
+    assert len(calls) == posts.MAX_CHATURBATE_SETS
+    assert len(res["posts"]) == posts.MAX_CHATURBATE_SETS * posts.MAX_LINKS_PER_SET
+
+
+def test_stripchat_posts_acota_la_paginacion(monkeypatch):
+    async def fake_wait(cls, host, min_interval, priority=0):
+        pass
+
+    monkeypatch.setattr(posts._HostThrottle, "wait", classmethod(fake_wait))
+    album_calls = 0
+    video_calls = 0
+
+    class Session:
+        def get(self, url, headers=None, timeout=None):
+            nonlocal album_calls, video_calls
+            if "/api/front/users/user-ids/" in url:
+                return _JsonResp(200, {"id": 7})
+            if url.endswith("/profile"):
+                return _JsonResp(200, {"item": {}})
+            if "/albums?" in url:
+                album_calls += 1
+                return _JsonResp(200, {"albums": [
+                    {"id": None, "tokens": 0} for _ in range(posts.PAGE_SIZE)
+                ]})
+            if "/videos?" in url:
+                video_calls += 1
+                return _JsonResp(200, {"videos": [
+                    {"id": i, "tokens": 1} for i in range(posts.PAGE_SIZE)
+                ]})
+            return _JsonResp(404, {})
+
+    conn = SimpleNamespace(session=Session(), headers={})
+    res = asyncio.run(posts._fetch_stripchat(conn, "Modelo"))
+    assert res["ok"] is True
+    assert album_calls == posts.MAX_STRIPCHAT_ALBUM_PAGES
+    assert video_calls == posts.MAX_STRIPCHAT_VIDEO_PAGES
+
+
+def test_sync_model_posts_propaga_ratelimited(tmp_path, monkeypatch):
+    from platforms.base import RateLimited
+
+    state = PostsState(tmp_path / ".state.json")
+    settings = {"timezone_offset_hours": 0, "timezone_label": "+00_00",
+                "filename_template": "{model_username}-{platform}-{DateTime}"}
+
+    async def fake_fetch(*args, **kwargs):
+        return {"ok": True, "avatar_url": "https://cdn/a.jpg", "posts": [
+            {"id": "p1", "kind": "photo", "url": "https://cdn/p.jpg"},
+        ]}
+
+    async def limited_avatar(*args, **kwargs):
+        raise RateLimited("429", retry_after=5)
+
+    monkeypatch.setattr(posts, "fetch_model_posts", fake_fetch)
+    monkeypatch.setattr(posts, "_handle_avatar", limited_avatar)
+    try:
+        asyncio.run(posts.sync_model_posts(
+            {"stripchat": SimpleNamespace()}, "Stripchat", "Modelo", "stripchat::modelo",
+            {}, settings, tmp_path, state, "ffmpeg",
+        ))
+    except RateLimited:
+        pass
+    else:
+        raise AssertionError("RateLimited de la foto no debe tragarse")
+
+    async def ok_avatar(*args, **kwargs):
+        return False
+
+    async def limited_item(*args, **kwargs):
+        raise RateLimited("429", retry_after=5)
+
+    monkeypatch.setattr(posts, "_handle_avatar", ok_avatar)
+    monkeypatch.setattr(posts, "_handle_post_item", limited_item)
+    try:
+        asyncio.run(posts.sync_model_posts(
+            {"stripchat": SimpleNamespace()}, "Stripchat", "Modelo", "stripchat::modelo",
+            {}, settings, tmp_path, state, "ffmpeg",
+        ))
+    except RateLimited:
+        pass
+    else:
+        raise AssertionError("RateLimited de un post no debe tragarse")
+
+
+def test_posts_loop_maneja_ratelimited_y_no_insiste_en_la_plataforma(tmp_path, monkeypatch):
+    from platforms.base import RateLimited
+
+    models = [
+        SimpleNamespace(key="aaa", platform="Stripchat", username="uno",
+                        enabled=True, settings={}),
+        SimpleNamespace(key="zzz1", platform="Stripchat", username="dos",
+                        enabled=True, settings={}),
+        SimpleNamespace(key="zzz2", platform="Chaturbate", username="cb",
+                        enabled=True, settings={}),
+    ]
+
+    class _Store:
+        def reload_if_changed(self):
+            pass
+
+        def all(self):
+            return models
+
+    monkeypatch.setattr(posts.models_store, "get_store", lambda: _Store())
+    monkeypatch.setattr(posts, "PostsState", lambda: PostsState(tmp_path / ".state.json"))
+    config = SimpleNamespace(
+        data={
+            "settings": {"download_posts": True,
+                         "filename_template": "{model_username}-{platform}-{DateTime}"},
+            "paths": {"output_dir": str(tmp_path / "rec"), "ffmpeg_path": "ffmpeg"},
+        },
+        reload=lambda: None,
+    )
+    session_mgr = SimpleNamespace(state=SimpleNamespace(focus_models=set()))
+    calls = []
+    stop = asyncio.Event()
+
+    async def fake_sync(_connectors, platform, username, key, *args, **kwargs):
+        calls.append(key)
+        if key == "aaa":
+            raise RateLimited("429", retry_after=60)
+        if key == "zzz2":
+            stop.set()
+        return {"ok": True, "photos": 0, "videos": 0, "avatar": False}
+
+    monkeypatch.setattr(posts, "sync_model_posts", fake_sync)
+
+    async def run():
+        await asyncio.wait_for(posts.posts_loop(
+            config, {}, session_mgr, stop, interval_sec=900,
+            initial_delay=0, poll_interval=0, pacing=0,
+        ), timeout=2.0)
+
+    asyncio.run(run())
+    assert calls == ["aaa", "zzz2"]

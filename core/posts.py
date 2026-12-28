@@ -37,6 +37,11 @@ PLATFORM_NAMES = {
 }
 SCAN_INTERVAL_SECONDS = 900.0
 PAGE_SIZE = 50
+MAX_CHATURBATE_SETS = 12
+MAX_LINKS_PER_SET = 30
+MAX_STRIPCHAT_ALBUM_PAGES = 10
+MAX_STRIPCHAT_PHOTO_PAGES = 20
+MAX_STRIPCHAT_VIDEO_PAGES = 10
 IMAGE_MAX_BYTES = 30 * 1024 * 1024
 _EXTENSIONS = {
     "image/jpeg": ".jpg",
@@ -401,12 +406,16 @@ async def _fetch_chaturbate(conn, username: str) -> dict[str, Any]:
                                              status=status)}
     posts: list[dict[str, Any]] = []
     resolver = getattr(conn, "photo_video_links", None)
+    seen_sets = 0
     for item in data.get("photo_sets") or []:
         if not isinstance(item, dict) or not _is_free_item(item):
             continue
         set_id = item.get("id")
         if set_id is None:
             continue
+        if seen_sets >= MAX_CHATURBATE_SETS:
+            break
+        seen_sets += 1
         is_video = bool(item.get("is_video")) or _int_or_zero(item.get("num_videos")) > 0
         links: list[str] = []
         if callable(resolver):
@@ -416,7 +425,7 @@ async def _fetch_chaturbate(conn, username: str) -> dict[str, Any]:
                 raise
             except Exception:
                 links = []
-        for index, link in enumerate(links):
+        for index, link in enumerate(links[:MAX_LINKS_PER_SET]):
             url = _http_url(link)
             if not url:
                 continue
@@ -472,7 +481,7 @@ async def _fetch_stripchat(conn, username: str) -> dict[str, Any]:
     posts: list[dict[str, Any]] = []
     # Álbumes públicos y gratuitos
     album_offset = 0
-    while True:
+    for _album_page in range(MAX_STRIPCHAT_ALBUM_PAGES):
         data = await _stripchat_json(
             conn, f"{base}/api/front/v2/users/{uid}/albums?limit={PAGE_SIZE}&offset={album_offset}", referer
         )
@@ -486,7 +495,7 @@ async def _fetch_stripchat(conn, username: str) -> dict[str, Any]:
             if album_id is None:
                 continue
             photo_offset = 0
-            while True:
+            for _photo_page in range(MAX_STRIPCHAT_PHOTO_PAGES):
                 pdata = await _stripchat_json(
                     conn,
                     f"{base}/api/front/users/{uid}/albums/{album_id}/photos"
@@ -527,7 +536,7 @@ async def _fetch_stripchat(conn, username: str) -> dict[str, Any]:
 
     # Vídeos públicos y gratuitos
     video_offset = 0
-    while True:
+    for _video_page in range(MAX_STRIPCHAT_VIDEO_PAGES):
         vdata = await _stripchat_json(
             conn, f"{base}/api/front/v2/users/{uid}/videos?limit={PAGE_SIZE}&offset={video_offset}", referer
         )
@@ -760,6 +769,8 @@ async def sync_model_posts(
                 conn, state, key, PLATFORM_NAMES.get(plat, plat.title()), username,
                 avatar_url, dirs, Path(output_dir), template, settings_for_names, redownload,
             )
+        except RateLimited:
+            raise
         except Exception as exc:
             print(i18n.tr("[!] Posts: no se pudo guardar la foto de perfil de {user}: {exc}",
                           user=username, exc=exc))
@@ -773,6 +784,8 @@ async def sync_model_posts(
                 item, dirs, Path(output_dir), template, settings_for_names,
                 ffmpeg_bin, redownload,
             )
+        except RateLimited:
+            raise
         except Exception as exc:
             print(i18n.tr("[!] Posts: error al descargar un elemento de {user}: {exc}",
                           user=username, exc=exc))
@@ -797,6 +810,7 @@ async def posts_loop(
     """Sincroniza posts de los modelos activos (no pausados y dentro del foco)."""
     state = PostsState()
     last_checked: dict[str, float] = {}
+    platform_until: dict[str, float] = {}
     if initial_delay > 0:
         try:
             await asyncio.wait_for(stop_event.wait(), timeout=initial_delay)
@@ -825,6 +839,9 @@ async def posts_loop(
                     continue
                 if not effective_download_posts(settings, model):
                     continue
+                plat = normalize_platform(model.platform)
+                if platform_until.get(plat, 0.0) > now:
+                    continue
                 last = last_checked.get(model.key, 0.0)
                 if now - last >= interval_sec:
                     due.append((last, model.key, model))
@@ -832,10 +849,20 @@ async def posts_loop(
                 due.sort(key=lambda x: (x[0], x[1]))
                 _last, key, model = due[0]
                 last_checked[key] = time.time()
-                summary = await sync_model_posts(
-                    connectors, model.platform, model.username, model.key,
-                    model.settings, settings, output_dir, state, ffmpeg_bin, stop_event,
-                )
+                try:
+                    summary = await sync_model_posts(
+                        connectors, model.platform, model.username, model.key,
+                        model.settings, settings, output_dir, state, ffmpeg_bin, stop_event,
+                    )
+                except RateLimited as exc:
+                    cooldown = max(30.0, float(getattr(exc, "retry_after", 90.0) or 90.0))
+                    now_rl = time.time()
+                    plat = normalize_platform(model.platform)
+                    platform_until[plat] = max(platform_until.get(plat, 0.0), now_rl + cooldown)
+                    last_checked[key] = now_rl + cooldown - interval_sec
+                    msg = i18n.tr("La plataforma est\u00e1 limitando las peticiones; se reintentar\u00e1 m\u00e1s tarde.")
+                    print(i18n.tr("[i] Posts de {user}: {msg}", user=model.username, msg=msg))
+                    continue
                 if summary.get("ok"):
                     saved = summary["photos"] + summary["videos"] + (1 if summary["avatar"] else 0)
                     if saved:
