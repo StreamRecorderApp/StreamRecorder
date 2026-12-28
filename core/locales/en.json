@@ -603,6 +603,7 @@
   "la respuesta no es binaria": "the response is not binary",
   "la respuesta es HTML, no vídeo": "the response is HTML, not video",
   "la respuesta es una lista HLS, no un fragmento": "the response is an HLS playlist, not a fragment",
+  "no se pudo resolver la lista maestra": "could not resolve the master playlist",
   "la respuesta no es una lista HLS (#EXTM3U ausente)": "response is not an HLS playlist (missing #EXTM3U)",
   "la secuencia nunca llegó a estar disponible": "the sequence never became available",
   "letón": "Latvian",
