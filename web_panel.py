@@ -6,6 +6,7 @@ from html import escape
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import time
 import uuid
@@ -20,6 +21,7 @@ from core import models_store
 from core import i18n
 from core import system_utils, library, log_buffer, favorites, playlists, watched, tags, filenames
 from core.nvenc_worker import CODECS, output_candidates
+from core.fmp4_fix import init_resolution
 
 
 HTML_TEMPLATE = """<!doctype html>
@@ -1899,7 +1901,23 @@ def _probe_video_resolution(ffprobe_bin: str, media_file: Path) -> str | None:
             # Altura + p, igual que la etiqueta de calidad de las plataformas:
             # 1920x1080 -> 1080p y un vertical 720x960 de Stripchat -> 960p.
             return f"{h}p"
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+_INIT_RESOLUTION_MAX_BYTES = 8 * 1024 * 1024
+
+
+def _resolution_from_init(media_file: Path) -> str | None:
+    """Resolución de un init fMP4 leyendo tkhd/SPS en Python (sin lanzar ffprobe)."""
+    try:
+        if media_file.stat().st_size > _INIT_RESOLUTION_MAX_BYTES:
+            return None
+        res = init_resolution(media_file.read_bytes())
+        if res and res[1] > 0:
+            return f"{res[1]}p"
+    except (OSError, ValueError, TypeError, IndexError, KeyError, struct.error):
         pass
     return None
 
@@ -1923,8 +1941,15 @@ def _session_resolution(ffprobe_bin: str | None, session_dir: Path) -> str | Non
             target = init_seg if init_seg is not None and init_seg.exists() else latest
         elif inits:
             target = inits[-1]
-        result = _probe_video_resolution(ffprobe_bin, target) if target else None
-    except OSError:
+        if target is not None and _is_init_segment(target):
+            # El init fMP4 ya trae la resolución (tkhd/SPS). Evita el ffprobe de 8 s que
+            # bloqueaba la construcción del estado y, si agotaba el tiempo, repetía el error.
+            result = _resolution_from_init(target)
+            if result is None:
+                result = _probe_video_resolution(ffprobe_bin, target)
+        else:
+            result = _probe_video_resolution(ffprobe_bin, target) if target else None
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
         result = None
     if len(_RESOLUTION_CACHE) > 2000:
         _RESOLUTION_CACHE.clear()
@@ -2473,10 +2498,8 @@ def _merge_render_candidates(old_dir: Path, new_dir: Path) -> None:
             seen.add(key)
     if len(merged) == len(new):
         return
-    new_dir.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_suffix(".migrating.tmp")
-    tmp.write_text(json.dumps(merged, ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(dst)
+    from core.atomic_io import write_json_atomic
+    write_json_atomic(dst, merged, indent=1)
 
 
 def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bool = True) -> tuple[str, list[str]]:

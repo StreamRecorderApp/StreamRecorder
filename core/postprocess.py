@@ -150,10 +150,8 @@ class PostProcessor:
             return []
 
     def _save(self, items: list[dict]) -> None:
-        self.candidates_file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.candidates_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(items, indent=1, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(self.candidates_file)
+        from core.atomic_io import write_json_atomic
+        write_json_atomic(self.candidates_file, items, indent=1)
 
     # ---- ffprobe ---------------------------------------------------------
     def probe(self, path: Path) -> dict | None:

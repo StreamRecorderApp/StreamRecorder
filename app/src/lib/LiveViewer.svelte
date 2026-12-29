@@ -301,6 +301,19 @@
     opening = opening.then(() => openCell(c, c.name));
   }
 
+  function variantLabel(v: Variant | undefined): string {
+    if (!v) return "";
+    if (v.height) return `${v.height}p`;
+    const kbps = Math.round((v.bandwidth ?? 0) / 1000);
+    return kbps > 0 ? `${kbps} kbps` : "";
+  }
+
+  function singleVariantLabel(variants: Variant[] | undefined, resolution?: string | null): string {
+    const v = variants?.[0];
+    if (!v) return "";
+    return v.height ? variantLabel(v) : (resolution || variantLabel(v));
+  }
+
   // Detección de emisiones que se cortan (privado, desconexión o red): la imagen se queda
   // congelada sin que el <video> dé error, así que se vigila si el tiempo avanza y si la
   // sesión sigue grabándose en el motor.
@@ -497,9 +510,17 @@
           <select class="qual" value={curCell.quality ?? ""} onchange={(ev) => setQuality(ev.currentTarget.value)} title={t("viewer.quality")} aria-label={t("viewer.quality")}>
             <option value="">{t("viewer.qualityAuto")}</option>
             {#each curCell.variants as v}
-              <option value={v.height ? String(v.height) : String(v.bandwidth)}>{v.height ? `${v.height}p` : `${Math.round((v.bandwidth ?? 0) / 1000)} kbps`}</option>
+              <option value={v.height ? String(v.height) : String(v.bandwidth)}>{variantLabel(v)}</option>
             {/each}
           </select>
+        {:else if (curCell.variants?.length ?? 0) === 1}
+          <span class="qual single" title={t("viewer.quality")}>
+            {t("viewer.quality")}: {singleVariantLabel(curCell.variants, rec?.resolution)}
+          </span>
+        {:else if rec?.resolution}
+          <span class="qual single" title={t("live.qualityHint")}>
+            {t("viewer.quality")}: {rec.resolution}
+          </span>
         {/if}
         <div class="vol">
           <button class="ghost" title={muted ? t("viewer.soundOn") : t("viewer.soundOff")} onclick={() => { muted = !muted; applyAudio(); }}><Icon name={muted ? "mute" : "volume"} size={17} /></button>
@@ -569,6 +590,7 @@
   .age.ok { color: var(--green); } .age.warn { color: var(--amber); } .age.bad { color: var(--danger-text); font-weight: 600; }
   .vol { display: flex; align-items: center; gap: 4px; margin-right: 4px; }
   .qual { padding: 4px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font-size: 12.5px; }
+  .qual.single { display: inline-flex; align-items: center; white-space: nowrap; font-weight: 550; }
   .vol input { width: 96px; accent-color: var(--text); }
   .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; align-items: center; }
   .tab { display: inline-flex; align-items: center; border-radius: 8px; background: var(--panel); border: 1px solid var(--border); overflow: hidden; }

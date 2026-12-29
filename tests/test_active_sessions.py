@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import subprocess
 import time
 from types import SimpleNamespace
 
@@ -108,6 +109,47 @@ def test_probe_video_resolution_parsea_ffprobe(monkeypatch):
         stdout = ""
     monkeypatch.setattr(wp.subprocess, "run", lambda *a, **k: _Empty())
     assert wp._probe_video_resolution("ffprobe", Path("x.mp4")) is None
+
+
+def test_probe_video_resolution_timeout_no_propaga(monkeypatch):
+    def _timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd=args[0], timeout=kwargs.get("timeout", 8))
+    monkeypatch.setattr(wp.subprocess, "run", _timeout)
+    assert wp._probe_video_resolution("ffprobe", Path("000000_init.mp4")) is None
+
+
+def test_session_resolution_timeout_se_cachea_como_none(tmp_path, monkeypatch):
+    sdir = tmp_path / "Sesion-Stripchat"
+    (sdir / "video").mkdir(parents=True)
+    (sdir / "video" / "000000_init.mp4").write_bytes(b"init no parseable")
+    monkeypatch.setattr(wp, "_RESOLUTION_CACHE", {})
+    calls = []
+
+    def _timeout(ffprobe, media):
+        calls.append(str(media))
+        raise subprocess.TimeoutExpired(cmd="ffprobe", timeout=8)
+
+    monkeypatch.setattr(wp, "_probe_video_resolution", _timeout)
+
+    assert wp._session_resolution("ffprobe", sdir) is None
+    assert wp._session_resolution("ffprobe", sdir) is None
+    assert len(calls) == 1
+
+
+def test_resolucion_de_init_fmp4_no_lanza_ffprobe(tmp_path, monkeypatch):
+    sdir = tmp_path / "Vertical-Stripchat"
+    vdir = sdir / "video"
+    vdir.mkdir(parents=True)
+    init_file = vdir / "000000_init.mp4"
+    init_file.write_bytes(b"init")
+    monkeypatch.setattr(wp, "_RESOLUTION_CACHE", {})
+    seen = []
+    monkeypatch.setattr(wp, "init_resolution", lambda data: (720, 960))
+    monkeypatch.setattr(wp, "_probe_video_resolution",
+                        lambda ffprobe, media: seen.append(media) or "MAL")
+
+    assert wp._session_resolution("ffprobe", sdir) == "960p"
+    assert seen == []
 
 
 def test_activas_muestran_segmentos_con_etiquetas_claras(tmp_path):
