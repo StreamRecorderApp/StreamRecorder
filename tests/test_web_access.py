@@ -67,3 +67,36 @@ def test_la_api_sigue_pidiendo_token():
     with pytest.raises(web.HTTPUnauthorized):
         _run(_request("/api/state"))
     assert _run(_request("/api/state", headers={"X-SR-Token": TOKEN})).status == 200
+
+
+def test_host_ajeno_desde_loopback_no_recibe_cookie():
+    with pytest.raises(web.HTTPFound) as exc:
+        _run(_request(headers={"Host": "evil.com:8085"}))
+    assert exc.value.location == "/login"
+
+
+async def _ok(_request: web.Request) -> web.Response:
+    return web.Response(text="ok")
+
+
+def _origin_request(method: str, headers: dict):
+    return make_mocked_request(method, "/settings", headers=headers)
+
+
+def test_origin_guard_bloquea_post_con_origin_ajeno():
+    req = _origin_request("POST", {"Host": "127.0.0.1:8085", "Origin": "https://evil.example"})
+    with pytest.raises(web.HTTPForbidden):
+        asyncio.run(api.origin_guard(req, _ok))
+
+
+def test_origin_guard_bloquea_cookie_sin_origin():
+    req = _origin_request("POST", {"Host": "127.0.0.1:8085", "Cookie": f"sr_token={TOKEN}"})
+    with pytest.raises(web.HTTPForbidden):
+        asyncio.run(api.origin_guard(req, _ok))
+
+
+def test_origin_guard_permite_mismo_origen_y_token_sin_origin():
+    same = _origin_request("POST", {"Host": "127.0.0.1:8085", "Origin": "http://127.0.0.1:8085"})
+    assert asyncio.run(api.origin_guard(same, _ok)).status == 200
+    script = _origin_request("POST", {"Host": "127.0.0.1:8085", "X-SR-Token": TOKEN})
+    assert asyncio.run(api.origin_guard(script, _ok)).status == 200

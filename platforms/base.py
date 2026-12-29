@@ -30,7 +30,7 @@ except ImportError:  # sin el paquete se sigue usando aiohttp (con los CDN que n
 
 from core import i18n
 from core.fmp4_fix import init_resolution
-from core.url_safety import safe_remote_url
+from core.url_safety import redact_url, safe_remote_url
 
 # Claves conocidas de Mouflon (extraídas de bundle de producción de Stripchat)
 KNOWN_MOUFLON_KEYS: dict[str, str] = {
@@ -633,6 +633,9 @@ class BasePlatform(ABC):
         también la espera en cola. Los errores de red se devuelven como status 0.
         """
         headers = dict(headers or self.headers)
+        if not await safe_remote_url(url):
+            self._warn_media_error(ValueError("destino no permitido"))
+            return 0, "", b""
         if SyncBrowserSession is None:
             return await self._media_fetch_async(url, headers, timeout)
         proxy, dns = self._media_network()
@@ -844,7 +847,7 @@ class BasePlatform(ABC):
                 if status != 200:
                     expired = status in EXPIRED_PLAYLIST_STATUSES
                     print(i18n.tr("[!] Error HTTP {status} al solicitar master playlist: {url}",
-                                  status=status, url=master_url))
+                                  status=status, url=redact_url(master_url)))
                     return _result(master_url, ok=False)
                 text = body.decode("utf-8", "replace")
             except Exception as exc:
@@ -854,7 +857,7 @@ class BasePlatform(ABC):
 
         if not text or "#EXTM3U" not in text:
             print(i18n.tr("[!] Respuesta no válida como HLS (#EXTM3U ausente): {url}",
-                          url=master_url))
+                          url=redact_url(master_url)))
             return _result(master_url, ok=False)
         self.last_resolve_ok = True
 
@@ -1330,7 +1333,7 @@ class BasePlatform(ABC):
                         break
                     if http_errors >= 5 and real_segments_count == 0 and not active:
                         print(i18n.tr("[!] La lista de {track} responde HTTP {status}: se deja de intentar ({url})",
-                                      track=track_label, status=status, url=playlist_url[:90]))
+                                      track=track_label, status=status, url=redact_url(playlist_url)[:90]))
                         break
                     if stop_event is not None:
                         try:
@@ -1352,7 +1355,7 @@ class BasePlatform(ABC):
                                       session=session_name, track=track_label, why=why))
                     if http_errors >= 5 and real_segments_count == 0 and not active:
                         print(i18n.tr("[!] La lista de {track} responde HTTP {status}: se deja de intentar ({url})",
-                                      track=track_label, status=status, url=playlist_url[:90]))
+                                      track=track_label, status=status, url=redact_url(playlist_url)[:90]))
                         break
                     await _pause_poll()
                     continue

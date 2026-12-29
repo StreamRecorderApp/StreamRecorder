@@ -2,10 +2,20 @@ import asyncio
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import pytest
 
 from core import posts
+
+
+@pytest.fixture(autouse=True)
+def _fake_public_dns(monkeypatch):
+    async def fake_safe(url: str) -> bool:
+        host = (urlsplit(url).hostname or "").lower()
+        return host not in {"localhost", "127.0.0.1", "::1"} and not host.startswith("192.168.")
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
 from core.models_store import clean_settings
 from core.posts import PostsState, effective_download_posts, post_dirs
 

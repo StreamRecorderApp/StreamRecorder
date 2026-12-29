@@ -425,6 +425,7 @@
   "[!] No se pudo consultar AmateurTV para {user}: {error}": "[!] Could not query AmateurTV for {user}: {error}",
   "[!] No se pudo descargar la foto de {user}: {exc}": "[!] Could not download the photo for {user}: {exc}",
   "[!] No se pudo guardar el token del motor en {path}: {exc}": "[!] Could not save the engine token to {path}: {exc}",
+  "[!] SR_ENGINE_TOKEN es demasiado corto (mínimo {n} caracteres); se usa el token guardado.": "[!] SR_ENGINE_TOKEN is too short (minimum {n} characters); using the saved token.",
   "[!] No se pudo guardar el índice de {name}: {exc}": "[!] Could not save the index for {name}: {exc}",
   "[!] No se pudo mostrar el aviso: {exc}": "[!] Could not show the notification: {exc}",
   "[!] No se pudo preparar el estado: {exc}": "[!] Could not prepare the state: {exc}",

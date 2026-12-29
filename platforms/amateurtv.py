@@ -27,6 +27,7 @@ from platforms.easystream import (
 from core import i18n
 from core.config_manager import ffmpeg_proxy_args
 from core.fmp4_fix import has_video
+from core.url_safety import safe_remote_url
 
 API_URL = "https://www.amateur.tv/v3/readmodel/show/{user}/es"
 CACHE_URL = "https://www.amateur.tv/v3/readmodel/cache/show/{user}/es"
@@ -306,6 +307,7 @@ class AmateurTVPlatform(BasePlatform):
         ffmpeg = str(self.settings.get("ffmpeg_path") or "ffmpeg")
         cmd = [
             ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error",
+            "-protocol_whitelist", "http,https,tcp,tls,crypto",
             "-rw_timeout", "30000000", "-user_agent", self.headers.get("User-Agent", ""),
             "-headers", headers, *ffmpeg_proxy_args(self.settings), "-i", stream_url,
             "-map", "0:v?", "-map", "0:a?", "-dn", "-c", "copy",
@@ -633,6 +635,8 @@ class AmateurTVPlatform(BasePlatform):
             await asyncio.sleep(_retry_delay(idle_rounds))
 
     async def _fetch_text(self, url: str) -> str | None:
+        if not await safe_remote_url(url):
+            return None
         host = urlsplit(url).netloc
         remaining = _HostThrottle.cooldown_remaining(host)
         if remaining > 0:

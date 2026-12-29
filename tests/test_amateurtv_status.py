@@ -5,7 +5,16 @@ import json
 import pytest
 
 import platforms.base as base_module
+import platforms.amateurtv as amateurtv_module
 from platforms.amateurtv import AmateurTVPlatform
+
+
+@pytest.fixture(autouse=True)
+def _fake_public_dns(monkeypatch):
+    async def fake_safe(url: str) -> bool:
+        return "127.0.0.1" not in url and "localhost" not in url
+
+    monkeypatch.setattr(amateurtv_module, "safe_remote_url", fake_safe)
 
 
 class _Resp:

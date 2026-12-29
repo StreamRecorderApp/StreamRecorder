@@ -30,6 +30,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from core.i18n import tr
+from core.url_safety import safe_remote_url
 from platforms.base import RateLimited
 
 CACHE_DIR = Path("profiles")  # relativa a la carpeta de datos (el motor trabaja allí)
@@ -972,6 +973,8 @@ async def _write_atomic_async(dest: Path, data: bytes, tmp: Path | None = None) 
 
 
 async def _download_avatar(conn, url: str, dest: Path) -> None:
+    if not await safe_remote_url(url):
+        return
     tmp = dest.with_name(dest.name + ".imgpart")
     try:
         async with conn.session.get(url, headers={"User-Agent": conn.headers.get("User-Agent", "Mozilla/5.0")}, timeout=20) as resp:
@@ -999,7 +1002,7 @@ MAX_VIDEO_BYTES = 800 * 1024 * 1024  # tope de un vídeo público de la galería
 
 
 async def _download_media(conn, url: str, dest: Path, referer: str = "") -> bool:
-    if not _http_url(url):
+    if not _http_url(url) or not await safe_remote_url(url):
         return False
     headers = {
         "User-Agent": SEARCH_UA,
@@ -1045,7 +1048,7 @@ async def _write_chunk(fh, chunk: bytes) -> None:
 
 async def _download_video(conn, url: str, dest: Path, referer: str = "") -> bool:
     """Descarga un vídeo público de la galería (MP4) sin recodificarlo."""
-    if not _http_url(url):
+    if not _http_url(url) or not await safe_remote_url(url):
         return False
     headers = {"User-Agent": SEARCH_UA, "Accept": "video/mp4,video/*;q=0.9,*/*;q=0.8"}
     if _http_url(referer):

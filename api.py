@@ -87,7 +87,53 @@ def _login_page(error: str = "") -> str:
 
 
 def _same_origin(request: web.Request, origin: str) -> bool:
+    if not origin or not request.host:
+        return False
+    try:
+        parsed = urlsplit(origin)
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return False
     return origin.rstrip("/").lower() == f"{request.scheme}://{request.host}".lower()
+
+
+def _request_hostname(request: web.Request) -> str:
+    host = (request.host or "").strip().lower()
+    if not host:
+        return ""
+    if host.startswith("["):
+        return host[1:].split("]", 1)[0]
+    return host.rsplit(":", 1)[0] if ":" in host else host
+
+
+def _host_is_loopback(request: web.Request) -> bool:
+    """El panel local solo se abre por un nombre de loopback, nunca por un Host arbitrario."""
+    host = _request_hostname(request)
+    if not host:
+        return False
+    if host in {"localhost", "127.0.0.1", "::1"}:
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _origin_of_request(request: web.Request) -> str:
+    origin = (request.headers.get("Origin") or "").strip()
+    if origin:
+        return origin
+    referer = (request.headers.get("Referer") or "").strip()
+    if not referer:
+        return ""
+    try:
+        parsed = urlsplit(referer)
+    except ValueError:
+        return ""
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return ""
+    return f"{parsed.scheme}://{parsed.netloc}"
 
 
 def _cors_headers(request: web.Request) -> dict[str, str]:
@@ -444,11 +490,13 @@ async def auth_guard(request: web.Request, handler):
     if path == "/" and request.method == "GET":
         # El panel es HTML: se abre una vez y deja la cookie para el resto de peticiones
         # (imágenes, miniaturas y formularios del mismo origen). Sin token solo se permite
-        # desde el propio equipo: si escucha en red, cualquiera podría manejarlo.
-        if _client_is_local(request) or auth.matches(auth.from_request(request)):
+        # desde el propio equipo y con un Host de loopback: así un dominio con DNS rebinding
+        # (evil.com:8085 -> 127.0.0.1) no recibe la cookie, ni un proxy inverso local.
+        local_panel = _client_is_local(request) and _host_is_loopback(request)
+        if local_panel or auth.matches(auth.from_request(request)):
             resp = await handler(request)
             resp.set_cookie(auth.cookie_name(), auth.current(), httponly=True,
-                            samesite="Strict", path="/")
+                            samesite="Strict", secure=request.scheme == "https", path="/")
             return resp
         raise web.HTTPFound("/login")
     if path in _PUBLIC_PATHS or path.startswith(_PUBLIC_PREFIXES):
@@ -460,12 +508,20 @@ async def auth_guard(request: web.Request, handler):
 
 @web.middleware
 async def origin_guard(request: web.Request, handler):
-    origin = request.headers.get("Origin")
+    origin = _origin_of_request(request)
     protected = request.path.startswith(_PROTECTED_PREFIXES)
+    safe_method = request.method in ("GET", "HEAD", "OPTIONS")
     foreign = bool(origin) and origin not in ALLOWED_ORIGINS and not _same_origin(request, origin)
-    if protected and foreign:
-        if request.method != "GET" or request.path.startswith("/api/"):
+    if not safe_method:
+        if foreign:
             raise web.HTTPForbidden(text=i18n.tr("Origen no permitido"))
+        # Una petición con cookie del panel debe venir de una página del propio panel:
+        # sin Origin/Referer no se puede distinguir de un CSRF y se rechaza.
+        has_token = bool(request.headers.get("X-SR-Token") or request.query.get("token"))
+        if not origin and request.cookies.get(auth.cookie_name()) and not has_token:
+            raise web.HTTPForbidden(text=i18n.tr("Origen no permitido"))
+    elif protected and foreign and request.path.startswith("/api/"):
+        raise web.HTTPForbidden(text=i18n.tr("Origen no permitido"))
     if request.method == "OPTIONS" and protected:
         resp = web.Response(status=204)
     else:
@@ -927,7 +983,7 @@ def register_api(
             if auth.matches(str(form.get("token") or "")):
                 resp = web.HTTPFound("/")
                 resp.set_cookie(auth.cookie_name(), auth.current(), httponly=True,
-                                samesite="Strict", path="/")
+                                samesite="Strict", secure=request.scheme == "https", path="/")
                 raise resp
             await asyncio.sleep(0.5)  # frena los intentos a ciegas
             error = f'<div class="error">{i18n.tr("Token incorrecto.")}</div>'

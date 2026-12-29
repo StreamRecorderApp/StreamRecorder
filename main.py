@@ -22,6 +22,7 @@ from core.schedule import schedule_state
 from core.telegram import telegram_loop
 from core.system_utils import drive_label, free_gb, lower_process_priority
 from core import library, log_buffer, webhooks, auto_tags, posts
+from core.url_safety import safe_remote_url
 import time
 from platforms import (
     AmateurTVPlatform,
@@ -1253,6 +1254,8 @@ async def main(start_recording: bool = False, port: int = 8085, host: str = "127
             raw_url = str(raw_url or "").strip()
             if not raw_url.startswith(("http://", "https://")):
                 raw_url = f"https://{raw_url}"
+            if not await safe_remote_url(raw_url):
+                return {"ok": False, "msg": i18n.tr("Destino no permitido")}
             media_path = raw_url.split("?")[0].lower()
             if media_path.endswith((".m3u8", ".mp4", ".ts")):
                 # Enlace directo a la emisión: ffmpeg la captura (con el conector de AmateurTV,

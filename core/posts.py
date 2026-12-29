@@ -25,6 +25,7 @@ from urllib.parse import quote, urlparse
 
 from core import filenames, i18n, models_store, profiles
 from core.atomic_io import replace_with_retry
+from core.url_safety import safe_remote_url
 from platforms.base import RateLimited, _HostThrottle
 from core.names import safe_component
 
@@ -227,6 +228,8 @@ def _file_ok(path: Path) -> bool:
 
 
 async def _download_image_bytes(conn, url: str, referer: str = "") -> bytes | None:
+    if not await safe_remote_url(url):
+        return None
     headers = {
         "User-Agent": profiles.SEARCH_UA,
         "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
@@ -298,6 +301,7 @@ def _finalize_download(tmp: Path, target: Path) -> None:
 def _run_ffmpeg_hls(ffmpeg_bin: str, url: str, tmp: Path, referer: str) -> bool:
     cmd = [
         ffmpeg_bin, "-y", "-loglevel", "error",
+        "-protocol_whitelist", "http,https,tcp,tls,crypto",
         "-user_agent", profiles.SEARCH_UA,
     ]
     if _http_url(referer):
@@ -329,6 +333,8 @@ async def _download_video(
     ffmpeg_bin: str,
     referer: str,
 ) -> bool:
+    if not _http_url(url) or not await safe_remote_url(url):
+        return False
     tmp = target.with_name(target.stem + ".part" + target.suffix)
     try:
         path_only = url.split("?", 1)[0].lower()

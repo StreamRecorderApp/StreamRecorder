@@ -1,9 +1,25 @@
 import asyncio
 import threading
+from urllib.parse import urlsplit
+
+import pytest
 
 import platforms.base as base_module
 from platforms.base import BasePlatform
 from platforms.chaturbate import ChaturbatePlatform
+
+
+@pytest.fixture(autouse=True)
+def _fake_public_dns(monkeypatch):
+    """Los dominios .example de los tests no resuelven por DNS: se dan por públicos."""
+    async def fake_safe(url: str) -> bool:
+        try:
+            host = (urlsplit(url).hostname or "").lower()
+        except ValueError:
+            return False
+        return host not in {"localhost", "127.0.0.1", "::1"} and not host.startswith("192.168.")
+
+    monkeypatch.setattr(base_module, "safe_remote_url", fake_safe)
 
 MASTER = """#EXTM3U
 #EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360

@@ -119,6 +119,36 @@ def test_engine_token_roundtrip(tmp_path, monkeypatch):
     assert not auth.matches("otro")
 
 
+def test_short_env_token_is_ignored(tmp_path, monkeypatch):
+    cfg = ConfigManager(tmp_path / "config.yaml")
+    monkeypatch.setattr(auth, "_TOKEN", "")
+    monkeypatch.setenv("SR_ENGINE_TOKEN", "corto")
+    tok = auth.load_or_create(cfg)
+    assert tok != "corto" and len(tok) >= 32
+
+
+def test_token_file_is_private(tmp_path, monkeypatch):
+    import os
+    import stat
+
+    cfg = ConfigManager(tmp_path / "config.yaml")
+    monkeypatch.setattr(auth, "_TOKEN", "")
+    monkeypatch.delenv("SR_ENGINE_TOKEN", raising=False)
+    auth.load_or_create(cfg)
+    if os.name != "nt":
+        mode = stat.S_IMODE((tmp_path / ".engine_token").stat().st_mode)
+        assert mode == 0o600
+
+
+def test_redact_url_hides_credentials_and_query():
+    from core.url_safety import redact_url
+
+    assert redact_url("https://user:pass@cdn.example/live/user.m3u8?token=abc&exp=1#frag") == (
+        "https://cdn.example/live/user.m3u8")
+    assert redact_url("https://discord.com/api/webhooks/123/secret?wait=1") == (
+        "https://discord.com/api/webhooks/123/secret")
+
+
 def test_remote_url_blocks_local_destinations():
     import api
 
