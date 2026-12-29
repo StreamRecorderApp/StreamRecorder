@@ -3,11 +3,14 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
-## Unreleased
+## 0.15.0-beta.9 - 2026-12-29
 
 ### Fixed
+- The initial `/api/state` no longer blocks checking `Path.exists()` on the recordings drive for
+  pending merges and history entries, so the desktop app connects even while merges saturate that
+  disk or it is slow/unavailable.
 - Early video-playlist 404/403 failures (`link_expired`) now back off per model (5 s, then 30 s,
-  60 s and up to 5 min) instead of creating a new capture session every 5–8 s while a Stripchat
+  60 s and up to 5 min) instead of creating a new capture session every 5-8 s while a Stripchat
   room keeps returning an expired playlist.
 - Chaturbate API pacing now adapts after HTTP 429 rate limits: the 2.5 s minimum interval grows
   up to 3x and relaxes again after sustained valid responses, and the rate-limit notice reports
@@ -15,6 +18,8 @@ offering an update).
 - AmateurTV EasyStream captures recover when video returns after an audio-only stretch even if
   the stream format is unchanged, and if audio-only persists they reconnect within about 15 s
   instead of waiting for the 90 s stall watchdog and reporting a false stall.
+- Release notes are now written into the GitHub release body and `latest.json` after a tag build,
+  so the update dialog shows them instead of reporting that the patch notes are empty.
 
 ## 0.15.0-beta.8 - 2026-12-29
 
@@ -33,9 +38,6 @@ offering an update).
   empty for up to a minute.
 - Post-processing merges now run in parallel up to the configured "Renders at once" limit instead
   of one at a time, and the Render view reports every active merge accurately.
-- The initial `/api/state` no longer blocks checking `Path.exists()` on the recordings drive for
-  pending merges and history entries, so the desktop app connects even while merges saturate that
-  disk or it is slow/unavailable.
 - Private rooms, HTTP 429 rate limits and continuity-gap notices are now logged as information or
   warnings instead of errors, so the log counters reflect real failures.
 
