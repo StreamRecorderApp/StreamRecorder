@@ -17,6 +17,7 @@ class SessionManager:
         self._lock = asyncio.Lock()
         # Control de vigilancia/grabación (el render funciona siempre)
         self.recording_enabled = False
+        self.watch_paused_until: float | None = None  # pausa temporal de la vigilancia (epoch)
         self.record_stop_event = asyncio.Event()
         self.wake_event = asyncio.Event()
         self.state = AppState("app_state.json")
@@ -134,6 +135,7 @@ class SessionManager:
         if self.recording_enabled:
             return
         self.recording_enabled = True
+        self.watch_paused_until = None
         self.disk_warning = None
         self.state.set_recording_was_on(True)
         self.record_stop_event = asyncio.Event()  # evento nuevo para las grabaciones de esta tanda
@@ -142,10 +144,37 @@ class SessionManager:
     def stop_recording(self, remember: bool = True) -> None:
         """Pausa la vigilancia y corta las grabaciones activas (se encolan para render)."""
         self.recording_enabled = False
+        self.watch_paused_until = None
         if remember:
             self.state.set_recording_was_on(False)
         self.record_stop_event.set()
         self.wake_event.set()
+
+    def pause_watching(self, seconds: float) -> float:
+        """Deja de comprobar canales (sin cortar las grabaciones en curso) durante `seconds`."""
+        until = time.time() + max(1.0, float(seconds))
+        self.watch_paused_until = until
+        self.wake_event.set()
+        return until
+
+    def resume_watching(self) -> None:
+        self.watch_paused_until = None
+        self.wake_event.set()
+
+    def is_watch_paused(self) -> bool:
+        until = self.watch_paused_until
+        if until is None:
+            return False
+        if time.time() >= until:
+            self.watch_paused_until = None
+            return False
+        return True
+
+    def watch_pause_remaining(self) -> float:
+        until = self.watch_paused_until
+        if until is None:
+            return 0.0
+        return max(0.0, until - time.time())
 
     def active_count(self) -> int:
         return sum(1 for t in self.active_sessions.values() if not t.done())

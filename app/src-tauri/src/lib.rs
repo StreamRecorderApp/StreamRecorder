@@ -7,7 +7,7 @@
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -35,6 +35,8 @@ struct AppState {
     close_to_tray: AtomicBool,
     quitting: AtomicBool,
     restarting: AtomicBool,
+    /// Identifica cada arranque del motor para ignorar eventos del proceso anterior.
+    engine_generation: AtomicU64,
 }
 
 #[derive(Serialize)]
@@ -134,6 +136,7 @@ fn start_engine(app: &AppHandle) {
     let data_dir = resolve_data_dir(app);
     let _ = std::fs::create_dir_all(&data_dir);
     *state.data_dir.lock().unwrap() = data_dir.clone();
+    let generation = state.engine_generation.fetch_add(1, Ordering::SeqCst) + 1;
 
     if engine_alive() {
         // Ya hay un motor funcionando (p. ej. arrancado a mano): se reutiliza.
@@ -224,6 +227,11 @@ fn start_engine(app: &AppHandle) {
                         }
                         CommandEvent::Terminated(payload) => {
                             let st = handle.state::<AppState>();
+                            // Si ya se arrancó otro motor (reinicio), este proceso es el anterior:
+                            // no debe marcar como caído al nuevo ni borrar su child.
+                            if st.engine_generation.load(Ordering::SeqCst) != generation {
+                                break;
+                            }
                             st.engine_running.store(false, Ordering::SeqCst);
                             *st.child.lock().unwrap() = None;
                             if !st.quitting.load(Ordering::SeqCst) {
@@ -324,16 +332,19 @@ fn engine_info(state: tauri::State<AppState>) -> EngineInfo {
 }
 
 #[tauri::command]
-fn restart_engine(app: AppHandle) {
+async fn restart_engine(app: AppHandle) -> Result<(), String> {
     // Pulsar Reintentar varias veces arrancaba varios motores a la vez: solo uno a la vez
     if app.state::<AppState>().restarting.swap(true, Ordering::SeqCst) {
-        return;
+        return Ok(());
     }
-    std::thread::spawn(move || {
-        shutdown_engine(&app);
-        start_engine(&app);
-        app.state::<AppState>().restarting.store(false, Ordering::SeqCst);
-    });
+    let handle = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        shutdown_engine(&handle);
+        start_engine(&handle);
+    })
+    .await;
+    app.state::<AppState>().restarting.store(false, Ordering::SeqCst);
+    result.map_err(|e| e.to_string())
 }
 
 #[tauri::command]

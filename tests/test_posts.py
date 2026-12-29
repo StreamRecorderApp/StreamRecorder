@@ -472,3 +472,42 @@ def test_posts_loop_maneja_ratelimited_y_no_insiste_en_la_plataforma(tmp_path, m
 
     asyncio.run(run())
     assert calls == ["aaa", "zzz2"]
+
+
+def test_sync_model_posts_guarda_el_estado_una_sola_vez(tmp_path, monkeypatch):
+    async def fake_fetch(_conn, _platform, _username):
+        return {
+            "ok": True,
+            "avatar_url": "https://cdn.example/a.jpg",
+            "posts": [
+                {"id": "p1", "kind": "photo", "url": "https://cdn.example/1.jpg"},
+                {"id": "p2", "kind": "photo", "url": "https://cdn.example/2.jpg"},
+                {"id": "v1", "kind": "video", "url": "https://cdn.example/3.mp4"},
+            ],
+        }
+
+    async def fake_avatar(*_args, **_kwargs):
+        return True
+
+    async def fake_item(*_args, **_kwargs):
+        return True
+
+    monkeypatch.setattr(posts, "fetch_model_posts", fake_fetch)
+    monkeypatch.setattr(posts, "_handle_avatar", fake_avatar)
+    monkeypatch.setattr(posts, "_handle_post_item", fake_item)
+    state = PostsState(tmp_path / ".posts_state.json")
+    saves = []
+    real_save = state.save
+
+    def counting_save():
+        saves.append(1)
+        real_save()
+
+    state.save = counting_save
+    summary = asyncio.run(posts.sync_model_posts(
+        {}, "Chaturbate", "Model", "chaturbate::model", {},
+        {"download_posts": True, "filename_template": "{model_username}-{platform}-{DateTime}"},
+        tmp_path, state,
+    ))
+    assert summary["photos"] == 2 and summary["videos"] == 1 and summary["avatar"] is True
+    assert len(saves) == 1

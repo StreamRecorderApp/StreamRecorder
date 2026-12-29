@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
 import time
 
@@ -199,6 +200,7 @@ import threading
 
 _DUR_CACHE: dict[str, float | None] = {}
 _DUR_LOCK = threading.Lock()
+_DUR_DIRTY = False
 
 
 def _ffprobe_for(ffmpeg_path: str) -> str:
@@ -233,14 +235,23 @@ def video_duration(v: Video, ffmpeg_path: str, cache_file: Path | None = None) -
         dur = float(res.stdout.strip()) if res.returncode == 0 and res.stdout.strip() else None
     except Exception:
         dur = None
+    global _DUR_DIRTY
     with _DUR_LOCK:
         _DUR_CACHE[key] = dur
+        _DUR_DIRTY = True
     return dur
 
 
+def duration_cache_dirty() -> bool:
+    with _DUR_LOCK:
+        return _DUR_DIRTY
+
+
 def save_duration_cache(cache_file: Path) -> None:
+    global _DUR_DIRTY
     with _DUR_LOCK:
         data = dict(_DUR_CACHE)
+        _DUR_DIRTY = False
     try:
         cache_file.parent.mkdir(parents=True, exist_ok=True)
         cache_file.write_text(json.dumps(data), encoding="utf-8")
@@ -326,10 +337,14 @@ def make_frame(v: Video, ffmpeg_path: str, frames_dir: Path, at: float) -> Path 
     return out if out.exists() and out.stat().st_size > 0 else None
 
 
+def preview_path(v: Video, thumbs_dir: Path) -> Path:
+    digest = hashlib.sha1(_cache_key(v).encode("utf-8")).hexdigest()[:16]
+    return thumbs_dir / f"{digest}_strip.jpg"
+
+
 def make_preview(v: Video, ffmpeg_path: str, thumbs_dir: Path, duration: float | None, frames: int = 10) -> Path | None:
     """Tira de `frames` fotogramas repartidos por el vídeo (vista previa al pasar el ratón)."""
-    digest = hashlib.sha1(_cache_key(v).encode("utf-8")).hexdigest()[:16]
-    out = thumbs_dir / f"{digest}_strip.jpg"
+    out = preview_path(v, thumbs_dir)
     if out.exists() and out.stat().st_size > 0:
         return out
     if not duration or duration < 10:
@@ -448,13 +463,22 @@ def _mostly_black(path: Path, ffmpeg_path: str, duration: float, samples: int = 
     return True
 
 
-def junk_reasons(v: Video, ffmpeg_path: str, duration: float | None, cache_file: Path | None = None) -> list[str]:
-    """Motivos por los que un vídeo parece inservible (vacío = está bien). Se guarda en caché."""
+def junk_cached(v: Video, cache_file: Path | None = None) -> list[str] | None:
+    """Motivos ya cacheados para un vídeo (None si aún hay que analizarlo)."""
     key = _cache_key(v)
     with _JUNK_LOCK:
         _junk_cache_load(cache_file)
         if key in _JUNK_CACHE:
             return list(_JUNK_CACHE[key])
+    return None
+
+
+def junk_reasons(v: Video, ffmpeg_path: str, duration: float | None, cache_file: Path | None = None) -> list[str]:
+    """Motivos por los que un vídeo parece inservible (vacío = está bien). Se guarda en caché."""
+    key = _cache_key(v)
+    cached_reasons = junk_cached(v, cache_file)
+    if cached_reasons is not None:
+        return cached_reasons
     reasons: list[str] = []
     if duration is None:
         reasons.append("No se puede leer (puede estar dañado)")
@@ -468,3 +492,74 @@ def junk_reasons(v: Video, ffmpeg_path: str, duration: float | None, cache_file:
     with _JUNK_LOCK:
         _JUNK_CACHE[key] = reasons
     return reasons
+
+
+_LAST_PRUNE: dict[str, float] = {}
+_LAST_PRUNE_LOCK = threading.Lock()
+PRUNE_INTERVAL_SECONDS = 3600.0
+
+
+def prune_caches(videos: list[Video], temp_dir: Path, *, force: bool = False) -> bool:
+    """Quita de las cachés de duración/basura/miniaturas/fotogramas lo que ya no corresponde
+    a ningún vídeo de la biblioteca (vídeos borrados, renombrados o modificados)."""
+    temp_root = Path(temp_dir)
+    cache_id = str(temp_root)
+    now = time.monotonic()
+    with _LAST_PRUNE_LOCK:
+        if not force and now - _LAST_PRUNE.get(cache_id, 0.0) < PRUNE_INTERVAL_SECONDS:
+            return False
+        _LAST_PRUNE[cache_id] = now
+
+    valid_keys = {_cache_key(v) for v in videos}
+    durations_file = temp_root / ".library_durations.json"
+    junk_file = temp_root / ".library_junk.json"
+
+    global _DUR_DIRTY
+    with _DUR_LOCK:
+        if not _DUR_CACHE and durations_file.exists():
+            try:
+                _DUR_CACHE.update(json.loads(durations_file.read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                pass
+        removed = 0
+        for key in list(_DUR_CACHE):
+            if key not in valid_keys:
+                _DUR_CACHE.pop(key, None)
+                removed += 1
+        if removed:
+            _DUR_DIRTY = True
+    if removed:
+        save_duration_cache(durations_file)
+
+    with _JUNK_LOCK:
+        _junk_cache_load(junk_file)
+        removed_junk = 0
+        for key in list(_JUNK_CACHE):
+            if key not in valid_keys:
+                _JUNK_CACHE.pop(key, None)
+                removed_junk += 1
+    if removed_junk:
+        save_junk_cache(junk_file)
+
+    valid_digests = {hashlib.sha1(key.encode("utf-8")).hexdigest()[:16] for key in valid_keys}
+    import re
+    for folder, pattern in (
+        (temp_root / ".libthumbs", re.compile(r"^([0-9a-f]{16})(?:_strip)?\.jpg$")),
+        (temp_root / ".libframes", re.compile(r"^([0-9a-f]{16})_\d+\.jpg$")),
+    ):
+        if not folder.is_dir():
+            continue
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    match = pattern.match(entry.name)
+                    if not match or match.group(1) in valid_digests:
+                        continue
+                    try:
+                        if entry.is_file():
+                            Path(entry.path).unlink()
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return True

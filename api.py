@@ -11,10 +11,12 @@ import asyncio
 import contextlib
 import ipaddress
 import json
+import platform as _platform
 import re
 import secrets
 import shutil
 import socket
+import sys
 import time
 from collections import OrderedDict
 from pathlib import Path
@@ -27,10 +29,15 @@ import yaml
 
 import web_panel as wp
 from core import auth, auto_tags, encoders, hwaccel, i18n, library, log_buffer, models_store, profiles, system_utils
+from core.atomic_io import write_json_atomic
 from core.config_manager import ConfigManager, bundled_ffmpeg, ffmpeg_proxy_args, proxy_url
 from core.encoders import CODECS
 from core.session_manager import SessionManager
-from core.url_safety import ip_is_global as _ip_is_global, safe_remote_url as _safe_remote_url
+from core.url_safety import (
+    ip_is_global as _ip_is_global,
+    redact_url as _redact_url,
+    safe_remote_url as _safe_remote_url,
+)
 
 # Orígenes permitidos: WebView de Tauri en Windows y el servidor de desarrollo de Vite
 ALLOWED_ORIGINS = {
@@ -134,6 +141,45 @@ def _origin_of_request(request: web.Request) -> str:
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         return ""
     return f"{parsed.scheme}://{parsed.netloc}"
+
+
+_DIAG_TOKEN_RE = re.compile(r"(?i)\b(token|key|sig|signature|auth|password)=([^&\s\"']+)")
+_DIAG_TG_RE = re.compile(r"(?i)(api\.telegram\.org/bot)[^/\s\"']+")
+
+
+def _redact_diag_text(text: object) -> str:
+    value = str(text)
+    value = _DIAG_TOKEN_RE.sub(r"\1=[redacted]", value)
+    value = _DIAG_TG_RE.sub(r"\1[redacted]", value)
+    return value
+
+
+def _redact_diag_path(value: object) -> str:
+    text = str(value)
+    try:
+        home = str(Path.home())
+    except Exception:
+        home = ""
+    if home and (text == home or text.startswith(home + "/") or text.startswith(home + "\\")):
+        return "~" + text[len(home):]
+    return text
+
+
+def _redact_diagnostics_settings(settings: dict) -> dict:
+    """Copia los ajustes quitando tokens, contraseñas, chat de Telegram y webhooks."""
+    out: dict = {}
+    for key, value in (settings or {}).items():
+        name = str(key)
+        lower = name.lower()
+        if any(hint in lower for hint in ("token", "password", "secret", "chat_id")):
+            out[name] = "[redacted]" if value not in (None, "", False) else value
+        elif lower == "webhook_url":
+            out[name] = "[redacted]" if value else value
+        elif lower == "proxy_url" and value:
+            out[name] = _redact_url(str(value))
+        else:
+            out[name] = value
+    return out
 
 
 def _cors_headers(request: web.Request) -> dict[str, str]:
@@ -702,6 +748,8 @@ def register_api(
     state_task: list[asyncio.Task | None] = [None]
     latest_state: list[str] = [""]
     cfg_reload_at: list[float] = [0.0]
+    bins_cache: dict = {"key": None, "value": None}
+    disk_free_cache: dict[str, tuple[float, float | None]] = {}
 
     def broadcast(event: str, data: Any) -> None:
         for q in list(listeners):
@@ -755,7 +803,11 @@ def register_api(
             ff = wp._resolve_ffmpeg_bin(config_mgr)
             return ff, wp._resolve_ffprobe_bin(ff)
 
-        ffmpeg_bin, ffprobe_bin = await asyncio.to_thread(_resolve_bins)
+        ff_key = str(paths.get("ffmpeg_path") or "")
+        if bins_cache["key"] != ff_key or bins_cache["value"] is None:
+            bins_cache["key"] = ff_key
+            bins_cache["value"] = await asyncio.to_thread(_resolve_bins)
+        ffmpeg_bin, ffprobe_bin = bins_cache["value"]
         active_keys = [k for k, t in session_mgr.active_sessions.items() if not t.done()]
         bucket = int(time.time() // 20)
 
@@ -872,7 +924,9 @@ def register_api(
                 "remaining": round(float(rem)) if rem is not None else None,
             })
 
-        # Disco
+        # Disco (el espacio libre se refresca cada 5 s: consultarlo cada 1,5 s no aporta y
+        # en unidades de red o mecánicas puede tardar)
+        paused_until = session_mgr.watch_paused_until if session_mgr.is_watch_paused() else None
         min_free = float(st.get("min_free_gb", 20))
         disks, seen_drives = [], set()
         for label, key in (("Grabaciones", "output_dir"), ("Temporales", "temp_dir")):
@@ -881,13 +935,22 @@ def register_api(
             if not path or drive in seen_drives:
                 continue
             seen_drives.add(drive)
-            gb = await asyncio.to_thread(system_utils.free_gb, path)  # el disco puede tardar si está ocupado
+            now_mono = time.monotonic()
+            cached_free = disk_free_cache.get(path)
+            if cached_free and now_mono - cached_free[0] < 5.0:
+                gb = cached_free[1]
+            else:
+                gb = await asyncio.to_thread(system_utils.free_gb, path)  # el disco puede tardar si está ocupado
+                if len(disk_free_cache) > 32:
+                    disk_free_cache.clear()
+                disk_free_cache[path] = (now_mono, gb)
             level = "ok" if gb is None else ("low" if min_free > 0 and gb < min_free else ("warn" if gb < min_free * 2 else "ok"))
             disks.append({"drive": drive, "label": i18n.tr(label), "free_gb": gb, "level": level})
 
         return {
             "recording": {
                 "enabled": bool(session_mgr.recording_enabled),
+                "paused_until": paused_until,
                 "active_count": len(active_keys),
                 "total_models": len(models),
                 "focus": sorted(session_mgr.state.focus_models),
@@ -1003,7 +1066,8 @@ def register_api(
         return web.json_response({"ok": False, "msg": msg})
 
     async def recording(request: web.Request) -> web.Response:
-        action = (await body(request)).get("action")
+        d = await body(request)
+        action = d.get("action")
         if action == "start":
             session_mgr.start_recording()
             print(i18n.tr("[~] Vigilancia y grabación INICIADAS desde la app."))
@@ -1021,6 +1085,25 @@ def register_api(
                     pass
             return ok(i18n.tr("Vigilancia detenida.")
                        + (i18n.tr(" {n} grabación(es) cerrándose; pasarán a la cola de render.", n=n) if n else ""))
+        if action == "pause":
+            if not session_mgr.recording_enabled:
+                return fail(i18n.tr("La vigilancia está detenida."))
+            try:
+                minutes = float(d.get("minutes", 30))
+            except (TypeError, ValueError):
+                minutes = 30.0
+            minutes = max(1.0, min(24.0 * 60.0, minutes))
+            until = session_mgr.pause_watching(minutes * 60.0)
+            print(i18n.tr("[~] Vigilancia pausada temporalmente ({minutes} min); las grabaciones en curso siguen.",
+                          minutes=int(minutes)))
+            return ok(i18n.tr("Vigilancia pausada durante {minutes} min.", minutes=int(minutes)),
+                      paused_until=until)
+        if action == "resume":
+            if not session_mgr.is_watch_paused():
+                return ok(i18n.tr("La vigilancia ya está activa."), paused_until=None)
+            session_mgr.resume_watching()
+            print(i18n.tr("[~] Vigilancia reanudada."))
+            return ok(i18n.tr("Vigilancia reanudada."), paused_until=None)
         return fail(i18n.tr("Acción desconocida."))
 
     async def model_action(request: web.Request) -> web.Response:
@@ -1167,6 +1250,93 @@ def register_api(
     async def notify_test(request: web.Request) -> web.Response:
         session_mgr.notify("StreamRecorder", i18n.tr("Así se verán los avisos."))
         return ok(i18n.tr("Aviso de prueba enviado."))
+
+    async def build_diagnostics(app_version: str = "") -> dict:
+        config_mgr.reload()
+        paths = config_mgr.data.get("paths", {}) or {}
+        settings = config_mgr.data.get("settings", {}) or {}
+        store = models_store.get_store()
+        store.reload_if_changed()
+        models = store.all()
+        active_keys = sorted(k for k, t in session_mgr.active_sessions.items() if not t.done())
+        ffmpeg_bin = await asyncio.to_thread(wp._resolve_ffmpeg_bin, config_mgr)
+        ffprobe_bin = await asyncio.to_thread(wp._resolve_ffprobe_bin, ffmpeg_bin)
+        disks = []
+        for key, label in (("output_dir", "Grabaciones"), ("temp_dir", "Temporales")):
+            path = paths.get(key)
+            if not path:
+                continue
+            gb = await asyncio.to_thread(system_utils.free_gb, path)
+            disks.append({"label": label, "path": _redact_diag_path(path), "free_gb": gb})
+        paused_until = session_mgr.watch_paused_until if session_mgr.is_watch_paused() else None
+        lines = [
+            f"{stamp} [{level}] {_redact_diag_text(text)}"
+            for stamp, level, text in log_buffer.recent(500)
+        ]
+        errors, warnings = log_buffer.totals()
+        return {
+            "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "app": {"version": app_version or None},
+            "platform": {
+                "system": _platform.platform(),
+                "python": sys.version.split()[0],
+                "machine": _platform.machine(),
+            },
+            "engine": {
+                "data_dir": _redact_diag_path(Path.cwd()),
+                "recording_enabled": bool(session_mgr.recording_enabled),
+                "paused_until": paused_until,
+                "active_count": len(active_keys),
+                "active_sessions": [_redact_diag_text(k) for k in active_keys],
+                "schedule_paused": getattr(session_mgr, "schedule_paused", None),
+                "disk_warning": getattr(session_mgr, "disk_warning", None),
+                "total_models": len(models),
+                "enabled_models": sum(1 for m in models if m.enabled),
+                "focus_models": sorted(session_mgr.state.focus_models),
+                "render_queue": render_queue.qsize(),
+                "render_progress": sorted(str(k) for k in getattr(session_mgr, "render_progress", {})),
+            },
+            "paths": {
+                str(k): (_redact_diag_path(v) if isinstance(v, str) else v)
+                for k, v in paths.items()
+            },
+            "ffmpeg": {
+                "path": _redact_diag_path(ffmpeg_bin),
+                "ffprobe": _redact_diag_path(ffprobe_bin),
+                "bundled": bool(bundled_ffmpeg()),
+            },
+            "disks": disks,
+            "settings": _redact_diagnostics_settings(settings),
+            "logs": {
+                "errors": errors,
+                "warnings": warnings,
+                "lines": lines,
+            },
+        }
+
+    async def diagnostics(request: web.Request) -> web.Response:
+        if request.method == "GET":
+            return web.json_response(await build_diagnostics())
+        d = await body(request)
+        payload = await build_diagnostics(str(d.get("app_version") or ""))
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        folder = Path.cwd() / "diagnostics"
+
+        def _write() -> Path:
+            folder.mkdir(parents=True, exist_ok=True)
+            target = folder / f"streamrecorder-diagnostics-{stamp}.json"
+            suffix = 2
+            while target.exists():
+                target = folder / f"streamrecorder-diagnostics-{stamp}-{suffix}.json"
+                suffix += 1
+            write_json_atomic(target, payload, indent=2)
+            return target.resolve()
+
+        try:
+            path = await asyncio.to_thread(_write)
+        except OSError as exc:
+            return fail(i18n.tr("No se pudo guardar el diagnóstico: {exc}", exc=exc))
+        return ok(i18n.tr("Diagnóstico guardado en {path}", path=str(path)), path=str(path))
 
     async def get_log(request: web.Request) -> web.Response:
         # Por defecto se devuelve el búfer completo para que copiar el registro
@@ -2048,6 +2218,8 @@ def register_api(
     app.router.add_get("/api/state", get_state)
     app.router.add_get("/api/events", events)
     app.router.add_get("/api/log", get_log)
+    app.router.add_get("/api/diagnostics", diagnostics)
+    app.router.add_post("/api/diagnostics", diagnostics)
     app.router.add_get("/api/settings", get_settings)
     app.router.add_post("/api/settings", post_settings)
     app.router.add_post("/api/recording", recording)

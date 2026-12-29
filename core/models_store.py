@@ -170,6 +170,7 @@ class ModelsStore:
         self._models: list[Model] = []
         self._by_key: dict[str, Model] = {}
         self._data_version = 0
+        self._revision = 0
         self._closed = False
 
         db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -290,6 +291,7 @@ class ModelsStore:
             self._mark_seeded()
         self._models = list(models)
         self._by_key = {m.key: m for m in self._models}
+        self._revision += 1
 
     # ---------------------------------------------------------------- lectura
     def reload(self) -> None:
@@ -311,6 +313,7 @@ class ModelsStore:
             self._models = out
             self._by_key = by_key
             self._data_version = self._current_data_version()
+            self._revision += 1
 
     def reload_if_changed(self) -> None:
         """Recarga si otra conexión/proceso modificó la base (o si el archivo cambió)."""
@@ -373,6 +376,11 @@ class ModelsStore:
                     pass
 
     # ---------------------------------------------------------------- consulta
+    @property
+    def revision(self) -> int:
+        """Cambia con cualquier alta, baja o modificación de la lista (caché del sondeo)."""
+        return self._revision
+
     def all(self) -> list[Model]:
         return list(self._models)
 
@@ -407,6 +415,7 @@ class ModelsStore:
                 self._mark_seeded()
             self._models.append(model)
             self._by_key[model.key] = model
+            self._revision += 1
             return model
 
     def remove(self, platform: str, username: str) -> bool:
@@ -420,6 +429,7 @@ class ModelsStore:
                 self._mark_seeded()
             self._models = [m for m in self._models if m is not model]
             self._by_key.pop(key, None)
+            self._revision += 1
             return True
 
     def export_yaml(self) -> str:
@@ -455,6 +465,7 @@ class ModelsStore:
                 for m in nuevos:
                     self._models.append(m)
                     self._by_key[m.key] = m
+                self._revision += 1
         return added, skipped
 
     def _change(self, key: str, change) -> Model | None:
@@ -474,6 +485,7 @@ class ModelsStore:
             idx = next(i for i, m in enumerate(self._models) if m is model)
             self._models[idx] = candidate
             self._by_key[candidate.key] = candidate
+            self._revision += 1
             return candidate
 
     def is_enabled(self, key: str) -> bool:

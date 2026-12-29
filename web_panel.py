@@ -3146,13 +3146,19 @@ def create_web_app(
             pending = await asyncio.to_thread(library.protected_paths, tmp)
             videos = [v for v in videos if str(v.path.resolve()).lower() not in favs | pending]
             junk_state.update(total=len(videos), done=0, found=[])
-            durations = await _durations_for(videos, ffmpeg, tmp)
+            durations: dict = {}
             sem = asyncio.Semaphore(2)  # el disco de grabaciones puede ser mecánico
             found = []
 
             async def one(v):
                 async with sem:
-                    r = await asyncio.to_thread(library.junk_reasons, v, ffmpeg, durations.get(v.path), cache_file)
+                    cached_reasons = await asyncio.to_thread(library.junk_cached, v, cache_file)
+                    if cached_reasons is not None:
+                        r = cached_reasons
+                    else:
+                        duration = await asyncio.to_thread(library.video_duration, v, ffmpeg, tmp / ".library_durations.json")
+                        durations[v.path] = duration
+                        r = await asyncio.to_thread(library.junk_reasons, v, ffmpeg, duration, cache_file)
                 junk_state["done"] += 1
                 if r:
                     found.append((v, r))
@@ -3160,6 +3166,9 @@ def create_web_app(
             await asyncio.gather(*(one(v) for v in videos))
             await asyncio.to_thread(library.save_junk_cache, cache_file)
             found.sort(key=lambda x: x[0].start, reverse=True)
+            missing_durations = [v for v, _ in found if v.path not in durations]
+            if missing_durations:
+                durations.update(await _durations_for(missing_durations, ffmpeg, tmp))
             junk_state["found"] = [
                 {**_lib_item(v, out, durations.get(v.path), set()), "reasons": r} for v, r in found
             ]
@@ -3223,6 +3232,7 @@ def create_web_app(
         tag_filter = qp.get("tag", "").strip().lower()
 
         videos = await asyncio.to_thread(library.list_videos, out)
+        await asyncio.to_thread(library.prune_caches, videos, tmp)
         favs = await asyncio.to_thread(favorites.load)
         seen = await asyncio.to_thread(watched.load)
         tag_map = await asyncio.to_thread(tags.load)
@@ -3296,7 +3306,8 @@ def create_web_app(
         missing = [v for v in page if v.path not in durations]
         for v, d in zip(missing, await asyncio.gather(*(dur(v) for v in missing))):
             durations[v.path] = d
-        await asyncio.to_thread(library.save_duration_cache, cache_file)
+        if await asyncio.to_thread(library.duration_cache_dirty):
+            await asyncio.to_thread(library.save_duration_cache, cache_file)
 
         items = [_lib_item(v, out, durations.get(v.path), favs, seen, tag_map) for v in page]
         return web.json_response({
@@ -3310,11 +3321,15 @@ def create_web_app(
         v = library.resolve_library_video(out, request.query.get("p", ""))
         if v is None:
             raise web.HTTPNotFound()
-        d = await asyncio.to_thread(library.video_duration, v, ffmpeg, tmp / ".library_durations.json")
-        thumb = await asyncio.to_thread(library.make_thumb, v, ffmpeg, tmp / ".libthumbs", d)
-        if thumb is None:
+        thumbs_dir = tmp / ".libthumbs"
+        thumb = await asyncio.to_thread(library.thumb_path, v, thumbs_dir)
+        if not (thumb.exists() and thumb.stat().st_size > 0):
+            # Solo se consulta la duración si hay que generar la miniatura (evita ffprobe innecesario).
+            d = await asyncio.to_thread(library.video_duration, v, ffmpeg, tmp / ".library_durations.json")
+            thumb = await asyncio.to_thread(library.make_thumb, v, ffmpeg, thumbs_dir, d)
+        if thumb is None or not thumb.exists():
             raise web.HTTPNotFound()
-        return web.Response(body=thumb.read_bytes(), content_type="image/jpeg",
+        return web.Response(body=await asyncio.to_thread(thumb.read_bytes), content_type="image/jpeg",
                             headers={"Cache-Control": "max-age=86400"})
 
     async def library_frame(request: web.Request) -> web.Response:
@@ -3383,7 +3398,8 @@ def create_web_app(
                 return await asyncio.to_thread(library.video_duration, v, ffmpeg, cache_file)
 
         res = dict(zip((v.path for v in videos), await asyncio.gather(*(one(v) for v in videos))))
-        await asyncio.to_thread(library.save_duration_cache, cache_file)
+        if await asyncio.to_thread(library.duration_cache_dirty):
+            await asyncio.to_thread(library.save_duration_cache, cache_file)
         return res
 
     async def library_stats(request: web.Request) -> web.Response:
@@ -3398,16 +3414,26 @@ def create_web_app(
             videos = [v for v in videos if v.model == want]
         durations = await _durations_for(videos, ffmpeg, tmp)
         stats = library.model_stats(videos, durations)
+        # Metadatos por modelo en una sola pasada (antes se recorría toda la lista por cada modelo).
+        meta: dict[str, dict[str, str]] = {}
+        for v in videos:
+            info = meta.setdefault(v.model, {"shown": "", "name": ""})
+            if not info["shown"] and v.username:
+                info["shown"] = str(v.username)
+            if not info["name"]:
+                plat0, _, _ = v.model.partition("::")
+                tag0 = _PLAT_TAG.get(plat0, plat0.capitalize())
+                marker = f"-{tag0}-"
+                if marker in v.path.name:
+                    info["name"] = v.path.name.split(marker)[0]
         models = []
         for key, st in stats.items():
             plat, _, user = key.partition("::")
             tag = _PLAT_TAG.get(plat, plat.capitalize())
-            # nombre con mayúsculas tal como aparece en el archivo más reciente
-            names = [v.path.name.split(f"-{tag}-")[0] for v in videos if v.model == key and f"-{tag}-" in v.path.name]
-            shown = next((str(v.username) for v in videos if v.model == key and v.username), "")
+            info = meta.get(key, {})
             models.append({
                 "key": key,
-                "user": shown or (names[0] if names else user),
+                "user": info.get("shown") or info.get("name") or user,
                 "platform": tag,
                 "count": st["count"],
                 "bytes": st["bytes"],
@@ -3435,12 +3461,15 @@ def create_web_app(
         v = library.resolve_library_video(out, request.query.get("p", ""))
         if v is None:
             raise web.HTTPNotFound()
-        d = await asyncio.to_thread(library.video_duration, v, ffmpeg, tmp / ".library_durations.json")
-        async with _preview_sem:
-            strip = await asyncio.to_thread(library.make_preview, v, ffmpeg, tmp / ".libthumbs", d)
-        if strip is None:
+        thumbs_dir = tmp / ".libthumbs"
+        strip = await asyncio.to_thread(library.preview_path, v, thumbs_dir)
+        if not (strip.exists() and strip.stat().st_size > 0):
+            d = await asyncio.to_thread(library.video_duration, v, ffmpeg, tmp / ".library_durations.json")
+            async with _preview_sem:
+                strip = await asyncio.to_thread(library.make_preview, v, ffmpeg, thumbs_dir, d)
+        if strip is None or not strip.exists():
             raise web.HTTPNotFound()
-        return web.Response(body=strip.read_bytes(), content_type="image/jpeg",
+        return web.Response(body=await asyncio.to_thread(strip.read_bytes), content_type="image/jpeg",
                             headers={"Cache-Control": "max-age=86400"})
 
     async def library_trim(request: web.Request) -> web.Response:

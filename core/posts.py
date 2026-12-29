@@ -656,7 +656,6 @@ async def _handle_avatar(
             "path": target.relative_to(output_dir).as_posix(),
             "hash": digest,
         })
-        await asyncio.to_thread(state.save)
         return True
     recorded_path = prev_path if (same_url and redownload_missing and prev_path is not None) else None
     res = await _save_image(
@@ -676,7 +675,6 @@ async def _handle_avatar(
         "path": target.relative_to(output_dir).as_posix(),
         "hash": digest,
     })
-    await asyncio.to_thread(state.save)
     return True
 
 
@@ -738,7 +736,6 @@ async def _handle_post_item(
         "url": url,
         "saved_at": time.time(),
     })
-    await asyncio.to_thread(state.save)
     return True
 
 
@@ -774,37 +771,40 @@ async def sync_model_posts(
     key = model_key or demo_state_key(plat, username)
 
     avatar_url = str(result.get("avatar_url") or "")
-    if avatar_url:
-        try:
-            summary["avatar"] = await _handle_avatar(
-                conn, state, key, PLATFORM_NAMES.get(plat, plat.title()), username,
-                avatar_url, dirs, Path(output_dir), template, settings_for_names, redownload,
-            )
-        except RateLimited:
-            raise
-        except Exception as exc:
-            print(i18n.tr("[!] Posts: no se pudo guardar la foto de perfil de {user}: {exc}",
-                          user=username, exc=exc))
+    try:
+        if avatar_url:
+            try:
+                summary["avatar"] = await _handle_avatar(
+                    conn, state, key, PLATFORM_NAMES.get(plat, plat.title()), username,
+                    avatar_url, dirs, Path(output_dir), template, settings_for_names, redownload,
+                )
+            except RateLimited:
+                raise
+            except Exception as exc:
+                print(i18n.tr("[!] Posts: no se pudo guardar la foto de perfil de {user}: {exc}",
+                              user=username, exc=exc))
 
-    for item in result.get("posts") or []:
-        if stop_event is not None and stop_event.is_set():
-            break
-        try:
-            saved = await _handle_post_item(
-                conn, state, key, PLATFORM_NAMES.get(plat, plat.title()), username,
-                item, dirs, Path(output_dir), template, settings_for_names,
-                ffmpeg_bin, redownload,
-            )
-        except RateLimited:
-            raise
-        except Exception as exc:
-            print(i18n.tr("[!] Posts: error al descargar un elemento de {user}: {exc}",
-                          user=username, exc=exc))
-            saved = False
-        if saved:
-            summary["videos" if item.get("kind") == "video" else "photos"] += 1
-    state.touch_scan(key)
-    await asyncio.to_thread(state.save)
+        for item in result.get("posts") or []:
+            if stop_event is not None and stop_event.is_set():
+                break
+            try:
+                saved = await _handle_post_item(
+                    conn, state, key, PLATFORM_NAMES.get(plat, plat.title()), username,
+                    item, dirs, Path(output_dir), template, settings_for_names,
+                    ffmpeg_bin, redownload,
+                )
+            except RateLimited:
+                raise
+            except Exception as exc:
+                print(i18n.tr("[!] Posts: error al descargar un elemento de {user}: {exc}",
+                              user=username, exc=exc))
+                saved = False
+            if saved:
+                summary["videos" if item.get("kind") == "video" else "photos"] += 1
+    finally:
+        # Un solo guardado por modelo (y en un hilo) en vez de reescribir el índice por cada foto/vídeo.
+        state.touch_scan(key)
+        await asyncio.to_thread(state.save)
     return summary
 
 

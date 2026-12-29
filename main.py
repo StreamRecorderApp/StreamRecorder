@@ -118,11 +118,39 @@ def parse_stream_url(raw_url: str) -> tuple[str, str] | None:
     return (clean_domain.capitalize(), parts[0]) if valid_username(parts[0]) else None
 
 
+_TARGETS_CACHE: dict = {"store": None, "rev": None, "targets": [], "counts": {}}
+
+
 def load_targets() -> list[dict]:
-    """Modelos vigilados, leídos de models.db (se recarga si se editó a mano)."""
+    """Modelos vigilados, leídos de models.db (se recarga si se editó a mano).
+
+    El bucle de sondeo lo pide varias veces por segundo: se reutiliza la lista hasta que
+    cambia la base (alta/baja/cambio de ajustes), en vez de reconstruirla en cada vuelta.
+    """
     store = models_store.get_store()
     store.reload_if_changed()
-    return [model.to_target() for model in store.enabled()]
+    revision = getattr(store, "revision", None)
+    if revision is None:
+        return [model.to_target() for model in store.enabled()]
+    cache = _TARGETS_CACHE
+    if cache["store"] is not store or cache["rev"] != revision:
+        targets = [model.to_target() for model in store.enabled()]
+        counts: dict[str, int] = {}
+        for target in targets:
+            key = str(target["platform"]).lower()
+            counts[key] = counts.get(key, 0) + 1
+        cache.update(store=store, rev=revision, targets=targets, counts=counts)
+    return cache["targets"]
+
+
+def _platform_counts(models: list[dict]) -> dict[str, int]:
+    if models is _TARGETS_CACHE.get("targets"):
+        return _TARGETS_CACHE["counts"]
+    counts: dict[str, int] = {}
+    for model in models:
+        key = str(model["platform"]).lower()
+        counts[key] = counts.get(key, 0) + 1
+    return counts
 
 
 def _count_recording_segments(session_dir: Path) -> int:
@@ -842,6 +870,8 @@ async def _check_target(
     username = model["username"]
     platform_name = model["platform"]
     key = model_key(platform_name, username)
+    if stop_event.is_set() or not session_mgr.recording_enabled or session_mgr.is_watch_paused():
+        return
     store = models_store.get_store()
     quality = store.get_settings(key).get("recording_quality")
     timeout = POLL_TIMEOUTS.get(platform_name.lower(), POLL_DEFAULT_TIMEOUT)
@@ -879,7 +909,7 @@ async def _check_target(
         return
     session_mgr.transient_warned.pop(key, None)
 
-    if stop_event.is_set() or not session_mgr.recording_enabled:
+    if stop_event.is_set() or not session_mgr.recording_enabled or session_mgr.is_watch_paused():
         return
     allowed, _note = schedule_state(config_mgr.data["settings"], datetime.now().time())
     if not allowed:
@@ -907,6 +937,8 @@ async def _check_target(
         session_mgr.unrecordable.pop(key, None)
 
     if not stream_url:
+        return
+    if session_mgr.is_watch_paused():
         return
     if await session_mgr.is_recording(username, platform_name):
         return
@@ -1017,6 +1049,16 @@ async def poll_loop(
                 await _sleep_or_stop(stop_event, 0.4)
                 continue
 
+            if session_mgr.is_watch_paused():
+                paused_id = f"pause:{int(session_mgr.watch_paused_until or 0)}"
+                if last_summary != paused_id:
+                    minutes = max(1, int(round(session_mgr.watch_pause_remaining() / 60)))
+                    print(i18n.tr("[~] Vigilancia pausada temporalmente ({minutes} min); las grabaciones en curso siguen.",
+                                  minutes=minutes))
+                    last_summary = paused_id
+                await _sleep_or_stop(stop_event, 0.5)
+                continue
+
             allowed, schedule_note = schedule_state(
                 config_mgr.data["settings"], datetime.now().time())
             session_mgr.schedule_paused = None if allowed else schedule_note
@@ -1064,10 +1106,7 @@ async def poll_loop(
                 session_mgr.waiting_limit.clear()
 
             store = models_store.get_store()
-            platform_counts: dict[str, int] = {}
-            for m in models:
-                pk = str(m["platform"]).lower()
-                platform_counts[pk] = platform_counts.get(pk, 0) + 1
+            platform_counts = _platform_counts(models)
             candidates: dict[str, list] = {}
             for idx, model in enumerate(models):
                 platform_name = model["platform"]

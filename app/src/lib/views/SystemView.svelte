@@ -3,7 +3,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { writeText as copyToClipboard } from "@tauri-apps/plugin-clipboard-manager";
   import { app, confirmDialog, toast } from "../store.svelte";
-  import { get, ping } from "../api";
+  import { get, ping, post } from "../api";
   import { gb } from "../format";
   import { checkUpdates, loadVersion, openUpdateDialog, updates } from "../updates.svelte";
   import { i18n, t } from "../i18n.svelte";
@@ -25,6 +25,21 @@
   const updNotes = $derived(pickLocalizedNotes(updates.available?.notes ?? "", i18n.lang));
   const e = $derived(app.engine!);
   let restarting = $state(false);
+  let exporting = $state(false);
+  const clockTime = (ts: number) =>
+    new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+  async function exportDiagnostics() {
+    if (exporting) return;
+    exporting = true;
+    try {
+      const res = await post<{ ok: boolean; msg?: string }>("/api/diagnostics", { app_version: updates.current || "" })
+        .catch(() => ({ ok: false, msg: t("common.engineDown") }));
+      if (res.msg) toast(res.msg, res.ok ? "ok" : "warn", 8000);
+    } finally {
+      exporting = false;
+    }
+  }
 
   let lastLogSig = "";
   async function load() {
@@ -112,12 +127,13 @@
       <h3><Icon name="system" size={15} />{t("system.engine")}</h3>
       <dl class="kv">
         <dt>{t("system.state")}</dt><dd class:ok={app.connected}>{app.connected ? t("system.connected") : t("system.disconnected")}</dd>
-        <dt>{t("system.watching")}</dt><dd>{e.recording.enabled ? t("system.watchingOn") : t("system.watchingOff")}</dd>
+        <dt>{t("system.watching")}</dt><dd>{!e.recording.enabled ? t("system.watchingOff") : e.recording.paused_until ? t("system.watchingPaused", { time: clockTime(e.recording.paused_until) }) : t("system.watchingOn")}</dd>
         <dt>{t("system.recording")}</dt><dd class="num">{e.recording.active_count}{e.recording.limit ? ` · ${t("system.recordingMax", { n: e.recording.active_count, limit: e.recording.limit })}` : ""}</dd>
         <dt>{t("system.renderQueue")}</dt><dd class="num">{e.render.queue_count}</dd>
       </dl>
       <div class="btns">
         <button class="sm" onclick={restart} disabled={restarting}><Icon name="refresh" size={14} />{restarting ? t("system.restarting") : t("system.restartEngine")}</button>
+        <button class="sm" onclick={exportDiagnostics} disabled={exporting} title={t("system.diagHint")}><Icon name="download" size={14} />{exporting ? t("system.diagExporting") : t("system.diagExport")}</button>
       </div>
       {#if app.dataDir}<div class="faint small data" title={t("set.dataDir")}>{t("system.data")} <span class="mono">{app.dataDir}</span></div>{/if}
     </section>

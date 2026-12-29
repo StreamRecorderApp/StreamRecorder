@@ -114,12 +114,43 @@ def media_mime(path: Path) -> str:
     return "video/mp4" if Path(path).suffix.lower() == ".mp4" else image_mime(Path(path))
 
 
+_PROFILE_CACHE: dict[str, tuple[tuple[int, int], dict]] = {}
+_PROFILE_CACHE_LOCK = threading.Lock()
+_PROFILE_CACHE_MAX = 2048
+
+
+def _invalidate_profile_cache(path: Path) -> None:
+    with _PROFILE_CACHE_LOCK:
+        _PROFILE_CACHE.pop(str(path), None)
+
+
 def cached(platform: str, user: str) -> dict | None:
+    """Perfil guardado en disco. Se cachea por ruta y huella del archivo (mtime/tamaño)
+    porque media_loop recorre la lista entera de modelos en cada escaneo."""
     jp, _ = _paths(platform, user)
+    key = str(jp)
     try:
-        return json.loads(jp.read_text(encoding="utf-8"))
+        st = jp.stat()
+    except OSError:
+        with _PROFILE_CACHE_LOCK:
+            _PROFILE_CACHE.pop(key, None)
+        return None
+    sig = (st.st_mtime_ns, st.st_size)
+    with _PROFILE_CACHE_LOCK:
+        hit = _PROFILE_CACHE.get(key)
+        if hit and hit[0] == sig:
+            return dict(hit[1])
+    try:
+        data = json.loads(jp.read_text(encoding="utf-8"))
     except Exception:
         return None
+    if not isinstance(data, dict):
+        return None
+    with _PROFILE_CACHE_LOCK:
+        if key not in _PROFILE_CACHE and len(_PROFILE_CACHE) >= _PROFILE_CACHE_MAX:
+            _PROFILE_CACHE.pop(next(iter(_PROFILE_CACHE), None), None)
+        _PROFILE_CACHE[key] = (sig, data)
+    return dict(data)
 
 
 def avatar_file(platform: str, user: str) -> Path | None:
@@ -160,8 +191,21 @@ def avatar_is_generic(platform: str, user: str) -> bool:
         return False
 
 
+_AVATAR_KEYS_CACHE: dict[str, tuple[float, list[str]]] = {}
+_AVATAR_KEYS_TTL = 5.0
+
+
 def avatar_keys() -> list[str]:
     """Modelos con foto guardada, como 'plataforma::usuario'."""
+    try:
+        dir_key = str(CACHE_DIR.resolve())
+    except OSError:
+        dir_key = str(CACHE_DIR)
+    now = time.monotonic()
+    with _AVATAR_CHECK_LOCK:
+        hit = _AVATAR_KEYS_CACHE.get(dir_key)
+        if hit and now - hit[0] < _AVATAR_KEYS_TTL:
+            return list(hit[1])
     if not CACHE_DIR.exists():
         return []
     out: set[str] = set()
@@ -181,7 +225,12 @@ def avatar_keys() -> list[str]:
                     out.add(f"{plat}::{user}")
     except OSError:
         return []
-    return sorted(out)
+    result = sorted(out)
+    with _AVATAR_CHECK_LOCK:
+        if len(_AVATAR_KEYS_CACHE) > 32:
+            _AVATAR_KEYS_CACHE.clear()
+        _AVATAR_KEYS_CACHE[dir_key] = (now, result)
+    return list(result)
 
 
 class _Text(HTMLParser):
@@ -1379,6 +1428,7 @@ async def _get_profile(connectors: dict, platform: str, user: str, refresh: bool
         tmp = jp.with_suffix(".jsonpart")
         data = json.dumps(prof, ensure_ascii=False).encode("utf-8")
         await _write_atomic_async(jp, data, tmp)
+        _invalidate_profile_cache(jp)
         return {**prof, "cached": False}
 
 

@@ -198,3 +198,18 @@ def test_migracion_legacy_se_reintenta_si_el_yaml_estaba_a_medias(tmp_path):
     again = ModelsStore(legacy)
     assert again.count() == 1
     assert (tmp_path / "models.yaml.migrated").exists()
+
+
+def test_revision_cambia_con_las_modificaciones(tmp_path):
+    store = ModelsStore(tmp_path / "models.db")
+    start = store.revision
+    store.add("Chaturbate", "Uno")
+    after_add = store.revision
+    assert after_add > start
+    store.toggle_enabled("chaturbate::uno")
+    assert store.revision > after_add
+    other = ModelsStore(store.path)
+    other.set_priority("chaturbate::uno", 2)
+    before = store.revision
+    store.reload_if_changed()
+    assert store.revision > before

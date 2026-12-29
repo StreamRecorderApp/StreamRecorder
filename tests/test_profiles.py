@@ -792,3 +792,26 @@ def test_avatar_keys_es_seguro_con_hilos(tmp_path, monkeypatch):
     for t in threads:
         t.join()
     assert errors == []
+
+
+def test_cached_reutiliza_el_json_y_se_invalida_al_cambiar(tmp_path, monkeypatch):
+    from core import profiles as pr
+
+    monkeypatch.setattr(pr, "CACHE_DIR", tmp_path)
+    jp, _ = pr._paths("chaturbate", "Modelo")
+    jp.write_text('{"ok": true, "user": "Modelo"}', encoding="utf-8")
+    reads = []
+    real_read = Path.read_text
+
+    def counting_read(self, *args, **kwargs):
+        if self == jp:
+            reads.append(1)
+        return real_read(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", counting_read)
+    assert pr.cached("chaturbate", "Modelo")["user"] == "Modelo"
+    assert pr.cached("chaturbate", "Modelo")["user"] == "Modelo"
+    assert len(reads) == 1
+    jp.write_text('{"ok": true, "user": "Modelo2"}', encoding="utf-8")
+    assert pr.cached("chaturbate", "Modelo")["user"] == "Modelo2"
+    assert len(reads) == 2

@@ -71,8 +71,13 @@
     const cmds: Entry[] = [];
     if (e) {
       cmds.push(e.recording.enabled
-        ? { group: t("palette.commands"), icon: "stop", label: t("palette.stopWatching"), run: async () => report(await post("/api/recording", { action: "stop" })) }
-        : { group: t("palette.commands"), icon: "rec", label: t("palette.startWatching"), run: async () => report(await post("/api/recording", { action: "start" })) });
+        ? { group: t("palette.commands"), icon: "stop", label: t("palette.stopWatching"), run: async () => report(await post("/api/recording", { action: "stop" }).catch(() => ({ ok: false, msg: t("common.engineDown") }))) }
+        : { group: t("palette.commands"), icon: "rec", label: t("palette.startWatching"), run: async () => report(await post("/api/recording", { action: "start" }).catch(() => ({ ok: false, msg: t("common.engineDown") }))) });
+      if (e.recording.enabled) {
+        cmds.push(e.recording.paused_until
+          ? { group: t("palette.commands"), icon: "play", label: t("palette.resumeWatching"), run: async () => report(await post("/api/recording", { action: "resume" }).catch(() => ({ ok: false, msg: t("common.engineDown") }))) }
+          : { group: t("palette.commands"), icon: "pause", label: t("palette.pauseWatching"), run: async () => report(await post("/api/recording", { action: "pause", minutes: 30 }).catch(() => ({ ok: false, msg: t("common.engineDown") }))) });
+      }
       if (e.recording.focus?.length) cmds.push({ group: t("palette.commands"), icon: "target", label: t("palette.exitFocus"), run: async () => report(await post("/api/model", { action: "focus_clear" })) });
     }
     cmds.push({ group: t("palette.commands"), icon: "plus", label: t("palette.addModel"), run: () => { app.addRequest = true; go("live"); } });

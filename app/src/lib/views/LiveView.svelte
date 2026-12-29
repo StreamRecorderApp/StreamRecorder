@@ -244,6 +244,33 @@
     }
   }
 
+  // ---------- pausa temporal de la vigilancia
+  let pausing = $state(false);
+  const clockTime = (ts: number) =>
+    new Date(ts * 1000).toLocaleTimeString(localeTag(i18n.lang), { hour: "2-digit", minute: "2-digit" });
+  async function pauseWatch() {
+    if (pausing) return;
+    pausing = true;
+    try {
+      const res = await post<{ ok: boolean; msg?: string }>("/api/recording", { action: "pause", minutes: 30 })
+        .catch(() => ({ ok: false, msg: t("common.engineDown") }));
+      if (res.msg) toast(res.msg, res.ok ? "ok" : "warn");
+    } finally {
+      pausing = false;
+    }
+  }
+  async function resumeWatch() {
+    if (pausing) return;
+    pausing = true;
+    try {
+      const res = await post<{ ok: boolean; msg?: string }>("/api/recording", { action: "resume" })
+        .catch(() => ({ ok: false, msg: t("common.engineDown") }));
+      if (res.msg) toast(res.msg, res.ok ? "ok" : "warn");
+    } finally {
+      pausing = false;
+    }
+  }
+
   // ---------- selección múltiple
   let selecting = $state(false);
   const picked = new SvelteSet<string>();
@@ -316,6 +343,7 @@
       <h1>{t("live.title")}</h1>
       <span class="sub">
         {#if !e.recording.enabled}{t("live.watchStopped")}
+        {:else if e.recording.paused_until}{t("live.watchPausedSub", { time: clockTime(e.recording.paused_until), n: e.recording.active_count })}
         {:else}{focus.length ? t("live.focusSub", { n: focus.length, total: e.recording.total_models }) : t("live.modelsSub", { n: e.recording.total_models })} · {e.recording.limit ? t("live.recordingCountLimit", { n: e.recording.active_count, limit: e.recording.limit }) : t("live.recordingCount", { n: e.recording.active_count })}{/if}
       </span>
       <div class="r">
@@ -324,6 +352,13 @@
           <button type="button" class:on={view === "cards"} aria-pressed={view === "cards"} title={t("live.viewCards")} onclick={() => setView("cards")}><Icon name="grid" size={14} /><span class="vlbl">{t("live.viewCards")}</span></button>
           <button type="button" class:on={view === "table"} aria-pressed={view === "table"} title={t("live.viewTable")} onclick={() => setView("table")}><Icon name="table" size={14} /><span class="vlbl">{t("live.viewTable")}</span></button>
         </div>
+        {#if e.recording.enabled}
+          {#if e.recording.paused_until}
+            <button class="sm" type="button" disabled={pausing} onclick={resumeWatch}><Icon name="play" size={14} />{t("live.resumeWatching")}</button>
+          {:else}
+            <button class="ghost" type="button" disabled={pausing} title={t("live.pauseWatchingHint")} aria-label={t("live.pauseWatchingHint")} onclick={pauseWatch}><Icon name="pause" size={16} /></button>
+          {/if}
+        {/if}
         <button class="ghost" title={t("live.importExport")} onclick={() => (showTransfer = !showTransfer)}><Icon name="download" size={16} /></button>
         <button class="ghost" class:on={selecting} title={t("live.select")} onclick={toggleSelecting}><Icon name="check" size={16} /></button>
         <button class="primary" onclick={openAdd}><Icon name="plus" size={16} />{t("live.addModel")}</button>
@@ -355,6 +390,13 @@
       </div>
     {/if}
 
+    {#if e.recording.enabled && e.recording.paused_until}
+      <div class="banner pause">
+        <Icon name="pause" size={16} />
+        <span class="grow">{t("live.watchPausedUntil", { time: clockTime(e.recording.paused_until) })}</span>
+        <button class="sm" type="button" disabled={pausing} onclick={resumeWatch}><Icon name="play" size={14} />{t("live.resumeWatching")}</button>
+      </div>
+    {/if}
     {#if focus.length}
       <div class="banner focus">
         <Icon name="target" size={16} />
@@ -530,6 +572,8 @@
   .banner.focus { background: var(--info-bg); border: 1px solid var(--accent-line); color: var(--info-text); }
   .banner.focus :global(svg) { color: var(--accent); flex-shrink: 0; }
   .banner.warn { background: var(--warn-bg); border: 1px solid var(--warn-line); color: var(--warn-text); }
+  .banner.pause { background: var(--warn-bg); border: 1px solid var(--warn-line); color: var(--warn-text); }
+  .banner.pause :global(svg) { color: var(--amber); flex-shrink: 0; }
 
   .none { color: var(--muted); padding: 4px 2px 6px; font-size: 13.5px; }
   .plat-sec { margin: 14px 0 8px; font-size: 12.5px; text-transform: uppercase; letter-spacing: .04em; }

@@ -90,3 +90,39 @@ def test_poll_loop_recarga_config_con_limite_de_frecuencia(tmp_path):
     asyncio.run(run())
     assert ("changed", 1.0) in calls
     assert "reload" not in calls
+
+
+def test_load_targets_reutiliza_la_lista_hasta_que_cambia_la_base(monkeypatch):
+    class Model:
+        def __init__(self, username):
+            self.platform = "Chaturbate"
+            self.username = username
+
+        def to_target(self):
+            return {"platform": self.platform, "username": self.username}
+
+    class Store:
+        def __init__(self):
+            self.items = [Model("uno")]
+            self.revision = 1
+            self.reloads = 0
+
+        def reload_if_changed(self):
+            self.reloads += 1
+
+        def enabled(self):
+            return list(self.items)
+
+    store = Store()
+    monkeypatch.setattr(main.models_store, "get_store", lambda: store)
+    first = main.load_targets()
+    second = main.load_targets()
+    assert first is second
+    assert main._platform_counts(first) == {"chaturbate": 1}
+    store.items.append(Model("dos"))
+    assert main.load_targets() is first  # sin cambiar la revisión se reutiliza
+    store.revision += 1
+    third = main.load_targets()
+    assert [m["username"] for m in third] == ["uno", "dos"]
+    assert main._platform_counts(third) == {"chaturbate": 2}
+    assert store.reloads == 4
