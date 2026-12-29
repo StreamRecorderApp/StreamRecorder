@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { enable, disable, isEnabled } from "@tauri-apps/plugin-autostart";
   import { app, confirmDialog, report, toast } from "../store.svelte";
@@ -74,11 +74,18 @@
     previewTimer = setTimeout(runPreview, 400);
   }
 
+  let previewSeq = 0;
   async function runPreview() {
     if (!s) return;
+    const seq = ++previewSeq;
     const d = Number(s.cleanup_max_age_days) || 0, g = Number(s.cleanup_max_gb_per_model) || 0;
     if (d <= 0 && g <= 0) { preview = null; return; }
-    try { preview = await get(`/cleanup/preview?days=${d}&gb=${g}`); } catch { preview = null; }
+    try {
+      const result = await get<{ count: number; gb: number; examples: string[] }>(`/cleanup/preview?days=${d}&gb=${g}`);
+      if (seq === previewSeq) preview = result;
+    } catch {
+      if (seq === previewSeq) preview = null;
+    }
   }
 
   const DEFAULT_FILENAME_TEMPLATE = "{model_username}-{platform}-{DateTime}";
@@ -111,26 +118,33 @@
       if (!ok) return;
     }
     saving = true;
-    const res = await post<{ ok: boolean; msg: string }>("/api/settings", s);
-    report(res);
     try {
-      if (autostart !== (await isEnabled())) {
-        if (autostart) await enable(); else await disable();
-        toast(autostart ? t("set.autostartOn") : t("set.autostartOff"));
+      const res = await post<{ ok: boolean; msg: string }>("/api/settings", s)
+        .catch(() => ({ ok: false, msg: t("common.engineDown") }));
+      report(res);
+      try {
+        if (autostart !== (await isEnabled())) {
+          if (autostart) await enable(); else await disable();
+          toast(autostart ? t("set.autostartOn") : t("set.autostartOff"));
+        }
+      } catch (e) {
+        toast(t("set.autostartError"), "warn");
       }
-    } catch (e) {
-      toast(t("set.autostartError"), "warn");
+      await invoke("set_close_to_tray", { enabled: !!s.close_to_tray }).catch(() => {});
+      if (res.ok) await load();
+    } finally {
+      saving = false;
     }
-    await invoke("set_close_to_tray", { enabled: !!s.close_to_tray });
-    saving = false;
-    await load();
   }
 
   async function testNotify() {
-    report(await post("/api/notify/test"));
+    report(await post("/api/notify/test").catch(() => ({ ok: false, msg: t("common.engineDown") })));
   }
 
   onMount(load);
+  onDestroy(() => {
+    if (previewTimer) { clearTimeout(previewTimer); previewTimer = null; }
+  });
 </script>
 
 <div class="page">

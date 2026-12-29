@@ -195,24 +195,31 @@
   }
   async function add(ev: SubmitEvent) {
     ev.preventDefault();
-    if (!raw.trim()) return;
+    if (!raw.trim() || adding) return;
     adding = true;
-    const res = await post("/api/models/add", { raw, platform });
-    adding = false;
-    report(res);
-    if (res.ok) { raw = ""; showAdd = false; }
+    try {
+      const res = await post<{ ok: boolean; msg: string }>("/api/models/add", { raw, platform })
+        .catch(() => ({ ok: false, msg: t("common.engineDown") }));
+      report(res);
+      if (res.ok) { raw = ""; showAdd = false; }
+    } finally {
+      adding = false;
+    }
   }
 
   // ---------- grabar una URL ahora (sin añadirla a la lista)
   let recordingUrl = $state(false);
   async function recordNow() {
-    if (!raw.trim()) return;
+    if (!raw.trim() || recordingUrl) return;
     recordingUrl = true;
-    const res = await post<{ ok: boolean; msg: string }>("/api/record-url", { url: raw })
-      .catch(() => ({ ok: false, msg: t("common.engineDown") }));
-    recordingUrl = false;
-    toast(res.msg, res.ok ? "ok" : "warn");
-    if (res.ok) { raw = ""; showAdd = false; }
+    try {
+      const res = await post<{ ok: boolean; msg: string }>("/api/record-url", { url: raw })
+        .catch(() => ({ ok: false, msg: t("common.engineDown") }));
+      toast(res.msg, res.ok ? "ok" : "warn");
+      if (res.ok) { raw = ""; showAdd = false; }
+    } finally {
+      recordingUrl = false;
+    }
   }
 
   // ---------- importar / exportar la lista
@@ -225,13 +232,16 @@
     transferText = d.yaml;
   }
   async function importModels() {
-    if (!transferText.trim()) return;
+    if (!transferText.trim() || importing) return;
     importing = true;
-    const res = await post<{ ok: boolean; msg?: string }>("/api/models/import", { yaml: transferText })
-      .catch(() => ({ ok: false, msg: t("common.engineDown") }));
-    importing = false;
-    report({ ok: res.ok, msg: res.msg ?? "" });
-    if (res.ok) { transferText = ""; showTransfer = false; }
+    try {
+      const res = await post<{ ok: boolean; msg?: string }>("/api/models/import", { yaml: transferText })
+        .catch(() => ({ ok: false, msg: t("common.engineDown") }));
+      report({ ok: res.ok, msg: res.msg ?? "" });
+      if (res.ok) { transferText = ""; showTransfer = false; }
+    } finally {
+      importing = false;
+    }
   }
 
   // ---------- selección múltiple
@@ -254,11 +264,17 @@
     else all.forEach((k) => picked.add(k));
   }
   async function bulk(action: string, extra: Record<string, unknown> = {}, only?: (m: Model) => boolean) {
-    for (const k of [...picked]) {
-      const m = modelByKey.get(k);
-      if (m && (!only || only(m))) await post("/api/model", { action, platform: m.platform, username: m.user, ...extra });
+    try {
+      for (const k of [...picked]) {
+        const m = modelByKey.get(k);
+        if (m && (!only || only(m))) {
+          await post("/api/model", { action, platform: m.platform, username: m.user, ...extra })
+            .catch(() => ({ ok: false, msg: t("common.engineDown") }));
+        }
+      }
+    } finally {
+      picked.clear();
     }
-    picked.clear();
   }
   async function bulkRemove() {
     const n = picked.size;
@@ -272,7 +288,8 @@
   const focusNames = $derived(focus.map((k) => e.models.find((m) => m.key === k)?.user ?? k.split("::")[1]).join(", "));
 
   async function setPriority(m: Model, value: number) {
-    report(await post("/api/model", { action: "priority", platform: m.platform, username: m.user, value }));
+    report(await post("/api/model", { action: "priority", platform: m.platform, username: m.user, value })
+      .catch(() => ({ ok: false, msg: t("common.engineDown") })));
   }
 
   onMount(async () => {
@@ -342,7 +359,7 @@
       <div class="banner focus">
         <Icon name="target" size={16} />
         <span class="grow"><b>{t("shell.focusMode")}</b> · {t("live.focusOnly", { names: focusNames })}</span>
-        <button class="sm" onclick={async () => report(await post("/api/model", { action: "focus_clear" }))}>{t("live.backToAll")}</button>
+        <button class="sm" onclick={async () => report(await post("/api/model", { action: "focus_clear" }).catch(() => ({ ok: false, msg: t("common.engineDown") })))}>{t("live.backToAll")}</button>
       </div>
     {/if}
     {#if e.recording.disk_warning}

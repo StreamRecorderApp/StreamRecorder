@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { app, confirmDialog, openPlayer, openSheet, toast, type PlayItem } from "../store.svelte";
   import { platformName } from "../format";
@@ -88,7 +88,10 @@
   async function loadLists() {
     try { lists = (await get<{ lists: PL[] }>("/library/playlists")).lists; } catch { lists = []; }
   }
+  let reqSeq = 0;
+
   async function openList(name: string) {
+    const seq = ++reqSeq;
     mode = "list";
     listName = name;
     showLists = false;
@@ -96,10 +99,13 @@
     loading = true;
     try {
       const d = await get<{ lists: (PL & { items?: LibItem[] })[] }>(`/library/playlists?name=${encodeURIComponent(name)}`);
+      if (seq !== reqSeq) return;
       lists = d.lists.map(({ name, count }) => ({ name, count }));
       items = d.lists.find((l) => l.name === name)?.items ?? [];
-    } catch { toast(t("lib.loadListError"), "warn"); }
-    loading = false;
+    } catch {
+      if (seq === reqSeq) toast(t("lib.loadListError"), "warn");
+    }
+    if (seq === reqSeq) loading = false;
   }
   async function listAction(body: Record<string, unknown>, reload = true) {
     const res = await post("/library/playlist", { name: listName, ...body }).catch(() => ({ ok: false, msg: t("common.engineDown") }));
@@ -136,7 +142,9 @@
   let junkPoll: ReturnType<typeof setInterval> | null = null;
   async function junkFetch(startScan = false) {
     type J = { running: boolean; done: number; total: number; found: LibItem[]; finished_at: number | null };
+    const seq = ++reqSeq;
     const d = startScan ? await post<J>("/library/junk", {}) : await get<J>("/library/junk");
+    if (seq !== reqSeq || mode !== "junk") return;
     junk = { running: d.running, done: d.done, total: d.total };
     if (!d.running) {
       if (junkPoll) clearInterval(junkPoll);
@@ -151,10 +159,17 @@
     selected.clear();
     items = [];
     loading = true;
-    await junkFetch(true).catch(() => toast(t("lib.junkStartError"), "warn"));
-    if (junk?.running && !junkPoll) junkPoll = setInterval(() => junkFetch().catch(() => {}), 1000);
+    await junkFetch(true).catch(() => {
+      if (mode === "junk") {
+        toast(t("lib.junkStartError"), "warn");
+        loading = false;
+      }
+    });
+    if (mode === "junk" && junk?.running && !junkPoll) {
+      junkPoll = setInterval(() => junkFetch().catch(() => {}), 1000);
+    }
   }
-  $effect(() => () => { if (junkPoll) clearInterval(junkPoll); });
+  $effect(() => () => { if (junkPoll) { clearInterval(junkPoll); junkPoll = null; } });
 
   let items = $state<LibItem[]>([]);
   let total = $state(0);
@@ -194,11 +209,13 @@
   async function load() {
     if (mode === "list") return openList(listName);
     if (mode === "junk") return junkFetch().catch(() => {});
+    const seq = ++reqSeq;
     loading = true;
     try {
       const d = await get<{ items: LibItem[]; total: number; total_size: string; matched: number; matched_size: string; tags?: string[] }>(
         `/library/list?${query()}`,
       );
+      if (seq !== reqSeq) return;
       items = d.items;
       tagOptions = d.tags ?? [];
       for (const p of [...selected]) if (!d.items.some((it) => it.p === p)) selected.delete(p);
@@ -207,10 +224,11 @@
       matched = d.matched;
       matchedSize = d.matched_size;
     } catch {
-      toast(t("lib.loadError"), "warn");
+      if (seq === reqSeq) toast(t("lib.loadError"), "warn");
+    } finally {
+      if (seq === reqSeq) loading = false;
     }
-    loading = false;
-    loadContinue();
+    if (seq === reqSeq) loadContinue();
   }
 
   // ---------- seguir viendo: vídeos que dejaste a medias (el reproductor guarda dónde te quedaste)
@@ -335,13 +353,15 @@
     const res = await post<{ ok: boolean; msg: string }>("/library/compress", {
       ps: list.map((it) => it.p),
       codec: "hevc",
-    });
+    }).catch(() => ({ ok: false, msg: t("common.engineDown") }));
     toast(res.msg, res.ok ? "ok" : "warn");
     if (!res.ok) return;
     clearSel();
     await pollCompress();
-    if (compTimer) clearInterval(compTimer);
-    compTimer = setInterval(pollCompress, 2500);
+    if (comp?.running) {
+      if (compTimer) clearInterval(compTimer);
+      compTimer = setInterval(pollCompress, 2500);
+    }
   }
 
   async function pollCompress() {
@@ -391,12 +411,18 @@
 
   async function action(it: LibItem, a: "play" | "folder" | "delete") {
     if (a === "delete" && !(await confirmDialog(t("lib.deleteVideoTitle"), it.name, { ok: t("lib.deleteOk"), danger: true }))) return;
-    const res = await post("/library/action", { p: it.p, action: a });
+    const res = await post("/library/action", { p: it.p, action: a }).catch(() => ({ ok: false, msg: t("common.engineDown") }));
     if (!res.ok) toast(res.msg || t("lib.cannotChange"), "warn");
     else if (a === "delete") { toast(t("lib.videoDeleted")); load(); }
   }
 
   onMount(() => { load(); loadLists(); migrateSeen(); loadModels(); });
+  onDestroy(() => {
+    if (junkPoll) { clearInterval(junkPoll); junkPoll = null; }
+    if (compTimer) { clearInterval(compTimer); compTimer = null; }
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (pvTimer) { clearTimeout(pvTimer); pvTimer = null; }
+  });
 
   // Los vídeos que ya se vieron antes de existir el filtro «Sin ver» se pasan al motor una vez
   function migrateSeen() {
@@ -414,10 +440,11 @@
   }
 
   async function markSeen(on: boolean) {
-    const ps = selItems.map((it) => it.p);
+    const done = selItems.map((it) => it);
+    const ps = done.map((it) => it.p);
     const res = await post("/library/watched", { ps, on }).catch(() => ({ ok: false }));
     if (!res.ok) { toast(t("lib.cannotChange"), "warn"); return; }
-    for (const it of selItems) it.seen = on;
+    for (const it of done) it.seen = on;
     toast(on ? t("lib.markedSeen", { n: ps.length }) : t("lib.markedUnseen", { n: ps.length }));
     if (f.seen) load();
   }
@@ -745,7 +772,7 @@
 
   .modebar { display: flex; align-items: center; gap: 10px; padding: 9px 14px; margin-bottom: 16px; border-radius: var(--radius); border: 1px solid var(--accent-line); background: var(--info-bg); }
   .modebar.junk { border-color: rgba(242, 178, 69, .4); background: var(--warn-bg); }
-  .prog { height: 4px; background: rgba(255,255,255,.1); border-radius: 3px; margin-top: 6px; overflow: hidden; }
+  .prog { height: 4px; background: var(--bar-bg); border-radius: 3px; margin-top: 6px; overflow: hidden; }
   .prog span { display: block; height: 100%; background: var(--amber); transition: width .3s; }
   .clear { color: var(--accent); }
   .selbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 8px; padding: 8px 12px; margin-bottom: 14px; border-radius: var(--radius); border: 1px solid var(--accent); background: var(--info-bg); box-shadow: 0 8px 24px rgba(0,0,0,.35); }

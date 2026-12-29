@@ -115,12 +115,16 @@
   }
   async function add(ev: SubmitEvent) {
     ev.preventDefault();
-    if (!raw.trim()) return;
+    if (!raw.trim() || adding) return;
     adding = true;
-    const res = await post("/api/models/add", { raw, platform });
-    adding = false;
-    report(res);
-    if (res.ok) { raw = ""; showAdd = false; }
+    try {
+      const res = await post<{ ok: boolean; msg: string }>("/api/models/add", { raw, platform })
+        .catch(() => ({ ok: false, msg: t("common.engineDown") }));
+      report(res);
+      if (res.ok) { raw = ""; showAdd = false; }
+    } finally {
+      adding = false;
+    }
   }
 
   // ---------- importar / exportar
@@ -133,13 +137,16 @@
     transferText = d.yaml;
   }
   async function importModels() {
-    if (!transferText.trim()) return;
+    if (!transferText.trim() || importing) return;
     importing = true;
-    const res = await post<{ ok: boolean; msg?: string }>("/api/models/import", { yaml: transferText })
-      .catch(() => ({ ok: false, msg: t("common.engineDown") }));
-    importing = false;
-    report({ ok: res.ok, msg: res.msg ?? "" });
-    if (res.ok) { transferText = ""; showTransfer = false; }
+    try {
+      const res = await post<{ ok: boolean; msg?: string }>("/api/models/import", { yaml: transferText })
+        .catch(() => ({ ok: false, msg: t("common.engineDown") }));
+      report({ ok: res.ok, msg: res.msg ?? "" });
+      if (res.ok) { transferText = ""; showTransfer = false; }
+    } finally {
+      importing = false;
+    }
   }
 </script>
 

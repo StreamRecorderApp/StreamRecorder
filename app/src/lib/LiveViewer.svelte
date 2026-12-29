@@ -384,10 +384,18 @@
     else applyAudio();
   }
 
+  function clearRetryTimers() {
+    for (const [name, timer] of Object.entries(retryTimers)) {
+      clearTimeout(timer);
+      delete retryTimers[name];
+    }
+  }
+
   export function closeAll() {
     if (poll) clearInterval(poll);
     poll = null;
     for (const c of cells) dropVideo(c.name);
+    clearRetryTimers();
     cells = [];
     order = [];
     cur = null;
@@ -396,6 +404,7 @@
   onDestroy(() => {
     if (poll) clearInterval(poll);
     for (const c of cells) dropVideo(c.name);
+    clearRetryTimers();
     if (full) getCurrentWindow().setFullscreen(false).catch(() => {});
   });
 
@@ -410,7 +419,8 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    if (!visible.length || app.confirm || app.palette) return;
+    if (!visible.length || app.confirm || app.palette || e.isComposing) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target as HTMLElement;
     if (["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName)) return;
     if (e.key === "Escape" && full) { e.preventDefault(); setFull(false); }

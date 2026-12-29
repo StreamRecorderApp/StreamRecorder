@@ -3,7 +3,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { writeText as copyToClipboard } from "@tauri-apps/plugin-clipboard-manager";
   import { app, confirmDialog, toast } from "../store.svelte";
-  import { get } from "../api";
+  import { get, ping } from "../api";
   import { gb } from "../format";
   import { checkUpdates, loadVersion, openUpdateDialog, updates } from "../updates.svelte";
   import { i18n, t } from "../i18n.svelte";
@@ -18,16 +18,24 @@
   let level = $state<"all" | "warn" | "error">((localStorage.getItem("sr_log_level") as "all" | "warn" | "error") ?? "all");
   $effect(() => localStorage.setItem("sr_log_level", level));
   const shown = $derived(level === "all" ? lines : level === "error" ? lines.filter((l) => l.level === "error") : lines.filter((l) => l.level !== "info"));
+  const MAX_RENDERED = 1500;
+  const visible = $derived(shown.slice(0, MAX_RENDERED));
   const nWarn = $derived(totalWarn ?? lines.filter((l) => l.level === "warn").length);
   const nErr = $derived(totalErr ?? lines.filter((l) => l.level === "error").length);
   const updNotes = $derived(pickLocalizedNotes(updates.available?.notes ?? "", i18n.lang));
   const e = $derived(app.engine!);
   let restarting = $state(false);
 
+  let lastLogSig = "";
   async function load() {
     try {
       const res = await get<LogPayload>("/api/log?limit=10000");
-      lines = res.lines;
+      const first = res.lines[0], last = res.lines[res.lines.length - 1];
+      const sig = `${res.lines.length}|${first?.t ?? ""}|${first?.text ?? ""}|${last?.t ?? ""}|${last?.text ?? ""}`;
+      if (sig !== lastLogSig) {
+        lastLogSig = sig;
+        lines = res.lines;
+      }
       totalErr = res.errors ?? null;
       totalWarn = res.warnings ?? null;
     } catch {}
@@ -40,12 +48,25 @@
   });
 
   async function restart() {
+    if (restarting) return;
     const n = e.recording.active_count;
     const ok = await confirmDialog(t("system.restartTitle"), n ? t("system.restartTextActive", { n }) : t("system.restartTextIdle"), { ok: t("system.restartOk"), danger: n > 0 });
     if (!ok) return;
     restarting = true;
-    try { await invoke("restart_engine"); toast(t("system.restartDone")); } catch (err) { toast(t("system.restartError", { error: String(err) }), "warn"); }
-    restarting = false;
+    try {
+      await invoke("restart_engine");
+      let up = false;
+      for (let i = 0; i < 40; i++) {
+        if (await ping()) { up = true; break; }
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      if (up) toast(t("system.restartDone"));
+      else toast(t("system.restartError", { error: app.engineError ?? t("shell.engineConnecting") }), "warn");
+    } catch (err) {
+      toast(t("system.restartError", { error: String(err) }), "warn");
+    } finally {
+      restarting = false;
+    }
   }
   const lvIcon = { info: "log", warn: "alert", error: "close" };
 
@@ -160,8 +181,11 @@
       <button class="ghost sm" onclick={copyLog} title={t("system.copyLog")}>{t("system.copyLog")}</button>
     </div>
   </div>
+  {#if shown.length > MAX_RENDERED}
+    <div class="trunc">{t("system.logTruncated", { n: MAX_RENDERED, total: shown.length })}</div>
+  {/if}
   <div class="log">
-    {#each shown as l, i (i)}
+    {#each visible as l, i (i)}
       <div class="line {l.level}"><span class="t num">{l.t}</span><span class="lv"><Icon name={lvIcon[l.level]} size={13} />{t("system.level" + l.level.charAt(0).toUpperCase() + l.level.slice(1))}</span><span class="tx">{l.text}</span></div>
     {:else}
       <div class="empty">{t("system.logEmpty")}</div>
@@ -198,6 +222,7 @@
   .warn { color: var(--amber); margin-top: 8px; }
   .loghead { margin: 26px 0 10px; }
   .loghead h2 { margin: 0; }
+  .trunc { margin: 0 0 8px; font-size: 12px; color: var(--muted); }
   .log { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 0; font-size: 13px; }
   .line { display: grid; grid-template-columns: 76px 74px 1fr; gap: 10px; padding: 5px 14px; border-bottom: 1px solid var(--line); }
   .line:last-child { border-bottom: 0; }

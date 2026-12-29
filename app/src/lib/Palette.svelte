@@ -21,6 +21,9 @@
     if (app.palette) {
       q = ""; sel = 0; vids = [];
       tick().then(() => input?.focus());
+    } else if (timer) {
+      clearTimeout(timer);
+      timer = null;
     }
   });
 
@@ -108,8 +111,9 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    if (!app.palette) return;
+    if (!app.palette || e.isComposing) return;
     if (e.key === "Escape") { e.preventDefault(); close(); }
+    else if (e.ctrlKey || e.metaKey || e.altKey) return;
     else if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(entries.length - 1, sel + 1); }
     else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(0, sel - 1); }
     else if (e.key === "Enter") { e.preventDefault(); run(sel); }

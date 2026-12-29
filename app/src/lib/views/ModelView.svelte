@@ -133,18 +133,21 @@
   async function saveModelSettings() {
     if (!m) return;
     savingSettings = true;
-    const settings: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(modelSettings)) {
-      if (k === "folder_per_model" || k === "download_posts") continue;
-      if (v !== "") settings[k] = v;
+    try {
+      const settings: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(modelSettings)) {
+        if (k === "folder_per_model" || k === "download_posts") continue;
+        if (v !== "") settings[k] = v;
+      }
+      if (modelSettings.folder_per_model !== "") settings.folder_per_model = modelSettings.folder_per_model === "1";
+      if (modelSettings.download_posts !== "") settings.download_posts = modelSettings.download_posts === "1";
+      const res = await post<{ ok: boolean; msg: string }>("/api/model", {
+        action: "settings", platform: m.platform, username: m.user, settings,
+      }).catch(() => ({ ok: false, msg: t("common.engineDown") }));
+      report(res);
+    } finally {
+      savingSettings = false;
     }
-    if (modelSettings.folder_per_model !== "") settings.folder_per_model = modelSettings.folder_per_model === "1";
-    if (modelSettings.download_posts !== "") settings.download_posts = modelSettings.download_posts === "1";
-    const res = await post<{ ok: boolean; msg: string }>("/api/model", {
-      action: "settings", platform: m.platform, username: m.user, settings,
-    }).catch(() => ({ ok: false, msg: t("common.engineDown") }));
-    savingSettings = false;
-    report(res);
   }
 
   const user = $derived(m?.user ?? data?.user ?? userKey ?? "");
@@ -168,7 +171,8 @@
   const hue = (u: string) => [...u].reduce((a, c) => a + c.charCodeAt(0) * 7, 0) % 360;
   async function act(action: string, extra: Record<string, unknown> = {}) {
     if (!m) return;
-    report(await post("/api/model", { action, platform: m.platform, username: m.user, ...extra }));
+    report(await post("/api/model", { action, platform: m.platform, username: m.user, ...extra })
+      .catch(() => ({ ok: false, msg: t("common.engineDown") })));
   }
   const backLabel = $derived(({
     overview: t("nav.overview"), live: t("nav.live"), viewer: t("nav.viewer"), models: t("nav.models"),
@@ -461,7 +465,7 @@
   .lightbox figcaption { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: 13px; }
   .ltitle { color: var(--text); font-weight: 550; }
   .chip { font-size: 11px; padding: 0 7px; border-radius: 99px; border: 1px solid var(--border); background: var(--panel-2); color: var(--faint); }
-  .lbnav { position: absolute; top: 50%; transform: translateY(-50%); z-index: 2; width: 46px; height: 64px; padding: 0; border-radius: 10px; border: 1px solid var(--border); background: rgba(15, 20, 32, .82); color: var(--text); font-size: 34px; line-height: 1; display: grid; place-items: center; cursor: pointer; }
+  .lbnav { position: absolute; top: 50%; transform: translateY(-50%); z-index: 2; width: 46px; height: 64px; padding: 0; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .18); background: rgba(15, 20, 32, .82); color: #fff; font-size: 34px; line-height: 1; display: grid; place-items: center; cursor: pointer; }
   .lbnav:hover { border-color: var(--accent); }
   .lbnav.prev { left: 18px; }
   .lbnav.next { right: 18px; }

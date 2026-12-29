@@ -1,9 +1,13 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { app, go, openSheet } from "./store.svelte";
   import { t } from "./i18n.svelte";
   import Icon from "./Icon.svelte";
   import UpdateDialog from "./UpdateDialog.svelte";
   import { ui } from "./theme.svelte";
+
+  let cancelBtn: HTMLButtonElement | undefined = $state();
+  let okBtn: HTMLButtonElement | undefined = $state();
 
   function openToast(target?: string | null) {
     if (!target) return;
@@ -17,10 +21,29 @@
     c?.resolve(v);
   }
 
-  function onKey(e: KeyboardEvent) {
+  // Al abrir, el foco va a Cancelar en acciones peligrosas para que un Enter accidental no borre.
+  $effect(() => {
     if (!app.confirm) return;
-    if (e.key === "Escape") answer(false);
-    if (e.key === "Enter") answer(true);
+    const danger = !!app.confirm.danger;
+    tick().then(() => (danger ? cancelBtn : okBtn)?.focus());
+  });
+
+  function onKey(e: KeyboardEvent) {
+    if (!app.confirm || e.isComposing) return;
+    if (e.key === "Escape") { e.preventDefault(); answer(false); return; }
+    if (e.key !== "Enter") return;
+    const target = e.target as HTMLElement | null;
+    const tag = target?.tagName;
+    // Con un botón enfocado, Enter hace clic en ese botón (no en el de confirmar).
+    if (tag === "BUTTON") {
+      if (target === okBtn) { e.preventDefault(); answer(true); }
+      return;
+    }
+    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || tag === "A") return;
+    // En diálogos peligrosos solo confirma el botón de confirmar enfocado explícitamente.
+    if (app.confirm.danger) return;
+    e.preventDefault();
+    answer(true);
   }
 </script>
 
@@ -28,12 +51,12 @@
 
 {#if app.confirm}
   <div class="overlay" role="presentation" onclick={(e) => e.target === e.currentTarget && answer(false)}>
-    <div class="dialog card" role="dialog" aria-modal="true">
-      <h2>{app.confirm.title}</h2>
+    <div class="dialog card" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+      <h2 id="confirm-title">{app.confirm.title}</h2>
       <p class="muted">{app.confirm.text}</p>
       <div class="actions">
-        <button onclick={() => answer(false)}>{t("common.cancel")}</button>
-        <button class={app.confirm.danger ? "danger" : "primary"} onclick={() => answer(true)}>{app.confirm.ok}</button>
+        <button type="button" bind:this={cancelBtn} onclick={() => answer(false)}>{t("common.cancel")}</button>
+        <button type="button" bind:this={okBtn} class={app.confirm.danger ? "danger" : "primary"} onclick={() => answer(true)}>{app.confirm.ok}</button>
       </div>
     </div>
   </div>

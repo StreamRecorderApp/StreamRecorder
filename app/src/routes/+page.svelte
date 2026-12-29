@@ -128,8 +128,12 @@
     report(await post("/api/recording", { action: e.recording.enabled ? "stop" : "start" }));
   }
 
+  const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.platform);
+  const shortcut = isMac ? "⌘K" : "Ctrl K";
+
   function onKey(ev: KeyboardEvent) {
-    if (ev.ctrlKey && ev.key.toLowerCase() === "k") {
+    if (app.confirm || (updates.dialog && updates.available)) return;
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === "k") {
       ev.preventDefault();
       app.palette = !app.palette;
     }
@@ -188,7 +192,7 @@
       <span class="lbl">StreamRecorder</span>
     </div>
     <button class="gsearch" title={t("nav.searchTitle")} onclick={() => (app.palette = true)}>
-      <Icon name="search" size={14} /><span class="grow">{t("nav.search")}</span><kbd>Ctrl K</kbd>
+      <Icon name="search" size={14} /><span class="grow">{t("nav.search")}</span><kbd>{shortcut}</kbd>
     </button>
     <div class="grow"></div>
 
