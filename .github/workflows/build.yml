@@ -154,3 +154,26 @@ jobs:
           name: instaladores-${{ runner.os }}
           path: app/src-tauri/target/release/bundle/
           if-no-files-found: warn
+
+  # tauri-action solo rellena `notes` en latest.json si le pasas releaseBody. Sin esto,
+  # el diálogo de actualización de la app decía «no trae notas del parche» aunque el
+  # CHANGELOG y el cuerpo de la release las tuvieran.
+  notas:
+    name: Notas de la release
+    needs: build
+    if: always() && (github.ref_type == 'tag' || inputs.release_tag)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Rellenar notas de la release y de latest.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ (github.ref_type == 'tag' && github.ref_name) || inputs.release_tag }}
+        run: python3 scripts/release_notes.py --tag "$TAG" --token "$GH_TOKEN"
