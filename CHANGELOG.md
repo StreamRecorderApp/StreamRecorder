@@ -12,6 +12,9 @@ offering an update).
 - Chaturbate API pacing now adapts after HTTP 429 rate limits: the 2.5 s minimum interval grows
   up to 3x and relaxes again after sustained valid responses, and the rate-limit notice reports
   how many seconds checks are paused.
+- AmateurTV EasyStream captures recover when video returns after an audio-only stretch even if
+  the stream format is unchanged, and if audio-only persists they reconnect within about 15 s
+  instead of waiting for the 90 s stall watchdog and reporting a false stall.
 
 ## 0.15.0-beta.8 - 2026-12-29
 

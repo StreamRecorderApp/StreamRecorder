@@ -294,3 +294,106 @@ def test_prepare_encola_fragmentos_que_llegan_antes_de_la_licencia():
     got_init, key, frames = asyncio.run(run())
     assert got_init == init and key == key_hex
     assert frames == [frag]
+
+
+def _fake_amateurtv(tmp_path, monkeypatch, scripts):
+    """Plataforma AmateurTV con EasyStream simulado y reintentos inmediatos."""
+    import platforms.amateurtv as atv
+    from platforms.amateurtv import AmateurTVPlatform
+
+    pending = list(scripts)
+
+    class _Access:
+        recordable = True
+        reason = ""
+        media = "video"
+
+    class _Client:
+        def __init__(self, *args, **kwargs):
+            self.script = pending.pop(0)
+
+        async def connect(self, timeout=None):
+            return _Access()
+
+        async def prepare(self, timeout=None):
+            return self.script["init"], None
+
+        async def frames(self, stop_event=None, on_init=None):
+            for item in self.script["frames"]:
+                if item[0] == "init":
+                    await on_init(item[1])
+                elif item[0] == "video":
+                    yield item[1]
+                elif item[0] == "stop":
+                    if stop_event is not None:
+                        stop_event.set()
+                    return
+                elif item[0] == "audio_forever":
+                    while True:
+                        await asyncio.sleep(0.005)
+                        yield item[1]
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(atv, "EasyStreamClient", _Client)
+    monkeypatch.setattr(atv, "_retry_delay", lambda idle: 0.0)
+    monkeypatch.setattr(atv, "_audio_only_grace", lambda stall: 0.05)
+
+    plat = AmateurTVPlatform(None, {"stall_seconds": 90})
+
+    async def viewer_ref(username):
+        return "wss://edge.example", "token"
+
+    plat._viewer_ref = viewer_ref
+    return plat
+
+
+def test_easystream_vuelve_al_video_tras_un_rato_solo_de_audio(tmp_path, monkeypatch):
+    video_init = _init()
+    audio_init = _audio_init()
+    first = _frag(b"uno")
+    second = _frag(b"dos")
+    plat = _fake_amateurtv(tmp_path, monkeypatch, [{
+        "init": video_init,
+        "frames": [
+            ("video", first),
+            ("init", audio_init),
+            ("video", _frag(b"audio-descartado")),
+            ("init", video_init),
+            ("video", second),
+            ("stop", None),
+        ],
+    }])
+    stop = asyncio.Event()
+    session = tmp_path / "Ana-AmateurTV-test"
+    asyncio.run(plat._record_easy("sub", "Ana", session, stop))
+    video = session / "video"
+    assert (video / "000000_init.mp4").read_bytes() == video_init
+    assert (video / "000001.m4s").read_bytes() == first
+    assert (video / "000002.m4s").read_bytes() == second
+
+
+def test_easystream_solo_audio_no_espera_al_vigilante(tmp_path, monkeypatch, capsys):
+    import time
+
+    audio_init = _audio_init()
+    audio_frag = _frag(b"audio")
+    scripts = [{
+        "init": _init(),
+        "frames": [
+            ("video", _frag(b"video")),
+            ("init", audio_init),
+            ("audio_forever", audio_frag),
+        ],
+    }]
+    scripts += [{"init": audio_init, "frames": [("audio_forever", audio_frag)]}
+                for _ in range(2)]
+    plat = _fake_amateurtv(tmp_path, monkeypatch, scripts)
+    session = tmp_path / "Ana-AmateurTV-solo-audio"
+    t0 = time.monotonic()
+    asyncio.run(plat._record_easy("sub", "Ana", session, asyncio.Event()))
+    elapsed = time.monotonic() - t0
+    assert elapsed < 1.0  # no se queda colgada hasta el vigilante de 90 s
+    assert "solo envía audio" in plat.unrecordable["ana"]
+    assert "sigue solo con audio; se reintenta la conexión" in capsys.readouterr().out

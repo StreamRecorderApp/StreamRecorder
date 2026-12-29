@@ -63,6 +63,17 @@ def _easy_timeouts(stall_seconds: float) -> tuple[float, float]:
     return setup, media
 
 
+def _audio_only_grace(stall_seconds: float) -> float:
+    """Cuánto esperar a que vuelva el vídeo antes de reconectar (siempre bajo el vigilante)."""
+    try:
+        stall = float(stall_seconds or 0)
+    except (TypeError, ValueError):
+        stall = 90.0
+    if stall <= 0:
+        return 15.0
+    return max(1.0, min(15.0, stall / 4.0))
+
+
 def _write_parts_manifest(video: Path, parts: list[dict]) -> None:
     """Manifiesto de tramos cuando la emisión cambió de formato a mitad.
 
@@ -389,6 +400,10 @@ class AmateurTVPlatform(BasePlatform):
         parts: list[dict] = []
         idle_rounds = 0
         discard = False  # el servidor manda solo audio: se tira hasta que vuelva el vídeo
+        discard_since = 0.0
+        audio_only_seen = False
+        audio_only_limit = _audio_only_grace(
+            float(self.settings.get("stall_seconds", 90) or 0))
 
         async def flush_batch() -> None:
             """Vuelca los fragmentos acumulados en el siguiente .m4s (2 s o 4 MB).
@@ -446,13 +461,20 @@ class AmateurTVPlatform(BasePlatform):
             Devuelve False si el fragmento no se puede guardar (inicio solo de audio).
             """
             nonlocal part, current_sig, current_key, current_init, pending_init, pending_key, discard
+            nonlocal discard_since, audio_only_seen
             if pending_init is None:
                 return not discard
             init, key = pending_init, pending_key
             sig = format_signature(init)
             if part and sig == current_sig and key == current_key:
+                # El servidor reenvía el mismo formato (p. ej. tras un rato solo de audio):
+                # ya vuelve el vídeo, se sigue en el tramo actual en vez de descartar todo.
                 pending_init = pending_key = None
-                return not discard
+                if discard:
+                    discard = False
+                    discard_since = 0.0
+                    audio_only_seen = False
+                return True
             # Un formato nuevo (o un rato solo de audio) empieza después de guardar lo que
             # quedaba del tramo anterior, para que ningún fragmento caiga en el tramo erróneo.
             await flush_batch()
@@ -463,9 +485,13 @@ class AmateurTVPlatform(BasePlatform):
                 if not discard:
                     print(i18n.tr("[i] {user}: la emisión manda solo audio; se descarta hasta que vuelva el vídeo",
                                   user=username))
+                    discard_since = time.monotonic()
                 discard = True
+                audio_only_seen = True
                 return False
             discard = False
+            discard_since = 0.0
+            audio_only_seen = False
             index = part
             part += 1
             await asyncio.to_thread((video / f"{index:06d}_init.mp4").write_bytes, init)
@@ -523,7 +549,13 @@ class AmateurTVPlatform(BasePlatform):
 
                 async for data in client.frames(stop_event, on_init=on_init):
                     if not await start_pending_part():
-                        continue  # tramo solo de audio: no se guarda
+                        # Tramo solo de audio: no se guarda. Si dura más que la gracia,
+                        # se reconecta para no dejar la sesión colgada hasta el vigilante.
+                        if discard and discard_since and time.monotonic() - discard_since >= audio_only_limit:
+                            print(i18n.tr("[i] {user}: la emisión sigue solo con audio; se reintenta la conexión",
+                                          user=username))
+                            break
+                        continue
                     got += 1
                     # Ya hay medios reales: el motivo de "no grabable" anterior ya no aplica.
                     self.unrecordable.pop(username.lower(), None)
@@ -586,9 +618,15 @@ class AmateurTVPlatform(BasePlatform):
                 return
             idle_rounds = 0 if got else idle_rounds + 1
             if idle_rounds >= 2:
-                self.unrecordable.setdefault(username.lower(), (
-                    "En directo, pero AmateurTV no ofrece la emisi\u00f3n (el show puede haber terminado o estar en privado)"
-                ))
+                if audio_only_seen:
+                    self.unrecordable.setdefault(
+                        username.lower(),
+                        "En directo, pero AmateurTV solo env\u00eda audio ahora mismo: no se puede grabar",
+                    )
+                else:
+                    self.unrecordable.setdefault(username.lower(), (
+                        "En directo, pero AmateurTV no ofrece la emisi\u00f3n (el show puede haber terminado o estar en privado)"
+                    ))
                 print(i18n.tr("[i] {user}: sin datos tras varios intentos; se cierra la grabaci\u00f3n",
                               user=username))
                 return
