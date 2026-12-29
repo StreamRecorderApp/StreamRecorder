@@ -3,7 +3,7 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
-## Unreleased
+## 0.15.0-beta.8 - 2026-12-29
 
 ### Fixed
 - Issue #25: the live viewer now shows the single available quality (or the actual recording
@@ -20,6 +20,8 @@ offering an update).
   empty for up to a minute.
 - Post-processing merges now run in parallel up to the configured "Renders at once" limit instead
   of one at a time, and the Render view reports every active merge accurately.
+- Private rooms, HTTP 429 rate limits and continuity-gap notices are now logged as information or
+  warnings instead of errors, so the log counters reflect real failures.
 
 ## 0.15.0-beta.7 - 2026-12-28
 
