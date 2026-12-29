@@ -120,11 +120,15 @@ def _get_release(repo: str, tag: str, token: str) -> dict:
 
 
 def _set_body(repo: str, release: dict, body: str, token: str) -> None:
+    payload: dict = {"body": body}
+    # Al parchear un borrador, GitHub puede cambiar tag_name a «untagged-...» si no se envía.
+    if release.get("tag_name"):
+        payload["tag_name"] = release["tag_name"]
     _request(
         f"https://api.github.com/repos/{repo}/releases/{release['id']}",
         token,
         method="PATCH",
-        data=json.dumps({"body": body}).encode("utf-8"),
+        data=json.dumps(payload).encode("utf-8"),
         extra={"Content-Type": "application/json"},
     )
 

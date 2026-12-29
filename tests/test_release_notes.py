@@ -65,3 +65,20 @@ def test_get_release_falls_back_to_the_release_list_for_drafts(monkeypatch):
     release = release_notes._get_release("owner/repo", "1.2.3-beta.1", "token")
     assert release["id"] == 7
     assert any("/releases?per_page=100&page=1" in url for url in calls)
+
+
+def test_set_body_keeps_the_tag_name_for_drafts(monkeypatch):
+    sent = {}
+
+    def fake_request(url, token, method="GET", data=None, extra=None):
+        sent["data"] = json.loads(data.decode("utf-8"))
+        return b"{}"
+
+    monkeypatch.setattr(release_notes, "_request", fake_request)
+    release_notes._set_body(
+        "owner/repo",
+        {"id": 7, "tag_name": "1.2.3-beta.1", "draft": True},
+        "notes",
+        "token",
+    )
+    assert sent["data"] == {"body": "notes", "tag_name": "1.2.3-beta.1"}
