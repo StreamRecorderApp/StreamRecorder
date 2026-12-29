@@ -111,6 +111,14 @@ def test_probe_video_resolution_parsea_ffprobe(monkeypatch):
     assert wp._probe_video_resolution("ffprobe", Path("x.mp4")) is None
 
 
+def test_history_rel_path_sin_exists_no_toca_disco(tmp_path, monkeypatch):
+    monkeypatch.setattr(wp, "_OUTPUT_DIR_FOR_HISTORY", [tmp_path])
+    video = tmp_path / "sub" / "video.mp4"
+    monkeypatch.setattr(Path, "exists",
+                        lambda _self: (_ for _ in ()).throw(AssertionError("tocó disco")))
+    assert wp._history_rel_path(str(video), check_exists=False) == "sub/video.mp4"
+
+
 def test_probe_video_resolution_timeout_no_propaga(monkeypatch):
     def _timeout(*args, **kwargs):
         raise subprocess.TimeoutExpired(cmd=args[0], timeout=kwargs.get("timeout", 8))

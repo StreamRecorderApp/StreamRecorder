@@ -785,7 +785,12 @@ def register_api(
         hist = list(session_mgr.render_history)
         missing = [h.get("path") for h in hist if h.get("path") and h.get("path") not in _hist_paths]
         if missing:
-            found = await asyncio.to_thread(lambda: {p: wp._history_rel_path(p) for p in missing})
+            # No comprobar la existencia en disco aquí: si la unidad de grabaciones está
+            # saturada o desconectada, el primer /api/state se quedaba minutos en
+            # "Conectando…". El reproductor validará la ruta al abrir el vídeo.
+            found = await asyncio.to_thread(
+                lambda: {p: wp._history_rel_path(p, check_exists=False) for p in missing}
+            )
             _hist_paths.update(found)
         history = [{**{k: v for k, v in h.items() if k != "path"}, "p": _hist_paths.get(h.get("path"))} for h in hist]
         try:
@@ -795,6 +800,7 @@ def register_api(
                     temp_root / ".render_candidates.json",
                     busy_models=busy,
                     gap_minutes=float(st.get("merge_gap_minutes", 10)),
+                    check_exists=False,
                 )
             pending_merge_list = await asyncio.to_thread(_pending_merges)
         except Exception:

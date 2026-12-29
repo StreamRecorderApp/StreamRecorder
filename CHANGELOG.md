@@ -20,6 +20,9 @@ offering an update).
   empty for up to a minute.
 - Post-processing merges now run in parallel up to the configured "Renders at once" limit instead
   of one at a time, and the Render view reports every active merge accurately.
+- The initial `/api/state` no longer blocks checking `Path.exists()` on the recordings drive for
+  pending merges and history entries, so the desktop app connects even while merges saturate that
+  disk or it is slow/unavailable.
 - Private rooms, HTTP 429 rate limits and continuity-gap notices are now logged as information or
   warnings instead of errors, so the log counters reflect real failures.
 

@@ -71,6 +71,26 @@ def test_pending_merge_candidates_exposes_what_is_waiting(tmp_path: Path):
     assert 0 < items[0]["remaining"] <= 600
 
 
+def test_pending_merge_no_toca_el_disco_para_el_estado(tmp_path: Path, monkeypatch):
+    cand = tmp_path / ".render_candidates.json"
+    video = tmp_path / "no-existe-en-destino.mp4"
+    now = time.time()
+    _write_candidates(cand, [{
+        "path": str(video), "model": "chaturbate::m1", "start": now - 120,
+        "duration": 10, "session": "m1-Chaturbate-2026-12-27T00_29_22+01_00",
+    }])
+
+    def boom(_self):
+        raise AssertionError("no debe comprobar Path.exists en la construcción del estado")
+
+    monkeypatch.setattr(Path, "exists", boom)
+    items = pending_merge_candidates(
+        cand, busy_models={"chaturbate::m1"}, gap_minutes=0, now=now,
+        check_exists=False,
+    )
+    assert len(items) == 1
+
+
 def test_pending_merge_bad_file_returns_zero(tmp_path: Path):
     cand = tmp_path / ".render_candidates.json"
     cand.write_text("{not json", encoding="utf-8")

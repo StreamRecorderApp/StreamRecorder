@@ -1616,14 +1616,18 @@ def _probe_segment_with_init(ffprobe_bin: str, init_seg: Path, seg: Path,
 _OUTPUT_DIR_FOR_HISTORY: list[Path] = []
 
 
-def _history_rel_path(path: str | None) -> str | None:
+def _history_rel_path(path: str | None, *, check_exists: bool = True) -> str | None:
     if not path or not _OUTPUT_DIR_FOR_HISTORY:
         return None
     try:
         p = Path(path)
-        if not p.exists():
-            return None
-        return p.resolve().relative_to(_OUTPUT_DIR_FOR_HISTORY[0].resolve()).as_posix()
+        base = Path(_OUTPUT_DIR_FOR_HISTORY[0])
+        if check_exists:
+            if not p.exists():
+                return None
+            p = p.resolve()
+            base = base.resolve()
+        return p.relative_to(base).as_posix()
     except (ValueError, OSError):
         return None
 
@@ -3646,6 +3650,7 @@ def pending_merge_candidates(
     busy_models: set[str],
     gap_minutes: float,
     now: float | None = None,
+    check_exists: bool = True,
 ) -> list[dict]:
     """Vídeos renderizados que aún esperan poder unirse con otro trozo.
 
@@ -3666,7 +3671,9 @@ def pending_merge_candidates(
         if not isinstance(c, dict):
             continue
         path = c.get("path")
-        if not path or not Path(path).exists():
+        if not path:
+            continue
+        if check_exists and not Path(path).exists():
             continue
         model = str(c.get("model") or "")
         end = float(c.get("start") or 0.0) + float(c.get("duration") or 0.0)
@@ -3690,10 +3697,12 @@ def count_pending_merge_candidates(
     busy_models: set[str],
     gap_minutes: float,
     now: float | None = None,
+    check_exists: bool = True,
 ) -> int:
     """Cuenta vídeos renderizados que aún esperan poder unirse con otro trozo."""
     return len(pending_merge_candidates(
-        candidates_file, busy_models=busy_models, gap_minutes=gap_minutes, now=now))
+        candidates_file, busy_models=busy_models, gap_minutes=gap_minutes, now=now,
+        check_exists=check_exists))
 
 
 def _merge_info_html(config_mgr: ConfigManager) -> str:
