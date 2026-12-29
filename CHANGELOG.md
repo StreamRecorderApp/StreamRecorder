@@ -15,6 +15,8 @@ offering an update).
   session. Master 404/410 responses now use exponential backoff instead of retrying every 5 s.
 - Background posts state saves, download finalization and config reloads moved off the event loop
   to reduce continuity gaps during large watch lists.
+- Post-processing merges now run in parallel up to the configured "Renders at once" limit instead
+  of one at a time, and the Render view reports every active merge accurately.
 
 ## 0.15.0-beta.7 - 2026-12-28
 

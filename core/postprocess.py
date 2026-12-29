@@ -105,6 +105,7 @@ class PostProcessor:
         self.config_mgr = config_mgr
         self._lock = threading.Lock()
         self._procs: set = set()
+        self._procs_lock = threading.Lock()
         self.closing = False
         # Cierres/uniones en marcha o esperando turno: la pestaña de Renderizado los muestra.
         self._jobs: dict[str, dict] = {}
@@ -116,7 +117,9 @@ class PostProcessor:
     def kill_all(self) -> None:
         """Corta las uniones en marcha (cierre de la app). Sus trozos vuelven a la lista y se unen al abrir."""
         self.closing = True
-        for proc in list(self._procs):
+        with self._procs_lock:
+            procs = list(self._procs)
+        for proc in procs:
             try:
                 proc.kill()
             except OSError:
@@ -281,26 +284,55 @@ class PostProcessor:
         # Se registran todas las cadenas listas (la actual y las que esperan turno) para que
         # la pestaña de Renderizado muestre el trabajo en segundo plano mientras se une.
         pending = [(self._start_job(chain), chain) for chain in ready]
-        for job, chain in pending:
-            if self.closing:
-                self._drop_job(job)
-                self._requeue(chain)
-                continue
-            job["started_at"] = time.time()
-            job["stage"] = "finishing" if len(chain) == 1 else "merging"
-            try:
-                msg = self._close_chain(chain, min_secs, job)
+        if not pending:
+            return messages
+        limit = min(self._max_parallel_merges(), len(pending))
+        if limit <= 1:
+            for job, chain in pending:
+                msg = self._run_chain_job(job, chain, min_secs)
                 if msg:
                     messages.append(msg)
-                elif self.closing:
-                    self._requeue(chain)  # se cortó al cerrar la app: se une la próxima vez
-            except Exception as exc:
-                print(i18n.tr("[!] Error al cerrar {name}: {exc}",
-                              name=job['name'], exc=exc))
-                self._requeue(chain)
-            finally:
-                self._drop_job(job)
+            return messages
+        # Las uniones también son trabajo de render: respetar "renders a la vez" evita que
+        # una cadena lenta deje toda la cola de uniones esperando en un solo hilo.
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=limit, thread_name_prefix="sr-merge") as pool:
+            futures = [pool.submit(self._run_chain_job, job, chain, min_secs)
+                       for job, chain in pending]
+            # Se recogen en orden de creación para conservar mensajes deterministas.
+            for future in futures:
+                msg = future.result()
+                if msg:
+                    messages.append(msg)
         return messages
+
+    def _max_parallel_merges(self) -> int:
+        try:
+            n = int(float(self._settings.get("max_concurrent_renders", 2)))
+        except (TypeError, ValueError):
+            n = 2
+        return max(1, min(4, n))
+
+    def _run_chain_job(self, job: dict, chain: list[dict], min_secs: float) -> str | None:
+        if self.closing:
+            self._drop_job(job)
+            self._requeue(chain)
+            return None
+        job["started_at"] = time.time()
+        job["stage"] = "finishing" if len(chain) == 1 else "merging"
+        try:
+            msg = self._close_chain(chain, min_secs, job)
+            if msg:
+                return msg
+            if self.closing:
+                self._requeue(chain)  # se cortó al cerrar la app: se une la próxima vez
+        except Exception as exc:
+            print(i18n.tr("[!] Error al cerrar {name}: {exc}",
+                          name=job['name'], exc=exc))
+            self._requeue(chain)
+        finally:
+            self._drop_job(job)
+        return None
 
     def _requeue(self, chain: list[dict]) -> None:
         with self._lock:
@@ -414,14 +446,16 @@ class PostProcessor:
                  "-i", str(list_file), "-c", "copy", "-f", "mp4", str(tmp_out)],
                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
             )
-            self._procs.add(proc)
+            with self._procs_lock:
+                self._procs.add(proc)
             try:
                 proc.communicate(timeout=3600)
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.communicate()
             finally:
-                self._procs.discard(proc)
+                with self._procs_lock:
+                    self._procs.discard(proc)
             if self.closing:
                 return None
             if job is not None:
