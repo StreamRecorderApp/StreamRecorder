@@ -92,8 +92,31 @@ def _request(url: str, token: str, method: str = "GET", data: bytes | None = Non
 
 
 def _get_release(repo: str, tag: str, token: str) -> dict:
-    body = _request(f"https://api.github.com/repos/{repo}/releases/tags/{urllib.parse.quote(tag)}", token)
-    return json.loads(body.decode("utf-8"))
+    """Busca la release por tag, incluyendo borradores.
+
+    El endpoint `/releases/tags/<tag>` responde 404 para un borrador; en ese caso se
+    recorre la lista de releases (que sí incluye borradores con permisos de escritura)
+    hasta encontrar el tag.
+    """
+    try:
+        body = _request(f"https://api.github.com/repos/{repo}/releases/tags/{urllib.parse.quote(tag)}", token)
+        return json.loads(body.decode("utf-8"))
+    except RuntimeError as error:
+        if "HTTP 404" not in str(error):
+            raise
+    page = 1
+    while True:
+        body = _request(f"https://api.github.com/repos/{repo}/releases?per_page=100&page={page}", token)
+        releases = json.loads(body.decode("utf-8"))
+        if not isinstance(releases, list) or not releases:
+            break
+        for release in releases:
+            if release.get("tag_name") == tag:
+                return release
+        if len(releases) < 100:
+            break
+        page += 1
+    raise RuntimeError(f"Release {tag} not found in {repo} (including drafts)")
 
 
 def _set_body(repo: str, release: dict, body: str, token: str) -> None:

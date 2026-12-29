@@ -50,3 +50,18 @@ def test_beta8_notes_file_is_bilingual():
     notes = (root / "packaging" / "release-notes" / "0.15.0-beta.8.md").read_text(encoding="utf-8")
     assert "<!-- lang:en -->" in notes and "<!-- lang:es -->" in notes
     assert "### Fixed" in notes and "### Corregido" in notes
+
+
+def test_get_release_falls_back_to_the_release_list_for_drafts(monkeypatch):
+    calls = []
+
+    def fake_request(url, token, method="GET", data=None, extra=None):
+        calls.append(url)
+        if "/releases/tags/" in url:
+            raise RuntimeError("GitHub API HTTP 404 for GET tags")
+        return b'[{"id": 7, "tag_name": "1.2.3-beta.1", "draft": true}]'
+
+    monkeypatch.setattr(release_notes, "_request", fake_request)
+    release = release_notes._get_release("owner/repo", "1.2.3-beta.1", "token")
+    assert release["id"] == 7
+    assert any("/releases?per_page=100&page=1" in url for url in calls)
