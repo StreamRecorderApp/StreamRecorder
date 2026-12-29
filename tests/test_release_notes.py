@@ -1,5 +1,6 @@
 """Notas de release: cuerpo de GitHub y latest.json a partir de un fichero bilingüe o del CHANGELOG."""
 import importlib.util
+import json
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "release_notes.py"
