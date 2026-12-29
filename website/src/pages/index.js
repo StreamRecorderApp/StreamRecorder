@@ -4,42 +4,69 @@ import Link from '@docusaurus/Link';
 import Head from '@docusaurus/Head';
 import useBaseUrl from '@docusaurus/useBaseUrl';
 import Layout from '@theme/Layout';
+import LegalNotice from '@site/src/components/LegalNotice';
+import { homeStructuredData } from '@site/src/data/seo';
 import styles from './index.module.css';
 
 const REPO = 'https://github.com/StreamRecorderApp/StreamRecorder';
 
-const STRUCTURED_DATA = {
-  '@context': 'https://schema.org',
-  '@type': 'SoftwareApplication',
-  name: 'StreamRecorder',
-  url: 'https://streamrecorderapp.github.io/StreamRecorder/',
-  downloadUrl: `${REPO}/releases/latest`,
-  applicationCategory: 'MultimediaApplication',
-  operatingSystem: 'Windows, macOS, Linux',
-  screenshot: 'https://streamrecorderapp.github.io/StreamRecorder/img/showreel-poster.jpg',
-  description:
-    'Open-source desktop app that records public live streams from Chaturbate, Stripchat, AmateurTV and CamSoda, with a Ledger workspace, a nine-camera live viewer, a local library and GPU rendering.',
-  license: 'https://www.gnu.org/licenses/gpl-3.0.html',
-  offers: {
-    '@type': 'Offer',
-    price: '0',
-    priceCurrency: 'USD',
+const RESOURCES = [
+  {
+    title: 'How to install StreamRecorder',
+    to: '/docs/guides/install-streamrecorder',
+    body: 'Windows, macOS and Linux, from download to first launch and common warnings.',
   },
-  author: {
-    '@type': 'Organization',
-    name: 'StreamRecorderApp',
-    url: 'https://github.com/StreamRecorderApp',
+  {
+    title: 'Record from the first segment',
+    to: '/docs/guides/record-from-first-segment',
+    body: 'Make the engine capture as soon as a model goes live instead of joining late.',
   },
-  featureList: [
-    'Automatic recording of public live streams',
-    'Segment-based capture with stall recovery',
-    'Lossless remux or GPU/CPU re-encoding',
-    'Nine-camera live viewer',
-    'Model search by room link',
-    'Local library with clips, tags and playlists',
-    'English and Spanish interface',
-  ],
-};
+  {
+    title: 'HTTP 403 and 410 errors',
+    to: '/docs/guides/http-403-410',
+    body: 'Why CDN tokens expire, what the engine retries and what to check in the log.',
+  },
+  {
+    title: 'Continuity gaps',
+    to: '/docs/guides/continuity-gaps',
+    body: 'What gap lines in the log mean and how stall recovery closes the recording.',
+  },
+  {
+    title: 'Audio and video desync',
+    to: '/docs/guides/audio-video-desync',
+    body: 'How separate playlists stay aligned and what to check before reporting a problem.',
+  },
+  {
+    title: 'StreamRecorderApp vs StreamRecorder.io',
+    to: '/docs/compare/streamrecorder-vs-streamrecorder-io',
+    body: 'Local, open source and GPL-3.0 versus a separate cloud recording service.',
+  },
+  {
+    title: 'Responsible recording',
+    to: '/docs/responsible-use',
+    body: 'Public is not permission. Platform terms, creator rights, 18+ and local law.',
+  },
+  {
+    title: 'Verify downloads',
+    to: '/docs/verify',
+    body: 'Check release assets with SHA-256 checksums and the OpenPGP signature.',
+  },
+  {
+    title: 'Privacy and data flow',
+    to: '/docs/privacy',
+    body: 'What the app sends, what stays local and how the docs site analytics work.',
+  },
+  {
+    title: 'Open source and self-hosted',
+    to: '/docs/self-hosted',
+    body: 'GPL-3.0 source, desktop app, Docker and the headless engine.',
+  },
+  {
+    title: 'Platform support status',
+    to: '/docs/platform-status',
+    body: 'Support matrix and last review date for the four supported platforms.',
+  },
+];
 
 const WORKSPACE_TABS = [
   { id: 'overview', label: 'Overview', icon: 'grid' },
@@ -641,7 +668,8 @@ function Hero() {
       <div className={styles.container}>
         <div className={styles.heroInner}>
           <div className={styles.heroCopy}>
-            <h1>Every live stream, kept.</h1>
+            <p className={styles.eyebrow}>Every live stream, kept.</p>
+            <h1>Open-source live stream recorder</h1>
             <p className={styles.lead}>
               A local desktop recorder for Chaturbate, Stripchat, AmateurTV and CamSoda.
               It watches when you are away, records from the first segment, and files the
@@ -663,7 +691,8 @@ function Hero() {
             </div>
             <p className={styles.heroNote}>
               Free and open source under GPL-3.0. Windows, macOS and Linux.
-              No account, no cloud, no telemetry.
+              No account, no cloud and no telemetry in the app. StreamRecorderApp is an
+              independent project, not affiliated with StreamRecorder.io.
             </p>
           </div>
           <WorkspaceDeck />
@@ -695,8 +724,10 @@ function Pipeline() {
           <li>
             <h3>Capture</h3>
             <p>
-              ffmpeg writes segments straight to disk while the session is open. If the
-              stream stalls, the engine reconnects and keeps the recording.
+              For standard HLS rooms, worker threads download playlists and segments with a
+              browser-like HTTP session, validate each segment and write it to disk; ffmpeg
+              handles AmateurTV HLS capture. If the stream stalls, the engine reconnects and
+              keeps the recording.
             </p>
           </li>
           <li>
@@ -957,6 +988,30 @@ function PlatformsSection() {
   );
 }
 
+function ResourcesSection() {
+  return (
+    <section className={clsx(styles.section, styles.bandSurface)}>
+      <div className={styles.container}>
+        <div className={styles.splitHead}>
+          <h2>Guides, comparisons and trust pages.</h2>
+          <p>
+            Practical help for common recording issues, honest comparisons with other tools,
+            and the facts behind privacy, downloads and responsible use.
+          </p>
+        </div>
+        <ul className={styles.resourceGrid}>
+          {RESOURCES.map((item) => (
+            <li key={item.to}>
+              <Link to={item.to}>{item.title}</Link>
+              <p>{item.body}</p>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  );
+}
+
 function LocalBand() {
   return (
     <section className={styles.localBand}>
@@ -965,11 +1020,12 @@ function LocalBand() {
           <div>
             <h2>It runs on your machine.</h2>
             <p>
-              Models, settings, logs and videos stay in folders you choose. There is no
-              account, no cloud service and no telemetry.
+              Models, settings, logs and videos stay in folders you choose. The app has no
+              account, no cloud service and no telemetry; this docs site uses cookieless
+              GoatCounter analytics.
             </p>
             <Link className={styles.darkLink} to="/docs/privacy">
-              Read the privacy notes
+              Read the privacy and data-flow notes
             </Link>
           </div>
           <ul className={styles.localList}>
@@ -1036,11 +1092,11 @@ function Closing() {
 export default function Home() {
   return (
     <Layout
-      title="Open-source live stream recorder"
-      description="Free open-source desktop app that records public Chaturbate, Stripchat, AmateurTV and CamSoda live streams automatically into a local MP4 library."
+      title="StreamRecorderApp - Open-source live stream recorder"
+      description="StreamRecorderApp is a free, open-source desktop app that records public Chaturbate, Stripchat, AmateurTV and CamSoda live streams into a local MP4 library."
     >
       <Head>
-        <script type="application/ld+json">{JSON.stringify(STRUCTURED_DATA)}</script>
+        <script type="application/ld+json">{JSON.stringify(homeStructuredData('en'))}</script>
       </Head>
       <Hero />
       <main>
@@ -1050,8 +1106,14 @@ export default function Home() {
         <LibrarySection />
         <RenderingSection />
         <PlatformsSection />
+        <ResourcesSection />
         <LocalBand />
         <Closing />
+        <section className={styles.legalSection}>
+          <div className={styles.container}>
+            <LegalNotice locale="en" />
+          </div>
+        </section>
       </main>
     </Layout>
   );

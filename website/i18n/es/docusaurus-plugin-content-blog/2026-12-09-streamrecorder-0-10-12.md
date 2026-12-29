@@ -1,6 +1,6 @@
 ---
 title: 'StreamRecorder 0.10.12: ordena el visor en directo'
-description: Arrastra los recuadros para elegir el orden de tus cámaras, comprueba cuándo se detiene un directo en lugar de ver una imagen congelada y varias mejoras de seguridad en el motor.
+description: Arrastra los recuadros para ordenar tus cámaras, comprueba cuándo se detiene un directo y varias mejoras de seguridad en el motor.
 date: 2026-12-09T15:00:00+01:00
 slug: streamrecorder-0-10-12
 authors:

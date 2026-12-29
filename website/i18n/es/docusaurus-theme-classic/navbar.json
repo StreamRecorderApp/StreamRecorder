@@ -1,6 +1,6 @@
 {
   "title": {
-    "message": "StreamRecorder",
+    "message": "StreamRecorderApp",
     "description": "The title in the navbar"
   },
   "item.label.Docs": {
@@ -10,6 +10,10 @@
   "item.label.Install": {
     "message": "Instalar",
     "description": "Navbar item with label Install"
+  },
+  "item.label.Responsible use": {
+    "message": "Uso responsable",
+    "description": "Navbar item with label Responsible use"
   },
   "item.label.Troubleshooting": {
     "message": "Solución de problemas",

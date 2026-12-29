@@ -1,5 +1,5 @@
 ---
-title: "How to use the live viewer: up to nine cameras, audio and shortcuts"
+title: "How to use the live viewer: nine cameras and shortcuts"
 sidebar_position: 3
 slug: /guides/live-viewer
 description: Open the StreamRecorder live viewer, watch up to nine streams in a grid, arrange cameras, route audio, pick quality and fix black tiles.

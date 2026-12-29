@@ -2,7 +2,7 @@
 title: Cómo grabar un directo de CamSoda
 sidebar_position: 4
 slug: /record-camsoda
-description: Graba un directo de CamSoda con StreamRecorder. Añade la sala una vez y la aplicación graba las emisiones públicas en MP4, con reconexión automática y una biblioteca integrada.
+description: Graba un directo de CamSoda con StreamRecorder. Añade la sala una vez y obtén MP4 de sus emisiones públicas con reconexión.
 keywords:
   - grabar camsoda
   - grabador de camsoda

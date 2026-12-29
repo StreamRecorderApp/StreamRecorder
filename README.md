@@ -9,8 +9,20 @@
 <h1 align="center">Never miss the start.</h1>
 
 <p align="center">
-  <strong>StreamRecorder</strong> watches the models you follow on <strong>Chaturbate</strong>, <strong>Stripchat</strong>, <strong>AmateurTV</strong> and <strong>CamSoda</strong> and records them the moment they go live — in full quality, from the first second.<br>
-  A local desktop app for Windows, macOS and Linux, with a library you can play, tag and organize. Free and open source.
+  <strong>StreamRecorder</strong> by <strong>StreamRecorderApp</strong> watches the models you follow on <strong>Chaturbate</strong>, <strong>Stripchat</strong>, <strong>AmateurTV</strong> and <strong>CamSoda</strong> and records them the moment they go live — in full quality, from the first second.<br>
+  A local desktop app for Windows, macOS and Linux, with a library you can play, tag and organize. Free and open source under GPL-3.0.
+</p>
+
+<p align="center">
+  <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/StreamRecorderApp/StreamRecorder?include_prereleases&label=release"></a>
+  <a href="https://github.com/StreamRecorderApp/StreamRecorder/blob/main/LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-f5a524"></a>
+  <a href="https://github.com/StreamRecorderApp/StreamRecorder/actions/workflows/checks.yml"><img alt="Checks workflow" src="https://github.com/StreamRecorderApp/StreamRecorder/actions/workflows/checks.yml/badge.svg"></a>
+  <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/verify/"><img alt="Release assets: SHA-256 checksums and OpenPGP signature" src="https://img.shields.io/badge/release-checksums%20%2B%20GPG-3ddc97"></a>
+</p>
+
+<p align="center">
+  <sub><strong>StreamRecorderApp is an independent project and is not affiliated with <a href="https://streamrecorder.io/">StreamRecorder.io</a>.</strong><br>
+  Public access is not permission to record. 18+ only. Use StreamRecorder only for content you are allowed to record, respect platform terms and follow the law where you live.</sub>
 </p>
 
 <p align="center">
@@ -21,7 +33,7 @@
 
 <p align="center">
   <a href="https://github.com/StreamRecorderApp/StreamRecorder/releases/latest"><strong>All downloads &amp; checksums</strong></a>
-  &nbsp;·&nbsp; <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/install">Install guide</a>
+  &nbsp;·&nbsp; <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/install/">Install guide</a>
   &nbsp;·&nbsp; <a href="https://streamrecorderapp.github.io/StreamRecorder/">Documentation</a>
   &nbsp;·&nbsp; <a href="CHANGELOG.md">Changelog</a>
 </p>
@@ -33,11 +45,11 @@
 </p>
 
 <p align="center">
-  <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/install#windows">Windows guide</a>
-  · <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/install#macos">macOS guide</a>
-  · <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/install#linux">Linux guide</a>
-  · <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/server">Docker</a>
-  · <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/verify">Verify a download</a>
+  <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/install/#windows">Windows guide</a>
+  · <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/install/#macos">macOS guide</a>
+  · <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/install/#linux">Linux guide</a>
+  · <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/server/">Docker</a>
+  · <a href="https://streamrecorderapp.github.io/StreamRecorder/docs/verify/">Verify a download</a>
 </p>
 
 https://github.com/user-attachments/assets/a7b242ad-2ad6-422b-beda-665ef067acf2
@@ -50,7 +62,7 @@ https://github.com/user-attachments/assets/a7b242ad-2ad6-422b-beda-665ef067acf2
 2. **Add a model:** open **Live → Add model** and paste the room link or type the username.
 3. **Start watching:** choose your folders in **Settings → Paths**, press **Watching stopped** in the top bar, and find finished videos in **Library** after they render.
 
-**Practical guides:** [Install step by step](https://streamrecorderapp.github.io/StreamRecorder/docs/guides/install-streamrecorder) · [Record from the first segment](https://streamrecorderapp.github.io/StreamRecorder/docs/guides/record-from-first-segment) · [Use the live viewer](https://streamrecorderapp.github.io/StreamRecorder/docs/guides/live-viewer) · [HTTP 403 and 410 errors](https://streamrecorderapp.github.io/StreamRecorder/docs/guides/http-403-410) · [Continuity gaps](https://streamrecorderapp.github.io/StreamRecorder/docs/guides/continuity-gaps) · [Audio and video sync](https://streamrecorderapp.github.io/StreamRecorder/docs/guides/audio-video-desync) · [Guías en español](https://streamrecorderapp.github.io/StreamRecorder/es/docs/guides/install-streamrecorder)
+**Practical guides:** [Install step by step](https://streamrecorderapp.github.io/StreamRecorder/docs/guides/install-streamrecorder/) · [Record from the first segment](https://streamrecorderapp.github.io/StreamRecorder/docs/guides/record-from-first-segment/) · [Use the live viewer](https://streamrecorderapp.github.io/StreamRecorder/docs/guides/live-viewer/) · [HTTP 403 and 410 errors](https://streamrecorderapp.github.io/StreamRecorder/docs/guides/http-403-410/) · [Continuity gaps](https://streamrecorderapp.github.io/StreamRecorder/docs/guides/continuity-gaps/) · [Audio and video sync](https://streamrecorderapp.github.io/StreamRecorder/docs/guides/audio-video-desync/) · [Guías en español](https://streamrecorderapp.github.io/StreamRecorder/es/docs/guides/install-streamrecorder/)
 
 ## One app, from live room to finished file
 
@@ -58,10 +70,12 @@ StreamRecorder is built for following many models over weeks without babysitting
 
 ## Local, open source, yours
 
-- **Local by design.** Models, settings, logs and videos stay in folders you choose. No account, no cloud and no telemetry.
+- **Local by design.** Models, settings, logs and videos stay in folders you choose. No account, no cloud and no telemetry in the app. The documentation website uses cookieless GoatCounter analytics; see [Privacy and data flow](https://streamrecorderapp.github.io/StreamRecorder/docs/privacy/).
 - **Open source.** GPL-3.0 code, public issues and builds you can inspect and reproduce.
 - **No lock-in.** Every recording is a standard MP4 file you can play, move or edit anywhere.
-- **Responsible recording.** Public streams only: private, password-protected, geo-blocked or deleted rooms cannot be recorded.
+- **Responsible recording.** Public rooms only: private, password-protected, ticket, spy, geo-blocked or deleted rooms cannot be recorded, and the app does not bypass DRM or paid access. Public is not permission to record: **18+**, check the [platform terms](https://streamrecorderapp.github.io/StreamRecorder/docs/responsible-use/) and follow the law where you live.
+
+**Trust and comparisons:** [Responsible use](https://streamrecorderapp.github.io/StreamRecorder/docs/responsible-use/) · [StreamRecorderApp vs StreamRecorder.io](https://streamrecorderapp.github.io/StreamRecorder/docs/compare/streamrecorder-vs-streamrecorder-io/) · [Open source and self-hosted](https://streamrecorderapp.github.io/StreamRecorder/docs/self-hosted/) · [Privacy](https://streamrecorderapp.github.io/StreamRecorder/docs/privacy/) · [Verify downloads](https://streamrecorderapp.github.io/StreamRecorder/docs/verify/) · [Platform status](https://streamrecorderapp.github.io/StreamRecorder/docs/platform-status/) · [About and contact](https://streamrecorderapp.github.io/StreamRecorder/docs/about/)
 
 ## The Ledger workspace
 
@@ -148,10 +162,10 @@ It is a desktop app, so there is nothing to script to get started.
 
 | Platform | Recording | Live viewer | Notes |
 | --- | --- | --- | --- |
-| [Chaturbate](https://streamrecorderapp.github.io/StreamRecorder/docs/record-chaturbate) | Yes | Yes, with audio | One-use stream links are refreshed for the viewer without interrupting capture. |
-| [Stripchat](https://streamrecorderapp.github.io/StreamRecorder/docs/record-stripchat) | Yes | Yes | Language-prefixed URLs such as `/es/user` are accepted. |
-| [AmateurTV](https://streamrecorderapp.github.io/StreamRecorder/docs/record-amateurtv) | Yes | Yes | Public HLS SAMPLE-AES and EasyStream ClearKey rooms are decrypted by the engine. |
-| [CamSoda](https://streamrecorderapp.github.io/StreamRecorder/docs/record-camsoda) | Yes | Yes | Recording uses the platform's stream API and reports blocked rooms clearly. |
+| [Chaturbate](https://streamrecorderapp.github.io/StreamRecorder/docs/record-chaturbate/) | Yes | Yes, with audio | One-use stream links are refreshed for the viewer without interrupting capture. |
+| [Stripchat](https://streamrecorderapp.github.io/StreamRecorder/docs/record-stripchat/) | Yes | Yes | Language-prefixed URLs such as `/es/user` are accepted. |
+| [AmateurTV](https://streamrecorderapp.github.io/StreamRecorder/docs/record-amateurtv/) | Yes | Yes | Public HLS SAMPLE-AES and EasyStream ClearKey rooms are decrypted by the engine. |
+| [CamSoda](https://streamrecorderapp.github.io/StreamRecorder/docs/record-camsoda/) | Yes | Yes | Recording uses the platform's stream API and reports blocked rooms clearly. |
 
 A private, password-protected, geo-blocked or deleted room cannot be recorded.
 
@@ -162,10 +176,10 @@ Download the latest release from
 
 | System | File | Notes |
 | --- | --- | --- |
-| [Windows](https://streamrecorderapp.github.io/StreamRecorder/docs/install#windows) | `.exe` installer | Includes ffmpeg and ffprobe. |
-| [macOS](https://streamrecorderapp.github.io/StreamRecorder/docs/install#macos) | `.zip` (`.dmg` when available) | Apple Silicon build; uses the system ffmpeg. |
-| [Linux](https://streamrecorderapp.github.io/StreamRecorder/docs/install#linux) | `.deb`, `.rpm`, `.AppImage` or the Arch `.pkg.tar.zst` | Uses the system ffmpeg. The AppImage can update itself. |
-| [Server](https://streamrecorderapp.github.io/StreamRecorder/docs/server) | Docker (`Dockerfile`, `docker-compose.yml`) | Headless engine; the full panel opens in the browser. |
+| [Windows](https://streamrecorderapp.github.io/StreamRecorder/docs/install/#windows) | `.exe` installer | Includes ffmpeg and ffprobe. |
+| [macOS](https://streamrecorderapp.github.io/StreamRecorder/docs/install/#macos) | `.zip` (`.dmg` when available) | Apple Silicon build; uses the system ffmpeg. |
+| [Linux](https://streamrecorderapp.github.io/StreamRecorder/docs/install/#linux) | `.deb`, `.rpm`, `.AppImage` or the Arch `.pkg.tar.zst` | Uses the system ffmpeg. The AppImage can update itself. |
+| [Server](https://streamrecorderapp.github.io/StreamRecorder/docs/server/) | Docker (`Dockerfile`, `docker-compose.yml`) | Headless engine; the full panel opens in the browser. |
 
 The Windows installer is code-signed through [SignPath Foundation](https://signpath.org/). The macOS and Linux builds are not notarized with a paid developer certificate, so the system may warn on first launch.
 
@@ -195,7 +209,7 @@ The Windows installer is code-signed through [SignPath Foundation](https://signp
 3. Pick your recordings and temporary folders in **Settings → Paths**.
 4. Press **Watching stopped** in the top bar to start watching. Finished recordings appear in the **Library** after they render.
 
-The full walkthrough is in the [Quick start](https://streamrecorderapp.github.io/StreamRecorder/docs/quickstart).
+The full walkthrough is in the [Quick start](https://streamrecorderapp.github.io/StreamRecorder/docs/quickstart/).
 
 ## Run it your way
 
@@ -217,7 +231,7 @@ Open `http://<server-ip>:8085` and log in with the token generated in the data v
 docker compose exec streamrecorder cat /data/.engine_token
 ```
 
-See [Run on a server](https://streamrecorderapp.github.io/StreamRecorder/docs/server) for volumes, security and hardware acceleration.
+See [Run on a server](https://streamrecorderapp.github.io/StreamRecorder/docs/server/) for volumes, security and hardware acceleration.
 
 ### From source
 
@@ -288,13 +302,15 @@ If StreamRecorder is useful to you, **star the repo**, share it with someone who
 
 - **Questions and ideas:** [GitHub Discussions](https://github.com/StreamRecorderApp/StreamRecorder/discussions)
 - **Bugs and feature requests:** [Issues](https://github.com/StreamRecorderApp/StreamRecorder/issues/new/choose)
-- **Contributing:** [Contributing guide](https://streamrecorderapp.github.io/StreamRecorder/docs/contributing)
+- **Contributing:** [Contributing guide](https://streamrecorderapp.github.io/StreamRecorder/docs/contributing/)
+- **Security:** report vulnerabilities privately following [SECURITY.md](SECURITY.md)
+- **About and contact:** [About StreamRecorderApp](https://streamrecorderapp.github.io/StreamRecorder/docs/about/)
 - **Documentation:** [streamrecorderapp.github.io/StreamRecorder](https://streamrecorderapp.github.io/StreamRecorder/)
 - **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
 ## Credits
 
-- [ffmpeg](https://ffmpeg.org/) and ffprobe for capture and rendering.
+- [ffmpeg](https://ffmpeg.org/) and ffprobe for AmateurTV HLS capture, remuxing, re-encoding and thumbnails.
 - [Tauri](https://tauri.app/) and [Svelte](https://svelte.dev/) for the desktop app.
 - [IBM Plex Sans](https://github.com/IBM/plex) for the interface typeface (SIL OFL).
 

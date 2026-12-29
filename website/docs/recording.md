@@ -52,8 +52,10 @@ connectors.
 
 ## Capture
 
-When a model is live, the platform adapter resolves the stream URL and the engine calls ffmpeg to
-write segments into the temporary folder:
+When a model is live, the platform adapter resolves the stream URL and the engine writes segments
+into the temporary folder. For standard HLS rooms, worker threads download playlists and segments
+with a browser-like HTTP session (`curl_cffi` where needed), validate each segment and write it to
+disk. AmateurTV HLS capture uses ffmpeg.
 
 ```text
 <temp_dir>/<user>-<Platform>-<date>T<time><tz>/

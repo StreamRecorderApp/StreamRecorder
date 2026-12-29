@@ -2,7 +2,7 @@
 title: How to record a Stripchat stream
 sidebar_position: 2
 slug: /record-stripchat
-description: Record a Stripchat stream automatically with StreamRecorder. Add the room once and get one MP4 per public show, with quality selection and automatic reconnection.
+description: Record a Stripchat stream automatically with StreamRecorder. Add the room once and get one MP4 per public show, with reconnection.
 keywords:
   - record stripchat
   - stripchat recorder

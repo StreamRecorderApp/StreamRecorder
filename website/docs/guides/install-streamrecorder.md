@@ -2,7 +2,7 @@
 title: How to install StreamRecorder on Windows, macOS and Linux
 sidebar_position: 1
 slug: /guides/install-streamrecorder
-description: Step-by-step install guide for StreamRecorder on Windows, macOS and Linux, from the download to the first recording, with the common first-launch warnings explained.
+description: Step-by-step install guide for StreamRecorder on Windows, macOS and Linux, from download to first recording and first-launch warnings.
 keywords:
   - install StreamRecorder
   - StreamRecorder Windows
@@ -16,8 +16,9 @@ keywords:
 
 StreamRecorder is a free, open-source desktop app that records public live streams from
 Chaturbate, Stripchat, AmateurTV and CamSoda into local MP4 files. Everything runs on your
-computer: there is no account, no cloud service and no telemetry. This guide walks through the
-install on each system and ends with the first recording.
+computer: there is no account, no cloud service and no telemetry in the app (the documentation
+site uses cookieless GoatCounter analytics). This guide walks through the install on each system
+and ends with the first recording.
 
 If you prefer the complete reference (package managers, portable mode, data folders and
 uninstall), see the [Install guide](/docs/install).

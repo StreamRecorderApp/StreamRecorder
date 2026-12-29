@@ -3,6 +3,10 @@
     "message": "Documentación",
     "description": "The title of the footer links column with title=Documentation in the footer"
   },
+  "link.title.Trust and legal": {
+    "message": "Confianza y legal",
+    "description": "The title of the footer links column with title=Trust and legal in the footer"
+  },
   "link.title.Project": {
     "message": "Proyecto",
     "description": "The title of the footer links column with title=Project in the footer"
@@ -23,6 +27,10 @@
     "message": "Grabar directos",
     "description": "The label of footer link with label=Record live streams linking to /record-live-streams"
   },
+  "link.item.label.Responsible use": {
+    "message": "Uso responsable",
+    "description": "The label of footer link with label=Responsible use linking to /docs/responsible-use"
+  },
   "link.item.label.Configuration": {
     "message": "Configuración",
     "description": "The label of footer link with label=Configuration linking to /docs/configuration"
@@ -34,6 +42,30 @@
   "link.item.label.News": {
     "message": "Noticias",
     "description": "The label of footer link with label=News linking to /blog"
+  },
+  "link.item.label.About and contact": {
+    "message": "Acerca de y contacto",
+    "description": "The label of footer link with label=About and contact linking to /docs/about"
+  },
+  "link.item.label.Privacy": {
+    "message": "Privacidad",
+    "description": "The label of footer link with label=Privacy linking to /docs/privacy"
+  },
+  "link.item.label.Verify downloads": {
+    "message": "Verificar descargas",
+    "description": "The label of footer link with label=Verify downloads linking to /docs/verify"
+  },
+  "link.item.label.Compare with StreamRecorder.io": {
+    "message": "Comparar con StreamRecorder.io",
+    "description": "The label of footer link with label=Compare with StreamRecorder.io linking to /docs/compare/streamrecorder-vs-streamrecorder-io"
+  },
+  "link.item.label.Open source and self-hosted": {
+    "message": "Open source y autoalojado",
+    "description": "The label of footer link with label=Open source and self-hosted linking to /docs/self-hosted"
+  },
+  "link.item.label.Platform status": {
+    "message": "Estado de plataformas",
+    "description": "The label of footer link with label=Platform status linking to /docs/platform-status"
   },
   "link.item.label.GitHub": {
     "message": "GitHub",
@@ -51,6 +83,14 @@
     "message": "Licencia (GPL-3.0)",
     "description": "The label of footer link with label=License (GPL-3.0) linking to https://github.com/StreamRecorderApp/StreamRecorder/blob/main/LICENSE"
   },
+  "link.item.label.Security policy": {
+    "message": "Política de seguridad",
+    "description": "The label of footer link with label=Security policy linking to https://github.com/StreamRecorderApp/StreamRecorder/blob/main/SECURITY.md"
+  },
+  "link.item.label.Issues": {
+    "message": "Incidencias",
+    "description": "The label of footer link with label=Issues linking to https://github.com/StreamRecorderApp/StreamRecorder/issues"
+  },
   "link.item.label.Build from source": {
     "message": "Compilar desde el código",
     "description": "The label of footer link with label=Build from source linking to /docs/build"
@@ -63,12 +103,8 @@
     "message": "Contribuir",
     "description": "The label of footer link with label=Contributing linking to /docs/contributing"
   },
-  "link.item.label.Issues": {
-    "message": "Incidencias",
-    "description": "The label of footer link with label=Issues linking to https://github.com/StreamRecorderApp/StreamRecorder/issues"
-  },
   "copyright": {
-    "message": "Copyright © 2026 StreamRecorder. Creado con Docusaurus.",
+    "message": "Copyright © 2026 StreamRecorderApp. No afiliado a StreamRecorder.io. Creado con Docusaurus.",
     "description": "The footer copyright"
   }
 }

@@ -52,8 +52,10 @@ conectores del motor.
 
 ## Captura
 
-Cuando un modelo está en directo, el adaptador de la plataforma resuelve la URL de la emisión y el motor llama a ffmpeg para
-escribir segmentos en la carpeta de temporales:
+Cuando un modelo está en directo, el adaptador de la plataforma resuelve la URL de la emisión y el
+motor escribe segmentos en la carpeta de temporales. En salas HLS estándar, hilos de trabajo
+descargan listas y segmentos con una sesión HTTP con huella de navegador (`curl_cffi` cuando hace
+falta), validan cada segmento y lo escriben en disco. La captura HLS de AmateurTV usa ffmpeg.
 
 ```text
 <temp_dir>/<user>-<Platform>-<date>T<time><tz>/

@@ -1,8 +1,8 @@
 ---
-title: "Continuity gaps in recordings: causes and how to reduce them"
+title: "Continuity gaps in recordings: causes and fixes"
 sidebar_position: 5
 slug: /guides/continuity-gaps
-description: Understand the continuity gap lines in StreamRecorder logs, why HLS fragments go missing, what the render closes automatically and how to get cleaner recordings.
+description: Understand continuity gap lines in StreamRecorder logs, why HLS fragments go missing and how renders close the recording.
 keywords:
   - continuity gap video
   - missing HLS segment
@@ -111,3 +111,4 @@ engine stalls (`Motor bloqueado` / `Engine blocked`) or repeated CDN errors. Att
 - [HTTP 403 and 410 errors](/docs/guides/http-403-410)
 - [Audio and video out of sync](/docs/guides/audio-video-desync)
 - [Troubleshooting](/docs/troubleshooting)
+- [Changelog](https://github.com/StreamRecorderApp/StreamRecorder/blob/main/CHANGELOG.md)

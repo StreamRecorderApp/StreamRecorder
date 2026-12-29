@@ -3,6 +3,8 @@ import clsx from 'clsx';
 import Link from '@docusaurus/Link';
 import Head from '@docusaurus/Head';
 import Layout from '@theme/Layout';
+import LegalNotice from '@site/src/components/LegalNotice';
+import { landingStructuredData } from '@site/src/data/seo';
 import styles from '@site/src/pages/index.module.css';
 
 const REPO = 'https://github.com/StreamRecorderApp/StreamRecorder';
@@ -10,7 +12,15 @@ const REPO = 'https://github.com/StreamRecorderApp/StreamRecorder';
 const FAQ = [
   {
     q: '¿Qué plataformas puede grabar StreamRecorder?',
-    a: 'Chaturbate, Stripchat, AmateurTV y CamSoda. Graba directos públicos: sin cuenta, sin nube y sin telemetría.',
+    a: 'Chaturbate, Stripchat, AmateurTV y CamSoda. Graba directos públicos: sin cuenta, sin nube y sin telemetría en la aplicación.',
+  },
+  {
+    q: '¿Es lo mismo que StreamRecorder.io?',
+    a: 'No. StreamRecorderApp es un proyecto de escritorio open source independiente y no está afiliado a StreamRecorder.io, un servicio de grabación en la nube distinto.',
+  },
+  {
+    q: '¿Es legal grabar un directo público?',
+    a: 'Que un directo sea público no da permiso para grabarlo. La grabación automatizada puede incumplir los términos de las plataformas y los derechos de las creadoras. Usa StreamRecorderApp solo con contenido que tengas permiso para grabar, respeta los términos de cada plataforma y la ley de tu país. 18+.',
   },
   {
     q: '¿Dónde se guardan las grabaciones?',
@@ -33,33 +43,6 @@ const FAQ = [
     a: 'Sí. StreamRecorder es open source bajo GPL-3.0. Los instaladores para Windows, macOS y Linux están en GitHub Releases.',
   },
 ];
-
-const STRUCTURED_DATA = {
-  '@context': 'https://schema.org',
-  '@graph': [
-    {
-      '@type': 'SoftwareApplication',
-      name: 'StreamRecorder',
-      url: 'https://streamrecorderapp.github.io/StreamRecorder/record-live-streams',
-      downloadUrl: `${REPO}/releases/latest`,
-      applicationCategory: 'MultimediaApplication',
-      operatingSystem: 'Windows, macOS, Linux',
-      screenshot: 'https://streamrecorderapp.github.io/StreamRecorder/img/showreel-poster.jpg',
-      description:
-        'Aplicación gratuita y open source que graba automáticamente directos públicos de Chaturbate, Stripchat, AmateurTV y CamSoda y los guarda como MP4.',
-      license: 'https://www.gnu.org/licenses/gpl-3.0.html',
-      offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
-    },
-    {
-      '@type': 'FAQPage',
-      mainEntity: FAQ.map(({ q, a }) => ({
-        '@type': 'Question',
-        name: q,
-        acceptedAnswer: { '@type': 'Answer', text: a },
-      })),
-    },
-  ],
-};
 
 const PLATFORM_ROWS = [
   ['Chaturbate', 'Salas públicas, vídeo y sonido'],
@@ -104,12 +87,14 @@ function Hero() {
       <div className={styles.container}>
         <div className={styles.heroSimpleInner}>
           <div className={styles.heroCopy}>
-            <h1>Graba directos<br />automáticamente.</h1>
+            <p className={styles.eyebrow}>StreamRecorderApp · Grabación automática</p>
+            <h1>Grabar Chaturbate, Stripchat, AmateurTV y CamSoda</h1>
             <p className={styles.lead}>
-              StreamRecorder vigila los modelos de Chaturbate, Stripchat, AmateurTV y CamSoda
-              a los que sigues y los graba cuando empiezan el directo. Obtienes archivos MP4
-              limpios, una biblioteca local, un visor de nueve cámaras y el espacio de trabajo
-              Ledger. Sin cuenta, sin nube y sin telemetría.
+              StreamRecorder de StreamRecorderApp vigila los modelos de Chaturbate, Stripchat,
+              AmateurTV y CamSoda a los que sigues y los graba cuando empiezan el directo.
+              Obtienes archivos MP4 limpios, una biblioteca local, un visor de nueve cámaras y
+              el espacio de trabajo Ledger. Sin cuenta, sin nube y sin telemetría en la
+              aplicación.
             </p>
             <div className={styles.actions}>
               <Link
@@ -126,7 +111,8 @@ function Hero() {
               </Link>
             </div>
             <p className={styles.heroNote}>
-              Windows, macOS y Linux. Gratis y open source bajo GPL-3.0.
+              Windows, macOS y Linux. Gratis y open source bajo GPL-3.0. Proyecto
+              independiente, no afiliado a StreamRecorder.io.
             </p>
           </div>
           <div className={styles.seoPanel}>
@@ -370,12 +356,16 @@ function LocalBand() {
           <div>
             <h2>Privado por defecto.</h2>
             <p>
-              Sin cuenta, sin servicio en la nube y sin telemetría. Los modelos, ajustes,
-              registros y grabaciones permanecen en las carpetas que elijas en tu propia
-              máquina.
+              Sin cuenta, sin servicio en la nube y sin telemetría en la aplicación. Los
+              modelos, ajustes, registros y grabaciones permanecen en las carpetas que elijas
+              en tu propia máquina. Esta web usa GoatCounter sin cookies.
             </p>
             <Link className={styles.darkLink} to="/docs/privacy">
-              Leer las notas de privacidad
+              Leer privacidad y flujo de datos
+            </Link>
+            <br />
+            <Link className={styles.darkLink} to="/docs/verify">
+              Verificar descargas
             </Link>
           </div>
           <ul className={styles.localList}>
@@ -426,6 +416,13 @@ function FaqSection() {
             </li>
           ))}
         </ul>
+        <p className={styles.relatedLinks}>
+          Lee la <Link to="/docs/responsible-use">guía de grabación responsable</Link>, la{' '}
+          <Link to="/docs/compare/streamrecorder-vs-streamrecorder-io">
+            comparativa factual con StreamRecorder.io
+          </Link>{' '}
+          y <Link to="/docs/privacy">privacidad y flujo de datos</Link>.
+        </p>
       </div>
     </section>
   );
@@ -435,18 +432,24 @@ export default function RecordLiveStreams() {
   return (
     <Layout
       title="Grabar Chaturbate, Stripchat, AmateurTV y CamSoda"
-      description="Aplicación gratuita y open source que graba automáticamente directos públicos de Chaturbate, Stripchat, AmateurTV y CamSoda como archivos MP4 en una biblioteca local."
+      description="App gratuita y open source que graba directos públicos de Chaturbate, Stripchat, AmateurTV y CamSoda como MP4 en una biblioteca local."
     >
       <Head>
         <meta
           name="keywords"
-          content="grabar Chaturbate, grabar Stripchat, grabar AmateurTV, grabar CamSoda, grabador de directos, record live streams, StreamRecorder, open source, self-hosted"
+          content="grabar Chaturbate, grabar Stripchat, grabar AmateurTV, grabar CamSoda, grabador de directos, record live streams, StreamRecorderApp, StreamRecorder, open source, self-hosted"
         />
         <meta
           property="og:image:alt"
-          content="StreamRecorder - grabador de directos open source para Chaturbate, Stripchat, AmateurTV y CamSoda"
+          content="StreamRecorderApp - grabador de directos open source para Chaturbate, Stripchat, AmateurTV y CamSoda"
         />
-        <script type="application/ld+json">{JSON.stringify(STRUCTURED_DATA)}</script>
+        <meta
+          name="twitter:image:alt"
+          content="StreamRecorderApp - grabador de directos open source para Chaturbate, Stripchat, AmateurTV y CamSoda"
+        />
+        <script type="application/ld+json">
+          {JSON.stringify(landingStructuredData('es', FAQ))}
+        </script>
       </Head>
       <Hero />
       <main>
@@ -456,12 +459,17 @@ export default function RecordLiveStreams() {
         <RunAnywhereSection />
         <LocalBand />
         <FaqSection />
+        <section className={styles.legalSection}>
+          <div className={styles.container}>
+            <LegalNotice locale="es" />
+          </div>
+        </section>
         <section className={styles.section}>
           <div className={styles.container}>
             <div className={styles.closeInner}>
               <div>
                 <h2>Instálalo, añade un modelo y pulsa iniciar.</h2>
-                <p>Windows, macOS y Linux. Sin cuenta, sin nube y sin telemetría.</p>
+                <p>Windows, macOS y Linux. Sin cuenta, sin nube y sin telemetría en la app.</p>
               </div>
               <div className={styles.closeActions}>
                 <Link

@@ -2,7 +2,7 @@
 title: Cómo grabar un directo desde el primer segmento
 sidebar_position: 2
 slug: /guides/record-from-first-segment
-description: Haz que StreamRecorder empiece a capturar en cuanto el modelo se pone en directo, entiende cómo se guarda el primer segmento HLS y arregla grabaciones que empiezan tarde o no empiezan.
+description: Haz que StreamRecorder capture en cuanto el modelo se pone en directo, entiende el primer segmento HLS y corrige retrasos.
 keywords:
   - grabar directo desde el principio
   - grabar HLS desde el primer segmento

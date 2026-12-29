@@ -2,7 +2,7 @@
 title: Cómo grabar un directo de AmateurTV
 sidebar_position: 3
 slug: /record-amateurtv
-description: Graba un directo de AmateurTV (amateur.tv) con StreamRecorder, incluidos los flujos HLS cifrados y las salas EasyStream, con reconexión automática y un archivo por sesión.
+description: Graba un directo de AmateurTV con StreamRecorder, con HLS cifrado y salas EasyStream, reconexión automática y un archivo por sesión.
 keywords:
   - grabar amateurtv
   - grabador de amateurtv

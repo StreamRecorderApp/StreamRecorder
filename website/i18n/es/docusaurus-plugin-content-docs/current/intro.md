@@ -1,11 +1,12 @@
 ---
-title: Descripción general
+title: "Documentación de StreamRecorder: instalación y guías"
+sidebar_label: Descripción general
 sidebar_position: 1
 slug: /
-description: Qué es StreamRecorder, qué graba y cómo encajan todas las piezas.
+description: Qué graba StreamRecorderApp, cómo encajan el motor y la app de escritorio y dónde encontrar guías de instalación y plataformas.
 ---
 
-# StreamRecorder
+# Documentación de StreamRecorder
 
 StreamRecorder es un grabador de streams en directo para **Chaturbate**, **Stripchat**, **AmateurTV** y
 **CamSoda**. Vigila los modelos que elijas, graba cuando están en directo y en público, une los
@@ -20,8 +21,9 @@ Tiene dos partes:
 Puedes usar la aplicación de escritorio, ejecutar el motor sin interfaz o ambas cosas.
 
 :::note
-Usa StreamRecorder solo con contenido que tengas permiso para grabar. Respeta los términos de las
-plataformas y la legislación de tu país.
+**Que sea público no significa permiso para grabar.** Usa StreamRecorder solo con contenido que
+tengas permiso para grabar, respeta los términos de las plataformas y la ley de tu país, y lee la
+[guía de grabación responsable](/docs/responsible-use). 18+.
 :::
 
 ## Qué hace
@@ -64,8 +66,9 @@ bloqueada por geolocalización o eliminada no se puede grabar.
 ## Cómo funciona
 
 1. **Vigilar.** El motor comprueba tus modelos habilitados cada `check_interval_seconds`.
-2. **Grabar.** Cuando un modelo está en directo, el adaptador de la plataforma resuelve el stream y
-   ffmpeg escribe segmentos en la carpeta temporal.
+2. **Grabar.** Cuando un modelo está en directo, el adaptador de la plataforma resuelve el stream.
+   Las salas HLS estándar se descargan en hilos de trabajo y cada segmento se valida y escribe en
+   la carpeta temporal; la captura HLS de AmateurTV usa ffmpeg.
 3. **Renderizar.** Cuando termina el stream (o se detiene el grabador), los segmentos se unen en un
    MP4 en la carpeta de grabaciones.
 4. **Organizar.** La biblioteca analiza esa carpeta, crea miniaturas y te permite reproducir,

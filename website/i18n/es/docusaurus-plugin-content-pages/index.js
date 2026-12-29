@@ -4,42 +4,69 @@ import Link from '@docusaurus/Link';
 import Head from '@docusaurus/Head';
 import useBaseUrl from '@docusaurus/useBaseUrl';
 import Layout from '@theme/Layout';
+import LegalNotice from '@site/src/components/LegalNotice';
+import { homeStructuredData } from '@site/src/data/seo';
 import styles from '@site/src/pages/index.module.css';
 
 const REPO = 'https://github.com/StreamRecorderApp/StreamRecorder';
 
-const STRUCTURED_DATA = {
-  '@context': 'https://schema.org',
-  '@type': 'SoftwareApplication',
-  name: 'StreamRecorder',
-  url: 'https://streamrecorderapp.github.io/StreamRecorder/',
-  downloadUrl: `${REPO}/releases/latest`,
-  applicationCategory: 'MultimediaApplication',
-  operatingSystem: 'Windows, macOS, Linux',
-  screenshot: 'https://streamrecorderapp.github.io/StreamRecorder/img/showreel-poster.jpg',
-  description:
-    'Aplicación de escritorio open source que graba directos públicos de Chaturbate, Stripchat, AmateurTV y CamSoda, con un espacio de trabajo Ledger, un visor en directo de nueve cámaras, una biblioteca local y renderizado por GPU.',
-  license: 'https://www.gnu.org/licenses/gpl-3.0.html',
-  offers: {
-    '@type': 'Offer',
-    price: '0',
-    priceCurrency: 'USD',
+const RESOURCES = [
+  {
+    title: 'Cómo instalar StreamRecorder',
+    to: '/docs/guides/install-streamrecorder',
+    body: 'Windows, macOS y Linux, desde la descarga hasta el primer arranque y los avisos habituales.',
   },
-  author: {
-    '@type': 'Organization',
-    name: 'StreamRecorderApp',
-    url: 'https://github.com/StreamRecorderApp',
+  {
+    title: 'Grabar desde el primer segmento',
+    to: '/docs/guides/record-from-first-segment',
+    body: 'Haz que el motor capture en cuanto el modelo entra en directo en vez de llegar tarde.',
   },
-  featureList: [
-    'Grabación automática de directos públicos',
-    'Captura por segmentos con recuperación ante bloqueos',
-    'Remux sin pérdida o recodificación con GPU/CPU',
-    'Visor en directo de nueve cámaras',
-    'Búsqueda de modelos por enlace de sala',
-    'Biblioteca local con clips, etiquetas y listas de reproducción',
-    'Interfaz en inglés y español',
-  ],
-};
+  {
+    title: 'Errores HTTP 403 y 410',
+    to: '/docs/guides/http-403-410',
+    body: 'Por qué caducan los tokens de la CDN, qué reintenta el motor y qué revisar en el registro.',
+  },
+  {
+    title: 'Huecos de continuidad',
+    to: '/docs/guides/continuity-gaps',
+    body: 'Qué significan las líneas de hueco y cómo la recuperación cierra la grabación.',
+  },
+  {
+    title: 'Audio y vídeo desincronizados',
+    to: '/docs/guides/audio-video-desync',
+    body: 'Cómo se alinean las listas separadas y qué comprobar antes de informar de un fallo.',
+  },
+  {
+    title: 'StreamRecorderApp frente a StreamRecorder.io',
+    to: '/docs/compare/streamrecorder-vs-streamrecorder-io',
+    body: 'Local, open source y GPL-3.0 frente a un servicio de grabación en la nube distinto.',
+  },
+  {
+    title: 'Grabación responsable',
+    to: '/docs/responsible-use',
+    body: 'Que sea público no es permiso. Términos de plataformas, derechos, 18+ y ley local.',
+  },
+  {
+    title: 'Verificar descargas',
+    to: '/docs/verify',
+    body: 'Comprueba los archivos con sumas SHA-256 y la firma OpenPGP publicada.',
+  },
+  {
+    title: 'Privacidad y flujo de datos',
+    to: '/docs/privacy',
+    body: 'Qué envía la app, qué se queda en local y cómo funciona la analítica de la web.',
+  },
+  {
+    title: 'Open source y autoalojado',
+    to: '/docs/self-hosted',
+    body: 'Código GPL-3.0, app de escritorio, Docker y el motor sin interfaz.',
+  },
+  {
+    title: 'Estado de soporte de plataformas',
+    to: '/docs/platform-status',
+    body: 'Matriz de soporte y última fecha de revisión de las cuatro plataformas.',
+  },
+];
 
 const WORKSPACE_TABS = [
   { id: 'overview', label: 'Resumen', icon: 'grid' },
@@ -641,7 +668,8 @@ function Hero() {
       <div className={styles.container}>
         <div className={styles.heroInner}>
           <div className={styles.heroCopy}>
-            <h1>Cada directo, guardado.</h1>
+            <p className={styles.eyebrow}>Cada directo, guardado.</p>
+            <h1>Grabador de directos open source</h1>
             <p className={styles.lead}>
               Un grabador de escritorio local para Chaturbate, Stripchat, AmateurTV y CamSoda.
               Vigila cuando no estás, graba desde el primer segmento y guarda el resultado en
@@ -662,8 +690,9 @@ function Hero() {
               </Link>
             </div>
             <p className={styles.heroNote}>
-              Gratis y open source bajo GPL-3.0. Windows, macOS y Linux.
-              Sin cuenta, sin nube y sin telemetría.
+              Gratis y open source bajo GPL-3.0. Windows, macOS y Linux. Sin cuenta, sin nube
+              y sin telemetría en la aplicación. StreamRecorderApp es un proyecto independiente,
+              no afiliado a StreamRecorder.io.
             </p>
           </div>
           <WorkspaceDeck />
@@ -695,8 +724,10 @@ function Pipeline() {
           <li>
             <h3>Capturar</h3>
             <p>
-              ffmpeg escribe los segmentos directamente en el disco mientras la sesión está
-              abierta. Si el directo se bloquea, el motor se reconecta y conserva la grabación.
+              En salas HLS estándar, hilos de trabajo descargan listas y segmentos con una
+              sesión HTTP con huella de navegador, validan cada segmento y lo escriben en disco;
+              ffmpeg se encarga de la captura HLS de AmateurTV. Si el directo se bloquea, el
+              motor se reconecta y conserva la grabación.
             </p>
           </li>
           <li>
@@ -960,6 +991,30 @@ function PlatformsSection() {
   );
 }
 
+function ResourcesSection() {
+  return (
+    <section className={clsx(styles.section, styles.bandSurface)}>
+      <div className={styles.container}>
+        <div className={styles.splitHead}>
+          <h2>Guías, comparativas y páginas de confianza.</h2>
+          <p>
+            Ayuda práctica para problemas habituales de grabación, comparativas honestas con
+            otras herramientas y los datos de privacidad, descargas y uso responsable.
+          </p>
+        </div>
+        <ul className={styles.resourceGrid}>
+          {RESOURCES.map((item) => (
+            <li key={item.to}>
+              <Link to={item.to}>{item.title}</Link>
+              <p>{item.body}</p>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  );
+}
+
 function LocalBand() {
   return (
     <section className={styles.localBand}>
@@ -969,10 +1024,11 @@ function LocalBand() {
             <h2>Se ejecuta en tu máquina.</h2>
             <p>
               Los modelos, ajustes, registros y vídeos permanecen en las carpetas que elijas.
-              No hay cuenta, ni servicio en la nube, ni telemetría.
+              La aplicación no tiene cuenta, ni servicio en la nube, ni telemetría; esta web
+              usa GoatCounter sin cookies.
             </p>
             <Link className={styles.darkLink} to="/docs/privacy">
-              Leer las notas de privacidad
+              Leer privacidad y flujo de datos
             </Link>
           </div>
           <ul className={styles.localList}>
@@ -1040,19 +1096,23 @@ function Closing() {
 export default function Home() {
   return (
     <Layout
-      title="Grabador de directos open source"
-      description="Aplicación de escritorio gratuita y open source que graba automáticamente directos públicos de Chaturbate, Stripchat, AmateurTV y CamSoda en una biblioteca local de MP4."
+      title="StreamRecorderApp - Grabador open source de directos"
+      description="StreamRecorderApp es una app de escritorio gratuita y open source que graba directos públicos de Chaturbate, Stripchat, AmateurTV y CamSoda en local."
     >
       <Head>
         <meta
           name="keywords"
-          content="grabador de directos, grabar directos, StreamRecorder, Chaturbate, Stripchat, AmateurTV, CamSoda, open source, self-hosted, local, Windows, macOS, Linux"
+          content="grabador de directos, grabar directos, StreamRecorderApp, StreamRecorder, Chaturbate, Stripchat, AmateurTV, CamSoda, open source, self-hosted, local, Windows, macOS, Linux"
         />
         <meta
           property="og:image:alt"
-          content="StreamRecorder - grabador de directos open source para Chaturbate, Stripchat, AmateurTV y CamSoda"
+          content="StreamRecorderApp - grabador de directos open source para Chaturbate, Stripchat, AmateurTV y CamSoda"
         />
-        <script type="application/ld+json">{JSON.stringify(STRUCTURED_DATA)}</script>
+        <meta
+          name="twitter:image:alt"
+          content="StreamRecorderApp - grabador de directos open source para Chaturbate, Stripchat, AmateurTV y CamSoda"
+        />
+        <script type="application/ld+json">{JSON.stringify(homeStructuredData('es'))}</script>
       </Head>
       <Hero />
       <main>
@@ -1062,8 +1122,14 @@ export default function Home() {
         <LibrarySection />
         <RenderingSection />
         <PlatformsSection />
+        <ResourcesSection />
         <LocalBand />
         <Closing />
+        <section className={styles.legalSection}>
+          <div className={styles.container}>
+            <LegalNotice locale="es" />
+          </div>
+        </section>
       </main>
     </Layout>
   );

@@ -1,8 +1,8 @@
 ---
-title: "Audio y vídeo desincronizados en las grabaciones: causas y soluciones"
+title: "Audio y vídeo desincronizados: causas y soluciones"
 sidebar_position: 6
 slug: /guides/audio-video-desync
-description: Por qué un directo grabado puede tener audio o vídeo retrasados, cómo mantiene StreamRecorder alineadas las pistas separadas y qué comprobar antes de informar de una desincronización.
+description: Por qué un directo grabado puede desincronizar audio y vídeo, cómo alinea StreamRecorder las pistas y qué comprobar.
 keywords:
   - audio y vídeo desincronizados grabación
   - desincronización StreamRecorder
@@ -100,3 +100,4 @@ de tiempo.
 - [Comportamiento de la grabación](/docs/recording)
 - [Huecos de continuidad en las grabaciones](/docs/guides/continuity-gaps)
 - [Solución de problemas](/docs/troubleshooting)
+- [Registro de cambios](https://github.com/StreamRecorderApp/StreamRecorder/blob/main/CHANGELOG.md)

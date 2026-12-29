@@ -1,6 +1,6 @@
 ---
 title: 'StreamRecorder 0.14: el rediseño Ledger'
-description: 'Un espacio de trabajo en grafito y ámbar con nuevas secciones Resumen, Visor, Modelos, Actividad y Horario, nueve cámaras en directo, búsqueda de modelos por enlace y compatibilidad completa con inglés y español.'
+description: 'El rediseño Ledger: nuevas secciones Resumen, Visor, Modelos, Actividad y Horario, nueve cámaras, búsqueda por enlace y soporte inglés/español.'
 date: 2026-12-27T12:00:00+01:00
 slug: streamrecorder-0-14-ledger
 authors:
