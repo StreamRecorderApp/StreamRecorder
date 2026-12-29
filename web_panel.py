@@ -1941,14 +1941,22 @@ def _session_resolution(ffprobe_bin: str | None, session_dir: Path) -> str | Non
             target = init_seg if init_seg is not None and init_seg.exists() else latest
         elif inits:
             target = inits[-1]
-        if target is not None and _is_init_segment(target):
+    except (OSError, ValueError, TypeError):
+        return None
+    if target is None:
+        # Grabación recién abierta: aún no hay ni init ni segmentos. No se cachea el None,
+        # o el panel se queda sin resolución hasta que caduque el TTL aunque el primer
+        # segmento llegue un segundo después.
+        return None
+    try:
+        if _is_init_segment(target):
             # El init fMP4 ya trae la resolución (tkhd/SPS). Evita el ffprobe de 8 s que
             # bloqueaba la construcción del estado y, si agotaba el tiempo, repetía el error.
             result = _resolution_from_init(target)
             if result is None:
                 result = _probe_video_resolution(ffprobe_bin, target)
         else:
-            result = _probe_video_resolution(ffprobe_bin, target) if target else None
+            result = _probe_video_resolution(ffprobe_bin, target)
     except (OSError, ValueError, TypeError, subprocess.SubprocessError):
         result = None
     if len(_RESOLUTION_CACHE) > 2000:

@@ -152,6 +152,34 @@ def test_resolucion_de_init_fmp4_no_lanza_ffprobe(tmp_path, monkeypatch):
     assert seen == []
 
 
+def test_sesion_sin_segmentos_no_cachea_none(tmp_path, monkeypatch):
+    """Justo al abrir una grabación aún no hay segmentos: el None no debe cachearse,
+    o el panel/visor se queda sin resolución hasta que caduque el TTL."""
+    sdir = tmp_path / "Sesion-Stripchat"
+    (sdir / "video").mkdir(parents=True)
+    monkeypatch.setattr(wp, "_RESOLUTION_CACHE", {})
+    monkeypatch.setattr(wp, "_probe_video_resolution", lambda ffprobe, media: "720p")
+
+    assert wp._session_resolution("ffprobe", sdir) is None
+    assert wp._session_resolution("ffprobe", sdir) is None
+
+    # Llega el primer segmento: debe verlo sin esperar al TTL de la caché
+    (sdir / "video" / "000001.ts").write_bytes(b"ts")
+    assert wp._session_resolution("ffprobe", sdir) == "720p"
+
+
+def test_sesion_sin_segmentos_no_bloquea_el_init_posterior(tmp_path, monkeypatch):
+    """Con el init ya presente pero sin segmento aún, tampoco debe cachearse el resultado."""
+    sdir = tmp_path / "Sesion-Stripchat"
+    (sdir / "video").mkdir(parents=True)
+    (sdir / "video" / "000000_init.mp4").write_bytes(b"init")
+    monkeypatch.setattr(wp, "_RESOLUTION_CACHE", {})
+    monkeypatch.setattr(wp, "init_resolution", lambda data: (720, 960))
+
+    assert wp._session_resolution("ffprobe", sdir) == "960p"
+    assert wp._session_resolution("ffprobe", sdir) == "960p"
+
+
 def test_activas_muestran_segmentos_con_etiquetas_claras(tmp_path):
     root = tmp_path / "temp"
     sdir = _session(root, "Modelo-Chaturbate-2026-12-17T22_00_00+01_00")

@@ -15,6 +15,9 @@ offering an update).
   session. Master 404/410 responses now use exponential backoff instead of retrying every 5 s.
 - Background posts state saves, download finalization and config reloads moved off the event loop
   to reduce continuity gaps during large watch lists.
+- The active recording resolution is no longer cached before the first segment exists, so the
+  panel and live viewer show the real quality as soon as the recording starts instead of staying
+  empty for up to a minute.
 - Post-processing merges now run in parallel up to the configured "Renders at once" limit instead
   of one at a time, and the Render view reports every active merge accurately.
 
