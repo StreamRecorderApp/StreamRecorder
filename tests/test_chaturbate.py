@@ -295,6 +295,59 @@ def test_api_get_json_429_sale_de_la_respuesta_sin_dormir(monkeypatch):
     assert closed == [True]
 
 
+def test_429_espacia_las_siguientes_peticiones_y_se_relaja(monkeypatch):
+    import platforms.base as base
+    from platforms.base import RateLimited, _HostThrottle
+
+    class Resp:
+        def __init__(self, status):
+            self.status = status
+            self.headers = {"Retry-After": "5"}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def json(self, content_type=None):
+            return {"room_status": "offline"}
+
+    class Session:
+        def __init__(self):
+            self.next_status = 429
+
+        def get(self, *args, **kwargs):
+            return Resp(self.next_status)
+
+    waits = []
+
+    async def fake_wait(cls, host, min_interval, priority=0):
+        waits.append(round(float(min_interval), 4))
+
+    monkeypatch.setattr(_HostThrottle, "wait", classmethod(fake_wait))
+
+    async def run():
+        session = Session()
+        plat = ChaturbatePlatform(session, {})
+        try:
+            await plat._api_get_json("https://chaturbate.com/api/x/", priority=10)
+        except RateLimited:
+            pass
+        else:
+            raise AssertionError("429 debe lanzar RateLimited")
+        _HostThrottle._state.clear()
+        session.next_status = 200
+        for _ in range(60):
+            await plat._api_get_json("https://chaturbate.com/api/x/", priority=10)
+        _HostThrottle._state.clear()
+
+    asyncio.run(run())
+    assert waits[0] == 2.5
+    assert waits[1] == 3.75  # el primer 429 alarga el espaciado un 50 %
+    assert 2.5 <= waits[-1] < waits[1]  # tras respuestas válidas se relaja
+
+
 def test_sala_en_privado_explica_motivo_y_se_limpia():
     plat = _platform(200, {"room_status": "private"})
     assert asyncio.run(plat.get_stream_url("Ana")) is None

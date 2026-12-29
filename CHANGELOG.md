@@ -3,6 +3,16 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## Unreleased
+
+### Fixed
+- Early video-playlist 404/403 failures (`link_expired`) now back off per model (5 s, then 30 s,
+  60 s and up to 5 min) instead of creating a new capture session every 5–8 s while a Stripchat
+  room keeps returning an expired playlist.
+- Chaturbate API pacing now adapts after HTTP 429 rate limits: the 2.5 s minimum interval grows
+  up to 3x and relaxes again after sustained valid responses, and the rate-limit notice reports
+  how many seconds checks are paused.
+
 ## 0.15.0-beta.8 - 2026-12-29
 
 ### Fixed

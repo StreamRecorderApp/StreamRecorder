@@ -221,11 +221,16 @@ async def record_worker(
                       n=valid_count, name=formatted_name))
         await session_mgr.enqueue_render(session_dir, formatted_name)
     elif outcome == "link_expired":
-        # El enlace de la emisión había caducado antes del primer segmento: pedir otro
-        # enlace en unos segundos en vez de castigar al modelo dos minutos.
-        session_mgr.check_backoff[key] = time.time() + 5.0
-        print(i18n.tr("[i] {name}: el enlace de la emisión había caducado; se reintentará con uno nuevo en unos segundos",
-                      name=formatted_name))
+        # El enlace caducó antes del primer segmento. El primer reintento es rápido (5 s)
+        # porque un token de un solo uso se renueva enseguida; si se repite, la playlist
+        # sigue devolviendo 403/404 y hay que dar un respiro creciente al modelo para no
+        # crear una sesión nueva cada 5-8 s durante minutos.
+        tries = session_mgr.master_failures.get(key, 0) + 1
+        session_mgr.master_failures[key] = tries
+        delay = 5.0 if tries <= 1 else min(300.0, 30.0 * (2 ** min(tries - 2, 4)))
+        session_mgr.check_backoff[key] = time.time() + delay
+        print(i18n.tr("[i] {name}: el enlace de la emisión había caducado; se reintentará en {secs} s",
+                      name=formatted_name, secs=int(delay)))
         await asyncio.to_thread(shutil.rmtree, session_dir, ignore_errors=True)
     elif outcome == "master_not_found":
         # La lista maestra devuelve 404/410: la página puede tardar en reflejar el fin del
@@ -848,8 +853,9 @@ async def _check_target(
         cooldown = max(30.0, float(getattr(exc, "retry_after", 90.0) or 90.0))
         session_mgr.platform_cooldown[platform_name.lower()] = now + cooldown
         session_mgr.check_backoff[key] = now + cooldown
-        print(i18n.tr("[aviso] {reason}. Se deja de comprobar {platform} un rato.",
-                      reason=describe_error(exc), platform=platform_name))
+        print(i18n.tr("[aviso] {reason}. Se deja de comprobar {platform} durante {secs} s.",
+                      reason=describe_error(exc), platform=platform_name,
+                      secs=int(cooldown)))
         return
     except asyncio.CancelledError:
         raise

@@ -442,6 +442,10 @@ class BasePlatform(ABC):
         # master_url -> (marca monotónica, resolución) para que la sesión nueva herede la
         # variante superior recién descubierta sin volver a depender del edge anterior.
         self.master_upgrade_hints: dict[str, tuple[float, PlaylistResolution]] = {}
+        # Espaciado adaptativo ante 429: se alarga al recibir bloqueos y se relaja poco a
+        # poco cuando la API vuelve a responder. Es por conector (un host de plataforma).
+        self._api_slowdown = 1.0
+        self._api_ok_streak = 0
 
     def _remember_viewers(self, username: str, data: object) -> None:
         """Guarda los espectadores si la respuesta de la plataforma los incluye."""
@@ -464,6 +468,34 @@ class BasePlatform(ABC):
                         return
         self.viewer_counts.pop(key, None)
 
+    def _api_effective_interval(self) -> float:
+        """Espaciado actual: el base multiplicado por la penalización adaptativa por 429."""
+        base = float(self.api_min_interval or 0.0)
+        if base <= 0:
+            return 0.0
+        scale = float(getattr(self, "_api_slowdown", 1.0) or 1.0)
+        return base * max(1.0, scale)
+
+    def _api_note_rate_limited(self) -> None:
+        """Un 429 real alarga el espaciado (hasta 3x) para no volver a chocar enseguida."""
+        if float(self.api_min_interval or 0.0) <= 0:
+            return
+        scale = float(getattr(self, "_api_slowdown", 1.0) or 1.0)
+        self._api_slowdown = min(3.0, scale * 1.5)
+        self._api_ok_streak = 0
+
+    def _api_note_ok(self) -> None:
+        """Tras 25 respuestas seguidas sin 429 relaja un poco el espaciado."""
+        scale = float(getattr(self, "_api_slowdown", 1.0) or 1.0)
+        if scale <= 1.0:
+            self._api_ok_streak = 0
+            return
+        streak = int(getattr(self, "_api_ok_streak", 0) or 0) + 1
+        if streak >= 25:
+            self._api_slowdown = max(1.0, scale - 0.25)
+            streak = 0
+        self._api_ok_streak = streak
+
     async def _api_get_json(self, url: str, headers: dict | None = None, retries: int = 3,
                             priority: int = 0):
         """GET de una API con espaciado por host y enfriamiento compartido ante 429.
@@ -477,8 +509,9 @@ class BasePlatform(ABC):
         if remaining > 0:
             raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
                                       platform=self.name), retry_after=remaining)
-        if self.api_min_interval > 0:
-            await _HostThrottle.wait(host, self.api_min_interval, priority)
+        interval = self._api_effective_interval()
+        if interval > 0:
+            await _HostThrottle.wait(host, interval, priority)
         remaining = _HostThrottle.cooldown_remaining(host)
         if remaining > 0:
             raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
@@ -494,9 +527,11 @@ class BasePlatform(ABC):
                             retry_after = max(5.0, min(600.0, float(raw)))
                     except (TypeError, ValueError):
                         pass
+                    self._api_note_rate_limited()
                     _HostThrottle.set_cooldown(host, retry_after)
                     raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
                                               platform=self.name), retry_after=retry_after)
+                self._api_note_ok()
                 if resp.status != 200:
                     # El cuerpo del error suele traer el motivo («sala baneada»...)
                     try:

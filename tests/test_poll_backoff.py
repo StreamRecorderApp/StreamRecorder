@@ -210,6 +210,38 @@ def test_offline_backoff_chaturbate_adapta_por_modelos_y_prioridad():
     assert offline_backoff(30, 5, platform="Chaturbate", model_count=20, priority=1) == 600.0
 
 
+def test_check_target_rate_limited_encierra_la_plataforma(tmp_path):
+    import time
+    from types import SimpleNamespace
+    import main
+    from platforms.base import RateLimited
+
+    async def run():
+        class Conn:
+            unrecordable = {}
+
+            async def get_stream_url(self, user):
+                raise RateLimited("429", retry_after=45.0)
+
+        cm = SimpleNamespace(data={
+            "settings": {"check_interval_seconds": 30},
+            "paths": {"temp_dir": str(tmp_path), "output_dir": str(tmp_path)},
+        })
+        mgr = main.SessionManager(asyncio.Queue())
+        mgr.recording_enabled = True
+        mgr.state = SimpleNamespace(in_focus=lambda key: True, focus_models=set())
+        t0 = time.time()
+        await main._check_target(
+            {"platform": "Chaturbate", "username": "Modelo"}, Conn(), cm, mgr,
+            asyncio.Event(), 30)
+        assert 40.0 <= mgr.platform_cooldown["chaturbate"] - t0 <= 50.0
+        key = "chaturbate::modelo"
+        assert 40.0 <= mgr.check_backoff[key] - t0 <= 50.0
+        assert key not in mgr.check_failures
+
+    asyncio.run(run())
+
+
 def test_check_target_usa_backoff_adaptivo_de_chaturbate(monkeypatch, tmp_path):
     import asyncio
     import time
