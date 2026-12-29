@@ -39,8 +39,14 @@ done
 fail() { echo "[X] $1" >&2; exit 1; }
 warn() { echo "[!] $1" >&2; }
 have() { command -v "$1" >/dev/null 2>&1; }
+[ -f "$ROOT/scripts/ui.sh" ] || fail "Falta scripts/ui.sh"
+UI_PREFIX="Paso"
+# shellcheck disable=SC1091
+source "$ROOT/scripts/ui.sh"
+BUILD_LOG="$ROOT/build/build-logs"
+mkdir -p "$BUILD_LOG"
 
-echo "== 0/5: comprobaciones"
+echo "Comprobando entorno..."
 [ "$(uname -s)" = "Darwin" ] || fail "Esto hay que ejecutarlo en macOS."
 [ "$(uname -m)" = "arm64" ] || fail "El paquete es para Mac Apple Silicon (arm64) y este Mac es $(uname -m)."
 
@@ -65,11 +71,36 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 echo "   versión $VERSION"
 
+# Ningún build de Mac sale sin pasar toda la matriz de tests (Python, Node y Rust).
+[ -f scripts/macos_test_matrix.sh ] ||
+  fail "Falta scripts/macos_test_matrix.sh: no se compila sin pasar los tests."
+bash scripts/macos_test_matrix.sh || fail "Los tests del Mac fallaron: no se compila ni se publica."
+
+# ------------------------------------------------------------------ firma de la app (Developer ID)
+SIGN_IDENTITY="${APPLE_SIGNING_IDENTITY:-}"
+if [ -z "$SIGN_IDENTITY" ] && have security; then
+  SIGN_IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null |
+    sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -n 1 || true)
+fi
+if [ -z "$SIGN_IDENTITY" ]; then
+  SIGN_IDENTITY="-"
+  echo "   firma de la app: ad-hoc (sin certificado Developer ID; Gatekeeper avisará al distribuirla)"
+else
+  echo "   firma de la app: $SIGN_IDENTITY"
+  if [ -z "${APPLE_ID:-}" ] && [ -z "${APPLE_API_KEY:-}" ] && [ -z "${APPLE_KEYCHAIN_PROFILE:-}" ]; then
+    warn "Sin credenciales de notarización (APPLE_ID/APPLE_PASSWORD/APPLE_TEAM_ID o APPLE_API_KEY): la app quedará firmada pero no notarizada."
+  fi
+fi
+
 # ------------------------------------------------------------------ clave del actualizador
-EXPECTED_PUB=$(python3 -c 'import json;print(json.load(open("app/src-tauri/tauri.conf.json"))["plugins"]["updater"]["pubkey"])')
 UNSIGNED=0
 KEY_USED=""
 KEY_ENCRYPTED=0
+TAURI_CONFIG=""
+cleanup_tauri_config() {
+  [ -n "$TAURI_CONFIG" ] && rm -f "$TAURI_CONFIG"
+}
+trap cleanup_tauri_config EXIT
 
 # Tipo de clave: "ok", "encrypted", "public" o "bad".
 key_kind() {
@@ -210,31 +241,11 @@ else
   fi
 fi
 
-# La firma lleva dentro el id de la clave: tiene que ser la misma que la pública de la app.
+# La firma lleva dentro el id de la clave y la versión: comprueba ambas cosas.
 sig_matches_app() {  # $1 = archivo .sig
-  python3 - "$EXPECTED_PUB" "$1" <<'PY'
-import base64, sys
-
-def raw_lines(text):
-    lines = [l.strip() for l in text.splitlines() if l.strip()]
-    if len(lines) >= 2 and lines[0].lower().startswith("untrusted comment"):
-        return lines
-    # Archivo minisign entero cifrado en base64 (formato de Tauri)
-    inner = base64.b64decode(text.strip(), validate=True).decode("utf-8", "replace")
-    return [l.strip() for l in inner.splitlines() if l.strip()]
-
-pub_lines = raw_lines(base64.b64decode(sys.argv[1]).decode("utf-8", "replace"))
-sig_lines = raw_lines(open(sys.argv[2], encoding="utf-8").read())
-try:
-    pub = base64.b64decode(pub_lines[1], validate=True)
-    sig = base64.b64decode(sig_lines[1], validate=True)
-except Exception as exc:
-    print(f"no se pudo leer la firma: {exc}")
-    raise SystemExit(1)
-if pub[2:10] != sig[2:10]:
-    print("la firma es de otra clave distinta a la de la app")
-    raise SystemExit(1)
-PY
+  python3 "$ROOT/scripts/verify_tauri_signature.py" \
+    --config "$ROOT/app/src-tauri/tauri.conf.json" \
+    --signature "$1" --version "$VERSION" >/dev/null
 }
 
 # Firma un archivo de prueba: comprueba clave y contraseña antes de la compilación larga.
@@ -255,12 +266,116 @@ signer_check() {
 }
 
 # ------------------------------------------------------------------ compilación
-echo "== 1/6: dependencias de la app"
-(cd app && npm ci)
+_npm_ci_app() { (cd "$ROOT/app" && npm ci); }
+
+_prepare_python_build() {
+  python3 -m venv .venv-mac || return 1
+  .venv-mac/bin/python -m pip install -q --upgrade pip || return 1
+  .venv-mac/bin/python -m pip install -q -r requirements.txt pyinstaller
+}
+
+_build_engine() {
+  .venv-mac/bin/python -m PyInstaller --noconfirm --distpath dist StreamRecorderEngine.spec || return 1
+  local engine="dist/StreamRecorderEngine"
+  [ -f "$engine" ] || engine="dist/StreamRecorderEngine.app/Contents/MacOS/StreamRecorderEngine"
+  [ -f "$engine" ] || { echo "PyInstaller no generó dist/StreamRecorderEngine."; return 1; }
+  mkdir -p app/src-tauri/binaries
+  cp "$engine" "app/src-tauri/binaries/StreamRecorderEngine-$TRIPLE"
+}
+
+_prepare_tauri_config() {
+  mkdir -p "$ROOT/build"
+  TAURI_CONFIG="$ROOT/build/tauri-config-$$.json"
+  python3 - "$TAURI_CONFIG" "$SIGN_IDENTITY" "$([ "$UNSIGNED" = "0" ] && echo 1 || echo 0)" <<'PY'
+import json, sys
+out, identity, signed = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+cfg = {"bundle": {"macOS": {
+    "signingIdentity": identity,
+    "hardenedRuntime": identity != "-",
+}}}
+if signed:
+    cfg["bundle"]["createUpdaterArtifacts"] = True
+with open(out, "w", encoding="utf-8") as fh:
+    json.dump(cfg, fh)
+PY
+  rm -f app/src-tauri/target/release/bundle/macos/*.app.tar.gz \
+        app/src-tauri/target/release/bundle/macos/*.app.tar.gz.sig 2>/dev/null || true
+}
+
+_build_app() {
+  BUNDLES="app"
+  [ "$WITH_DMG" = "1" ] && BUNDLES="app,dmg"
+  (cd "$ROOT/app" && npm run tauri build -- --bundles "$BUNDLES" --config "$TAURI_CONFIG")
+}
+
+_package_and_verify() {
+  local app="app/src-tauri/target/release/bundle/macos/StreamRecorder.app"
+  local verify_dir tarball sig
+  [ -d "$app" ] || { echo "No se generó $app"; return 1; }
+
+  codesign --verify --deep --strict --verbose=2 "$app" ||
+    { echo "La firma de código de la app no es válida."; return 1; }
+  if [ "$SIGN_IDENTITY" = "-" ]; then
+    warn "App firmada ad-hoc: Gatekeeper la rechazará al descargarla de Internet (falta certificado Developer ID)."
+  elif ! spctl -a -vvv -t exec "$app" 2>&1; then
+    warn "Gatekeeper rechaza la app firmada: revisa que esté notarizada (APPLE_ID/APPLE_PASSWORD/APPLE_TEAM_ID o APPLE_API_KEY)."
+  fi
+
+  # Nada de versiones anteriores en dist-macos (se subiría al release equivocado).
+  mkdir -p "$OUT"
+  rm -f "$OUT"/StreamRecorder-*.zip "$OUT"/*.app.tar.gz "$OUT"/*.app.tar.gz.sig "$OUT"/*.dmg
+
+  local zip="$OUT/StreamRecorder-${VERSION}-macos-arm64.zip"
+  # --norsrc evita ficheros AppleDouble (._*) dentro del .app: al descomprimirlo
+  # con unzip invalidaban la firma de código. ditto los restaura como xattrs.
+  ditto -c -k --norsrc --keepParent "$app" "$zip"
+  [ -s "$zip" ] || { echo "El zip salió vacío."; return 1; }
+  python3 - "$zip" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as zf:
+    bad = [n for n in zf.namelist() if n.startswith("__MACOSX/") or n.rsplit("/", 1)[-1].startswith("._")]
+    if bad:
+        raise SystemExit(f"El zip contiene AppleDouble: {bad[:5]}")
+    corrupt = zf.testzip()
+    if corrupt:
+        raise SystemExit(f"Entrada corrupta en el zip: {corrupt}")
+PY
+  # Comprobar que el zip extraído conserva la firma de código.
+  verify_dir=$(mktemp -d "${TMPDIR:-/tmp}/sr-zipcheck.XXXXXX")
+  ditto -x -k "$zip" "$verify_dir"
+  if ! codesign --verify --deep --strict --verbose=2 "$verify_dir/StreamRecorder.app"; then
+    rm -rf "$verify_dir"
+    echo "El zip extraído pierde la firma de código."
+    return 1
+  fi
+  rm -rf "$verify_dir"
+  cp app/src-tauri/target/release/bundle/dmg/*.dmg "$OUT"/ 2>/dev/null || true
+
+  if [ "$UNSIGNED" = "0" ]; then
+    tarball=$(ls app/src-tauri/target/release/bundle/macos/*.app.tar.gz 2>/dev/null | head -n 1 || true)
+    sig=$(ls app/src-tauri/target/release/bundle/macos/*.app.tar.gz.sig 2>/dev/null | head -n 1 || true)
+    [ -n "$tarball" ] && [ -n "$sig" ] ||
+      { echo "Se pidió firmar pero Tauri no generó el .app.tar.gz con su .sig."; return 1; }
+    cp "$tarball" "$sig" "$OUT"/
+    python3 "$ROOT/scripts/verify_tauri_signature.py" \
+      --config "$ROOT/app/src-tauri/tauri.conf.json" \
+      --signature "$OUT/$(basename "$sig")" --version "$VERSION" ||
+      { echo "La firma del updater no corresponde a la app o no lleva la versión $VERSION."; return 1; }
+  else
+    # Un build sin clave no puede arrastrar un .app.tar.gz/.sig antiguo de otra versión.
+    rm -f "$OUT"/*.app.tar.gz "$OUT"/*.app.tar.gz.sig
+  fi
+}
+
+ui_step "Dependencias de la app" "$BUILD_LOG/npm-ci.log" _npm_ci_app ||
+  fail "No se pudieron instalar las dependencias de la app."
 
 if [ "$UNSIGNED" = "0" ]; then
   tries=0
-  while ! signer_check; do
+  while true; do
+    if ui_step "Verificar clave del actualizador" "$BUILD_LOG/signer.log" signer_check; then
+      break
+    fi
     tries=$((tries + 1))
     if [ "$KEY_ENCRYPTED" != "1" ] || [ "$tries" -ge 3 ] || [ ! -t 0 ]; then
       warn "La clave no firma con la de la app: se compila sin firma (el zip sigue valiendo para instalar a mano)."
@@ -273,89 +388,17 @@ if [ "$UNSIGNED" = "0" ]; then
     unset TAURI_SIGNING_PRIVATE_KEY_PASSWORD
     ask_password || { UNSIGNED=1; unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; break; }
   done
-  if [ "$UNSIGNED" = "0" ]; then echo "   clave del actualizador verificada (firma de prueba)"; fi
 fi
 
-echo "== 2/6: dependencias de Python"
-python3 -m venv .venv-mac
-# shellcheck disable=SC1091
-source .venv-mac/bin/activate
-python -m pip install --upgrade pip >/dev/null
-python -m pip install -r requirements.txt pyinstaller
-
-echo "== 3/6: motor (PyInstaller)"
-python -m PyInstaller --noconfirm --distpath dist StreamRecorderEngine.spec
-[ -f "dist/StreamRecorderEngine" ] || fail "PyInstaller no generó dist/StreamRecorderEngine."
-
-echo "== 4/6: motor junto a la app"
-mkdir -p app/src-tauri/binaries
-cp "dist/StreamRecorderEngine" "app/src-tauri/binaries/StreamRecorderEngine-$TRIPLE"
-
-echo "== 5/6: app (Tauri)"
-cd app
-BUNDLES="app"
-[ "$WITH_DMG" = "1" ] && BUNDLES="app,dmg"
-if [ "$UNSIGNED" = "0" ]; then
-  npm run tauri build -- --bundles "$BUNDLES" --config src-tauri/tauri.ci.conf.json
-else
-  npm run tauri build -- --bundles "$BUNDLES"
-fi
-cd "$ROOT"
-
-echo "== 6/6: empaquetado y comprobación"
-APP="app/src-tauri/target/release/bundle/macos/StreamRecorder.app"
-[ -d "$APP" ] || fail "No se generó $APP"
-
-# Nada de versiones anteriores en dist-macos (se subiría al release equivocado).
-mkdir -p "$OUT"
-rm -f "$OUT"/StreamRecorder-*.zip "$OUT"/*.app.tar.gz "$OUT"/*.app.tar.gz.sig "$OUT"/*.dmg
-
-ZIP="$OUT/StreamRecorder-${VERSION}-macos-arm64.zip"
-ditto -c -k --keepParent "$APP" "$ZIP"
-[ -s "$ZIP" ] || fail "El zip salió vacío."
-cp app/src-tauri/target/release/bundle/macos/*.app.tar.gz "$OUT"/ 2>/dev/null || true
-cp app/src-tauri/target/release/bundle/macos/*.app.tar.gz.sig "$OUT"/ 2>/dev/null || true
-cp app/src-tauri/target/release/bundle/dmg/*.dmg "$OUT"/ 2>/dev/null || true
-
-if [ "$UNSIGNED" = "0" ]; then
-  SIG=$(ls "$OUT"/*.app.tar.gz.sig 2>/dev/null | head -n 1 || true)
-  TARBALL=$(ls "$OUT"/*.app.tar.gz 2>/dev/null | head -n 1 || true)
-  if [ -z "$SIG" ] || [ -z "$TARBALL" ]; then
-    warn "Se pidió firmar pero no se generó el .app.tar.gz con su .sig: macOS no podrá actualizarse solo."
-  else
-    # La firma lleva dentro el id de la clave: tiene que ser la misma que la pública de la app.
-    if python3 - "$EXPECTED_PUB" "$SIG" <<'PY'
-import base64, sys
-
-def raw_lines(text):
-    lines = [l.strip() for l in text.splitlines() if l.strip()]
-    if len(lines) >= 2 and lines[0].lower().startswith("untrusted comment"):
-        return lines
-    # Archivo minisign entero cifrado en base64 (formato de Tauri)
-    inner = base64.b64decode(text.strip(), validate=True).decode("utf-8", "replace")
-    return [l.strip() for l in inner.splitlines() if l.strip()]
-
-pub_lines = raw_lines(base64.b64decode(sys.argv[1]).decode("utf-8", "replace"))
-sig_lines = raw_lines(open(sys.argv[2], encoding="utf-8").read())
-try:
-    pub = base64.b64decode(pub_lines[1], validate=True)
-    sig = base64.b64decode(sig_lines[1], validate=True)
-except Exception as exc:
-    print(f"no se pudo leer la firma: {exc}")
-    raise SystemExit(1)
-if pub[2:10] != sig[2:10]:
-    print("la firma es de otra clave distinta a la de la app")
-    raise SystemExit(1)
-PY
-    then
-      echo "   firma del actualizador: verificada (misma clave que la app)"
-    else
-      warn "El .sig no corresponde a la clave pública de la app: se aparta para no subirlo por error."
-      mv "$SIG" "$OUT/.rechazado-$(basename "$SIG")"
-      if [ -n "$TARBALL" ]; then mv "$TARBALL" "$OUT/.rechazado-$(basename "$TARBALL")"; fi
-    fi
-  fi
-fi
+ui_step "Dependencias de Python" "$BUILD_LOG/python-deps.log" _prepare_python_build ||
+  fail "No se pudieron preparar las dependencias de Python."
+ui_step "Motor (PyInstaller)" "$BUILD_LOG/engine.log" _build_engine ||
+  fail "Falló la compilación del motor."
+_prepare_tauri_config
+ui_step "Compilar app (Tauri)" "$BUILD_LOG/tauri.log" _build_app ||
+  fail "Falló la compilación de la app."
+ui_step "Empaquetar y verificar firma" "$BUILD_LOG/package.log" _package_and_verify ||
+  fail "Falló el empaquetado o la verificación de firma."
 
 echo
 echo "Listo. En $OUT:"

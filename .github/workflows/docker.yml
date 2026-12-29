@@ -1,9 +1,8 @@
 name: Imagen Docker
 
-# Publica la imagen del servidor en GHCR con cada release (o a mano).
+# Publicación manual de la imagen. En las etiquetas de release la publica Compilar,
+# después de que pase toda la matriz de tests. Aquí también se exige la matriz.
 on:
-  push:
-    tags: ["v*", "[0-9]*"]
   workflow_dispatch:
 
 permissions:
@@ -11,8 +10,13 @@ permissions:
   packages: write
 
 jobs:
+  tests:
+    name: Matriz de tests
+    uses: ./.github/workflows/tests.yml
+
   image:
     name: Construir y publicar
+    needs: tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,9 +34,9 @@ jobs:
         with:
           images: ghcr.io/streamrecorderapp/streamrecorder
           tags: |
-            type=ref,event=tag
-            type=raw,value=latest,enable=${{ (startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-')) || github.event_name == 'workflow_dispatch' }}
-            type=raw,value=beta,enable=${{ startsWith(github.ref, 'refs/tags/') && contains(github.ref_name, '-') }}
+            type=ref,event=branch
+            type=sha
+            type=raw,value=latest
 
       - uses: docker/build-push-action@v6
         with:

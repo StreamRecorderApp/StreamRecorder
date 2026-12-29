@@ -93,6 +93,13 @@ for old, new in pairs:
 p.write_text(s)
 PY
 
+  [ -f "$WT/scripts/preflight_release.py" ] ||
+    { echo "[X] El tag $TAG no tiene scripts/preflight_release.py"; continue; }
+  python3 "$WT/scripts/preflight_release.py" "$TAG" --root "$WT" ||
+    { echo "[X] El preflight de $TAG falló"; continue; }
+  [ -f "$WT/scripts/macos_test_matrix.sh" ] ||
+    { echo "[X] El tag $TAG no tiene scripts/macos_test_matrix.sh; no se compila sin tests"; continue; }
+
   rm -rf "$WT/dist" "$WT/build"
   if [ -f "$WT/app/src-tauri/tauri.ci.conf.json" ]; then
     ( cd "$WT" && bash "$BUILD" )

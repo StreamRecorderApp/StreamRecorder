@@ -3,6 +3,26 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.15.0-beta.10 - 2026-12-30
+
+### Security
+- Hardened the local panel/API: loopback `Host` required for the automatic local cookie, Origin/Referer checks on mutating requests, `Secure` cookies over HTTPS, and explicit CSRF rejection for cookie-authenticated mutations without same-origin headers.
+- Remote URL validation (SSRF) now covers initial `record-url` input, media fetches, profile/media/posts downloads and AmateurTV playlists; ffmpeg HLS commands restrict the protocol whitelist.
+- Sensitive URLs are redacted in logs and webhook errors; `SR_ENGINE_TOKEN` must be at least 32 characters and the saved token file is created atomically with `0600` permissions; empty Telegram chat IDs no longer authorize commands.
+
+### Added
+- Temporary watching pause (30 minutes from Directo, the app bar or the command palette): new channel checks pause while active recordings continue, then watching resumes automatically.
+- Export diagnostics from System: saves a redacted JSON with platform, engine state, paths, disks, settings without secrets and the latest log lines.
+- Release preflight (`scripts/preflight_release.py`) validates app versions, CHANGELOG section, bilingual notes and the signed-updater requirement before a build.
+- Cross-platform test matrix on Linux, Windows and macOS across every supported Python (3.12–3.15) and Node (20–26) version, plus Rust checks; every release (including betas) is blocked if a single test fails. The Mac has an equivalent local matrix script that `packaging/macos/build.sh` always runs.
+
+### Fixed
+- Frontend: destructive confirmation dialogs no longer accept a stray Enter, intervals/timers are cleaned up on unmount, stale Library loads and Player actions can no longer overwrite newer state, busy buttons recover after errors, `Cmd+K` and shortcuts respect modifiers, light theme contrast is improved and large logs are capped when rendered.
+- Backend performance: cached watched-model scans, profile JSON and avatar listings, automatic tags, ffmpeg paths and free disk checks; posts state is saved once per model; library stats are computed in one pass; cached thumbnails/previews avoid unnecessary `ffprobe`; orphan library cache entries are pruned.
+- macOS packaging: the zip no longer contains AppleDouble `._*` files that broke the code signature after extraction, stale updater archives from old versions are never uploaded, the extracted app signature is checked, and the updater signature is bound to its version (`requireSignedVersion`). The `Firmar macOS` workflow verifies the signature before updating `latest.json`.
+- CI/packaging: Docker `latest` is only updated by stable releases (betas push the `beta` tag), `.dockerignore` excludes secrets/artifacts, Arch packages use valid versions for prereleases, checksum updates are serialized, and comment moderation skips trusted maintainers.
+- Fixed a cross-platform cache bug where `time.monotonic()` below the TTL on freshly started runners/containers skipped the first viewer cache request.
+
 ## 0.15.0-beta.9 - 2026-12-29
 
 ### Fixed

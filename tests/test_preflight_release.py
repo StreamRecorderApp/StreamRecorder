@@ -6,7 +6,10 @@ from scripts import preflight_release
 
 def _tree(tmp_path: Path, version: str = "1.2.3") -> Path:
     (tmp_path / "app/src-tauri").mkdir(parents=True)
-    (tmp_path / "app/src-tauri/tauri.conf.json").write_text(json.dumps({"version": version}), encoding="utf-8")
+    (tmp_path / "app/src-tauri/tauri.conf.json").write_text(json.dumps({
+        "version": version,
+        "plugins": {"updater": {"requireSignedVersion": True}},
+    }), encoding="utf-8")
     (tmp_path / "app/package.json").write_text(json.dumps({"version": version}), encoding="utf-8")
     (tmp_path / "app/package-lock.json").write_text(
         json.dumps({"version": version, "packages": {"": {"version": version}}}), encoding="utf-8"
@@ -38,3 +41,13 @@ def test_preflight_requires_both_language_sections(tmp_path):
     (root / "packaging/release-notes/1.2.3.md").write_text("<!-- lang:en -->\nOnly English\n", encoding="utf-8")
     errors = preflight_release.check_release(root, "1.2.3")
     assert any("lang:es" in e for e in errors)
+
+
+def test_preflight_exige_firma_con_version_en_el_updater(tmp_path):
+    root = _tree(tmp_path)
+    cfg_path = root / "app/src-tauri/tauri.conf.json"
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    cfg["plugins"]["updater"].pop("requireSignedVersion")
+    cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+    errors = preflight_release.check_release(root, "1.2.3")
+    assert any("requireSignedVersion" in e for e in errors)

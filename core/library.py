@@ -506,7 +506,8 @@ def prune_caches(videos: list[Video], temp_dir: Path, *, force: bool = False) ->
     cache_id = str(temp_root)
     now = time.monotonic()
     with _LAST_PRUNE_LOCK:
-        if not force and now - _LAST_PRUNE.get(cache_id, 0.0) < PRUNE_INTERVAL_SECONDS:
+        last_prune = _LAST_PRUNE.get(cache_id)
+        if not force and last_prune is not None and now - last_prune < PRUNE_INTERVAL_SECONDS:
             return False
         _LAST_PRUNE[cache_id] = now
 

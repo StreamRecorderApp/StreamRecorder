@@ -16,8 +16,14 @@ permissions:
   contents: write
 
 jobs:
+  tests:
+    name: Matriz de tests
+    if: github.event_name != 'release' || !github.event.release.prerelease
+    uses: ./.github/workflows/tests.yml
+
   package:
     name: Empaquetar
+    needs: tests
     if: github.event_name != 'release' || !github.event.release.prerelease
     runs-on: ubuntu-latest
     container: archlinux:latest

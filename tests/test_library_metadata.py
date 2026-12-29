@@ -89,3 +89,19 @@ def test_prune_caches_quita_entradas_y_archivos_huerfanos(tmp_path, monkeypatch)
     assert not (frames / f"{bad}_5.jpg").exists()
     assert set(json.loads((tmp / ".library_durations.json").read_text(encoding="utf-8"))) == {valid_key}
     assert set(json.loads((tmp / ".library_junk.json").read_text(encoding="utf-8"))) == {valid_key}
+
+
+def test_prune_caches_no_se_salta_con_monotonic_pequeno(tmp_path, monkeypatch):
+    from core import library
+
+    out = tmp_path / "out"
+    out.mkdir()
+    video_path = out / "Modelo-Chaturbate-2026-01-01T00_00_00.mp4"
+    video_path.write_bytes(b"x")
+    video = library.Video(video_path, "chaturbate::modelo", 1.0, 1, "Modelo", "Chaturbate")
+    tmp = tmp_path / "tmp"
+    tmp.mkdir()
+    monkeypatch.setattr(library.time, "monotonic", lambda: 5.0)
+    monkeypatch.setattr(library, "_LAST_PRUNE", {})
+    assert library.prune_caches([video], tmp) is True
+    assert library.prune_caches([video], tmp) is False

@@ -31,6 +31,9 @@ def check_release(root: Path, tag: str) -> list[str]:
     tauri_version = tauri.get("version") if isinstance(tauri, dict) else None
     if tauri_version != tag:
         errors.append(f"app/src-tauri/tauri.conf.json: versión {tauri_version!r}, se espera {tag!r}")
+    updater = tauri.get("plugins", {}).get("updater") if isinstance(tauri, dict) else None
+    if not isinstance(updater, dict) or updater.get("requireSignedVersion") is not True:
+        errors.append("app/src-tauri/tauri.conf.json: falta plugins.updater.requireSignedVersion=true")
     package = _read_json(root / "app/package.json")
     package_version = package.get("version") if isinstance(package, dict) else None
     if package_version != tag:

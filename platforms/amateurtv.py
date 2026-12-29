@@ -213,7 +213,8 @@ class AmateurTVPlatform(BasePlatform):
                 vcache = {}
                 self._viewer_cache_at = vcache
             now = time.monotonic()
-            if now - float(vcache.get(key) or 0.0) >= VIEWER_CACHE_TTL:
+            last_check = vcache.get(key)
+            if last_check is None or now - float(last_check) >= VIEWER_CACHE_TTL:
                 vcache[key] = now
                 cache_status, cache_data, _cache_error = await self._get_json(
                     CACHE_URL.format(user=clean_user), headers,

@@ -248,3 +248,31 @@ def test_stripchat_posts_429_activa_enfriamiento_sin_navegador():
         posts._HostThrottle._state.clear()
 
     asyncio.run(run())
+
+
+def test_amateurtv_cache_endpoint_funciona_con_monotonic_pequeno(monkeypatch):
+    """En un contenedor/runner recién arrancado time.monotonic() puede ser < TTL."""
+    async def no_wait(cls, host, min_interval, priority=0):
+        pass
+
+    monkeypatch.setattr(amateurtv._HostThrottle, "wait", classmethod(no_wait))
+    monkeypatch.setattr(amateurtv.time, "monotonic", lambda: 5.0)
+    show_url = "https://www.amateur.tv/v3/readmodel/show/Modelo/es"
+    cache_url = "https://www.amateur.tv/v3/readmodel/cache/show/Modelo/es"
+    playlist = "https://edge.example/live.m3u8"
+    session = _UrlSession({
+        show_url: _Resp(200, {
+            "status": "online", "isPublic": True, "piece": "hls",
+            "videoTechnologies": {"hls": playlist},
+        }),
+        cache_url: _Resp(200, {"viewers": {"totalNumber": 7}}),
+    })
+    p = AmateurTVPlatform(session, {})
+
+    async def fake_fetch_text(url):
+        return "#EXTM3U\n#EXTINF:2,\nseg.ts\n"
+
+    p._fetch_text = fake_fetch_text
+    assert asyncio.run(p.get_stream_url("Modelo")) == playlist
+    assert session.urls.count(cache_url) == 1
+    assert p.viewer_counts["modelo"] == 7
