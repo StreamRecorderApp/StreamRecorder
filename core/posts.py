@@ -24,6 +24,7 @@ from typing import Any
 from urllib.parse import quote, urlparse
 
 from core import filenames, i18n, models_store, profiles
+from core.atomic_io import replace_with_retry
 from platforms.base import RateLimited, _HostThrottle
 from core.names import safe_component
 
@@ -133,7 +134,7 @@ class PostsState:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 json.dump(self.data, fh, ensure_ascii=False, indent=1)
-            os.replace(tmp_name, self.path)
+            replace_with_retry(Path(tmp_name), self.path)
         except BaseException:
             try:
                 os.unlink(tmp_name)
@@ -263,7 +264,7 @@ def _write_bytes_atomic(path: Path, data: bytes) -> bool:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + ".part")
         tmp.write_bytes(data)
-        tmp.replace(path)
+        replace_with_retry(tmp, path)
         return True
     except OSError:
         try:
@@ -287,6 +288,11 @@ async def _save_image(
     if not await asyncio.to_thread(_write_bytes_atomic, target, data):
         return None
     return target, hashlib.sha256(data).hexdigest()
+
+
+def _finalize_download(tmp: Path, target: Path) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    replace_with_retry(tmp, target)
 
 
 def _run_ffmpeg_hls(ffmpeg_bin: str, url: str, tmp: Path, referer: str) -> bool:
@@ -339,8 +345,7 @@ async def _download_video(
                 pass
             return False
         if tmp.exists() and tmp != target:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            tmp.replace(target)
+            await asyncio.to_thread(_finalize_download, tmp, target)
         return await asyncio.to_thread(_file_ok, target)
     except Exception:
         try:
@@ -635,7 +640,7 @@ async def _handle_avatar(
             return False
         ext = _image_extension(data)
         directory = dirs["avatar"]
-        directory.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(directory.mkdir, parents=True, exist_ok=True)
         filename = _format_media_name(template, username, platform, datetime.now(timezone.utc), ext, settings)
         target = _unique_target(directory, filename)
         if not await asyncio.to_thread(_write_bytes_atomic, target, data):
@@ -645,7 +650,7 @@ async def _handle_avatar(
             "path": target.relative_to(output_dir).as_posix(),
             "hash": digest,
         })
-        state.save()
+        await asyncio.to_thread(state.save)
         return True
     recorded_path = prev_path if (same_url and redownload_missing and prev_path is not None) else None
     res = await _save_image(
@@ -665,7 +670,7 @@ async def _handle_avatar(
         "path": target.relative_to(output_dir).as_posix(),
         "hash": digest,
     })
-    state.save()
+    await asyncio.to_thread(state.save)
     return True
 
 
@@ -702,7 +707,7 @@ async def _handle_post_item(
     when = item.get("created_at") or datetime.now(timezone.utc)
     if kind == "video":
         directory = dirs["video"]
-        directory.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(directory.mkdir, parents=True, exist_ok=True)
         if recorded_path is not None:
             target = recorded_path
         else:
@@ -727,7 +732,7 @@ async def _handle_post_item(
         "url": url,
         "saved_at": time.time(),
     })
-    state.save()
+    await asyncio.to_thread(state.save)
     return True
 
 
@@ -793,7 +798,7 @@ async def sync_model_posts(
         if saved:
             summary["videos" if item.get("kind") == "video" else "photos"] += 1
     state.touch_scan(key)
-    state.save()
+    await asyncio.to_thread(state.save)
     return summary
 
 
@@ -819,7 +824,7 @@ async def posts_loop(
             pass
     while not stop_event.is_set():
         try:
-            config_mgr.reload()
+            await asyncio.to_thread(config_mgr.reload)
             settings = config_mgr.data.get("settings", {})
             paths = config_mgr.data.get("paths", {})
             output_dir = Path(paths.get("output_dir") or ".")

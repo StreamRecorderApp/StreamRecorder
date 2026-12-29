@@ -965,9 +965,9 @@ async def poll_loop(
         while not stop_event.is_set():
             reload_changed = getattr(config_mgr, "reload_if_changed", None)
             if callable(reload_changed):
-                reload_changed(1.0)
+                await asyncio.to_thread(reload_changed, 1.0)
             else:
-                config_mgr.reload()
+                await asyncio.to_thread(config_mgr.reload)
             interval = float(config_mgr.data["settings"].get("check_interval_seconds", 30))
             now = time.time()
 

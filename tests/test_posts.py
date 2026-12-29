@@ -175,6 +175,47 @@ def test_posts_sync_folders_names_state_and_redownload(tmp_path, monkeypatch):
     assert len(video_calls) == 2
 
 
+def test_guardar_estado_posts_no_bloquea_el_bucle(tmp_path, monkeypatch):
+    import threading
+    import time
+
+    async def fake_fetch(_conn, _platform, _username):
+        return {"ok": True, "avatar_url": "", "posts": []}
+
+    monkeypatch.setattr(posts, "fetch_model_posts", fake_fetch)
+    state = PostsState(tmp_path / ".posts_state.json")
+    main_thread = threading.get_ident()
+    save_threads = []
+
+    def slow_save():
+        save_threads.append(threading.get_ident())
+        time.sleep(0.08)
+
+    state.save = slow_save
+
+    async def scenario():
+        ticks = []
+
+        async def ticker():
+            for _ in range(5):
+                await asyncio.sleep(0.01)
+                ticks.append(True)
+
+        await asyncio.gather(
+            posts.sync_model_posts(
+                {}, "Chaturbate", "Model", "chaturbate::model", {}, {"download_posts": True},
+                tmp_path,
+                state,
+            ),
+            ticker(),
+        )
+        return ticks
+
+    ticks = asyncio.run(scenario())
+    assert save_threads and all(tid != main_thread for tid in save_threads)
+    assert len(ticks) == 5
+
+
 def test_posts_state_ignores_corrupt_file(tmp_path):
     p = tmp_path / ".posts_state.json"
     p.write_text("{broken", encoding="utf-8")
