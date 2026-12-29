@@ -162,6 +162,15 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
             libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev rpm patchelf
 
+      - name: Crear sidecar de prueba para cargo check
+        shell: bash
+        run: |
+          TRIPLE=$(rustc -vV | sed -n 's/^host: //p')
+          EXT=""
+          if [ "$RUNNER_OS" = "Windows" ]; then EXT=".exe"; fi
+          mkdir -p app/src-tauri/binaries
+          : > "app/src-tauri/binaries/StreamRecorderEngine-$TRIPLE$EXT"
+
       - name: Comprobar Rust
         working-directory: app/src-tauri
         run: cargo check --locked
