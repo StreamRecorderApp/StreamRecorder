@@ -18,8 +18,12 @@ permissions:
 jobs:
   package:
     name: Empaquetar
+    if: github.event_name != 'release' || !github.event.release.prerelease
     runs-on: ubuntu-latest
     container: archlinux:latest
+    concurrency:
+      group: checksums-${{ github.event.release.tag_name || inputs.tag }}
+      cancel-in-progress: false
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
@@ -43,7 +47,8 @@ jobs:
         run: |
           cd packaging/aur/streamrecorder-bin
           SUM=$(sha256sum "StreamRecorder_${TAG}_amd64.deb" | cut -d' ' -f1)
-          sed -i "s/^pkgver=.*/pkgver=${TAG}/" PKGBUILD
+          PKGVER="${TAG//-/.}"
+          sed -i "s/^pkgver=.*/pkgver=${PKGVER}/" PKGBUILD
           sed -i "s/^sha256sums_x86_64=.*/sha256sums_x86_64=('${SUM}')/" PKGBUILD
           useradd -m builder
           chown -R builder:builder "$GITHUB_WORKSPACE"

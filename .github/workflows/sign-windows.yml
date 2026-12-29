@@ -77,12 +77,46 @@ jobs:
           output-artifact-directory: signed
           skip-decompress: true
 
-      - name: Subir el instalador firmado
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Instalar Tauri CLI
+        run: npm install --global @tauri-apps/cli@^2
+
+      - name: Subir el instalador firmado y regenerar su firma
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           EXE=$(find signed -name '*.exe' | head -n 1)
           [ -n "$EXE" ] || { echo "::error::No se encontró el instalador firmado"; exit 1; }
           echo "firmado: $EXE"
-          gh release upload "$TAG" "$EXE" --repo "$GITHUB_REPOSITORY" --clobber
+          tauri signer sign "$EXE"
+          SIG="$EXE.sig"
+          [ -f "$SIG" ] || { echo "::error::No se generó la firma del instalador"; exit 1; }
+          gh release upload "$TAG" "$EXE" "$SIG" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --clobber
+          python3 - "$SIG" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+          sig = Path(sys.argv[1]).read_text(encoding="utf-8").strip()
+          path = Path("latest.json")
+          doc = json.loads(path.read_text(encoding="utf-8"))
+          for key in ("windows-x86_64", "windows-x86_64-nsis"):
+              if key in doc.get("platforms", {}):
+                  doc["platforms"][key]["signature"] = sig
+          path.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+          PY
+          gh release delete-asset "$TAG" latest.json --repo "$GITHUB_REPOSITORY" -y
+          gh release upload "$TAG" latest.json --repo "$GITHUB_REPOSITORY"
+
+      - name: Actualizar SHA256SUMS y su firma
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          TAG: ${{ inputs.tag }}
+        run: python3 scripts/release_checksums.py --tag "$TAG" --token "$GH_TOKEN"

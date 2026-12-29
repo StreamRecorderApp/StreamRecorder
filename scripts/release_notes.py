@@ -169,7 +169,7 @@ def update_release_notes(repo: str, tag: str, token: str) -> int:
     body = _load_release_body().release_body(notes)
     _set_body(repo, release, body, token)
     if not _set_manifest_notes(repo, release, notes, token):
-        print(f"[i] {tag}: sin latest.json todavía; solo se actualizó el cuerpo", file=sys.stderr)
+        raise RuntimeError(f"Release {tag} has no latest.json asset")
     return len(notes)
 
 

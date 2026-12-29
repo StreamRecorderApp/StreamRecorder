@@ -29,8 +29,36 @@ permissions:
   contents: write
 
 jobs:
+  verify:
+    name: Verificar release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.build_ref || github.ref }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Tests
+        run: python -m pytest -q
+
+      - name: Comprobar versión, changelog y notas
+        if: github.ref_type == 'tag' || inputs.release_tag
+        env:
+          TAG: ${{ (github.ref_type == 'tag' && github.ref_name) || inputs.release_tag }}
+        run: python scripts/preflight_release.py "$TAG"
+
   build:
     name: ${{ matrix.name }}
+    needs: verify
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -161,7 +189,7 @@ jobs:
   notas:
     name: Notas de la release
     needs: build
-    if: always() && (github.ref_type == 'tag' || inputs.release_tag)
+    if: needs.build.result == 'success' && (github.ref_type == 'tag' || inputs.release_tag)
     runs-on: ubuntu-latest
     permissions:
       contents: write

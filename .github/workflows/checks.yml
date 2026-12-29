@@ -2,7 +2,7 @@ name: Checks
 
 on:
   push:
-    branches: [main, dev]
+    branches: [main, dev, beta]
   pull_request:
   workflow_dispatch:
 
@@ -27,6 +27,9 @@ jobs:
 
       - name: Install dependencies
         run: pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
       - name: Compile
         run: python -m compileall -q main.py engine.py web_panel.py api.py record_url.py core platforms scripts tests
