@@ -3,6 +3,19 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## Unreleased
+
+### Fixed
+- Issue #25: the live viewer now shows the single available quality (or the actual recording
+  resolution when the master has no variants), catches `ffprobe` timeouts, reads fMP4 init
+  resolution without spawning `ffprobe`, and retries `.render_candidates.json` writes on Windows
+  access errors.
+- Stripchat recordings that start with a reduced master playlist refresh it briefly during
+  startup; if a better variant appears, the capture restarts with it and inherits it for the next
+  session. Master 404/410 responses now use exponential backoff instead of retrying every 5 s.
+- Background posts state saves, download finalization and config reloads moved off the event loop
+  to reduce continuity gaps during large watch lists.
+
 ## 0.15.0-beta.7 - 2026-12-28
 
 ### Fixed
