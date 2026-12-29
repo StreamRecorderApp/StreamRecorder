@@ -2,7 +2,7 @@
 title: How to record a live stream from the first segment
 sidebar_position: 2
 slug: /guides/record-from-first-segment
-description: Make StreamRecorder start capturing as soon as a model goes live, understand how the first HLS segment is saved, and fix recordings that start late or not at all.
+description: Make StreamRecorder capture as soon as a model goes live, understand the first HLS segment and fix late or missing recordings.
 keywords:
   - record live stream from the beginning
   - record HLS from first segment

@@ -87,3 +87,4 @@ folder if it still exists: it is the best evidence for reproducing the timeline.
 - [Recording behaviour](/docs/recording)
 - [Continuity gaps in recordings](/docs/guides/continuity-gaps)
 - [Troubleshooting](/docs/troubleshooting)
+- [Changelog](https://github.com/StreamRecorderApp/StreamRecorder/blob/main/CHANGELOG.md)

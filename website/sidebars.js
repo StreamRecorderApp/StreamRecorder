@@ -5,13 +5,22 @@ const sidebars = {
       type: 'category',
       label: 'Getting started',
       collapsed: false,
-      items: ['intro', 'install', 'quickstart', 'server'],
+      items: ['intro', 'responsible-use', 'install', 'quickstart', 'server'],
     },
     {
       type: 'category',
       label: 'Using StreamRecorder',
       collapsed: false,
-      items: ['workspace', 'models', 'recording', 'rendering', 'live-viewer', 'library', 'settings', 'updates'],
+      items: [
+        'workspace',
+        'models',
+        'recording',
+        'rendering',
+        'live-viewer',
+        'library',
+        'settings',
+        'updates',
+      ],
     },
     {
       type: 'category',
@@ -22,6 +31,7 @@ const sidebars = {
         'platforms/stripchat',
         'platforms/amateurtv',
         'platforms/camsoda',
+        'platform-status',
       ],
     },
     {
@@ -36,6 +46,23 @@ const sidebars = {
         'guides/continuity-gaps',
         'guides/audio-video-desync',
       ],
+    },
+    {
+      type: 'category',
+      label: 'Compare and alternatives',
+      collapsed: false,
+      items: [
+        'compare/streamrecorder-vs-streamrecorder-io',
+        'compare/streamrecorder-vs-capturegem',
+        'compare/streamrecorder-vs-vodlabs',
+        'compare/streamrecorder-vs-streamlink-yt-dlp-obs',
+      ],
+    },
+    {
+      type: 'category',
+      label: 'Trust and project',
+      collapsed: false,
+      items: ['about', 'privacy', 'verify', 'self-hosted'],
     },
     {
       type: 'category',

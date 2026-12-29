@@ -1,0 +1,42 @@
+# StreamRecorderApp
+
+> StreamRecorderApp makes StreamRecorder, a local, open-source (GPL-3.0) desktop app that watches a list of models on Chaturbate, Stripchat, AmateurTV and CamSoda and records public live streams automatically to your disk.
+
+## Canonical facts
+
+- Product: StreamRecorder. Project and entity: StreamRecorderApp. Repository: https://github.com/StreamRecorderApp/StreamRecorder
+- Not affiliated with StreamRecorder.io, a separate cloud recording service. Comparison: https://streamrecorderapp.github.io/StreamRecorder/docs/compare/streamrecorder-vs-streamrecorder-io/
+- Platforms: Chaturbate, Stripchat, AmateurTV, CamSoda. Public rooms only.
+- Private, password-protected, ticket, spy, geo-blocked, deleted or paid rooms cannot be recorded. The app does not bypass DRM, accounts or payment and provides no private-room proxy.
+- Free and open source under GPL-3.0. One plan: $0. No account, subscription, cloud archive or marketplace. Pricing facts: https://streamrecorderapp.github.io/StreamRecorder/pricing.md
+- The app has no telemetry. This documentation website uses cookieless GoatCounter analytics (aggregated page views and optional download events; no cookies, no IP storage). Details: https://streamrecorderapp.github.io/StreamRecorder/docs/privacy/
+- Runs on Windows, macOS and Linux, with a headless engine and Docker option for self-hosting.
+- Recording pipeline: standard HLS rooms are downloaded by worker threads with a browser-like HTTP session (`curl_cffi` where needed), each segment is validated and written to disk; ffmpeg handles AmateurTV HLS capture, remuxing and re-encoding. Copy/remux mode is lossless by default; optional GPU re-encoding supports NVENC, AMD AMF, Intel Quick Sync, VA-API and VideoToolbox with CPU fallback.
+- Features: automatic watch list, nine-camera live viewer, Ledger workspace, local MP4 library with clips/tags/playlists, schedule, stats, cleanup, English and Spanish UI.
+
+## Responsible use
+
+- Public access is not permission to record. Automated recording may violate platform terms and creators' rights.
+- 18+. Use StreamRecorderApp only for content you are allowed to record, respect each platform's official terms and follow the law where you live. This is not legal advice.
+- Official terms: Chaturbate https://chaturbate.com/terms/ · Stripchat https://stripchat.com/terms · CamSoda https://www.camsoda.com/help/safety-security · Amateur.tv https://es.amateur.tv/web/conditions
+- Responsible-use guide: https://streamrecorderapp.github.io/StreamRecorder/docs/responsible-use/
+
+## Key links
+
+- Home: https://streamrecorderapp.github.io/StreamRecorder/
+- Documentation: https://streamrecorderapp.github.io/StreamRecorder/docs/
+- Install: https://streamrecorderapp.github.io/StreamRecorder/docs/install/
+- Record live streams: https://streamrecorderapp.github.io/StreamRecorder/record-live-streams/
+- Privacy and data flow: https://streamrecorderapp.github.io/StreamRecorder/docs/privacy/
+- Verify downloads: https://streamrecorderapp.github.io/StreamRecorder/docs/verify/
+- Open source and self-hosted: https://streamrecorderapp.github.io/StreamRecorder/docs/self-hosted/
+- Platform support status: https://streamrecorderapp.github.io/StreamRecorder/docs/platform-status/
+- About and contact: https://streamrecorderapp.github.io/StreamRecorder/docs/about/
+- Comparisons: https://streamrecorderapp.github.io/StreamRecorder/docs/compare/streamrecorder-vs-streamrecorder-io/ · https://streamrecorderapp.github.io/StreamRecorder/docs/compare/streamrecorder-vs-capturegem/ · https://streamrecorderapp.github.io/StreamRecorder/docs/compare/streamrecorder-vs-vodlabs/ · https://streamrecorderapp.github.io/StreamRecorder/docs/compare/streamrecorder-vs-streamlink-yt-dlp-obs/
+- Source and releases: https://github.com/StreamRecorderApp/StreamRecorder · https://github.com/StreamRecorderApp/StreamRecorder/releases
+- Spanish: https://streamrecorderapp.github.io/StreamRecorder/es/llms.txt
+
+## Indexing
+
+- robots.txt is default-open: all crawlers, including AI search agents, may read public pages. Sitemap index: https://streamrecorderapp.github.io/StreamRecorder/sitemap-index.xml
+- Facts reviewed 29 December 2026. Platform APIs and terms can change; check the linked documentation and official terms.

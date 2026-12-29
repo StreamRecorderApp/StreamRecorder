@@ -64,8 +64,10 @@ Live, Viewer, Models, Library, Rendering, Activity, Schedule, Stats, System and 
 1. The watch loop loads enabled models and asks the platform adapter for a stream URL.
 2. If the stream is live and recordable, the engine creates a session directory under the
    temporary folder.
-3. The adapter starts ffmpeg and writes segments. The session manager tracks the task and the
-   live URL.
+3. The adapter starts capture. Standard HLS adapters download playlists and segments in worker
+   threads (with `curl_cffi` browser-like TLS where needed), validate each segment and write it to
+   the session folder; AmateurTV HLS capture uses ffmpeg. The session manager tracks the task and
+   the live URL.
 4. A watcher checks segment progress. If no new segments arrive for `stall_seconds`, the task is
    cancelled and restarted. If none arrive for `grace_period_seconds`, the stream is considered
    finished.
@@ -139,7 +141,8 @@ without notice. Keep error messages specific and log the HTTP status.
 
 - **Segments first.** Recording to segments makes crashes, stalls and preemption survivable.
 - **Copy by default.** Remuxing is fast, lossless and works everywhere. Re-encoding is opt-in.
-- **Local only.** No cloud, no account, no telemetry.
+- **Local only.** No cloud, no account and no telemetry in the app; the docs site uses cookieless
+  GoatCounter analytics.
 - **Files are the source of truth.** The library reads the recordings folder; metadata is a
   sidecar, not a database.
 - **One model list.** `models.db` is the only place models live, editable by hand or by the app.

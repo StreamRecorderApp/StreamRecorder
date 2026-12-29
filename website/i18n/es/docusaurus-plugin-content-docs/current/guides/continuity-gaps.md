@@ -1,8 +1,8 @@
 ---
-title: "Huecos de continuidad en las grabaciones: causas y cómo reducirlos"
+title: "Huecos de continuidad en grabaciones: causas y solución"
 sidebar_position: 5
 slug: /guides/continuity-gaps
-description: Entiende las líneas de hueco de continuidad en los registros de StreamRecorder, por qué se pierden fragmentos HLS, qué cierra el renderizado automáticamente y cómo conseguir grabaciones más limpias.
+description: Entiende las líneas de hueco en los registros de StreamRecorder, por qué faltan fragmentos HLS y cómo cierra el render.
 keywords:
   - hueco de continuidad en vídeo
   - segmento HLS perdido
@@ -120,3 +120,4 @@ repetidos de la CDN. Adjunta:
 - [Errores HTTP 403 y 410](/docs/guides/http-403-410)
 - [Audio y vídeo desincronizados](/docs/guides/audio-video-desync)
 - [Solución de problemas](/docs/troubleshooting)
+- [Registro de cambios](https://github.com/StreamRecorderApp/StreamRecorder/blob/main/CHANGELOG.md)

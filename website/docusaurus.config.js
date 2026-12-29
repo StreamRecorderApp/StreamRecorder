@@ -1,3 +1,6 @@
+const path = require('path');
+const { execSync } = require('child_process');
+const fs = require('fs-extra');
 const { themes } = require('prism-react-renderer');
 
 const codeTheme = {
@@ -10,10 +13,59 @@ const codeTheme = {
 };
 
 const repo = 'https://github.com/StreamRecorderApp/StreamRecorder';
+const siteBase = 'https://streamrecorderapp.github.io/StreamRecorder/';
+
+const SITEMAP_EXCLUDE =
+  /\/(search|blog\/archive|blog\/authors|blog\/tags)(\/|$)/;
+
+function gitDateFor(pathspec) {
+  try {
+    return (
+      execSync(`git log -1 --format=%cs -- ${pathspec}`, {
+        cwd: path.resolve(__dirname, '..'),
+        stdio: ['ignore', 'pipe', 'ignore'],
+      })
+        .toString()
+        .trim() || null
+    );
+  } catch {
+    return null;
+  }
+}
+
+function cleanLocalizedStatic() {
+  return {
+    name: 'clean-localized-static',
+    async postBuild({ outDir }) {
+      const resolved = path.resolve(outDir);
+      if (path.basename(resolved) === 'es') {
+        await fs.remove(path.join(resolved, 'es'));
+      }
+    },
+  };
+}
+
+function localizedSitemapItem(item) {
+  const match = item.url.match(
+    /^(https:\/\/streamrecorderapp\.github\.io\/StreamRecorder\/)(es\/)?(.*)$/,
+  );
+  if (!match) return item;
+  const [, base, esPrefix, rest] = match;
+  const enUrl = `${base}${rest}`;
+  const esUrl = `${base}es/${rest}`;
+  return {
+    ...item,
+    links: [
+      { lang: 'en', url: enUrl },
+      { lang: 'es', url: esUrl },
+      { lang: 'x-default', url: enUrl },
+    ],
+  };
+}
 
 /** @type {import('@docusaurus/types').Config} */
 const config = {
-  title: 'StreamRecorder',
+  title: 'StreamRecorderApp',
   tagline: 'Every live stream, kept.',
   favicon: 'img/icon.png',
 
@@ -31,7 +83,7 @@ const config = {
   baseUrl: '/StreamRecorder/',
   organizationName: 'StreamRecorderApp',
   projectName: 'StreamRecorder',
-  trailingSlash: false,
+  trailingSlash: true,
 
   onBrokenLinks: 'throw',
 
@@ -60,11 +112,30 @@ const config = {
           editUrl: `${repo}/edit/main/website/`,
           breadcrumbs: true,
           showLastUpdateAuthor: false,
-          showLastUpdateTime: false,
+          showLastUpdateTime: true,
+        },
+        sitemap: {
+          lastmod: 'date',
+          changefreq: null,
+          priority: null,
+          async createSitemapItems({ routes, siteConfig, defaultCreateSitemapItems }) {
+            const items = await defaultCreateSitemapItems({ routes, siteConfig });
+            const blogDate = gitDateFor('website/blog');
+            return items
+              .filter((item) => !SITEMAP_EXCLUDE.test(item.url))
+              .map((item) =>
+                localizedSitemapItem({
+                  ...item,
+                  lastmod:
+                    item.lastmod ||
+                    (/\/blog\/$/.test(item.url) ? blogDate : undefined),
+                }),
+              );
+          },
         },
         blog: {
           blogTitle: 'News',
-          blogDescription: 'Release notes and progress on StreamRecorder.',
+          blogDescription: 'Release notes and progress on StreamRecorderApp.',
           postsPerPage: 10,
           showReadingTime: true,
           blogSidebarTitle: 'All posts',
@@ -80,6 +151,7 @@ const config = {
   clientModules: [require.resolve('./src/clientModules/analytics.js')],
 
   plugins: [
+    cleanLocalizedStatic,
     [
       require.resolve('@easyops-cn/docusaurus-search-local'),
       {
@@ -106,12 +178,12 @@ const config = {
         {
           name: 'description',
           content:
-            'Documentation for StreamRecorder: an open-source live stream recorder for Chaturbate, Stripchat, AmateurTV and CamSoda, with the Ledger workspace, a nine-camera live viewer, a local library and GPU rendering.',
+            'StreamRecorderApp is a local, open-source live stream recorder for Chaturbate, Stripchat, AmateurTV and CamSoda.',
         },
         {
           name: 'keywords',
           content:
-            'StreamRecorder, live stream recorder, automatic stream recorder, record live streams, Chaturbate recorder, Stripchat recorder, AmateurTV recorder, CamSoda recorder, open source, self-hosted, local, Windows, macOS, Linux, NVENC, AMF, Quick Sync, VA-API, VideoToolbox, Tauri, Ledger, live viewer, English, Spanish',
+            'StreamRecorderApp, StreamRecorder live stream recorder, automatic stream recorder, record live streams, Chaturbate recorder, Stripchat recorder, AmateurTV recorder, CamSoda recorder, open source, self-hosted, local, Windows, macOS, Linux, NVENC, AMF, Quick Sync, VA-API, VideoToolbox, Tauri, Ledger, live viewer, English, Spanish',
         },
         {
           property: 'og:type',
@@ -119,12 +191,7 @@ const config = {
         },
         {
           property: 'og:site_name',
-          content: 'StreamRecorder',
-        },
-        {
-          property: 'og:image:alt',
-          content:
-            'StreamRecorder — open-source live stream recorder for Chaturbate, Stripchat, AmateurTV and CamSoda',
+          content: 'StreamRecorderApp',
         },
         {
           property: 'og:image:width',
@@ -134,19 +201,14 @@ const config = {
           property: 'og:image:height',
           content: '1080',
         },
-        {
-          name: 'twitter:image:alt',
-          content:
-            'StreamRecorder — open-source live stream recorder for Chaturbate, Stripchat, AmateurTV and CamSoda',
-        },
       ],
       colorMode: {
         defaultMode: 'dark',
-        disableSwitch: true,
-        respectPrefersColorScheme: false,
+        disableSwitch: false,
+        respectPrefersColorScheme: true,
       },
       navbar: {
-        title: 'StreamRecorder',
+        title: 'StreamRecorderApp',
         logo: {
           alt: '',
           src: 'img/icon.png',
@@ -154,7 +216,7 @@ const config = {
         items: [
           { to: '/docs/', label: 'Docs', position: 'left' },
           { to: '/docs/install', label: 'Install', position: 'left' },
-          { to: '/docs/troubleshooting', label: 'Troubleshooting', position: 'left' },
+          { to: '/docs/responsible-use', label: 'Responsible use', position: 'left' },
           { to: '/blog', label: 'News', position: 'left' },
           { href: repo, label: 'GitHub', position: 'right' },
           { href: `${repo}/releases`, label: 'Releases', position: 'right' },
@@ -170,9 +232,21 @@ const config = {
               { label: 'Getting started', to: '/docs/' },
               { label: 'Install', to: '/docs/install' },
               { label: 'Record live streams', to: '/record-live-streams' },
+              { label: 'Responsible use', to: '/docs/responsible-use' },
               { label: 'Configuration', to: '/docs/configuration' },
               { label: 'Troubleshooting', to: '/docs/troubleshooting' },
               { label: 'News', to: '/blog' },
+            ],
+          },
+          {
+            title: 'Trust and legal',
+            items: [
+              { label: 'About and contact', to: '/docs/about' },
+              { label: 'Privacy', to: '/docs/privacy' },
+              { label: 'Verify downloads', to: '/docs/verify' },
+              { label: 'Compare with StreamRecorder.io', to: '/docs/compare/streamrecorder-vs-streamrecorder-io' },
+              { label: 'Open source and self-hosted', to: '/docs/self-hosted' },
+              { label: 'Platform status', to: '/docs/platform-status' },
             ],
           },
           {
@@ -182,6 +256,8 @@ const config = {
               { label: 'Releases', href: `${repo}/releases` },
               { label: 'Changelog', href: `${repo}/blob/main/CHANGELOG.md` },
               { label: 'License (GPL-3.0)', href: `${repo}/blob/main/LICENSE` },
+              { label: 'Security policy', href: `${repo}/blob/main/SECURITY.md` },
+              { label: 'Issues', href: `${repo}/issues` },
             ],
           },
           {
@@ -190,11 +266,10 @@ const config = {
               { label: 'Build from source', to: '/docs/build' },
               { label: 'Architecture', to: '/docs/architecture' },
               { label: 'Contributing', to: '/docs/contributing' },
-              { label: 'Issues', href: `${repo}/issues` },
             ],
           },
         ],
-        copyright: `Copyright © ${new Date().getFullYear()} StreamRecorder. Built with Docusaurus.`,
+        copyright: `Copyright © ${new Date().getFullYear()} StreamRecorderApp. Not affiliated with StreamRecorder.io. Built with Docusaurus.`,
       },
       prism: {
         theme: codeTheme,

@@ -94,7 +94,7 @@ de los archivos y hashes de cada versión:
 
 | Gestor | Manifiesto | Instalar desde un clon |
 | --- | --- | --- |
-| winget (Windows) | `packaging/winget/` | `winget install --manifest packaging/winget/manifests/s/StreamRecorderApp/StreamRecorder/0.14.4` |
+| winget (Windows) | `packaging/winget/` | `winget install --manifest packaging/winget/manifests/s/StreamRecorderApp/StreamRecorder/0.14.8` |
 | Scoop (Windows) | `packaging/scoop/streamrecorder.json` | `scoop install packaging/scoop/streamrecorder.json` |
 | Homebrew (macOS) | `packaging/homebrew/Casks/streamrecorder.rb` | `brew install --cask packaging/homebrew/Casks/streamrecorder.rb` |
 

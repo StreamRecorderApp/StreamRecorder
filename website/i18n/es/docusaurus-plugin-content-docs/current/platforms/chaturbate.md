@@ -2,7 +2,7 @@
 title: Cómo grabar un directo de Chaturbate
 sidebar_position: 1
 slug: /record-chaturbate
-description: Graba automáticamente un directo de Chaturbate con StreamRecorder. Añade el modelo una sola vez y la aplicación graba cada emisión pública como un único MP4 con sonido.
+description: Graba automáticamente directos de Chaturbate con StreamRecorder. Añade el modelo una vez y guarda cada emisión pública en MP4.
 keywords:
   - grabar chaturbate
   - grabador de chaturbate

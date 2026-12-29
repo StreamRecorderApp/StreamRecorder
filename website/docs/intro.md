@@ -1,11 +1,12 @@
 ---
-title: Overview
+title: "StreamRecorder documentation: features, install and guides"
+sidebar_label: Overview
 sidebar_position: 1
 slug: /
-description: What StreamRecorder is, what it records, and how the pieces fit together.
+description: What StreamRecorderApp records, how the engine and desktop app fit together, and where to find install and platform guides.
 ---
 
-# StreamRecorder
+# StreamRecorder documentation
 
 StreamRecorder is a live stream recorder for **Chaturbate**, **Stripchat**, **AmateurTV** and
 **CamSoda**. It watches the models you choose, records when they are live and public, merges the
@@ -20,8 +21,9 @@ It has two parts:
 You can use the desktop app, run the engine headless, or both.
 
 :::note
-Use StreamRecorder only for content you are allowed to record. Respect the platform terms and the
-law in your country.
+**Public is not permission to record.** Use StreamRecorder only for content you are allowed to
+record, respect the platform terms and the law where you live, and read the
+[responsible recording guide](/docs/responsible-use). 18+.
 :::
 
 ## What it does
@@ -61,8 +63,9 @@ deleted room cannot be recorded.
 ## How it works
 
 1. **Watch.** The engine checks your enabled models every `check_interval_seconds`.
-2. **Record.** When a model is live, the platform adapter resolves the stream and ffmpeg writes
-   segments to the temporary folder.
+2. **Record.** When a model is live, the platform adapter resolves the stream. Standard HLS
+   rooms are downloaded in worker threads and each segment is validated and written to the
+   temporary folder; AmateurTV HLS capture uses ffmpeg.
 3. **Render.** When the stream ends (or the recorder stops), the segments are joined into an MP4
    in the recordings folder.
 4. **Organize.** The library scans that folder, creates thumbnails and lets you play, favorite,

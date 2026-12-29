@@ -3,6 +3,8 @@ import clsx from 'clsx';
 import Link from '@docusaurus/Link';
 import Head from '@docusaurus/Head';
 import Layout from '@theme/Layout';
+import LegalNotice from '@site/src/components/LegalNotice';
+import { landingStructuredData } from '@site/src/data/seo';
 import styles from './index.module.css';
 
 const REPO = 'https://github.com/StreamRecorderApp/StreamRecorder';
@@ -10,7 +12,15 @@ const REPO = 'https://github.com/StreamRecorderApp/StreamRecorder';
 const FAQ = [
   {
     q: 'Which platforms can StreamRecorder record?',
-    a: 'Chaturbate, Stripchat, AmateurTV and CamSoda. It records public live streams: no account, no cloud and no telemetry.',
+    a: 'Chaturbate, Stripchat, AmateurTV and CamSoda. It records public live streams: no account, no cloud and no telemetry in the app.',
+  },
+  {
+    q: 'Is this the same as StreamRecorder.io?',
+    a: 'No. StreamRecorderApp is an independent open-source desktop project and is not affiliated with StreamRecorder.io, a separate cloud recording service.',
+  },
+  {
+    q: 'Is it legal to record a public stream?',
+    a: 'Public access is not permission to record. Automated recording may violate platform terms and creators’ rights. Use StreamRecorderApp only for content you are allowed to record, respect each platform’s terms and the law where you live. 18+.',
   },
   {
     q: 'Where are the recordings saved?',
@@ -33,33 +43,6 @@ const FAQ = [
     a: 'Yes. StreamRecorder is open source under GPL-3.0. Installers for Windows, macOS and Linux are on GitHub Releases.',
   },
 ];
-
-const STRUCTURED_DATA = {
-  '@context': 'https://schema.org',
-  '@graph': [
-    {
-      '@type': 'SoftwareApplication',
-      name: 'StreamRecorder',
-      url: 'https://streamrecorderapp.github.io/StreamRecorder/record-live-streams',
-      downloadUrl: `${REPO}/releases/latest`,
-      applicationCategory: 'MultimediaApplication',
-      operatingSystem: 'Windows, macOS, Linux',
-      screenshot: 'https://streamrecorderapp.github.io/StreamRecorder/img/showreel-poster.jpg',
-      description:
-        'Free open-source app that automatically records public live streams from Chaturbate, Stripchat, AmateurTV and CamSoda and saves them as MP4.',
-      license: 'https://www.gnu.org/licenses/gpl-3.0.html',
-      offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
-    },
-    {
-      '@type': 'FAQPage',
-      mainEntity: FAQ.map(({ q, a }) => ({
-        '@type': 'Question',
-        name: q,
-        acceptedAnswer: { '@type': 'Answer', text: a },
-      })),
-    },
-  ],
-};
 
 const PLATFORM_ROWS = [
   ['Chaturbate', 'Public rooms, video and sound'],
@@ -104,12 +87,13 @@ function Hero() {
       <div className={styles.container}>
         <div className={styles.heroSimpleInner}>
           <div className={styles.heroCopy}>
-            <h1>Record live streams<br />automatically.</h1>
+            <p className={styles.eyebrow}>StreamRecorderApp · Automated recording</p>
+            <h1>Record Chaturbate, Stripchat, AmateurTV &amp; CamSoda</h1>
             <p className={styles.lead}>
-              StreamRecorder watches the Chaturbate, Stripchat, AmateurTV and CamSoda models
-              you follow and records them when they go live. You get clean MP4 files, a local
-              library, a nine-camera viewer and the Ledger workspace. No account, no cloud, no
-              telemetry.
+              StreamRecorder by StreamRecorderApp watches the Chaturbate, Stripchat, AmateurTV
+              and CamSoda models you follow and records them when they go live. You get clean
+              MP4 files, a local library, a nine-camera viewer and the Ledger workspace. No
+              account, no cloud and no telemetry in the app.
             </p>
             <div className={styles.actions}>
               <Link
@@ -126,7 +110,8 @@ function Hero() {
               </Link>
             </div>
             <p className={styles.heroNote}>
-              Windows, macOS and Linux. Free and open source under GPL-3.0.
+              Windows, macOS and Linux. Free and open source under GPL-3.0. Independent
+              project, not affiliated with StreamRecorder.io.
             </p>
           </div>
           <div className={styles.seoPanel}>
@@ -366,11 +351,16 @@ function LocalBand() {
           <div>
             <h2>Private by default.</h2>
             <p>
-              No account, no cloud service and no telemetry. Models, settings, logs and
-              recordings stay in folders you choose on your own machine.
+              No account, no cloud service and no telemetry in the app. Models, settings, logs
+              and recordings stay in folders you choose on your own machine. This docs site
+              uses cookieless GoatCounter analytics.
             </p>
             <Link className={styles.darkLink} to="/docs/privacy">
-              Read the privacy notes
+              Read the privacy and data-flow notes
+            </Link>
+            <br />
+            <Link className={styles.darkLink} to="/docs/verify">
+              Verify downloads
             </Link>
           </div>
           <ul className={styles.localList}>
@@ -421,6 +411,13 @@ function FaqSection() {
             </li>
           ))}
         </ul>
+        <p className={styles.relatedLinks}>
+          Read the full <Link to="/docs/responsible-use">responsible recording guide</Link>, the{' '}
+          <Link to="/docs/compare/streamrecorder-vs-streamrecorder-io">
+            factual comparison with StreamRecorder.io
+          </Link>{' '}
+          and <Link to="/docs/privacy">privacy and data flow</Link>.
+        </p>
       </div>
     </section>
   );
@@ -430,10 +427,12 @@ export default function RecordLiveStreams() {
   return (
     <Layout
       title="Record Chaturbate, Stripchat, AmateurTV & CamSoda"
-      description="Free open-source app that automatically records public streams from Chaturbate, Stripchat, AmateurTV and CamSoda as MP4 files in a local library."
+      description="Free, open-source app that records public Chaturbate, Stripchat, AmateurTV and CamSoda live streams into MP4 files in a local library."
     >
       <Head>
-        <script type="application/ld+json">{JSON.stringify(STRUCTURED_DATA)}</script>
+        <script type="application/ld+json">
+          {JSON.stringify(landingStructuredData('en', FAQ))}
+        </script>
       </Head>
       <Hero />
       <main>
@@ -443,12 +442,17 @@ export default function RecordLiveStreams() {
         <RunAnywhereSection />
         <LocalBand />
         <FaqSection />
+        <section className={styles.legalSection}>
+          <div className={styles.container}>
+            <LegalNotice locale="en" />
+          </div>
+        </section>
         <section className={styles.section}>
           <div className={styles.container}>
             <div className={styles.closeInner}>
               <div>
                 <h2>Install it, add a model, press start.</h2>
-                <p>Windows, macOS and Linux. No account, no cloud, no telemetry.</p>
+                <p>Windows, macOS and Linux. No account, no cloud and no telemetry in the app.</p>
               </div>
               <div className={styles.closeActions}>
                 <Link

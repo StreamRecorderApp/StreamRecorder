@@ -2,7 +2,7 @@
 title: Cómo grabar un directo de Stripchat
 sidebar_position: 2
 slug: /record-stripchat
-description: Graba automáticamente un directo de Stripchat con StreamRecorder. Añade la sala una vez y obtén un MP4 por cada emisión pública, con selección de calidad y reconexión automática.
+description: Graba directos de Stripchat con StreamRecorder. Añade la sala una vez y obtén un MP4 por emisión pública con reconexión.
 keywords:
   - grabar stripchat
   - grabador de stripchat

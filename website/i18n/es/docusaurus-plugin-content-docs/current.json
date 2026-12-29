@@ -19,6 +19,14 @@
     "message": "Guías prácticas",
     "description": "The label for category 'Guides' in sidebar 'docs'"
   },
+  "sidebar.docs.category.Compare and alternatives": {
+    "message": "Comparativas y alternativas",
+    "description": "The label for category 'Compare and alternatives' in sidebar 'docs'"
+  },
+  "sidebar.docs.category.Trust and project": {
+    "message": "Confianza y proyecto",
+    "description": "The label for category 'Trust and project' in sidebar 'docs'"
+  },
   "sidebar.docs.category.Reference": {
     "message": "Referencia",
     "description": "The label for category 'Reference' in sidebar 'docs'"

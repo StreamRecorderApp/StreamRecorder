@@ -1,0 +1,42 @@
+# StreamRecorderApp
+
+> StreamRecorderApp desarrolla StreamRecorder, una aplicación de escritorio local y open source (GPL-3.0) que vigila una lista de modelos en Chaturbate, Stripchat, AmateurTV y CamSoda y graba automáticamente directos públicos en tu disco.
+
+## Hechos canónicos
+
+- Producto: StreamRecorder. Proyecto y entidad: StreamRecorderApp. Repositorio: https://github.com/StreamRecorderApp/StreamRecorder
+- No está afiliado a StreamRecorder.io, un servicio de grabación en la nube distinto. Comparativa: https://streamrecorderapp.github.io/StreamRecorder/es/docs/compare/streamrecorder-vs-streamrecorder-io/
+- Plataformas: Chaturbate, Stripchat, AmateurTV, CamSoda. Solo salas públicas.
+- Las salas privadas, con contraseña, de pago por ticket, spy, bloqueadas geográficamente, eliminadas o de pago no se pueden grabar. La app no elude DRM, cuentas ni pagos y no ofrece proxy de salas privadas.
+- Gratis y open source bajo GPL-3.0. Un único plan: 0 USD. Sin cuenta, suscripción, nube, archivo remoto ni mercado. Precios: https://streamrecorderapp.github.io/StreamRecorder/es/pricing.md
+- La aplicación no tiene telemetría. Esta web de documentación usa GoatCounter sin cookies (páginas vistas y eventos de descarga agregados; sin cookies ni almacenamiento de IP). Detalles: https://streamrecorderapp.github.io/StreamRecorder/es/docs/privacy/
+- Windows, macOS y Linux, con motor sin interfaz y opción Docker para autoalojarlo.
+- Pipeline: las salas HLS estándar se descargan en hilos con una sesión HTTP con huella de navegador (`curl_cffi` cuando hace falta), cada segmento se valida y escribe en disco; ffmpeg se encarga de la captura HLS de AmateurTV, el remux y la recodificación. El modo copia/remux es sin pérdida por defecto; la recodificación GPU opcional admite NVENC, AMD AMF, Intel Quick Sync, VA-API y VideoToolbox con alternativa CPU.
+- Funciones: lista de seguimiento, visor de nueve cámaras, espacio Ledger, biblioteca local de MP4 con clips/etiquetas/listas, programación, estadísticas, limpieza e interfaz en inglés y español.
+
+## Uso responsable
+
+- Que sea público no significa permiso para grabar. La grabación automatizada puede incumplir términos de plataformas y derechos de creadoras.
+- 18+. Usa StreamRecorderApp solo con contenido que tengas permiso para grabar, respeta los términos oficiales de cada plataforma y la ley de tu país. Esto no es asesoramiento jurídico.
+- Términos oficiales: Chaturbate https://chaturbate.com/terms/ · Stripchat https://stripchat.com/terms · CamSoda https://www.camsoda.com/help/safety-security · Amateur.tv https://es.amateur.tv/web/conditions
+- Guía de uso responsable: https://streamrecorderapp.github.io/StreamRecorder/es/docs/responsible-use/
+
+## Enlaces clave
+
+- Inicio: https://streamrecorderapp.github.io/StreamRecorder/es/
+- Documentación: https://streamrecorderapp.github.io/StreamRecorder/es/docs/
+- Instalación: https://streamrecorderapp.github.io/StreamRecorder/es/docs/install/
+- Grabar directos: https://streamrecorderapp.github.io/StreamRecorder/es/record-live-streams/
+- Privacidad y flujo de datos: https://streamrecorderapp.github.io/StreamRecorder/es/docs/privacy/
+- Verificar descargas: https://streamrecorderapp.github.io/StreamRecorder/es/docs/verify/
+- Open source y autoalojado: https://streamrecorderapp.github.io/StreamRecorder/es/docs/self-hosted/
+- Estado de plataformas: https://streamrecorderapp.github.io/StreamRecorder/es/docs/platform-status/
+- Acerca de y contacto: https://streamrecorderapp.github.io/StreamRecorder/es/docs/about/
+- Comparativas: https://streamrecorderapp.github.io/StreamRecorder/es/docs/compare/streamrecorder-vs-streamrecorder-io/ · https://streamrecorderapp.github.io/StreamRecorder/es/docs/compare/streamrecorder-vs-capturegem/ · https://streamrecorderapp.github.io/StreamRecorder/es/docs/compare/streamrecorder-vs-vodlabs/ · https://streamrecorderapp.github.io/StreamRecorder/es/docs/compare/streamrecorder-vs-streamlink-yt-dlp-obs/
+- Código y versiones: https://github.com/StreamRecorderApp/StreamRecorder · https://github.com/StreamRecorderApp/StreamRecorder/releases
+- Inglés: https://streamrecorderapp.github.io/StreamRecorder/llms.txt
+
+## Indexación
+
+- robots.txt es abierto por defecto: todos los rastreadores, incluidos agentes de búsqueda con IA, pueden leer las páginas públicas. Índice de sitemaps: https://streamrecorderapp.github.io/StreamRecorder/sitemap-index.xml
+- Hechos revisados el 29 de diciembre de 2026. Las API y términos de las plataformas pueden cambiar; consulta la documentación enlazada y los términos oficiales.

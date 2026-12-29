@@ -1,5 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://streamrecorderapp.github.io/StreamRecorder/sitemap.xml
-Sitemap: https://streamrecorderapp.github.io/StreamRecorder/es/sitemap.xml
+Sitemap: https://streamrecorderapp.github.io/StreamRecorder/sitemap-index.xml

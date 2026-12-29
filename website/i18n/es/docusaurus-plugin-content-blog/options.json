@@ -4,7 +4,7 @@
     "description": "The title for the blog used in SEO"
   },
   "description": {
-    "message": "Notas de versión y avances de StreamRecorder.",
+    "message": "Notas de versión y avances de StreamRecorderApp.",
     "description": "The description for the blog used in SEO"
   },
   "sidebar.title": {

@@ -1,8 +1,8 @@
 ---
-title: "Cómo usar el visor en directo: hasta nueve cámaras, audio y atajos"
+title: "Cómo usar el visor en directo: nueve cámaras y atajos"
 sidebar_position: 3
 slug: /guides/live-viewer
-description: Abre el visor en directo de StreamRecorder, mira hasta nueve emisiones en una cuadrícula, ordena las cámaras, enruta el audio, elige la calidad y arregla casillas en negro.
+description: Abre el visor de StreamRecorder, mira hasta nueve emisiones en cuadrícula, ordena cámaras, enruta audio y elige calidad.
 keywords:
   - visor en directo StreamRecorder
   - ver varios directos en cuadrícula
