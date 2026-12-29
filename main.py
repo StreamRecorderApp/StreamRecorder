@@ -192,15 +192,9 @@ async def record_worker(
         session_mgr.session_started.pop(key, None)
         session_mgr.live_urls.pop(key, None)
         session_mgr.recently_ended[key] = time.time()
-        # Si la emisión sigue en directo (p. ej. caducó el token), se vuelve a comprobar
-        # en cuanto haya turno en su plataforma para reabrirla sin esperar al backoff.
-        session_mgr.check_backoff.pop(key, None)
-        session_mgr.check_failures.pop(key, None)
         getattr(platform_connector, "media_urls", {}).pop(formatted_name, None)
         getattr(platform_connector, "media_variants", {}).pop(formatted_name, None)
         getattr(platform_connector, "media_secrets", {}).pop(formatted_name, None)
-        # Volver a comprobar ya los canales: si sigue en directo se reabre sin esperar al intervalo
-        session_mgr.wake_event.set()
 
     # El barrido de miles de fragmentos va en otro hilo: hacerlo aquí congelaba el motor
     # varios segundos y abría huecos en todas las grabaciones a la vez.
@@ -213,6 +207,10 @@ async def record_worker(
         outcome = str(outcomes.pop(formatted_name, "") or "")
 
     if valid_count and video_count:
+        # Sesión real: al terminar (o cortar por atasco) se puede volver a comprobar pronto.
+        session_mgr.check_backoff.pop(key, None)
+        session_mgr.check_failures.pop(key, None)
+        session_mgr.master_failures.pop(key, None)
         print(i18n.tr("[>] Captura finalizada ({n} segs) -> Cola de render: {name}",
                       n=valid_count, name=formatted_name))
         await session_mgr.enqueue_render(session_dir, formatted_name)
@@ -223,12 +221,27 @@ async def record_worker(
         print(i18n.tr("[i] {name}: el enlace de la emisión había caducado; se reintentará con uno nuevo en unos segundos",
                       name=formatted_name))
         await asyncio.to_thread(shutil.rmtree, session_dir, ignore_errors=True)
+    elif outcome == "master_not_found":
+        # La lista maestra devuelve 404/410: la página puede tardar en reflejar el fin del
+        # directo. Backoff creciente por modelo (30, 60, 120, 240, 300 s) para no entrar
+        # en un bucle de sesiones nuevas cada 5 s.
+        tries = session_mgr.master_failures.get(key, 0) + 1
+        session_mgr.master_failures[key] = tries
+        delay = min(300.0, 30.0 * (2 ** min(tries - 1, 4)))
+        session_mgr.check_backoff[key] = time.time() + delay
+        print(i18n.tr("[i] {name}: la lista de emisión devolvió HTTP 404; se reintentará en {secs} s",
+                      name=formatted_name, secs=int(delay)))
+        await asyncio.to_thread(shutil.rmtree, session_dir, ignore_errors=True)
     else:
         # Nada grabado: no reintentar en bucle (CDN que rechaza...); se da un respiro al
         # modelo y se vuelve a probar en unos minutos.
         session_mgr.check_backoff[key] = time.time() + 120
         print(i18n.tr("[i] Sin segmentos reales en {name}, limpiando temporal.", name=formatted_name))
         await asyncio.to_thread(shutil.rmtree, session_dir, ignore_errors=True)
+
+    # Despertar DESPUÉS de fijar el backoff: así el bucle no crea otra sesión en la carrera
+    # entre el final de una grabación y el cálculo de segmentos/backoff.
+    session_mgr.wake_event.set()
 
 
 def interleave_platforms(models: list[dict]) -> list[dict]:

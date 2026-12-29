@@ -126,6 +126,48 @@ def test_record_worker_reintenta_pronto_si_el_enlace_caduco(data_dir):
     asyncio.run(scenario())
 
 
+def test_record_worker_master_404_aplica_backoff_creciente(data_dir):
+    import time
+    from pathlib import Path
+
+    async def scenario():
+        render_queue = asyncio.Queue()
+        mgr = SessionManager(render_queue)
+        cm = ConfigManager(data_dir / "config.yaml")
+        cm.data["paths"]["temp_dir"] = str(data_dir / "temp")
+
+        class FakeConnector:
+            headers = {}
+            media_urls = {}
+            media_variants = {}
+            media_secrets = {}
+            record_outcomes = {}
+
+            async def record_stream(self, stream_url, session_dir, stop_event=None):
+                self.record_outcomes[Path(session_dir).name] = "master_not_found"
+                return session_dir
+
+        connector = FakeConnector()
+        key = "stripchat::modelo"
+        delays = []
+        for expected in (30.0, 60.0):
+            t0 = time.time()
+            await record_worker(
+                connector, {"username": "Modelo", "platform": "Stripchat"},
+                "http://live", cm, mgr, mgr.record_stop_event,
+            )
+            backoff = mgr.check_backoff[key]
+            delays.append(backoff - t0)
+            assert expected - 5.0 <= delays[-1] <= expected + 8.0
+            assert mgr.wake_event.is_set()
+            assert connector.record_outcomes == {}
+            assert not any(Path(cm.data["paths"]["temp_dir"]).glob("Modelo-Stripchat-*"))
+        assert delays[1] > delays[0] + 20.0
+        assert mgr.master_failures[key] == 2
+
+    asyncio.run(scenario())
+
+
 def test_record_worker_no_renderiza_sesion_solo_audio(data_dir):
     import asyncio
     from pathlib import Path

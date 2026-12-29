@@ -33,6 +33,7 @@ class SessionManager:
         self.unrecordable: dict[str, str] = {}        # clave -> motivo (en directo pero no grabable)
         self.check_backoff: dict[str, float] = {}     # clave -> no comprobar antes de esta hora
         self.check_failures: dict[str, int] = {}      # comprobaciones seguidas sin directo
+        self.master_failures: dict[str, int] = {}     # clave -> 404/410 seguidos de la lista maestra
         self.transient_warned: dict[str, float] = {}   # modelo -> última vez que se avisó de un fallo pasajero
         self.platform_cooldown: dict[str, float] = {}  # plataforma -> no consultar antes de esta hora
         self.waiting_limit: set[str] = set()          # en directo pero sin hueco (límite de grabaciones)

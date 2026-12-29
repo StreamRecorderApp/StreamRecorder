@@ -505,6 +505,7 @@
   "[i] Revisión de vídeos basura: {found} de {total}.": "[i] Junk video scan: {found} of {total}.",
   "[i] Sin segmentos reales en {name}, limpiando temporal.": "[i] No real segments for {name}, cleaning up temporary files.",
   "[i] {name}: el enlace de la emisión había caducado; se reintentará con uno nuevo en unos segundos": "[i] {name}: the stream link had expired; retrying with a fresh one in a few seconds",
+  "[i] {name}: la lista de emisión devolvió HTTP 404; se reintentará en {secs} s": "[i] {name}: the stream playlist returned HTTP 404; retrying in {secs} s",
   "[i] Unión de {name} interrumpida al cerrar; se repetirá al abrir.": "[i] Merge of {name} interrupted on shutdown; it will be retried on next start.",
   "[i] Ver en directo: no se pudo pedir un enlace nuevo para {user} ({exc}); se usa el de la grabación": "[i] Watch live: could not request a fresh link for {user} ({exc}); using the recording's link",
   "[i] Visor en directo ({label}): {slot} vuelve a responder tras {fails} fallo(s)": "[i] Live viewer ({label}): {slot} responds again after {fails} failure(s)",

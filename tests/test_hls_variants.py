@@ -23,6 +23,63 @@ def _platform() -> BasePlatform:
     return _Fake()
 
 
+def test_master_404_se_marca_como_master_not_found(tmp_path):
+    import asyncio
+    from platforms.base import BasePlatform
+
+    class Plat(BasePlatform):
+        def __init__(self):
+            self.headers = {}
+            self.settings = {"grace_period_seconds": 0.1, "segment_poll_seconds": 0.01}
+            self.media_urls = {}
+            self.media_variants = {}
+            self.media_secrets = {}
+            self.record_outcomes = {}
+            self.last_resolve_ok = True
+            self.last_master_variants = []
+
+        async def get_stream_url(self, username):
+            return None
+
+        async def _media_fetch(self, url, headers=None, timeout=20):
+            return 404, "text/plain", b""
+
+    plat = Plat()
+    session = tmp_path / "Modelo-Stripchat-2026-12-29T00_14_59+01_00"
+    asyncio.run(plat.record_stream("https://edge.example/master.m3u8", session))
+
+    assert plat.record_outcomes[session.name] == "master_not_found"
+    assert plat.media_variants == {}
+
+
+def test_master_403_sigue_siendo_link_expired(tmp_path):
+    import asyncio
+    from platforms.base import BasePlatform
+
+    class Plat(BasePlatform):
+        def __init__(self):
+            self.headers = {}
+            self.settings = {"grace_period_seconds": 0.1, "segment_poll_seconds": 0.01}
+            self.media_urls = {}
+            self.media_variants = {}
+            self.media_secrets = {}
+            self.record_outcomes = {}
+            self.last_resolve_ok = True
+            self.last_master_variants = []
+
+        async def get_stream_url(self, username):
+            return None
+
+        async def _media_fetch(self, url, headers=None, timeout=20):
+            return 403, "text/plain", b""
+
+    plat = Plat()
+    session = tmp_path / "Modelo-Chaturbate-2026-12-29T00_14_59+01_00"
+    asyncio.run(plat.record_stream("https://edge.example/master.m3u8", session))
+
+    assert plat.record_outcomes[session.name] == "link_expired"
+
+
 def test_variants_sorted_and_resolved():
     variants, audio = _platform()._parse_stream_variants("https://cdn.example/master.m3u8", MASTER)
     assert [v["height"] for v in variants] == [720, 720, 360]

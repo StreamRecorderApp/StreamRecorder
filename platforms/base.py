@@ -389,6 +389,7 @@ class PlaylistResolution:
     ok: bool
     expired: bool = False
     mouflon_secret: str | None = None
+    http_status: int = 0
 
     def __iter__(self):
         # Compatibilidad con `url, audio = await _resolve_playlists(...)`.
@@ -748,14 +749,18 @@ class BasePlatform(ABC):
         variants_found: list[dict] = []
         expired = False
         secret: str | None = None
+        http_status = 0
 
         def _result(video_url: str, audio_url: str | None = None, ok: bool = True) -> PlaylistResolution:
-            res = PlaylistResolution(video_url, audio_url, list(variants_found), ok, expired, secret)
+            res = PlaylistResolution(
+                video_url, audio_url, list(variants_found), ok, expired, secret, http_status
+            )
             if out_variants is not None and ok:
                 out_variants.extend(res.variants)
             if out_result is not None:
                 out_result["ok"] = ok
                 out_result["expired"] = expired
+                out_result["http_status"] = http_status
             return res
 
         self.last_master_variants = []
@@ -770,6 +775,7 @@ class BasePlatform(ABC):
 
             try:
                 status, _, body = await self._media_fetch(master_url, headers, timeout=15)
+                http_status = status
                 if status != 200:
                     expired = status in EXPIRED_PLAYLIST_STATUSES
                     print(i18n.tr("[!] Error HTTP {status} al solicitar master playlist: {url}",
@@ -1600,7 +1606,12 @@ class BasePlatform(ABC):
             secrets.pop(session_name, None)
         resolved_ok = resolution.ok
         if not resolved_ok and not variants:
-            if resolution.expired:
+            if resolution.http_status in (404, 410):
+                # Un 404/410 de la lista maestra no es un enlace de un solo uso caducado:
+                # suele ser una emisión terminada/privada o un CDN que ya no la sirve.
+                # El motor aplica un backoff creciente para no crear una sesión cada 5 s.
+                outcomes[session_name] = "master_not_found"
+            elif resolution.expired:
                 outcomes[session_name] = "link_expired"
             # El enlace ya no vale (token de un solo uso o caducado): no insistir con la misma
             # URL. El motor dará un respiro al modelo y lo reintentará más tarde.
