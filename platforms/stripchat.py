@@ -10,6 +10,7 @@ from .base import BasePlatform, RateLimited, TransientPlatformError, _HostThrott
 class StripchatPlatform(BasePlatform):
     name = "Stripchat"
     api_host = "es.stripchat.com"
+    refresh_master_variants = True
 
     def __init__(self, session: aiohttp.ClientSession, settings: dict[str, Any] | None = None):
         super().__init__(session, settings or {})

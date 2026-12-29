@@ -403,6 +403,14 @@ class BasePlatform(ABC):
     api_min_interval: float = 0.0  # segundos mínimos entre consultas a la API de la plataforma
     # ¿Las listas y segmentos solo se pueden pedir con la huella TLS de un navegador?
     media_needs_browser_tls: bool = False
+    # Stripchat puede devolver una lista maestra reducida al inicio y añadir la fuente
+    # después (o variar entre edges). Si está activo, se refresca el master y, si aparece
+    # una calidad mejor dentro de la ventana inicial, se reinicia la captura.
+    refresh_master_variants: bool = False
+    master_refresh_first_delay: float = 3.0
+    master_refresh_fast_interval: float = 10.0
+    master_refresh_slow_interval: float = 120.0
+    master_upgrade_window: float = 25.0
 
     def __init__(self, session: aiohttp.ClientSession, settings: dict):
         self.session = session
@@ -431,6 +439,9 @@ class BasePlatform(ABC):
         self.last_resolve_ok: bool = True
         self.record_outcomes: dict[str, str] = {}
         self.media_secrets: dict[str, str] = {}
+        # master_url -> (marca monotónica, resolución) para que la sesión nueva herede la
+        # variante superior recién descubierta sin volver a depender del edge anterior.
+        self.master_upgrade_hints: dict[str, tuple[float, PlaylistResolution]] = {}
 
     def _remember_viewers(self, username: str, data: object) -> None:
         """Guarda los espectadores si la respuesta de la plataforma los incluye."""
@@ -712,6 +723,25 @@ class BasePlatform(ABC):
         # cuando la lista no trae RESOLUTION.
         variants.sort(key=lambda v: (v["height"] or 0, v["width"] or 0, v["bandwidth"]), reverse=True)
         return variants, audio_groups
+
+    @staticmethod
+    def _variant_quality_key(variant: dict, quality: str) -> tuple:
+        h = variant.get("height") or 0
+        w = variant.get("width") or 0
+        bw = variant.get("bandwidth") or 0
+        if str(quality or "").strip().lower() == "bitrate":
+            return (bw, h, w)
+        return (h, w, bw)
+
+    def _variant_is_better(self, new: dict | None, current: dict | None, quality: str) -> bool:
+        if not new:
+            return False
+        if not current:
+            return True
+        try:
+            return self._variant_quality_key(new, quality) > self._variant_quality_key(current, quality)
+        except (TypeError, ValueError):
+            return False
 
     @staticmethod
     def _quality_order(variants: list[dict], quality: str) -> list[dict]:
@@ -1584,7 +1614,17 @@ class BasePlatform(ABC):
         audio_dir = session_dir / "audio"
         video_dir.mkdir(parents=True, exist_ok=True)
 
-        resolution = await self._resolve_playlists(stream_url)
+        resolution: PlaylistResolution | None = None
+        if self.refresh_master_variants:
+            hints = getattr(self, "master_upgrade_hints", None)
+            if hints is None:
+                hints = {}
+                self.master_upgrade_hints = hints
+            hint = hints.pop(stream_url, None)
+            if hint is not None and time.monotonic() - hint[0] <= 30.0:
+                resolution = hint[1]
+        if resolution is None:
+            resolution = await self._resolve_playlists(stream_url)
         variants: list[dict] = list(resolution.variants)
         video_playlist_url = resolution.video_url
         audio_playlist_url = resolution.audio_url
@@ -1674,8 +1714,66 @@ class BasePlatform(ABC):
                         except OSError:
                             pass
 
+        upgrade_event = asyncio.Event()
+        upgrade_result: dict = {}
+        active_variant: dict = {"v": attempts[0] if attempts else None}
+        refresh_stop = asyncio.Event()
+        refresh_task: asyncio.Task | None = None
+
+        async def _master_refresh_loop() -> None:
+            loop = asyncio.get_running_loop()
+            started = loop.time()
+            delay = max(0.01, float(getattr(self, "master_refresh_first_delay", 3.0)))
+            fast = max(0.01, float(getattr(self, "master_refresh_fast_interval", 10.0)))
+            slow = max(fast, float(getattr(self, "master_refresh_slow_interval", 120.0)))
+            window = max(0.0, float(getattr(self, "master_upgrade_window", 25.0)))
+            while not refresh_stop.is_set():
+                try:
+                    await asyncio.wait_for(refresh_stop.wait(), timeout=delay)
+                    return
+                except asyncio.TimeoutError:
+                    pass
+                res = await self._resolve_playlists(stream_url)
+                if refresh_stop.is_set():
+                    return
+                if not res.ok or not res.variants:
+                    delay = fast if (loop.time() - started) < window else slow
+                    continue
+                self.media_variants[session_name] = list(res.variants)
+                ordered = self._quality_order(res.variants, quality_setting)
+                best = ordered[0] if ordered else None
+                current = active_variant.get("v") or {}
+                if self._variant_is_better(best, current, quality_setting):
+                    cur_audio = (current.get("audio_url")
+                                 if "audio_url" in current else audio_playlist_url)
+                    new_audio = best.get("audio_url") if best else None
+                    if (new_audio or None) == (cur_audio or None):
+                        self.media_urls[session_name] = (best["url"], new_audio)
+                        if (loop.time() - started) <= window:
+                            upgrade_result["resolution"] = res
+                            upgrade_result["variant"] = best
+                            upgrade_event.set()
+                            return
+                        delay = slow
+                        continue
+                self.media_urls[session_name] = (res.video_url, res.audio_url)
+                delay = fast if (loop.time() - started) < window else slow
+
+        initial_best = self._quality_order(variants, quality_setting)
+        initial_height = initial_best[0].get("height") if initial_best else None
+        # Solo merece la pena refrescar si el arranque no ha encontrado ya una calidad alta;
+        # así no se multiplican peticiones al master en grabaciones que ya van en 960p+.
+        should_refresh = (
+            self.refresh_master_variants
+            and bool(attempts)
+            and (not variants or not initial_height or initial_height <= 720)
+        )
+        upgraded_session = False
         try:
+            if should_refresh:
+                refresh_task = asyncio.create_task(_master_refresh_loop())
             for i, variant in enumerate(attempts):
+                active_variant["v"] = variant
                 expected = ((variant["width"], variant["height"])
                             if variant.get("width") and variant.get("height") else None)
                 variant_audio_url = (
@@ -1711,26 +1809,50 @@ class BasePlatform(ABC):
 
                 segs = 0
                 audio_ended_early = False
-                while True:
-                    wait_for_tasks = {video_task}
-                    if audio_task is not None:
-                        wait_for_tasks.add(audio_task)
-                    done, _ = await asyncio.wait(wait_for_tasks, return_when=asyncio.FIRST_COMPLETED)
-                    if video_task in done:
-                        segs = video_task.result()
-                        break
-                    if audio_task is not None and audio_task in done:
-                        audio_task.result()  # consume resultado/errores
-                        if stop_event is not None and stop_event.is_set():
+                upgraded = False
+                upgrade_wait = asyncio.create_task(upgrade_event.wait()) if refresh_task else None
+                try:
+                    while True:
+                        wait_for_tasks = {video_task}
+                        if audio_task is not None:
+                            wait_for_tasks.add(audio_task)
+                        if upgrade_wait is not None:
+                            wait_for_tasks.add(upgrade_wait)
+                        done, _ = await asyncio.wait(wait_for_tasks, return_when=asyncio.FIRST_COMPLETED)
+                        if upgrade_wait is not None and upgrade_wait in done:
+                            upgraded = True
+                            break
+                        if video_task in done:
+                            segs = video_task.result()
+                            break
+                        if audio_task is not None and audio_task in done:
+                            audio_task.result()  # consume resultado/errores
+                            if stop_event is not None and stop_event.is_set():
+                                video_task.cancel()
+                                await asyncio.gather(video_task, return_exceptions=True)
+                                video_task = None
+                                break
+                            audio_ended_early = True
                             video_task.cancel()
                             await asyncio.gather(video_task, return_exceptions=True)
                             video_task = None
                             break
-                        audio_ended_early = True
-                        video_task.cancel()
-                        await asyncio.gather(video_task, return_exceptions=True)
-                        video_task = None
-                        break
+                finally:
+                    if upgrade_wait is not None and not upgrade_wait.done():
+                        upgrade_wait.cancel()
+                        await asyncio.gather(upgrade_wait, return_exceptions=True)
+
+                if upgraded:
+                    upgraded_session = True
+                    for t in (video_task, audio_task):
+                        if t is not None and not t.done():
+                            t.cancel()
+                    pending = [t for t in (video_task, audio_task) if t is not None]
+                    if pending:
+                        await asyncio.gather(*pending, return_exceptions=True)
+                    video_task = None
+                    audio_task = None
+                    break
 
                 if audio_ended_early:
                     # El audio terminó antes que el vídeo: se corta la sesión para renovar
@@ -1783,6 +1905,17 @@ class BasePlatform(ABC):
                     print(i18n.tr("[!] {session}: esa variante no dio segmentos; se prueba {quality}",
                                   session=session_name, quality=nxt_q))
 
+            if upgraded_session:
+                selected_variant = None
+                if "resolution" in upgrade_result:
+                    hints = getattr(self, "master_upgrade_hints", None)
+                    if hints is None:
+                        hints = {}
+                        self.master_upgrade_hints = hints
+                    hints[stream_url] = (time.monotonic(), upgrade_result["resolution"])
+                outcomes[session_name] = "variant_upgraded"
+                print(i18n.tr("[i] {session}: hay una calidad mejor disponible; se reinicia la captura para grabarla",
+                              session=session_name))
             if selected_variant is not None:
                 self.media_urls[session_name] = (selected_variant["url"], selected_audio_url)
             if audio_task is not None and not audio_task.done():
@@ -1793,7 +1926,10 @@ class BasePlatform(ABC):
                     audio_task.cancel()
                 await asyncio.gather(audio_task, return_exceptions=True)
         finally:
-            children = [t for t in (video_task, audio_task) if t is not None]
+            refresh_stop.set()
+            if refresh_task is not None and not refresh_task.done():
+                refresh_task.cancel()
+            children = [t for t in (video_task, audio_task, refresh_task) if t is not None]
             for t in children:
                 if not t.done():
                     t.cancel()

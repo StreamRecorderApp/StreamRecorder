@@ -206,7 +206,13 @@ async def record_worker(
     if isinstance(outcomes, dict):
         outcome = str(outcomes.pop(formatted_name, "") or "")
 
-    if valid_count and video_count:
+    if outcome == "variant_upgraded":
+        # El master de la plataforma ofreció una variante mejor al poco de empezar: se
+        # descarta este arranque de baja calidad y se reintenta enseguida con la superior
+        # (guardada como hint en el conector), sin dejar un clip corto duplicado.
+        session_mgr.check_backoff[key] = time.time() + 1.0
+        await asyncio.to_thread(shutil.rmtree, session_dir, ignore_errors=True)
+    elif valid_count and video_count:
         # Sesión real: al terminar (o cortar por atasco) se puede volver a comprobar pronto.
         session_mgr.check_backoff.pop(key, None)
         session_mgr.check_failures.pop(key, None)

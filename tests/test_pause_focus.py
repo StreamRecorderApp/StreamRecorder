@@ -168,6 +168,46 @@ def test_record_worker_master_404_aplica_backoff_creciente(data_dir):
     asyncio.run(scenario())
 
 
+def test_record_worker_descarta_captura_si_aparece_calidad_superior(data_dir):
+    import time
+    from pathlib import Path
+
+    async def scenario():
+        render_queue = asyncio.Queue()
+        mgr = SessionManager(render_queue)
+        cm = ConfigManager(data_dir / "config.yaml")
+        cm.data["paths"]["temp_dir"] = str(data_dir / "temp")
+
+        class FakeConnector:
+            headers = {}
+            media_urls = {}
+            media_variants = {}
+            media_secrets = {}
+            record_outcomes = {}
+
+            async def record_stream(self, stream_url, session_dir, stop_event=None):
+                video = Path(session_dir) / "video"
+                video.mkdir(parents=True, exist_ok=True)
+                (video / "000001.mp4").write_bytes(b"low")
+                self.record_outcomes[Path(session_dir).name] = "variant_upgraded"
+                return session_dir
+
+        connector = FakeConnector()
+        t0 = time.time()
+        await record_worker(
+            connector, {"username": "Modelo", "platform": "Stripchat"},
+            "http://live", cm, mgr, mgr.record_stop_event,
+        )
+        assert render_queue.empty()
+        backoff = mgr.check_backoff["stripchat::modelo"]
+        assert t0 + 0.5 <= backoff <= time.time() + 3.0
+        assert connector.record_outcomes == {}
+        assert mgr.wake_event.is_set()
+        assert not any(Path(cm.data["paths"]["temp_dir"]).glob("Modelo-Stripchat-*"))
+
+    asyncio.run(scenario())
+
+
 def test_record_worker_no_renderiza_sesion_solo_audio(data_dir):
     import asyncio
     from pathlib import Path
