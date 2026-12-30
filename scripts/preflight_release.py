@@ -2,6 +2,7 @@
 """Comprueba que una etiqueta de release es coherente antes de publicarla.
 
 Valida la versión en los ficheros de la app, la sección del CHANGELOG y las notas bilingües.
+La etiqueta es la versión sin prefijo `v` (p. ej. `0.15.0` o `0.15.0-beta.10`).
 Uso: python scripts/preflight_release.py 0.15.0-beta.10
 """
 from __future__ import annotations
@@ -13,6 +14,7 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
+# Sin prefijo `v`: la etiqueta debe coincidir con la versión de los ficheros de la app.
 TAG_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$")
 _TOKEN_RE = re.compile(r"[a-z0-9_]+")
 _STOPWORDS = frozenset(
@@ -84,7 +86,10 @@ def _read_json(path: Path) -> object:
 def check_release(root: Path, tag: str) -> list[str]:
     errors: list[str] = []
     if not TAG_RE.match(tag):
-        errors.append(f"tag con formato no válido: {tag!r}")
+        errors.append(
+            f"tag con formato no válido: {tag!r} "
+            "(se espera X.Y.Z o X.Y.Z-prerelease, sin prefijo v)"
+        )
     tauri = _read_json(root / "app/src-tauri/tauri.conf.json")
     tauri_version = tauri.get("version") if isinstance(tauri, dict) else None
     if tauri_version != tag:

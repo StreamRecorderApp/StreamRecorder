@@ -1,7 +1,12 @@
 import json
 from pathlib import Path
 
+import yaml
+
 from scripts import preflight_release
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOWS = ROOT / ".github" / "workflows"
 
 
 def _tree(tmp_path: Path, version: str = "1.2.3") -> Path:
@@ -71,3 +76,53 @@ def test_preflight_exige_firma_con_version_en_el_updater(tmp_path):
     cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
     errors = preflight_release.check_release(root, "1.2.3")
     assert any("requireSignedVersion" in e for e in errors)
+
+
+def test_build_workflow_y_preflight_usan_el_mismo_formato_de_tag(tmp_path):
+    build_text = (WORKFLOWS / "build.yml").read_text(encoding="utf-8")
+    build = yaml.safe_load(build_text)
+    triggers = build.get("on", build.get(True))
+    assert triggers["push"]["tags"] == ["[0-9]*"]
+    assert "v*" not in build_text
+
+    root = _tree(tmp_path)
+    assert preflight_release.check_release(root, "1.2.3") == []
+    errors = preflight_release.check_release(root, "v1.2.3")
+    assert any("formato no válido" in e for e in errors)
+    assert preflight_release.TAG_RE.match("0.15.0-beta.11")
+
+
+def test_docs_de_firma_coinciden_con_workflows_y_secretos_reales():
+    readme = (ROOT / "packaging" / "signing" / "README.md").read_text(encoding="utf-8")
+    for obsolete in (
+        "APPLE_CERTIFICATE",
+        "APPLE_CERTIFICATE_PASSWORD",
+        "signCommand",
+        "next tagged build signs the app",
+    ):
+        assert obsolete not in readme, f"README menciona configuración obsoleta: {obsolete}"
+
+    sign_windows = (WORKFLOWS / "sign-windows.yml").read_text(encoding="utf-8")
+    for name in (
+        "SIGNPATH_API_TOKEN",
+        "SIGNPATH_ORGANIZATION_ID",
+        "SIGNPATH_PROJECT_SLUG",
+        "SIGNPATH_SIGNING_POLICY_SLUG",
+    ):
+        assert name in sign_windows
+        assert name in readme
+
+    assert "Firmar Windows" in readme
+    assert "Firmar macOS" in readme
+    assert "without a `v` prefix" in readme
+    assert ".github/workflows/sign-windows.yml" in readme
+    for marker in (
+        "tauri signer sign --app-version",
+        "verify_tauri_signature.py",
+        "latest.json",
+    ):
+        assert marker in sign_windows
+        assert marker in readme
+
+    for workflow in WORKFLOWS.glob("*.yml"):
+        assert "secrets.APPLE_" not in workflow.read_text(encoding="utf-8"), workflow.name

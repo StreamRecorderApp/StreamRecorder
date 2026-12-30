@@ -1,7 +1,8 @@
 name: Compilar
 
 # Compila el motor (Python) y la app (Tauri) para Windows y Linux.
-# - Con una etiqueta v*: crea un release en borrador con los instaladores y el latest.json
+# - Con una etiqueta de versión sin prefijo v (p. ej. 0.15.0 o 0.15.0-beta.1):
+#   crea un release en borrador con los instaladores y el latest.json
 #   que usa la actualización automática de la app.
 # - Manualmente: deja los instaladores como artefactos del workflow. Si se indica release_tag,
 #   rellena ese borrador.
@@ -10,7 +11,7 @@ name: Compilar
 # Los pushes normales no compilan (las comprobaciones normales las hace el workflow Checks).
 on:
   push:
-    tags: ["v*", "[0-9]*"]
+    tags: ["[0-9]*"]
   workflow_dispatch:
     inputs:
       release_tag:
