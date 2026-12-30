@@ -3,6 +3,14 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## Unreleased
+
+### Fixed
+- Library cache migration: cache keys now carry a format version and use normalized absolute
+  paths. On the first library prune after updating, legacy duration/junk entries are migrated
+  and existing thumbnails/frames are renamed to the new digests instead of being pruned and
+  regenerated, leaving no orphan cache entries.
+
 ## 0.15.0-beta.11 - 2026-12-30
 
 ### Fixed

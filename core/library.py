@@ -235,22 +235,82 @@ def _normalized_path(path: Path) -> str:
     return os.path.normcase(str(resolved))
 
 
+_CACHE_KEY_VERSION = "v2"
+
+
 def _cache_key(v: Video) -> str:
+    # Decision: keys are versioned and built from the normalized absolute path.
+    # On the first prune after updating from a build with legacy unversioned keys,
+    # _migrate_cache_key converts duration/junk entries and prune_caches renames the
+    # matching thumbnail/frame digests in place, so existing caches are kept instead
+    # of being silently regenerated. A future key format change must bump
+    # _CACHE_KEY_VERSION and provide the same one-time migration; the user-facing
+    # note lives in CHANGELOG.md.
     try:
         mtime = v.path.stat().st_mtime
     except OSError:
         mtime = 0
-    return f"{_normalized_path(v.path)}|{v.size}|{mtime:.0f}"
+    return f"{_CACHE_KEY_VERSION}:{_normalized_path(v.path)}|{v.size}|{mtime:.0f}"
+
+
+def _migrate_cache_key(key: str) -> str:
+    """Devuelve la clave actual para una clave legada sin versión (ruta sin normalizar)."""
+    if not isinstance(key, str) or key.startswith(f"{_CACHE_KEY_VERSION}:"):
+        return key
+    try:
+        old_path, size, mtime = key.rsplit("|", 2)
+        int(size)
+        int(mtime)
+    except (AttributeError, ValueError):
+        return key
+    return f"{_CACHE_KEY_VERSION}:{_normalized_path(Path(old_path))}|{size}|{mtime}"
+
+
+def _migrate_cache_dict(data: object) -> tuple[dict, bool]:
+    if not isinstance(data, dict):
+        return {}, False
+    migrated: dict = {}
+    changed = False
+    for key, value in data.items():
+        new_key = _migrate_cache_key(key)
+        if new_key != key:
+            changed = True
+            if new_key in data:
+                continue  # ya existe la entrada en el formato actual; se conserva esa
+        migrated[new_key] = value
+    return migrated, changed
+
+
+def _cache_file_keys(cache_file: Path) -> set[str]:
+    try:
+        raw = json.loads(cache_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    return {k for k in raw if isinstance(k, str)} if isinstance(raw, dict) else set()
+
+
+def _load_duration_cache_locked(cache_file: Path) -> bool:
+    """Carga la caché de duraciones y migra claves legadas; True si hubo migración."""
+    global _DUR_DIRTY, _DUR_GEN
+    if _DUR_CACHE or not cache_file.exists():
+        return False
+    try:
+        raw = json.loads(cache_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    migrated, changed = _migrate_cache_dict(raw)
+    _DUR_CACHE.update(migrated)
+    if changed:
+        _DUR_DIRTY = True
+        _DUR_GEN += 1
+    return changed
 
 
 def video_duration(v: Video, ffmpeg_path: str, cache_file: Path | None = None) -> float | None:
     key = _cache_key(v)
     with _DUR_LOCK:
-        if not _DUR_CACHE and cache_file and cache_file.exists():
-            try:
-                _DUR_CACHE.update(json.loads(cache_file.read_text(encoding="utf-8")))
-            except (OSError, ValueError):
-                pass
+        if cache_file:
+            _load_duration_cache_locked(cache_file)
         if key in _DUR_CACHE:
             return _DUR_CACHE[key]
     try:
@@ -444,13 +504,17 @@ _JUNK_LOCK = threading.Lock()
 JUNK_SHORT_SECONDS = 60
 
 
-def _junk_cache_load(cache_file: Path | None) -> None:
+def _junk_cache_load(cache_file: Path | None) -> bool:
+    """Carga la caché de basura y migra claves legadas; True si hubo migración."""
     if _JUNK_CACHE or not cache_file or not cache_file.exists():
-        return
+        return False
     try:
-        _JUNK_CACHE.update(json.loads(cache_file.read_text(encoding="utf-8")))
+        raw = json.loads(cache_file.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        pass
+        return False
+    migrated, changed = _migrate_cache_dict(raw)
+    _JUNK_CACHE.update(migrated)
+    return changed
 
 
 def save_junk_cache(cache_file: Path) -> None:
@@ -504,10 +568,11 @@ def junk_cached(v: Video, cache_file: Path | None = None) -> list[str] | None:
     """Motivos ya cacheados para un vídeo (None si aún hay que analizarlo)."""
     key = _cache_key(v)
     with _JUNK_LOCK:
-        _junk_cache_load(cache_file)
-        if key in _JUNK_CACHE:
-            return list(_JUNK_CACHE[key])
-    return None
+        migrated = _junk_cache_load(cache_file)
+        result = list(_JUNK_CACHE[key]) if key in _JUNK_CACHE else None
+    if migrated and cache_file:
+        save_junk_cache(cache_file)
+    return result
 
 
 def junk_reasons(v: Video, ffmpeg_path: str, duration: float | None, cache_file: Path | None = None) -> list[str]:
@@ -556,17 +621,37 @@ def prune_caches(videos: list[Video], temp_dir: Path, *, force: bool = False,
             return False
         _LAST_PRUNE[cache_id] = now
 
-    valid_keys = {_cache_key(v) for v in videos}
+    valid_by_video = [(v, _cache_key(v)) for v in videos]
+    valid_keys = {key for _, key in valid_by_video}
     durations_file = temp_root / ".library_durations.json"
     junk_file = temp_root / ".library_junk.json"
 
+    # Legacy (unversioned) keys may still name existing videos: map their digests to
+    # the current keys before pruning so thumbnails/frames are renamed, not deleted.
+    legacy_keys = _cache_file_keys(durations_file) | _cache_file_keys(junk_file)
+    for v, _ in valid_by_video:
+        try:
+            mtime = v.path.stat().st_mtime
+        except OSError:
+            mtime = 0
+        legacy_keys.add(f"{v.path}|{v.size}|{mtime:.0f}")
+        try:
+            legacy_keys.add(f"{Path(v.path).resolve()}|{v.size}|{mtime:.0f}")
+        except OSError:
+            pass
+    digest_moves: dict[str, str] = {}
+    for old_key in legacy_keys:
+        new_key = _migrate_cache_key(old_key)
+        if new_key == old_key or new_key not in valid_keys:
+            continue
+        old_digest = hashlib.sha1(old_key.encode("utf-8")).hexdigest()[:16]
+        new_digest = hashlib.sha1(new_key.encode("utf-8")).hexdigest()[:16]
+        if old_digest != new_digest:
+            digest_moves[old_digest] = new_digest
+
     global _DUR_DIRTY, _DUR_GEN
     with _DUR_LOCK:
-        if not _DUR_CACHE and durations_file.exists():
-            try:
-                _DUR_CACHE.update(json.loads(durations_file.read_text(encoding="utf-8")))
-            except (OSError, ValueError):
-                pass
+        migrated_durations = _load_duration_cache_locked(durations_file)
         removed = 0
         for key in list(_DUR_CACHE):
             if key not in valid_keys:
@@ -575,17 +660,17 @@ def prune_caches(videos: list[Video], temp_dir: Path, *, force: bool = False,
         if removed:
             _DUR_DIRTY = True
             _DUR_GEN += 1
-    if removed:
+    if migrated_durations or removed:
         save_duration_cache(durations_file)
 
     with _JUNK_LOCK:
-        _junk_cache_load(junk_file)
+        migrated_junk = _junk_cache_load(junk_file)
         removed_junk = 0
         for key in list(_JUNK_CACHE):
             if key not in valid_keys:
                 _JUNK_CACHE.pop(key, None)
                 removed_junk += 1
-    if removed_junk:
+    if migrated_junk or removed_junk:
         save_junk_cache(junk_file)
 
     valid_digests = {hashlib.sha1(key.encode("utf-8")).hexdigest()[:16] for key in valid_keys}
@@ -600,7 +685,20 @@ def prune_caches(videos: list[Video], temp_dir: Path, *, force: bool = False,
             with os.scandir(folder) as entries:
                 for entry in entries:
                     match = pattern.match(entry.name)
-                    if not match or match.group(1) in valid_digests:
+                    if not match:
+                        continue
+                    digest = match.group(1)
+                    moved_digest = digest_moves.get(digest)
+                    if moved_digest:
+                        target = folder / (moved_digest + entry.name[len(digest):])
+                        if not target.exists():
+                            try:
+                                if entry.is_file():
+                                    os.replace(entry.path, target)
+                                    continue
+                            except OSError:
+                                pass
+                    if digest in valid_digests:
                         continue
                     try:
                         if entry.is_file():
