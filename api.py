@@ -747,6 +747,14 @@ async def _feed_easy(proc, video: Path, spawn=None) -> None:
             proc.stdin.close()
 
 
+async def _cached_bins(cache: dict, ff_key: str, resolver) -> tuple[str, str]:
+    if cache["key"] != ff_key or cache["value"] is None:
+        value = await asyncio.to_thread(resolver)
+        cache["key"] = ff_key
+        cache["value"] = value
+    return cache["value"]
+
+
 def register_api(
     app: web.Application,
     config_mgr: ConfigManager,
@@ -819,10 +827,7 @@ def register_api(
             return ff, wp._resolve_ffprobe_bin(ff)
 
         ff_key = str(paths.get("ffmpeg_path") or "")
-        if bins_cache["key"] != ff_key or bins_cache["value"] is None:
-            bins_cache["key"] = ff_key
-            bins_cache["value"] = await asyncio.to_thread(_resolve_bins)
-        ffmpeg_bin, ffprobe_bin = bins_cache["value"]
+        ffmpeg_bin, ffprobe_bin = await _cached_bins(bins_cache, ff_key, _resolve_bins)
         active_keys = [k for k, t in session_mgr.active_sessions.items() if not t.done()]
         bucket = int(time.time() // 20)
 
