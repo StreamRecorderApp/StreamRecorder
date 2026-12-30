@@ -3232,7 +3232,7 @@ def create_web_app(
         tag_filter = qp.get("tag", "").strip().lower()
 
         videos = await asyncio.to_thread(library.list_videos, out)
-        await asyncio.to_thread(library.prune_caches, videos, tmp)
+        await asyncio.to_thread(library.prune_caches, videos, tmp, output_dir=out)
         favs = await asyncio.to_thread(favorites.load)
         seen = await asyncio.to_thread(watched.load)
         tag_map = await asyncio.to_thread(tags.load)

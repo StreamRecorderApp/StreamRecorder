@@ -71,6 +71,22 @@ def _relative_to_output(output_dir: Path, file: Path) -> str | None:
         return None
 
 
+def library_available(output_dir: Path) -> bool:
+    """True si la carpeta de la biblioteca existe y se puede leer.
+
+    False si falta (por ejemplo, unidad desconectada), no es una carpeta o falla su lectura.
+    """
+    try:
+        root = Path(output_dir)
+        if not root.is_dir():
+            return False
+        with os.scandir(root):
+            pass
+        return True
+    except OSError:
+        return False
+
+
 def list_videos(output_dir: Path) -> list[Video]:
     output_dir = Path(output_dir)
     if not output_dir.exists():
@@ -209,12 +225,20 @@ def _ffprobe_for(ffmpeg_path: str) -> str:
     return str(cand) if cand.exists() else "ffprobe"
 
 
+def _normalized_path(path: Path) -> str:
+    try:
+        resolved = Path(path).resolve()
+    except OSError:
+        resolved = Path(path)
+    return os.path.normcase(str(resolved))
+
+
 def _cache_key(v: Video) -> str:
     try:
         mtime = v.path.stat().st_mtime
     except OSError:
         mtime = 0
-    return f"{v.path}|{v.size}|{mtime:.0f}"
+    return f"{_normalized_path(v.path)}|{v.size}|{mtime:.0f}"
 
 
 def video_duration(v: Video, ffmpeg_path: str, cache_file: Path | None = None) -> float | None:
@@ -499,9 +523,17 @@ _LAST_PRUNE_LOCK = threading.Lock()
 PRUNE_INTERVAL_SECONDS = 3600.0
 
 
-def prune_caches(videos: list[Video], temp_dir: Path, *, force: bool = False) -> bool:
+def prune_caches(videos: list[Video], temp_dir: Path, *, force: bool = False,
+                 output_dir: Path | None = None) -> bool:
     """Quita de las cachés de duración/basura/miniaturas/fotogramas lo que ya no corresponde
-    a ningún vídeo de la biblioteca (vídeos borrados, renombrados o modificados)."""
+    a ningún vídeo de la biblioteca (vídeos borrados, renombrados o modificados).
+
+    Si se indica `output_dir` y la biblioteca no está disponible (carpeta ausente,
+    unidad desconectada o sin permisos), no se poda nada y se devuelve False. Una
+    biblioteca accesible pero vacía sí poda sus cachés huérfanas.
+    """
+    if output_dir is not None and not library_available(output_dir):
+        return False
     temp_root = Path(temp_dir)
     cache_id = str(temp_root)
     now = time.monotonic()

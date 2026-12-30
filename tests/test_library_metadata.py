@@ -105,3 +105,136 @@ def test_prune_caches_no_se_salta_con_monotonic_pequeno(tmp_path, monkeypatch):
     monkeypatch.setattr(library, "_LAST_PRUNE", {})
     assert library.prune_caches([video], tmp) is True
     assert library.prune_caches([video], tmp) is False
+
+
+def test_prune_caches_normaliza_rutas_no_canonicas(tmp_path, monkeypatch):
+    import hashlib
+    import os
+    from pathlib import Path
+    import subprocess
+
+    from core import library
+
+    out = tmp_path / "recordings"
+    out.mkdir()
+    video_path = out / "Modelo-Chaturbate-2026-01-01T00_00_00.mp4"
+    video_path.write_bytes(b"x" * 16)
+    tmp = tmp_path / "tmp"
+    tmp.mkdir()
+
+    # Thumbnails and frames are generated from resolve_library_video (resolved paths).
+    resolved = library.resolve_library_video(out, video_path.name)
+    assert resolved is not None
+    valid_key = library._cache_key(resolved)
+    stale_key = valid_key.rsplit("|", 2)[0] + "|1|1"
+    good = hashlib.sha1(valid_key.encode()).hexdigest()[:16]
+    bad = hashlib.sha1(stale_key.encode()).hexdigest()[:16]
+    thumbs = tmp / ".libthumbs"
+    frames = tmp / ".libframes"
+    thumbs.mkdir()
+    frames.mkdir()
+    (thumbs / f"{good}.jpg").write_bytes(b"ok")
+    (thumbs / f"{good}_strip.jpg").write_bytes(b"ok")
+    (thumbs / f"{bad}.jpg").write_bytes(b"stale")
+    (frames / f"{good}_5.jpg").write_bytes(b"ok")
+    (frames / f"{bad}_5.jpg").write_bytes(b"stale")
+
+    link = tmp_path / "recordings-link"
+    try:
+        link.symlink_to(out, target_is_directory=True)
+    except OSError:
+        assert os.name == "nt"
+        subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link), str(out)],
+            check=True, capture_output=True,
+        )
+
+    variant_dirs = [out / ".." / "recordings", link]
+    if os.name == "nt":
+        variant_dirs.append(Path(str(out).swapcase()))
+    monkeypatch.chdir(tmp_path)
+    variant_dirs.insert(0, Path("recordings"))
+
+    for variant in variant_dirs:
+        monkeypatch.setattr(library, "_DUR_CACHE", {valid_key: 12.0, stale_key: 1.0})
+        monkeypatch.setattr(library, "_JUNK_CACHE", {valid_key: [], stale_key: ["x"]})
+        monkeypatch.setattr(library, "_DUR_DIRTY", False)
+        monkeypatch.setattr(library, "_LAST_PRUNE", {})
+        videos = library.list_videos(variant)
+        assert len(videos) == 1, variant
+        assert library.prune_caches(videos, tmp, force=True, output_dir=variant) is True
+        assert library._DUR_CACHE == {valid_key: 12.0}
+        assert library._JUNK_CACHE == {valid_key: []}
+        assert (thumbs / f"{good}.jpg").exists() and (thumbs / f"{good}_strip.jpg").exists()
+        assert not (thumbs / f"{bad}.jpg").exists()
+        assert (frames / f"{good}_5.jpg").exists()
+        assert not (frames / f"{bad}_5.jpg").exists()
+
+
+def test_prune_caches_aborta_si_biblioteca_no_disponible(tmp_path, monkeypatch):
+    import hashlib
+
+    from core import library
+
+    tmp = tmp_path / "tmp"
+    tmp.mkdir()
+    missing = tmp_path / "unidad-desconectada" / "recordings"
+    key = "cualquier|16|1"
+    digest = hashlib.sha1(key.encode()).hexdigest()[:16]
+    thumbs = tmp / ".libthumbs"
+    frames = tmp / ".libframes"
+    thumbs.mkdir()
+    frames.mkdir()
+    (thumbs / f"{digest}.jpg").write_bytes(b"ok")
+    (frames / f"{digest}_1.jpg").write_bytes(b"ok")
+    monkeypatch.setattr(library, "_DUR_CACHE", {key: 10.0})
+    monkeypatch.setattr(library, "_JUNK_CACHE", {key: []})
+    monkeypatch.setattr(library, "_LAST_PRUNE", {})
+
+    videos = library.list_videos(missing)
+    assert videos == []
+    assert library.library_available(missing) is False
+    assert library.prune_caches(videos, tmp, force=True, output_dir=missing) is False
+    assert library._DUR_CACHE == {key: 10.0}
+    assert library._JUNK_CACHE == {key: []}
+    assert (thumbs / f"{digest}.jpg").exists()
+    assert (frames / f"{digest}_1.jpg").exists()
+
+    file_out = tmp_path / "no-es-carpeta"
+    file_out.write_text("x", encoding="utf-8")
+    assert library.library_available(file_out) is False
+    assert library.prune_caches(videos, tmp, force=True, output_dir=file_out) is False
+    assert library._DUR_CACHE == {key: 10.0}
+    assert (thumbs / f"{digest}.jpg").exists()
+
+
+def test_prune_caches_poda_biblioteca_vacia_accesible(tmp_path, monkeypatch):
+    import hashlib
+
+    from core import library
+
+    out = tmp_path / "recordings"
+    out.mkdir()
+    tmp = tmp_path / "tmp"
+    tmp.mkdir()
+    key = "viejo|16|1"
+    digest = hashlib.sha1(key.encode()).hexdigest()[:16]
+    thumbs = tmp / ".libthumbs"
+    frames = tmp / ".libframes"
+    thumbs.mkdir()
+    frames.mkdir()
+    (thumbs / f"{digest}.jpg").write_bytes(b"old")
+    (frames / f"{digest}_1.jpg").write_bytes(b"old")
+    monkeypatch.setattr(library, "_DUR_CACHE", {key: 10.0})
+    monkeypatch.setattr(library, "_JUNK_CACHE", {key: []})
+    monkeypatch.setattr(library, "_DUR_DIRTY", False)
+    monkeypatch.setattr(library, "_LAST_PRUNE", {})
+
+    videos = library.list_videos(out)
+    assert videos == []
+    assert library.library_available(out) is True
+    assert library.prune_caches(videos, tmp, force=True, output_dir=out) is True
+    assert library._DUR_CACHE == {}
+    assert library._JUNK_CACHE == {}
+    assert not (thumbs / f"{digest}.jpg").exists()
+    assert not (frames / f"{digest}_1.jpg").exists()
