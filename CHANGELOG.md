@@ -3,6 +3,12 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.15.0-beta.11 - 2026-12-30
+
+### Fixed
+- macOS: `StreamRecorderEngine` no longer loses its executable permission during packaging and updates. The Rust test placeholder was created with mode 644 and `cp` kept that mode when the real engine was copied over it, causing `No se pudo arrancar el motor: Permission denied (os error 13)` after installing 0.15.0-beta.10. The build now forces and verifies `+x` in the app bundle, the zip, the extracted zip and the updater archive; `make_updater_archive.py` and the `Firmar macOS` workflow reject any non-executable binary.
+- Includes all changes from 0.15.0-beta.10.
+
 ## 0.15.0-beta.10 - 2026-12-30
 
 ### Security

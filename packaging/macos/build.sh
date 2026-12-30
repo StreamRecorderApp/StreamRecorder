@@ -266,8 +266,10 @@ test_rust() {
   # cargo check exige que exista el sidecar configurado; en un worktree limpio todavía
   # no se ha compilado el motor, así que se usa un placeholder si falta.
   mkdir -p app/src-tauri/binaries
-  [ -f "app/src-tauri/binaries/StreamRecorderEngine-$TRIPLE" ] ||
+  if [ ! -f "app/src-tauri/binaries/StreamRecorderEngine-$TRIPLE" ]; then
     : > "app/src-tauri/binaries/StreamRecorderEngine-$TRIPLE"
+    chmod +x "app/src-tauri/binaries/StreamRecorderEngine-$TRIPLE"
+  fi
   cargo check --locked --manifest-path app/src-tauri/Cargo.toml
 }
 
@@ -528,7 +530,9 @@ _build_engine() {
   [ -f "$engine" ] || engine="dist/StreamRecorderEngine.app/Contents/MacOS/StreamRecorderEngine"
   [ -f "$engine" ] || { echo "PyInstaller no generó dist/StreamRecorderEngine."; return 1; }
   mkdir -p app/src-tauri/binaries
-  cp "$engine" "app/src-tauri/binaries/StreamRecorderEngine-$TRIPLE"
+  # cp sobre un placeholder existente conserva sus permisos (644): forzar +x siempre.
+  cp "$engine" "app/src-tauri/binaries/StreamRecorderEngine-$TRIPLE" || return 1
+  chmod +x "app/src-tauri/binaries/StreamRecorderEngine-$TRIPLE" || return 1
 }
 
 _prepare_tauri_config() {
@@ -560,6 +564,10 @@ _package_and_verify() {
   local app="app/src-tauri/target/release/bundle/macos/StreamRecorder.app"
   local verify_dir tarball sig
   [ -d "$app" ] || { echo "No se generó $app"; return 1; }
+  [ -x "$app/Contents/MacOS/streamrecorder" ] ||
+    { echo "El ejecutable de la app no tiene permiso de ejecución."; return 1; }
+  [ -x "$app/Contents/MacOS/StreamRecorderEngine" ] ||
+    { echo "El motor StreamRecorderEngine no tiene permiso de ejecución."; return 1; }
 
   codesign --verify --deep --strict --verbose=2 "$app" ||
     { echo "La firma de código de la app no es válida."; return 1; }
@@ -579,21 +587,31 @@ _package_and_verify() {
   ditto -c -k --norsrc --keepParent "$app" "$zip"
   [ -s "$zip" ] || { echo "El zip salió vacío."; return 1; }
   python3 - "$zip" <<'PY'
-import sys, zipfile
+import stat, sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as zf:
     bad = [n for n in zf.namelist() if n.startswith("__MACOSX/") or n.rsplit("/", 1)[-1].startswith("._")]
     if bad:
         raise SystemExit(f"El zip contiene AppleDouble: {bad[:5]}")
+    for info in zf.infolist():
+        if "/Contents/MacOS/" in info.filename and not info.filename.endswith("/"):
+            mode = info.external_attr >> 16
+            if not stat.S_IMODE(mode) & 0o111:
+                raise SystemExit(f"El binario {info.filename} no tiene permiso de ejecución en el zip")
     corrupt = zf.testzip()
     if corrupt:
         raise SystemExit(f"Entrada corrupta en el zip: {corrupt}")
 PY
-  # Comprobar que el zip extraído conserva la firma de código.
+  # Comprobar que el zip extraído conserva la firma y los permisos de ejecución.
   verify_dir=$(mktemp -d "${TMPDIR:-/tmp}/sr-zipcheck.XXXXXX")
   ditto -x -k "$zip" "$verify_dir"
   if ! codesign --verify --deep --strict --verbose=2 "$verify_dir/StreamRecorder.app"; then
     rm -rf "$verify_dir"
     echo "El zip extraído pierde la firma de código."
+    return 1
+  fi
+  if [ ! -x "$verify_dir/StreamRecorder.app/Contents/MacOS/StreamRecorderEngine" ]; then
+    rm -rf "$verify_dir"
+    echo "El zip extraído pierde el permiso de ejecución del motor."
     return 1
   fi
   rm -rf "$verify_dir"

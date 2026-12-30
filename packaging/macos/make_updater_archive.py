@@ -28,6 +28,8 @@ def make_archive(zip_path: str, out_path: str) -> None:
                 continue
             mode = info.external_attr >> 16
             kind = stat.S_IFMT(mode)
+            if "/Contents/MacOS/" in name and kind != stat.S_IFDIR and not (stat.S_IMODE(mode) & 0o111):
+                raise SystemExit(f"[X] El binario {name} no tiene permiso de ejecución en el zip")
             entry = tarfile.TarInfo(name)
             entry.mode = stat.S_IMODE(mode) or 0o644
             entry.mtime = datetime.datetime(*info.date_time, tzinfo=datetime.timezone.utc).timestamp()

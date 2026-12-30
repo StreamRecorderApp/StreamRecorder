@@ -1325,7 +1325,7 @@ class BasePlatform(ABC):
                     ):
                         if outcome is not None:
                             outcome["expired"] = True
-                        if real_segments_count > 0:
+                        if real_segments_count > 0 or max_seq_seen is not None:
                             print(i18n.tr("[i] {session}: la lista de {track} devolvió HTTP {status}; "
                                           "se renueva el enlace de la emisión",
                                           session=session_name, track=track_label, status=status))

@@ -49,11 +49,15 @@ jobs:
         run: |
           ZIP=$(ls work/*macos*.zip | head -n 1)
           python3 - "$ZIP" <<'PY'
-          import sys, zipfile
+          import stat, sys, zipfile
           with zipfile.ZipFile(sys.argv[1]) as zf:
               bad = [n for n in zf.namelist() if n.startswith("__MACOSX/") or n.rsplit("/", 1)[-1].startswith("._")]
               if bad:
                   raise SystemExit(f"[X] El zip macOS contiene AppleDouble y rompería la firma: {bad[:5]}")
+              for info in zf.infolist():
+                  if "/Contents/MacOS/" in info.filename and not info.filename.endswith("/"):
+                      if not stat.S_IMODE(info.external_attr >> 16) & 0o111:
+                          raise SystemExit(f"[X] El binario {info.filename} no tiene permiso de ejecución")
               corrupt = zf.testzip()
               if corrupt:
                   raise SystemExit(f"[X] Entrada corrupta en el zip macOS: {corrupt}")
