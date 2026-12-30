@@ -8,8 +8,12 @@ The plain AUR name `streamrecorder` belongs to an unrelated project, so this pac
 
 > AUR account registration is temporarily closed (HTTP 503), so the package is not published
 > yet. Until it is, the `Paquete Arch` workflow builds the same PKGBUILD and attaches the
-> resulting `.pkg.tar.zst` to every published release, and users install it with
-> `sudo pacman -U streamrecorder-bin-<version>-1-x86_64.pkg.tar.zst`.
+> resulting `.pkg.tar.zst` to every published release, including prereleases (betas), and users
+> install it with `sudo pacman -U streamrecorder-bin-<version>-1-x86_64.pkg.tar.zst`.
+>
+> Arch does not allow hyphens in `pkgver`, so prerelease tags replace them with dots
+> (`0.15.0-beta.10` becomes `pkgver=0.15.0.beta.10`). The real release tag is kept in `_tag`
+> and used for the `.deb` filename and download URL (`StreamRecorder_0.15.0-beta.10_amd64.deb`).
 
 ## Publish it
 
@@ -35,9 +39,9 @@ After the build finishes and the release has its final assets, run from the repo
 powershell -NoProfile -File packaging/aur/bump.ps1 -Version 0.10.13
 ```
 
-The script reads the `.deb` SHA-256 from the GitHub release, rewrites `pkgver` and both
-checksums in `PKGBUILD` and `.SRCINFO`, and prints the change. Use `-DryRun` to preview. Commit
-both files with the release.
+The script reads the `.deb` SHA-256 from the GitHub release, rewrites `pkgver` (with hyphens
+replaced by dots), the release tag (`_tag` and URLs) and both checksums in `PKGBUILD` and
+`.SRCINFO`, and prints the change. Use `-DryRun` to preview. Commit both files with the release.
 
 Then push to the AUR repository:
 

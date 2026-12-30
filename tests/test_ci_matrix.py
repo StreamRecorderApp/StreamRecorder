@@ -1,4 +1,5 @@
 """La matriz de CI debe cubrir todas las plataformas/versiones y bloquear cualquier release."""
+import re
 from pathlib import Path
 
 import yaml
@@ -57,6 +58,52 @@ def test_checks_build_docker_y_arch_llaman_a_la_matriz():
     arch = _load("arch-package.yml")
     assert arch["jobs"]["tests"]["uses"] == "./.github/workflows/tests.yml"
     assert "tests" in arch["jobs"]["package"]["needs"]
+
+
+def test_arch_prerelease_usa_tag_real_en_url_y_deb_y_pkgver_valido():
+    arch = _load("arch-package.yml")
+    jobs = arch["jobs"]
+    # Decisión: las betas también generan paquete Arch; el workflow no debe saltárselas.
+    for job in ("tests", "package"):
+        condicion = str(jobs[job].get("if", ""))
+        assert "prerelease" not in condicion
+
+    pasos = jobs["package"]["steps"]
+    descarga = next(s["run"] for s in pasos if "curl -fL" in s.get("run", ""))
+    assert 'StreamRecorder_${TAG}_amd64.deb' in descarga
+    assert "releases/download/${TAG}/StreamRecorder_${TAG}_amd64.deb" in descarga
+
+    ajuste = next(
+        s["run"] for s in pasos
+        if "pkgver=" in s.get("run", "") and "sha256sums_x86_64=" in s.get("run", "")
+    )
+    assert 'PKGVER="${TAG//-/.}"' in ajuste
+    assert 's/^pkgver=.*/pkgver=${PKGVER}/' in ajuste
+    assert 's/^_tag=.*/_tag=${TAG}/' in ajuste
+
+    pkgbuild_path = ROOT / "packaging" / "aur" / "streamrecorder-bin" / "PKGBUILD"
+    pkgbuild = pkgbuild_path.read_text(encoding="utf-8")
+    assert re.search(r"^_tag=\S+$", pkgbuild, re.M)
+    source_line = next(
+        linea for linea in pkgbuild.splitlines() if linea.startswith("source_x86_64=")
+    )
+    assert "${_tag}" in source_line
+    assert "${pkgver}" not in source_line
+    package_block = pkgbuild.split("package()", 1)[1]
+    assert "StreamRecorder_${_tag}_amd64.deb" in package_block
+
+    tag = "0.15.0-beta.10"
+    pkgver = tag.replace("-", ".")
+    rendered = re.sub(r"^pkgver=.*$", f"pkgver={pkgver}", pkgbuild, flags=re.M)
+    rendered = re.sub(r"^_tag=.*$", f"_tag={tag}", rendered, flags=re.M)
+    assert re.search(r"^pkgver=0\.15\.0\.beta\.10$", rendered, re.M)
+    assert re.search(r"^_tag=0\.15\.0-beta\.10$", rendered, re.M)
+    evaluated = rendered.replace("${_tag}", tag).replace("${pkgver}", pkgver)
+    assert f"StreamRecorder_{tag}_amd64.deb::https://github.com/" in evaluated
+    assert f"/releases/download/{tag}/StreamRecorder_{tag}_amd64.deb" in evaluated
+    assert f'bsdtar -xf "${{srcdir}}/StreamRecorder_{tag}_amd64.deb"' in evaluated
+    assert re.fullmatch(r"[0-9A-Za-z._+]+", pkgver)
+    assert tag not in pkgver
 
 
 def test_un_solo_script_de_build_en_mac_hace_tests_y_compila():
