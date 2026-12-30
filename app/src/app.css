@@ -296,7 +296,7 @@ html[data-theme="light"] .plat-tag.chaturbate { color: #9a3412; border-color: rg
 html[data-theme="light"] .plat-tag.stripchat { color: #b91c1c; border-color: rgba(185, 28, 28, .35); }
 html[data-theme="light"] .plat-tag.amateurtv { color: #6b21a8; border-color: rgba(107, 33, 168, .35); }
 html[data-theme="light"] .plat-tag.camsoda { color: #1d4ed8; border-color: rgba(29, 78, 216, .35); }
-html[data-theme="light"] .pill.online { background: rgba(14, 138, 95, .12); }
+html[data-theme="light"] .pill.online { color: #0b704d; background: rgba(14, 138, 95, .12); }
 
 /* texto que se comporta como enlace */
 button.link { display: block; background: none; border: 0; padding: 0; border-radius: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; min-width: 0; max-width: 100%; }
