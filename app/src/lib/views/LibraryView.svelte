@@ -89,8 +89,20 @@
     try { lists = (await get<{ lists: PL[] }>("/library/playlists")).lists; } catch { lists = []; }
   }
   let reqSeq = 0;
+  let junkSeq = 0;
+  let junkPoll: ReturnType<typeof setInterval> | null = null;
+  let destroyed = false;
+
+  function clearJunkPoll() {
+    if (junkPoll) { clearInterval(junkPoll); junkPoll = null; }
+  }
+  function stopJunkPoll() {
+    clearJunkPoll();
+    junkSeq++;
+  }
 
   async function openList(name: string) {
+    stopJunkPoll();
     const seq = ++reqSeq;
     mode = "list";
     listName = name;
@@ -131,6 +143,7 @@
     if (await listAction({ action: "delete" }, false)) backToAll();
   }
   function backToAll() {
+    stopJunkPoll();
     mode = "all";
     listName = "";
     selected.clear();
@@ -139,37 +152,36 @@
 
   // ---------- vídeos basura
   let junk = $state<{ running: boolean; done: number; total: number } | null>(null);
-  let junkPoll: ReturnType<typeof setInterval> | null = null;
   async function junkFetch(startScan = false) {
     type J = { running: boolean; done: number; total: number; found: LibItem[]; finished_at: number | null };
-    const seq = ++reqSeq;
+    const seq = ++junkSeq;
     const d = startScan ? await post<J>("/library/junk", {}) : await get<J>("/library/junk");
-    if (seq !== reqSeq || mode !== "junk") return;
+    if (destroyed || seq !== junkSeq || mode !== "junk") return;
     junk = { running: d.running, done: d.done, total: d.total };
     if (!d.running) {
-      if (junkPoll) clearInterval(junkPoll);
-      junkPoll = null;
+      clearJunkPoll();
       items = d.found;
       loading = false;
     }
   }
   async function openJunk() {
+    stopJunkPoll();
     mode = "junk";
     showLists = false;
     selected.clear();
     items = [];
     loading = true;
-    await junkFetch(true).catch(() => {
-      if (mode === "junk") {
+    const pending = junkFetch(true);
+    const seq = junkSeq;
+    await pending.catch(() => {
+      if (!destroyed && mode === "junk" && seq === junkSeq) {
         toast(t("lib.junkStartError"), "warn");
         loading = false;
       }
     });
-    if (mode === "junk" && junk?.running && !junkPoll) {
-      junkPoll = setInterval(() => junkFetch().catch(() => {}), 1000);
-    }
+    if (destroyed || seq !== junkSeq || mode !== "junk" || !junk?.running || junkPoll) return;
+    junkPoll = setInterval(() => junkFetch().catch(() => {}), 1000);
   }
-  $effect(() => () => { if (junkPoll) { clearInterval(junkPoll); junkPoll = null; } });
 
   let items = $state<LibItem[]>([]);
   let total = $state(0);
@@ -418,7 +430,8 @@
 
   onMount(() => { load(); loadLists(); migrateSeen(); loadModels(); });
   onDestroy(() => {
-    if (junkPoll) { clearInterval(junkPoll); junkPoll = null; }
+    destroyed = true;
+    stopJunkPoll();
     if (compTimer) { clearInterval(compTimer); compTimer = null; }
     if (timer) { clearTimeout(timer); timer = null; }
     if (pvTimer) { clearTimeout(pvTimer); pvTimer = null; }
@@ -474,6 +487,7 @@
       : f.fav && !f.seen ? "fav" : f.seen === "0" && !f.fav ? "unseen" : !f.fav && !f.seen ? "all" : null,
   );
   function setView(v: View) {
+    stopJunkPoll();
     selected.clear();
     if (v === "junk") { openJunk(); return; }
     if (v === "cont") { mode = "cont"; listName = ""; loadContinue(); return; }
@@ -484,7 +498,7 @@
     changed();
   }
   function pickModel(u: string) {
-    if (mode !== "all") { mode = "all"; listName = ""; }
+    if (mode !== "all") { stopJunkPoll(); mode = "all"; listName = ""; }
     f.q = f.q.trim().toLowerCase() === u.toLowerCase() ? "" : u;
     selected.clear();
     changed();
