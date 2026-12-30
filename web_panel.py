@@ -1203,6 +1203,14 @@ def _resolve_ffprobe_bin(ffmpeg_bin: str) -> str:
     return shutil.which("ffprobe") or "ffprobe"
 
 
+def _cached_file_nonempty(path: Path | None) -> bool:
+    """True si la ruta existe y no está vacía (I/O para ejecutar con asyncio.to_thread)."""
+    try:
+        return path is not None and path.exists() and path.stat().st_size > 0
+    except OSError:
+        return False
+
+
 def _resolve_output_dir(config_mgr: ConfigManager, temp_root: Path) -> Path:
     paths_cfg = config_mgr.data.get("paths", {}) if isinstance(config_mgr.data, dict) else {}
     for key in ("output_dir", "recordings_dir", "save_dir", "videos_dir"):
@@ -3323,11 +3331,11 @@ def create_web_app(
             raise web.HTTPNotFound()
         thumbs_dir = tmp / ".libthumbs"
         thumb = await asyncio.to_thread(library.thumb_path, v, thumbs_dir)
-        if not (thumb.exists() and thumb.stat().st_size > 0):
+        if not await asyncio.to_thread(_cached_file_nonempty, thumb):
             # Solo se consulta la duración si hay que generar la miniatura (evita ffprobe innecesario).
             d = await asyncio.to_thread(library.video_duration, v, ffmpeg, tmp / ".library_durations.json")
             thumb = await asyncio.to_thread(library.make_thumb, v, ffmpeg, thumbs_dir, d)
-        if thumb is None or not thumb.exists():
+        if thumb is None or not await asyncio.to_thread(thumb.exists):
             raise web.HTTPNotFound()
         return web.Response(body=await asyncio.to_thread(thumb.read_bytes), content_type="image/jpeg",
                             headers={"Cache-Control": "max-age=86400"})
@@ -3463,11 +3471,11 @@ def create_web_app(
             raise web.HTTPNotFound()
         thumbs_dir = tmp / ".libthumbs"
         strip = await asyncio.to_thread(library.preview_path, v, thumbs_dir)
-        if not (strip.exists() and strip.stat().st_size > 0):
+        if not await asyncio.to_thread(_cached_file_nonempty, strip):
             d = await asyncio.to_thread(library.video_duration, v, ffmpeg, tmp / ".library_durations.json")
             async with _preview_sem:
                 strip = await asyncio.to_thread(library.make_preview, v, ffmpeg, thumbs_dir, d)
-        if strip is None or not strip.exists():
+        if strip is None or not await asyncio.to_thread(strip.exists):
             raise web.HTTPNotFound()
         return web.Response(body=await asyncio.to_thread(strip.read_bytes), content_type="image/jpeg",
                             headers={"Cache-Control": "max-age=86400"})

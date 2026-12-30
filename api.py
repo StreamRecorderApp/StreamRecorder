@@ -167,6 +167,19 @@ def _redact_diag_path(value: object) -> str:
     return text
 
 
+def _redact_diag_path_value(value: object) -> object:
+    """Redacta una ruta o una lista/diccionario de rutas (p. ej. previous_temp_dirs)."""
+    if isinstance(value, str):
+        return _redact_diag_path(value)
+    if isinstance(value, list):
+        return [_redact_diag_path_value(v) for v in value]
+    if isinstance(value, tuple):
+        return tuple(_redact_diag_path_value(v) for v in value)
+    if isinstance(value, dict):
+        return {k: _redact_diag_path_value(v) for k, v in value.items()}
+    return value
+
+
 def _redact_diagnostics_settings(settings: dict) -> dict:
     """Copia los ajustes quitando tokens, contraseñas, chat de Telegram y webhooks."""
     out: dict = {}
@@ -1254,12 +1267,15 @@ def register_api(
         return ok(i18n.tr("Aviso de prueba enviado."))
 
     async def build_diagnostics(app_version: str = "") -> dict:
-        config_mgr.reload()
-        paths = config_mgr.data.get("paths", {}) or {}
-        settings = config_mgr.data.get("settings", {}) or {}
-        store = models_store.get_store()
-        store.reload_if_changed()
-        models = store.all()
+        def _read_config():
+            config_mgr.reload()
+            paths = config_mgr.data.get("paths", {}) or {}
+            settings = config_mgr.data.get("settings", {}) or {}
+            store = models_store.get_store()
+            store.reload_if_changed()
+            return paths, settings, store.all()
+
+        paths, settings, models = await asyncio.to_thread(_read_config)
         active_keys = sorted(k for k, t in session_mgr.active_sessions.items() if not t.done())
         ffmpeg_bin = await asyncio.to_thread(wp._resolve_ffmpeg_bin, config_mgr)
         ffprobe_bin = await asyncio.to_thread(wp._resolve_ffprobe_bin, ffmpeg_bin)
@@ -1299,7 +1315,7 @@ def register_api(
                 "render_progress": sorted(str(k) for k in getattr(session_mgr, "render_progress", {})),
             },
             "paths": {
-                str(k): (_redact_diag_path(v) if isinstance(v, str) else v)
+                str(k): _redact_diag_path_value(v)
                 for k, v in paths.items()
             },
             "ffmpeg": {

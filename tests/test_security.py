@@ -607,3 +607,160 @@ def test_posts_hls_video_rejects_private_segment_before_ffmpeg(monkeypatch, tmp_
     ))
     assert ok is False
     assert ffmpeg_calls == []
+
+
+def test_diagnostics_redacts_path_lists(tmp_path, monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+    import os
+    import api
+    import web_panel as wp
+    from core.session_manager import SessionManager
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(auth, "_TOKEN", "")
+    cfg = ConfigManager(tmp_path / "config.yaml")
+    home = Path.home()
+    old_home = str(home / "old-temp")
+    other = "D:\\outside\\other-temp" if os.name == "nt" else "/opt/other-temp"
+    cfg.data["paths"]["previous_temp_dirs"] = [old_home, other]
+    cfg.save()
+    mgr = SessionManager(asyncio.Queue())
+    token = auth.load_or_create(cfg)
+    headers = {"X-SR-Token": token}
+
+    async def run():
+        app = wp.create_web_app(cfg, mgr, asyncio.Queue())
+        async with TestClient(TestServer(app)) as client:
+            async with client.get("/api/diagnostics", headers=headers) as resp:
+                assert resp.status == 200
+                return await resp.json()
+
+    data = asyncio.run(run())
+    assert data["paths"]["previous_temp_dirs"] == [
+        "~" + os.sep + "old-temp", other
+    ]
+    # Nested lists/dicts are redacted too if another list of paths appears later.
+    assert api._redact_diag_path_value([old_home, [other]]) == [
+        "~" + os.sep + "old-temp", [other]
+    ]
+
+
+def test_diagnostics_no_bloquea_el_bucle_el_reload_y_sqlite(tmp_path, monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+    import time
+    import web_panel as wp
+    from core import models_store
+    from core.session_manager import SessionManager
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(auth, "_TOKEN", "")
+    cfg = ConfigManager(tmp_path / "config.yaml")
+    mgr = SessionManager(asyncio.Queue())
+    token = auth.load_or_create(cfg)
+    headers = {"X-SR-Token": token}
+    monkeypatch.setattr(models_store, "_store", None)
+    ticks = {"n": 0}
+    during = {}
+    original_reload = ConfigManager.reload
+    original_store_reload = ModelsStore.reload_if_changed
+
+    def slow_reload(self):
+        before = ticks["n"]
+        time.sleep(0.15)
+        during["config"] = ticks["n"] - before
+        return original_reload(self)
+
+    def slow_store_reload(self):
+        before = ticks["n"]
+        time.sleep(0.15)
+        during["models"] = ticks["n"] - before
+        return original_store_reload(self)
+
+    monkeypatch.setattr(ConfigManager, "reload", slow_reload)
+    monkeypatch.setattr(ModelsStore, "reload_if_changed", slow_store_reload)
+
+    async def run():
+        app = wp.create_web_app(cfg, mgr, asyncio.Queue())
+        running = True
+
+        async def ticker():
+            while running:
+                ticks["n"] += 1
+                await asyncio.sleep(0.01)
+
+        task = asyncio.create_task(ticker())
+        try:
+            async with TestClient(TestServer(app)) as client:
+                async with client.get("/api/diagnostics", headers=headers) as resp:
+                    assert resp.status == 200
+                    await resp.json()
+        finally:
+            running = False
+            await task
+
+    asyncio.run(run())
+    assert during.get("config", -1) >= 2
+    assert during.get("models", -1) >= 2
+
+
+@pytest.mark.parametrize(("route", "path_fn"), [
+    ("/library/thumb?p=x.mp4", "thumb_path"),
+    ("/library/preview?p=x.mp4", "preview_path"),
+])
+def test_library_cache_stat_no_bloquea_el_bucle(tmp_path, monkeypatch, route, path_fn):
+    from aiohttp.test_utils import TestClient, TestServer
+    import time
+    import web_panel as wp
+    from core import library
+    from core.session_manager import SessionManager
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(auth, "_TOKEN", "")
+    cfg = ConfigManager(tmp_path / "config.yaml")
+    mgr = SessionManager(asyncio.Queue())
+    token = auth.load_or_create(cfg)
+    headers = {"X-SR-Token": token}
+    ticks = {"n": 0}
+    waited = []
+
+    class SlowFile:
+        def exists(self):
+            before = ticks["n"]
+            time.sleep(0.12)
+            waited.append(ticks["n"] - before)
+            return True
+
+        def stat(self):
+            before = ticks["n"]
+            time.sleep(0.12)
+            waited.append(ticks["n"] - before)
+            return SimpleNamespace(st_size=4)
+
+        def read_bytes(self):
+            return b"jpeg"
+
+    monkeypatch.setattr(library, "resolve_library_video", lambda out, rel: object())
+    monkeypatch.setattr(library, path_fn, lambda v, d: SlowFile())
+
+    async def run():
+        app = wp.create_web_app(cfg, mgr, asyncio.Queue())
+        running = True
+
+        async def ticker():
+            while running:
+                ticks["n"] += 1
+                await asyncio.sleep(0.01)
+
+        task = asyncio.create_task(ticker())
+        try:
+            async with TestClient(TestServer(app)) as client:
+                async with client.get(route, headers=headers) as resp:
+                    assert resp.status == 200
+                    assert await resp.read() == b"jpeg"
+        finally:
+            running = False
+            await task
+
+    asyncio.run(run())
+    assert waited
+    assert min(waited) >= 2
