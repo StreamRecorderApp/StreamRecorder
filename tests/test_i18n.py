@@ -172,6 +172,8 @@ def test_english_warnings_use_warn_prefix():
 
 
 def test_system_language_fallback(monkeypatch):
+    # En Windows se consulta primero la API de locale del sistema.
+    monkeypatch.setattr(i18n, "_windows_locale_name", lambda: "")
     monkeypatch.setattr(i18n.locale, "getlocale", lambda: ("Spanish_Spain", "cp1252"))
     assert i18n.system_language() == "es"
     monkeypatch.setattr(i18n.locale, "getlocale", lambda: ("French_France", "cp1252"))

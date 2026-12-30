@@ -53,19 +53,20 @@ def check_release(root: Path, tag: str) -> list[str]:
     if not re.search(rf"^## {re.escape(tag)}(?:\s|$)", text, re.M):
         errors.append(f"CHANGELOG.md: falta la sección '## {tag}'")
     notes_path = root / "packaging/release-notes" / f"{tag}.md"
+    notes_rel = notes_path.relative_to(root).as_posix()
     if not notes_path.is_file():
-        errors.append(f"falta {notes_path.relative_to(root)}")
+        errors.append(f"falta {notes_rel}")
     else:
         notes = notes_path.read_text(encoding="utf-8")
         for marker in ("<!-- lang:en -->", "<!-- lang:es -->"):
             if marker not in notes:
-                errors.append(f"{notes_path.relative_to(root)}: falta {marker}")
+                errors.append(f"{notes_rel}: falta {marker}")
         if "<!-- lang:en -->" in notes and "<!-- lang:es -->" in notes:
             en, _, es = notes.partition("<!-- lang:es -->")
             if not en.replace("<!-- lang:en -->", "").strip():
-                errors.append(f"{notes_path.relative_to(root)}: sección en inglés vacía")
+                errors.append(f"{notes_rel}: sección en inglés vacía")
             if not es.strip():
-                errors.append(f"{notes_path.relative_to(root)}: sección en español vacía")
+                errors.append(f"{notes_rel}: sección en español vacía")
     return errors
 
 
