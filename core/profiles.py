@@ -30,7 +30,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from core.i18n import tr
-from core.url_safety import safe_aiohttp_get, safe_remote_url
+from core.url_safety import UnsafeRemoteUrl, safe_aiohttp_get, safe_remote_url
 from platforms.base import RateLimited
 
 CACHE_DIR = Path("profiles")  # relativa a la carpeta de datos (el motor trabaja allí)
@@ -522,7 +522,9 @@ async def _chaturbate(conn, user: str) -> dict:
             # Esta página no pasaba por el freno del host y competía con la vigilancia.
             from platforms.base import _HostThrottle
             await _HostThrottle.wait("chaturbate.com/page", 4.0)
-            async with conn.session.get(page_url, headers=headers, timeout=20) as resp:
+            async with safe_aiohttp_get(
+                conn.session, page_url, validate=safe_remote_url, headers=headers, timeout=20,
+            ) as resp:
                 return await resp.text(errors="ignore") if resp.status == 200 else ""
         except Exception:
             return ""
@@ -648,7 +650,10 @@ async def _stripchat(conn, user: str) -> dict:
     }
     from platforms.base import _HostThrottle
     await _HostThrottle.wait("es.stripchat.com", 0.4, priority=0)
-    async with conn.session.get(f"https://es.stripchat.com/{user}", headers=headers, timeout=20) as resp:
+    async with safe_aiohttp_get(
+        conn.session, f"https://es.stripchat.com/{user}", validate=safe_remote_url,
+        headers=headers, timeout=20,
+    ) as resp:
         if resp.status == 404:
             return {"ok": False, "msg": "Stripchat no encuentra a esa modelo."}
         if resp.status != 200:
@@ -828,10 +833,15 @@ async def _amateur(conn, user: str) -> dict:
     async def fetch_page():
         status: int | None = None
         try:
-            async with conn.session.get(page_url, headers=page_headers, timeout=20) as resp:
+            async with safe_aiohttp_get(
+                conn.session, page_url, validate=safe_remote_url,
+                headers=page_headers, timeout=20,
+            ) as resp:
                 status = resp.status
                 if status == 200:
                     return status, await resp.text(errors="ignore")
+        except UnsafeRemoteUrl:
+            return None, ""
         except Exception:
             status = None
         if status is None or status in (403, 429, 503):
@@ -844,7 +854,10 @@ async def _amateur(conn, user: str) -> dict:
     async def fetch_json(url: str):
         status: int | None = None
         try:
-            async with conn.session.get(url, headers=api_headers, timeout=20) as resp:
+            async with safe_aiohttp_get(
+                conn.session, url, validate=safe_remote_url,
+                headers=api_headers, timeout=20,
+            ) as resp:
                 status = resp.status
                 if status == 200:
                     try:
@@ -852,6 +865,8 @@ async def _amateur(conn, user: str) -> dict:
                         return 200, d if isinstance(d, dict) else {}
                     except Exception:
                         pass
+        except UnsafeRemoteUrl:
+            return None, {}
         except Exception:
             status = None
         if status is None or status in (403, 429, 503) or status == 200:

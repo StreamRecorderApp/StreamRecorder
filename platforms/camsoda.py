@@ -2,6 +2,7 @@
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 from core import i18n
+from core.url_safety import safe_aiohttp_get, safe_remote_url
 from platforms.base import BasePlatform, RateLimited, TransientPlatformError, _HostThrottle
 
 
@@ -50,7 +51,10 @@ class CamSodaPlatform(BasePlatform):
         }
 
         try:
-            async with self.session.get(api_url, headers=headers, timeout=15) as resp:
+            async with safe_aiohttp_get(
+                self.session, api_url, validate=safe_remote_url,
+                headers=headers, timeout=15,
+            ) as resp:
                 status = int(resp.status)
                 if status == 429:
                     headers_obj = getattr(resp, "headers", None) or {}

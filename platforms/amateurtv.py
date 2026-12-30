@@ -117,7 +117,9 @@ class AmateurTVPlatform(BasePlatform):
         data: dict | None = None
         error: Exception | None = None
         try:
-            async with self.session.get(url, headers=headers, timeout=15) as resp:
+            async with safe_aiohttp_get(
+                self.session, url, validate=safe_remote_url, headers=headers, timeout=15,
+            ) as resp:
                 status = resp.status
                 if status == 429:
                     headers_obj = getattr(resp, "headers", None) or {}
@@ -140,6 +142,8 @@ class AmateurTVPlatform(BasePlatform):
                         error = exc
         except RateLimited:
             raise
+        except UnsafeRemoteUrl as exc:
+            return None, None, exc
         except Exception as exc:
             error = exc
         if data is not None:

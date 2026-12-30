@@ -523,7 +523,10 @@ class BasePlatform(ABC):
             raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
                                       platform=self.name), retry_after=remaining)
         try:
-            async with self.session.get(url, headers=headers or self.headers, timeout=15) as resp:
+            async with safe_aiohttp_get(
+                self.session, url, validate=safe_remote_url,
+                headers=headers or self.headers, timeout=15,
+            ) as resp:
                 if resp.status == 429:
                     headers_obj = getattr(resp, "headers", None) or {}
                     retry_after = 90.0

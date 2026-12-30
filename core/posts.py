@@ -26,8 +26,8 @@ from urllib.parse import quote, urlparse
 from core import filenames, i18n, models_store, profiles
 from core.atomic_io import replace_with_retry
 from core.url_safety import (
-    dash_manifest_urls_allowed, hls_playlist_urls_allowed, looks_like_dash_manifest,
-    safe_aiohttp_get, safe_remote_url,
+    UnsafeRemoteUrl, dash_manifest_urls_allowed, hls_playlist_urls_allowed,
+    looks_like_dash_manifest, safe_aiohttp_get, safe_remote_url,
 )
 from platforms.base import RateLimited, _HostThrottle
 from core.names import safe_component
@@ -403,7 +403,9 @@ async def _json_get(conn, url: str, headers: dict) -> Any:
                                   platform="Stripchat"), retry_after=remaining)
     status: int | None = None
     try:
-        async with conn.session.get(url, headers=headers, timeout=20) as resp:
+        async with safe_aiohttp_get(
+            conn.session, url, validate=safe_remote_url, headers=headers, timeout=20,
+        ) as resp:
             status = int(resp.status)
             if status == 429:
                 headers_obj = getattr(resp, "headers", None) or {}
@@ -421,6 +423,8 @@ async def _json_get(conn, url: str, headers: dict) -> Any:
                 return await resp.json(content_type=None)
     except RateLimited:
         raise
+    except UnsafeRemoteUrl:
+        return None
     except Exception:
         status = None
     if status in (None, 403, 503):

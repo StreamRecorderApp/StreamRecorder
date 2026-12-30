@@ -4,6 +4,7 @@ import re
 from typing import Any
 import aiohttp
 
+from core.url_safety import safe_aiohttp_get, safe_remote_url
 from .base import BasePlatform, RateLimited, TransientPlatformError, _HostThrottle
 
 
@@ -47,7 +48,10 @@ class StripchatPlatform(BasePlatform):
                 raise RateLimited("Stripchat está en enfriamiento por límite de peticiones",
                                   retry_after=remaining)
             await _HostThrottle.wait("es.stripchat.com", 0.4, priority=10)
-            async with self.session.get(page_url, headers=page_headers, timeout=15) as resp:
+            async with safe_aiohttp_get(
+                self.session, page_url, validate=safe_remote_url,
+                headers=page_headers, timeout=15,
+            ) as resp:
                 status = int(resp.status)
                 if status == 429:
                     _HostThrottle.set_cooldown("es.stripchat.com", 90.0)

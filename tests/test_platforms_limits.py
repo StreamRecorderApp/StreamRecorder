@@ -1,11 +1,24 @@
 """AmateurTV (caché de cifrado/cache de espectadores/429) y posts de Stripchat."""
 import asyncio
 from types import SimpleNamespace
+from urllib.parse import urlsplit
+
+import pytest
 
 import platforms.amateurtv as amateurtv
 from core import posts
 from platforms.amateurtv import AmateurTVPlatform
 from platforms.base import RateLimited
+
+
+@pytest.fixture(autouse=True)
+def _fake_public_dns(monkeypatch):
+    async def fake_safe(url: str) -> bool:
+        host = (urlsplit(url).hostname or "").lower()
+        return host not in {"localhost", "127.0.0.1", "::1"} and not host.startswith("192.168.")
+
+    monkeypatch.setattr(amateurtv, "safe_remote_url", fake_safe)
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
 
 
 class _Resp:
@@ -199,7 +212,7 @@ def test_stripchat_posts_limita_las_peticiones_a_la_api(monkeypatch):
     calls = []
 
     class Session:
-        def get(self, url, headers=None, timeout=None):
+        def get(self, url, headers=None, timeout=None, allow_redirects=True):
             calls.append(url)
             if "/api/front/users/user-ids/" in url:
                 return _JsonResp(200, {"id": 7})
@@ -222,7 +235,7 @@ def test_stripchat_posts_429_activa_enfriamiento_sin_navegador():
     calls = []
 
     class Session:
-        def get(self, url, headers=None, timeout=None):
+        def get(self, url, headers=None, timeout=None, allow_redirects=True):
             calls.append(url)
             return _JsonResp(429, headers={"Retry-After": "15"})
 

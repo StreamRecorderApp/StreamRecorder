@@ -20,6 +20,8 @@ def _fake_public_dns(monkeypatch):
         return host not in {"localhost", "127.0.0.1", "::1"} and not host.startswith("192.168.")
 
     monkeypatch.setattr(base_module, "safe_remote_url", fake_safe)
+    import platforms.stripchat as stripchat_module
+    monkeypatch.setattr(stripchat_module, "safe_remote_url", fake_safe)
 
 MASTER = """#EXTM3U
 #EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360
@@ -50,7 +52,7 @@ class _AiohttpSession:
         self.response = response or _AiohttpResp(200, b"")
         self.calls = []
 
-    def get(self, url, headers=None, timeout=None):
+    def get(self, url, headers=None, timeout=None, allow_redirects=True):
         self.calls.append((url, headers, timeout))
         return self.response
 

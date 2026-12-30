@@ -907,3 +907,237 @@ def test_library_cache_stat_no_bloquea_el_bucle(tmp_path, monkeypatch, route, pa
     asyncio.run(run())
     assert waited
     assert min(waited) >= 2
+
+
+# --- R-02: fetchers de API/páginas validan cada redirección ---
+
+
+def _patch_public_safe(monkeypatch, module):
+    async def fake_safe(url: str) -> bool:
+        return _host_is_public(url)
+
+    monkeypatch.setattr(module, "safe_remote_url", fake_safe)
+
+
+def _patch_no_throttle_wait(monkeypatch, module):
+    async def no_wait(cls, host, min_interval, priority=0):
+        pass
+
+    monkeypatch.setattr(module._HostThrottle, "wait", classmethod(no_wait))
+
+
+def test_api_get_json_blocks_redirect_to_private(monkeypatch):
+    import platforms.base as base_module
+    from core.url_safety import UnsafeRemoteUrl
+    from platforms.chaturbate import ChaturbatePlatform
+
+    _patch_public_safe(monkeypatch, base_module)
+    session = _FollowingSession(
+        {"https://api.example/x/": "http://127.0.0.1/secret"},
+        lambda _url: _Resp(200, body=b'{"room_status":"public"}',
+                           content_type="application/json"),
+    )
+    plat = ChaturbatePlatform(session, {})
+    plat.api_min_interval = 0
+    with pytest.raises(UnsafeRemoteUrl):
+        asyncio.run(plat._api_get_json("https://api.example/x/"))
+    assert session.calls == ["https://api.example/x/"]
+
+
+def test_api_get_json_follows_public_redirect(monkeypatch):
+    import platforms.base as base_module
+    from platforms.chaturbate import ChaturbatePlatform
+
+    _patch_public_safe(monkeypatch, base_module)
+    session = _FollowingSession(
+        {"https://api.example/x/": "https://8.8.8.8/x/"},
+        lambda url: _Resp(200, body=b'{"room_status":"public"}',
+                          content_type="application/json") if "8.8.8.8" in url
+        else _Resp(404),
+    )
+    plat = ChaturbatePlatform(session, {})
+    plat.api_min_interval = 0
+    assert asyncio.run(plat._api_get_json("https://api.example/x/")) == (
+        200, {"room_status": "public"})
+    assert session.calls == ["https://api.example/x/", "https://8.8.8.8/x/"]
+
+
+def test_posts_json_get_blocks_redirect_to_private(monkeypatch):
+    from core import posts
+
+    _patch_public_safe(monkeypatch, posts)
+    session = _FollowingSession(
+        {"https://api.example/api/x": "http://127.0.0.1/secret"},
+        lambda _url: _Resp(200, body=b'{"ok":true}', content_type="application/json"),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    assert asyncio.run(posts._json_get(conn, "https://api.example/api/x", {})) is None
+    assert session.calls == ["https://api.example/api/x"]
+
+
+def test_posts_json_get_follows_public_redirect(monkeypatch):
+    from core import posts
+
+    _patch_public_safe(monkeypatch, posts)
+    session = _FollowingSession(
+        {"https://api.example/api/x": "https://8.8.8.8/api/x"},
+        lambda url: _Resp(200, body=b'{"ok":true}',
+                          content_type="application/json") if "8.8.8.8" in url
+        else _Resp(404),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    assert asyncio.run(posts._json_get(conn, "https://api.example/api/x", {})) == {"ok": True}
+    assert session.calls == ["https://api.example/api/x", "https://8.8.8.8/api/x"]
+
+
+def test_amateurtv_fetch_text_follows_public_redirect(monkeypatch):
+    import platforms.amateurtv as amateurtv_module
+    from platforms.amateurtv import AmateurTVPlatform
+
+    _patch_public_safe(monkeypatch, amateurtv_module)
+    browser_calls = []
+
+    async def no_browser(*args, **kwargs):
+        browser_calls.append(1)
+        return None
+
+    session = _FollowingSession(
+        {"https://cdn.example/live.m3u8": "https://8.8.8.8/live.m3u8"},
+        lambda url: _Resp(200, body=b"#EXTM3U\n",
+                          content_type="application/vnd.apple.mpegurl") if "8.8.8.8" in url
+        else _Resp(404),
+    )
+    platform = AmateurTVPlatform(session, {})
+    platform.api_min_interval = 0
+    monkeypatch.setattr(platform, "_browser_fetch", no_browser)
+    assert asyncio.run(platform._fetch_text("https://cdn.example/live.m3u8")) == "#EXTM3U\n"
+    assert session.calls == ["https://cdn.example/live.m3u8", "https://8.8.8.8/live.m3u8"]
+    assert browser_calls == []
+
+
+def test_amateurtv_get_json_blocks_redirect_to_private(monkeypatch):
+    import platforms.amateurtv as amateurtv_module
+    from core.url_safety import UnsafeRemoteUrl
+    from platforms.amateurtv import AmateurTVPlatform
+
+    _patch_public_safe(monkeypatch, amateurtv_module)
+    browser_calls = []
+
+    async def no_browser(*args, **kwargs):
+        browser_calls.append(1)
+        return None
+
+    session = _FollowingSession(
+        {"https://api.example/show/Modelo": "http://169.254.169.254/latest"},
+        lambda _url: _Resp(200, body=b'{"status":"online"}', content_type="application/json"),
+    )
+    platform = AmateurTVPlatform(session, {})
+    platform.api_min_interval = 0
+    monkeypatch.setattr(platform, "_browser_fetch", no_browser)
+    status, data, error = asyncio.run(platform._get_json("https://api.example/show/Modelo", {}))
+    assert (status, data) == (None, None)
+    assert isinstance(error, UnsafeRemoteUrl)
+    assert session.calls == ["https://api.example/show/Modelo"]
+    assert browser_calls == []
+
+
+def test_camsoda_blocks_redirect_to_private(monkeypatch):
+    import platforms.camsoda as camsoda_module
+    from platforms.base import TransientPlatformError
+    from platforms.camsoda import CamSodaPlatform
+
+    _patch_public_safe(monkeypatch, camsoda_module)
+    _patch_no_throttle_wait(monkeypatch, camsoda_module)
+    session = _FollowingSession(
+        {"https://www.camsoda.com/api/v1/video/rtmp/Modelo": "http://127.0.0.1/secret"},
+        lambda _url: _Resp(200, body=b'{"status":"public"}', content_type="application/json"),
+    )
+    plat = CamSodaPlatform(session, {})
+    with pytest.raises(TransientPlatformError):
+        asyncio.run(plat.get_stream_url("Modelo"))
+    assert session.calls == ["https://www.camsoda.com/api/v1/video/rtmp/Modelo"]
+
+
+def test_stripchat_blocks_redirect_to_private(monkeypatch):
+    import platforms.stripchat as stripchat_module
+    from platforms.base import TransientPlatformError
+    from platforms.stripchat import StripchatPlatform
+
+    _patch_public_safe(monkeypatch, stripchat_module)
+    _patch_no_throttle_wait(monkeypatch, stripchat_module)
+    session = _FollowingSession(
+        {"https://es.stripchat.com/Modelo": "http://127.0.0.1/secret"},
+        lambda _url: _Resp(200, body=b"<html></html>", content_type="text/html"),
+    )
+    plat = StripchatPlatform(session, {})
+    with pytest.raises(TransientPlatformError):
+        asyncio.run(plat.get_stream_url("Modelo"))
+    assert session.calls == ["https://es.stripchat.com/Modelo"]
+
+
+def test_profiles_stripchat_blocks_redirect_to_private(monkeypatch):
+    from core import profiles
+    from core.url_safety import UnsafeRemoteUrl
+    from platforms.base import _HostThrottle
+
+    _patch_public_safe(monkeypatch, profiles)
+
+    async def no_wait(cls, host, min_interval, priority=0):
+        pass
+
+    monkeypatch.setattr(_HostThrottle, "wait", classmethod(no_wait))
+    session = _FollowingSession(
+        {"https://es.stripchat.com/Modelo": "http://127.0.0.1/secret"},
+        lambda _url: _Resp(200, body=b"<html></html>", content_type="text/html"),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    with pytest.raises(UnsafeRemoteUrl):
+        asyncio.run(profiles._stripchat(conn, "Modelo"))
+    assert session.calls == ["https://es.stripchat.com/Modelo"]
+
+
+def test_profiles_amateur_blocks_redirect_to_private(monkeypatch):
+    from core import profiles
+
+    _patch_public_safe(monkeypatch, profiles)
+    page = "https://www.amateur.tv/Modelo"
+    api = "https://www.amateur.tv/v3/readmodel/show/Modelo/es"
+    cache = "https://www.amateur.tv/v3/readmodel/cache/show/Modelo/es"
+    session = _FollowingSession(
+        {
+            page: "http://127.0.0.1/p",
+            api: "http://169.254.169.254/a",
+            cache: "http://192.168.1.10/c",
+        },
+        lambda _url: _Resp(200, body=b'{"status":"online"}', content_type="application/json"),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    res = asyncio.run(profiles._amateur(conn, "Modelo"))
+    assert res["ok"] is False
+    assert set(session.calls) == {page, api, cache}
+
+
+def test_profiles_chaturbate_blocks_redirect_to_private(monkeypatch):
+    from core import profiles
+    from platforms.base import _HostThrottle
+
+    _patch_public_safe(monkeypatch, profiles)
+    monkeypatch.setattr(profiles, "avatar_file", lambda platform, user: None)
+
+    async def no_wait(cls, host, min_interval, priority=0):
+        pass
+
+    monkeypatch.setattr(_HostThrottle, "wait", classmethod(no_wait))
+    page = "https://chaturbate.com/Modelo/"
+    session = _FollowingSession(
+        {page: "http://127.0.0.1/secret"},
+        lambda _url: _Resp(200, body=b"<html></html>", content_type="text/html"),
+    )
+
+    async def fake_api(url):
+        return 200, {"room_status": "public"}
+
+    conn = SimpleNamespace(session=session, headers={}, _api_get_json=fake_api)
+    res = asyncio.run(profiles._chaturbate(conn, "Modelo"))
+    assert res["ok"] is True
+    assert session.calls == [page]

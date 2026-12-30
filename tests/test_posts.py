@@ -350,7 +350,7 @@ def test_stripchat_posts_acota_la_paginacion(monkeypatch):
     video_calls = 0
 
     class Session:
-        def get(self, url, headers=None, timeout=None):
+        def get(self, url, headers=None, timeout=None, allow_redirects=True):
             nonlocal album_calls, video_calls
             if "/api/front/users/user-ids/" in url:
                 return _JsonResp(200, {"id": 7})

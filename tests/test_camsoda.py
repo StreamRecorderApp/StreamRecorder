@@ -1,9 +1,21 @@
 """CamSoda: espaciado, 429, estado, query del token y usuario en la URL."""
 import asyncio
+from urllib.parse import urlsplit
+
+import pytest
 
 import platforms.camsoda as camsoda
 from platforms.base import RateLimited, TransientPlatformError
 from platforms.camsoda import CamSodaPlatform
+
+
+@pytest.fixture(autouse=True)
+def _fake_public_dns(monkeypatch):
+    async def fake_safe(url: str) -> bool:
+        host = (urlsplit(url).hostname or "").lower()
+        return host not in {"localhost", "127.0.0.1", "::1"} and not host.startswith("192.168.")
+
+    monkeypatch.setattr(camsoda, "safe_remote_url", fake_safe)
 
 
 class _Resp:
@@ -27,7 +39,7 @@ class _Session:
         self.resp = resp
         self.calls = []
 
-    def get(self, url, headers=None, timeout=None):
+    def get(self, url, headers=None, timeout=None, allow_redirects=True):
         self.calls.append((url, headers))
         return self.resp
 
