@@ -176,6 +176,57 @@ def test_docker_latest_solo_se_genera_desde_ref_estable():
         assert (ref == ref_estable) is ref.startswith("refs/heads/main"), ref
 
 
+def _concurrency(workflow_name: str) -> dict:
+    data = _load(workflow_name)
+    concurrency = data.get("concurrency")
+    if concurrency is None:
+        for job in data["jobs"].values():
+            if "concurrency" in job:
+                concurrency = job["concurrency"]
+                break
+    assert isinstance(concurrency, dict), workflow_name
+    return concurrency
+
+
+def _evaluate_concurrency_group(expr: str, *, dispatch_tag: str = "", release_tag: str = "") -> str:
+    values = {
+        "inputs.tag": dispatch_tag,
+        "github.event.release.tag_name": release_tag,
+    }
+
+    def replace(match):
+        # Emula el operador lógico || de GitHub Actions: cadena vacía es falso.
+        for atom in match.group(1).split("||"):
+            key = atom.strip()
+            assert key in values, f"expresión no soportada por el test: {key}"
+            if values[key]:
+                return values[key]
+        return ""
+
+    return re.sub(r"\$\{\{\s*(.*?)\s*\}\}", replace, expr)
+
+
+def test_workflows_que_tocan_latest_json_comparten_grupo_de_concurrencia_por_tag():
+    tag = "0.15.0-beta.11"
+    workflows = (
+        "sign-windows.yml",
+        "sign-macos.yml",
+        "arch-package.yml",
+        "checksums.yml",
+    )
+    groups = {}
+    for name in workflows:
+        concurrency = _concurrency(name)
+        assert "group" in concurrency, name
+        assert concurrency.get("cancel-in-progress") is False, name
+        expr = str(concurrency["group"])
+        assert expr.startswith("checksums-"), f"{name}: grupo sin prefijo común: {expr}"
+        assert _evaluate_concurrency_group(expr, dispatch_tag=tag) == f"checksums-{tag}", name
+        assert _evaluate_concurrency_group(expr, release_tag=tag) == f"checksums-{tag}", name
+        groups[name] = expr
+    assert len(set(groups.values())) == 1, groups
+
+
 def test_un_solo_script_de_build_en_mac_hace_tests_y_compila():
     build = (ROOT / "packaging" / "macos" / "build.sh").read_text(encoding="utf-8")
     for version in ("3.12", "3.13", "3.14", "3.15"):
