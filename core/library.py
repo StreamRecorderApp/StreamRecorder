@@ -216,7 +216,9 @@ import threading
 
 _DUR_CACHE: dict[str, float | None] = {}
 _DUR_LOCK = threading.Lock()
+_DUR_SAVE_LOCK = threading.Lock()
 _DUR_DIRTY = False
+_DUR_GEN = 0
 
 
 def _ffprobe_for(ffmpeg_path: str) -> str:
@@ -259,10 +261,11 @@ def video_duration(v: Video, ffmpeg_path: str, cache_file: Path | None = None) -
         dur = float(res.stdout.strip()) if res.returncode == 0 and res.stdout.strip() else None
     except Exception:
         dur = None
-    global _DUR_DIRTY
+    global _DUR_DIRTY, _DUR_GEN
     with _DUR_LOCK:
         _DUR_CACHE[key] = dur
         _DUR_DIRTY = True
+        _DUR_GEN += 1
     return dur
 
 
@@ -273,14 +276,24 @@ def duration_cache_dirty() -> bool:
 
 def save_duration_cache(cache_file: Path) -> None:
     global _DUR_DIRTY
-    with _DUR_LOCK:
-        data = dict(_DUR_CACHE)
-        _DUR_DIRTY = False
-    try:
-        cache_file.parent.mkdir(parents=True, exist_ok=True)
-        cache_file.write_text(json.dumps(data), encoding="utf-8")
-    except OSError:
-        pass
+    with _DUR_SAVE_LOCK:
+        with _DUR_LOCK:
+            data = dict(_DUR_CACHE)
+            gen = _DUR_GEN
+        tmp = cache_file.with_name(f".{cache_file.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            cache_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps(data), encoding="utf-8")
+            os.replace(tmp, cache_file)
+        except OSError:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            return  # keep dirty so the write is retried later
+        with _DUR_LOCK:
+            if _DUR_GEN == gen:
+                _DUR_DIRTY = False
 
 
 def thumb_path(v: Video, thumbs_dir: Path) -> Path:
@@ -547,7 +560,7 @@ def prune_caches(videos: list[Video], temp_dir: Path, *, force: bool = False,
     durations_file = temp_root / ".library_durations.json"
     junk_file = temp_root / ".library_junk.json"
 
-    global _DUR_DIRTY
+    global _DUR_DIRTY, _DUR_GEN
     with _DUR_LOCK:
         if not _DUR_CACHE and durations_file.exists():
             try:
@@ -561,6 +574,7 @@ def prune_caches(videos: list[Video], temp_dir: Path, *, force: bool = False,
                 removed += 1
         if removed:
             _DUR_DIRTY = True
+            _DUR_GEN += 1
     if removed:
         save_duration_cache(durations_file)
 

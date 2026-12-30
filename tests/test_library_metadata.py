@@ -208,6 +208,70 @@ def test_prune_caches_aborta_si_biblioteca_no_disponible(tmp_path, monkeypatch):
     assert (thumbs / f"{digest}.jpg").exists()
 
 
+def test_save_duration_cache_conserva_dirty_si_falla_escritura(tmp_path, monkeypatch):
+    import json
+    from pathlib import Path
+
+    from core import library
+
+    cache_file = tmp_path / "tmp" / ".library_durations.json"
+    monkeypatch.setattr(library, "_DUR_CACHE", {"clave|16|1": 12.5})
+    monkeypatch.setattr(library, "_DUR_DIRTY", True)
+
+    real_write_text = Path.write_text
+    state = {"failed": False}
+
+    def flaky_write_text(self, *args, **kwargs):
+        if not state["failed"]:
+            state["failed"] = True
+            raise OSError("disco lleno")
+        return real_write_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", flaky_write_text)
+
+    library.save_duration_cache(cache_file)
+    assert library.duration_cache_dirty() is True
+    assert not cache_file.exists()
+
+    library.save_duration_cache(cache_file)
+    assert library.duration_cache_dirty() is False
+    assert json.loads(cache_file.read_text(encoding="utf-8")) == {"clave|16|1": 12.5}
+
+
+def test_save_duration_cache_no_pisa_cambios_concurrentes(tmp_path, monkeypatch):
+    import json
+    from pathlib import Path
+
+    from core import library
+
+    cache_file = tmp_path / "tmp" / ".library_durations.json"
+    monkeypatch.setattr(library, "_DUR_CACHE", {"a|1|1": 1.0})
+    monkeypatch.setattr(library, "_DUR_DIRTY", True)
+
+    real_write_text = Path.write_text
+    state = {"first": True}
+
+    def concurrent_write_text(self, *args, **kwargs):
+        if state["first"]:
+            state["first"] = False
+            # Simula otro hilo que añade una duración mientras se serializa la instantánea.
+            with library._DUR_LOCK:
+                library._DUR_CACHE["b|2|2"] = 2.0
+                library._DUR_DIRTY = True
+                library._DUR_GEN += 1
+        return real_write_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", concurrent_write_text)
+
+    library.save_duration_cache(cache_file)
+    assert library.duration_cache_dirty() is True
+
+    monkeypatch.setattr(Path, "write_text", real_write_text)
+    library.save_duration_cache(cache_file)
+    assert library.duration_cache_dirty() is False
+    assert json.loads(cache_file.read_text(encoding="utf-8")) == {"a|1|1": 1.0, "b|2|2": 2.0}
+
+
 def test_prune_caches_poda_biblioteca_vacia_accesible(tmp_path, monkeypatch):
     import hashlib
 
