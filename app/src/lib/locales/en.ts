@@ -745,6 +745,7 @@ export const en: Record<string, string> = {
   "engine.exit": "The engine stopped unexpectedly (code {a}).{b} Check logs/engine.log and press Retry.",
   "engine.says": " It says: {detail}",
   "engine.spawnFailed": "The engine couldn't be started: {a}",
+  "engine.restarting": "The engine is already restarting. Wait a few seconds and press Retry.",
   "lib.continueHint": "Continue where you left off",
   "system.logTruncated": "Showing the latest {n} lines of {total}. Use \"Copy log\" to get them all.",
   "system.copyLog": "Copy log",

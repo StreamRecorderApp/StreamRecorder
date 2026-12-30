@@ -745,6 +745,7 @@ export const es: Record<string, string> = {
   "engine.exit": "El motor se ha detenido inesperadamente (código {a}).{b} Revisa logs/engine.log y pulsa Reintentar.",
   "engine.says": " Dice: {detail}",
   "engine.spawnFailed": "No se pudo arrancar el motor: {a}",
+  "engine.restarting": "Ya se está reiniciando el motor. Espera unos segundos y vuelve a pulsar Reintentar.",
   "lib.continueHint": "Seguir desde donde lo dejaste",
   "system.logTruncated": "Mostrando las {n} líneas más recientes de {total}. Usa «Copiar registro» para obtenerlas todas.",
   "system.copyLog": "Copiar registro",

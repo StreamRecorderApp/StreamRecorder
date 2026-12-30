@@ -335,7 +335,7 @@ fn engine_info(state: tauri::State<AppState>) -> EngineInfo {
 async fn restart_engine(app: AppHandle) -> Result<(), String> {
     // Pulsar Reintentar varias veces arrancaba varios motores a la vez: solo uno a la vez
     if app.state::<AppState>().restarting.swap(true, Ordering::SeqCst) {
-        return Ok(());
+        return Err("engine.restarting".to_string());
     }
     let handle = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {

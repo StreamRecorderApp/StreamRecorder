@@ -112,8 +112,13 @@
 
   async function retryEngine() {
     app.engineError = null;
-    await invoke("restart_engine");
-    await waitEngine();
+    try {
+      await invoke("restart_engine");
+      await waitEngine();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err ?? "");
+      app.engineError = msg || t("common.engineDown");
+    }
   }
 
   const pauseClock = (ts: number) =>
