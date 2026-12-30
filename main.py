@@ -938,6 +938,8 @@ async def _check_target(
 
     if not stream_url:
         return
+    if not store.is_enabled(key):
+        return
     if session_mgr.is_watch_paused():
         return
     if await session_mgr.is_recording(username, platform_name):

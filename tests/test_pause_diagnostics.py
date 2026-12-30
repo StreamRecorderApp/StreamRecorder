@@ -134,3 +134,118 @@ def test_redaccion_de_texto_y_rutas():
     assert "SECRETO" not in api._redact_diag_text("https://api.telegram.org/bot123:SECRETO/getMe")
     home = str(Path.home())
     assert api._redact_diag_path(home + "/videos") == "~/videos"
+
+
+def test_pausa_temporal_en_vuelo_no_arranca_grabacion(tmp_path, monkeypatch):
+    class Store:
+        def get_settings(self, key):
+            return {}
+
+        def get_priority(self, key):
+            return 1
+
+        def wants_notify(self, key):
+            return False
+
+        def is_enabled(self, key):
+            return True
+
+    monkeypatch.setattr(main.models_store, "get_store", lambda: Store())
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    recorded = []
+
+    class Conn:
+        unrecordable = {}
+
+        async def get_stream_url(self, username):
+            entered.set()
+            await release.wait()
+            return "https://cdn.example/live.m3u8"
+
+        async def record_stream(self, stream_url, session_dir, stop_event=None):
+            recorded.append(stream_url)
+
+    async def run():
+        mgr = SessionManager(asyncio.Queue())
+        mgr.recording_enabled = True
+        mgr.state = SimpleNamespace(in_focus=lambda key: True, focus_models=set())
+        cm = ConfigManager(tmp_path / "config.yaml")
+        cm.data["paths"]["temp_dir"] = str(tmp_path / "temp")
+        cm.data["paths"]["output_dir"] = str(tmp_path / "out")
+        cm.data["settings"]["notify_on_live"] = False
+        task = asyncio.create_task(main._check_target(
+            {"platform": "Chaturbate", "username": "Modelo"}, Conn(), cm, mgr,
+            asyncio.Event(), 30,
+        ))
+        await entered.wait()
+        mgr.pause_watching(60)
+        release.set()
+        await asyncio.wait_for(task, 2.0)
+        await asyncio.sleep(0.05)
+        for pending in list(mgr.active_sessions.values()):
+            pending.cancel()
+        await asyncio.gather(*mgr.active_sessions.values(), return_exceptions=True)
+        assert recorded == []
+        assert "chaturbate::modelo" not in mgr.check_backoff
+
+    asyncio.run(run())
+
+
+def test_pausa_de_modelo_en_vuelo_no_arranca_grabacion(tmp_path, monkeypatch):
+    class Store:
+        def __init__(self):
+            self.enabled = True
+
+        def get_settings(self, key):
+            return {}
+
+        def get_priority(self, key):
+            return 1
+
+        def wants_notify(self, key):
+            return False
+
+        def is_enabled(self, key):
+            return self.enabled
+
+    store = Store()
+    monkeypatch.setattr(main.models_store, "get_store", lambda: store)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    recorded = []
+
+    class Conn:
+        unrecordable = {}
+
+        async def get_stream_url(self, username):
+            entered.set()
+            await release.wait()
+            return "https://cdn.example/live.m3u8"
+
+        async def record_stream(self, stream_url, session_dir, stop_event=None):
+            recorded.append(stream_url)
+
+    async def run():
+        mgr = SessionManager(asyncio.Queue())
+        mgr.recording_enabled = True
+        mgr.state = SimpleNamespace(in_focus=lambda key: True, focus_models=set())
+        cm = ConfigManager(tmp_path / "config.yaml")
+        cm.data["paths"]["temp_dir"] = str(tmp_path / "temp")
+        cm.data["paths"]["output_dir"] = str(tmp_path / "out")
+        cm.data["settings"]["notify_on_live"] = False
+        task = asyncio.create_task(main._check_target(
+            {"platform": "Chaturbate", "username": "Modelo"}, Conn(), cm, mgr,
+            asyncio.Event(), 30,
+        ))
+        await entered.wait()
+        store.enabled = False  # el usuario pausa la modelo mientras se comprueba
+        release.set()
+        await asyncio.wait_for(task, 2.0)
+        await asyncio.sleep(0.05)
+        for pending in list(mgr.active_sessions.values()):
+            pending.cancel()
+        await asyncio.gather(*mgr.active_sessions.values(), return_exceptions=True)
+        assert recorded == []
+
+    asyncio.run(run())
