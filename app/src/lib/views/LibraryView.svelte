@@ -468,6 +468,7 @@
   }
 
   function onKey(e: KeyboardEvent) {
+    if (e.defaultPrevented) return;
     if (e.key === "Escape" && selecting && !app.player && !app.confirm) clearSel();
   }
 

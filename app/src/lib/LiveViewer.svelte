@@ -419,6 +419,7 @@
   }
 
   function onKey(e: KeyboardEvent) {
+    if (e.defaultPrevented) return;
     if (!visible.length || app.confirm || app.palette || e.isComposing) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target as HTMLElement;

@@ -30,7 +30,7 @@
 
   function onKey(e: KeyboardEvent) {
     if (!app.confirm || e.isComposing) return;
-    if (e.key === "Escape") { e.preventDefault(); answer(false); return; }
+    if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); answer(false); return; }
     if (e.key !== "Enter") return;
     const target = e.target as HTMLElement | null;
     const tag = target?.tagName;
