@@ -30,7 +30,10 @@ except ImportError:  # sin el paquete se sigue usando aiohttp (con los CDN que n
 
 from core import i18n
 from core.fmp4_fix import init_resolution
-from core.url_safety import redact_url, safe_remote_url
+from core.url_safety import (
+    hls_embedded_urls, hls_playlist_urls_allowed, redact_url, safe_aiohttp_get,
+    safe_browser_get, safe_remote_url, url_literal_allowed,
+)
 
 # Claves conocidas de Mouflon (extraídas de bundle de producción de Stripchat)
 KNOWN_MOUFLON_KEYS: dict[str, str] = {
@@ -593,7 +596,10 @@ class BasePlatform(ABC):
         if browser is None:
             return None
         try:
-            resp = await browser.get(url, headers=headers or self.headers, timeout=timeout)
+            resp = await safe_browser_get(
+                browser, url, validate=safe_remote_url,
+                headers=headers or self.headers, timeout=timeout,
+            )
             return (
                 int(resp.status_code),
                 str(resp.headers.get("content-type") or ""),
@@ -609,18 +615,25 @@ class BasePlatform(ABC):
         return proxy, dns
 
     async def _media_fetch_async(self, url: str, headers: dict, timeout: float):
-        """Respaldo con aiohttp si no está instalado curl_cffi (para pruebas o entornos mínimos)."""
+        """Respaldo con aiohttp si no está instalado curl_cffi (para pruebas o entornos mínimos).
+
+        Valida la URL y cada salto de redirección en ambos clientes (navegador y aiohttp).
+        """
         browser = self._browser()
         if browser is not None:
             try:
-                resp = await browser.get(url, headers=headers, timeout=timeout)
+                resp = await safe_browser_get(
+                    browser, url, validate=safe_remote_url, headers=headers, timeout=timeout
+                )
             except Exception as exc:
                 self._warn_media_error(exc)
                 return 0, "", b""
             content_type = str(resp.headers.get("content-type") or "")
             return resp.status_code, content_type, bytes(resp.content)
         try:
-            async with self.session.get(url, headers=headers, timeout=timeout) as resp:
+            async with safe_aiohttp_get(
+                self.session, url, validate=safe_remote_url, headers=headers, timeout=timeout
+            ) as resp:
                 return resp.status, str(resp.content_type or ""), await resp.read()
         except Exception as exc:
             self._warn_media_error(exc)
@@ -634,6 +647,10 @@ class BasePlatform(ABC):
         navegador), nunca en el bucle de asyncio: así una descarga pesada o un TLS lento no
         bloquea el refresco de las listas HLS del resto de grabaciones. El timeout cubre
         también la espera en cola. Los errores de red se devuelven como status 0.
+
+        Cada salto de redirección se pide sin seguirla y se valida con `safe_remote_url`.
+        Límite conocida: `safe_remote_url` resuelve DNS antes de que curl_cffi conecte; no
+        se fija la IP en el socket (pinning DNS/TOCTOU pendiente).
         """
         headers = dict(headers or self.headers)
         if not await safe_remote_url(url):
@@ -862,6 +879,10 @@ class BasePlatform(ABC):
             print(i18n.tr("[!] Respuesta no válida como HLS (#EXTM3U ausente): {url}",
                           url=redact_url(master_url)))
             return _result(master_url, ok=False)
+        if not await hls_playlist_urls_allowed(text, master_url, validate=safe_remote_url):
+            print(i18n.tr("[!] Lista HLS con destino no permitido: {url}",
+                          url=redact_url(master_url)))
+            return _result(master_url, ok=False)
         self.last_resolve_ok = True
 
         # Detectar tokens Mouflon PSCH en master playlist (secreto local de esta llamada)
@@ -963,7 +984,13 @@ class BasePlatform(ABC):
                 uri = self._decrypt_mouflon_v2_url(uri, secret)
             out.append(urljoin(playlist_url, uri))
             segments += 1
-        return "\n".join(out) + "\n" if segments else None
+        if not segments:
+            return None
+        rewritten = "\n".join(out) + "\n"
+        # Comprobación síncrona de hosts/IP literales antes de servirla a otro proceso.
+        if any(not url_literal_allowed(u) for u in hls_embedded_urls(rewritten, playlist_url)):
+            return None
+        return rewritten
 
     async def live_playlist_url(self, stream_url: str) -> str | None:
         """Variante concreta (con los parámetros anti-anuncios) para verla en directo, o None si
@@ -1369,6 +1396,14 @@ class BasePlatform(ABC):
                     playlist_fail_logged = False
                     print(i18n.tr("[i] {session}: la lista de {track} vuelve a responder",
                                   session=session_name, track=track_label))
+
+                if not await hls_playlist_urls_allowed(
+                    playlist_text, playlist_url, validate=safe_remote_url
+                ):
+                    print(i18n.tr("[!] {session}: la lista de {track} contiene una URL no permitida; "
+                                  "se corta la captura",
+                                  session=session_name, track=track_label))
+                    break
 
                 # Si nos dan una master playlist (lista de calidades), pasar a la mejor variante
                 if "#EXT-X-STREAM-INF" in playlist_text:

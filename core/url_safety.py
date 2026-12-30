@@ -1,18 +1,27 @@
 """Validación de URLs remotas: rechaza destinos locales/privados (SSRF).
 
-La usan el visor (aiohttp y redirecciones) y el cliente de medios síncrono de curl_cffi.
-La resolución DNS se cachea 5 minutos.
+La usan el visor (aiohttp y redirecciones), descargas de posts/perfiles, el cliente de
+medios síncrono de curl_cffi y la validación de URLs embebidas en listas HLS.
+
+Límite conocido (DNS pinning): `safe_remote_url` resuelve el nombre antes de que el
+cliente abra la conexión, pero no fija esa IP en el socket. Un DNS con rebinding entre
+la resolución y el connect (TOCTOU) sigue siendo posible; resolverlo requiere conexión
+por IP fijada o un resolver propio. Las respuestas negativas se cachean 5 minutos.
 """
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 import ipaddress
+import re
 import socket
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 _IP_CACHE: dict[str, tuple[bool, float]] = {}
 _IP_CACHE_TTL = 300.0
+_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+_HLS_URI_ATTR = re.compile(r'URI=(?:"([^"]+)"|([^,\s]+))')
 
 
 def ip_is_global(addr: str) -> bool:
@@ -86,3 +95,122 @@ async def safe_remote_url(url: str) -> bool:
     if not ok:
         _IP_CACHE[host] = (False, now)
     return ok
+
+
+class UnsafeRemoteUrl(ValueError):
+    """URL remota rechazada por la validación SSRF o por exceso de redirecciones."""
+
+
+def url_literal_allowed(url: str) -> bool:
+    """Comprobación síncrona sin DNS: esquema http(s) y host no local ni IP privada literal.
+
+    Útil para validar listas antes de servirlas a otro proceso (mpv/reproductor) cuando
+    no se puede esperar a `safe_remote_url`; no resuelve nombres, así que no sustituye
+    a la validación asíncrona de cada descarga.
+    """
+    try:
+        pu = urlsplit(str(url or "").strip())
+    except ValueError:
+        return False
+    if pu.scheme not in ("http", "https") or not pu.hostname:
+        return False
+    host = pu.hostname.lower().rstrip(".")
+    if host in {"localhost", "localhost.localdomain"} or host.endswith(
+        (".local", ".internal", ".home.arpa", ".localhost")
+    ):
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return ip_is_global(host)
+    except ValueError:
+        return "." in host
+
+
+@asynccontextmanager
+async def safe_aiohttp_get(session, url: str, *, validate=None, max_redirects: int = 6, **kwargs):
+    """GET con aiohttp validando la URL inicial y cada `Location` de redirección.
+
+    Fuerza `allow_redirects=False` para que aiohttp no salte a una IP privada por su
+    cuenta. `validate` permite a cada módulo pasar su `safe_remote_url` (y conservar los
+    monkeypatches de tests). Límite: la IP resuelta no se fija en la conexión; ver el
+    docstring del módulo sobre DNS rebinding/TOCTOU.
+    """
+    check = validate or safe_remote_url
+    kwargs = dict(kwargs)
+    kwargs.pop("allow_redirects", None)
+    current = url
+    for hop in range(max_redirects + 1):
+        if not await check(current):
+            raise UnsafeRemoteUrl(current)
+        async with session.get(current, allow_redirects=False, **kwargs) as resp:
+            status = int(getattr(resp, "status", 0) or 0)
+            if status not in _REDIRECT_STATUSES:
+                yield resp
+                return
+            headers = getattr(resp, "headers", None) or {}
+            location = headers.get("Location") or headers.get("location")
+            if not location:
+                yield resp
+                return
+            if hop >= max_redirects:
+                raise UnsafeRemoteUrl("demasiadas redirecciones")
+            current = urljoin(current, str(location))
+
+
+async def safe_browser_get(browser, url: str, *, validate=None, max_redirects: int = 6, **kwargs):
+    """GET con la sesión de navegador (curl_cffi) validando cada salto de redirección."""
+    check = validate or safe_remote_url
+    kwargs = dict(kwargs)
+    kwargs.pop("allow_redirects", None)
+    current = url
+    for hop in range(max_redirects + 1):
+        if not await check(current):
+            raise UnsafeRemoteUrl(current)
+        try:
+            resp = await browser.get(current, allow_redirects=False, **kwargs)
+        except TypeError as exc:
+            # Compatibilidad con dobles de prueba que no aceptan el kwarg; curl_cffi real sí.
+            if "allow_redirects" not in str(exc):
+                raise
+            resp = await browser.get(current, **kwargs)
+        status = int(getattr(resp, "status_code", 0) or 0)
+        if status not in _REDIRECT_STATUSES:
+            return resp
+        headers = getattr(resp, "headers", None) or {}
+        location = headers.get("Location") or headers.get("location")
+        if not location:
+            return resp
+        if hop >= max_redirects:
+            raise UnsafeRemoteUrl("demasiadas redirecciones")
+        current = urljoin(current, str(location))
+
+
+def hls_embedded_urls(text: str, base_url: str) -> list[str]:
+    """URLs absolutas extraídas de una lista HLS: segmentos, variantes y URI= de claves/map."""
+    urls: list[str] = []
+    for raw in str(text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("#EXT-X-MOUFLON:URI:"):
+            uri = line[len("#EXT-X-MOUFLON:URI:"):].strip()
+            if uri:
+                urls.append(urljoin(base_url, uri))
+            continue
+        if line.startswith("#"):
+            for match in _HLS_URI_ATTR.finditer(line):
+                uri = (match.group(1) or match.group(2) or "").strip()
+                if uri:
+                    urls.append(urljoin(base_url, uri))
+            continue
+        urls.append(urljoin(base_url, line))
+    return urls
+
+
+async def hls_playlist_urls_allowed(text: str, base_url: str, *, validate=None) -> bool:
+    """True si todas las URLs embebidas en la lista HLS apuntan a destinos públicos."""
+    check = validate or safe_remote_url
+    for url in hls_embedded_urls(text, base_url):
+        if not await check(url):
+            return False
+    return True

@@ -34,6 +34,7 @@ from core.config_manager import ConfigManager, bundled_ffmpeg, ffmpeg_proxy_args
 from core.encoders import CODECS
 from core.session_manager import SessionManager
 from core.url_safety import (
+    hls_playlist_urls_allowed as _hls_playlist_urls_allowed,
     ip_is_global as _ip_is_global,
     redact_url as _redact_url,
     safe_remote_url as _safe_remote_url,
@@ -1630,6 +1631,10 @@ def register_api(
                 if failures >= 3:
                     break
             else:
+                if not await _hls_playlist_urls_allowed(text, url, validate=_safe_remote_url):
+                    last_why = i18n.tr("la lista contiene un destino no permitido")
+                    _live_diag(e, slot, False, last_why)
+                    break
                 failures = 0
                 _live_diag(e, slot, True)
                 if "#EXT-X-STREAM-INF" in text and track == "video":

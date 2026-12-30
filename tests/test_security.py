@@ -1,7 +1,10 @@
 """Comprobaciones de las defensas añadidas tras la auditoría (rutas, token, limpieza)."""
 import asyncio
+import json
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import urljoin, urlsplit
 
 import pytest
 
@@ -178,3 +181,362 @@ def test_update_manifest_is_public(monkeypatch):
                 assert resp.status == 401
 
     asyncio.run(run())
+
+
+# --- H-04: validación SSRF por salto y URLs embebidas en listas HLS ---
+
+_JPEG = b"\xff\xd8\xff\xe0" + b"x" * 32 + b"\xff\xd9"
+_MP4 = b"\x00\x00\x00\x18ftypmp42" + b"x" * 64
+_TS = (b"\x47" + b"\x00" * 187) * 2
+
+
+def _host_is_public(url: str) -> bool:
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return False
+    return host not in {
+        "localhost", "127.0.0.1", "::1", "169.254.169.254", "192.168.1.10",
+    } and not host.startswith(("127.", "10.", "192.168.", "169.254."))
+
+
+class _Body:
+    def __init__(self, data: bytes):
+        self.data = data
+
+    async def iter_chunked(self, _size: int):
+        if self.data:
+            yield self.data
+
+
+class _Resp:
+    def __init__(self, status: int = 200, headers: dict | None = None,
+                 body: bytes = b"", content_type: str = "application/octet-stream"):
+        self.status = status
+        self.headers = dict(headers or {})
+        if content_type and "Content-Type" not in self.headers:
+            self.headers["Content-Type"] = content_type
+        self.content_type = content_type
+        self._body = body
+        self.content = _Body(body)
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def read(self) -> bytes:
+        return self._body
+
+    async def text(self, *args, **kwargs) -> str:
+        return self._body.decode("utf-8", "replace")
+
+    async def json(self, content_type=None):
+        return json.loads(self._body.decode("utf-8"))
+
+
+class _FollowingSession:
+    """Simula aiohttp/curl: si allow_redirects no es False, sigue el 302 por su cuenta."""
+
+    def __init__(self, redirects: dict[str, str], handler):
+        self.redirects = redirects
+        self.handler = handler
+        self.calls: list[str] = []
+
+    def get(self, url, headers=None, timeout=None, allow_redirects=True, **kwargs):
+        self.calls.append(url)
+        current = url
+        for _ in range(5):
+            location = self.redirects.get(current)
+            if location:
+                if not allow_redirects:
+                    return _Resp(302, headers={"Location": location})
+                current = urljoin(current, location)
+                self.calls.append(current)
+                continue
+            return self.handler(current)
+        return _Resp(500)
+
+
+@pytest.mark.parametrize("target", [
+    "http://127.0.0.1/secret.jpg",
+    "http://192.168.1.10/secret.jpg",
+    "http://169.254.169.254/latest/meta-data/secret.jpg",
+])
+def test_posts_download_blocks_redirect_to_private_loopback_or_metadata(monkeypatch, target):
+    from core import posts
+
+    async def fake_safe(url: str) -> bool:
+        return _host_is_public(url)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    session = _FollowingSession(
+        {"https://cdn.example/a.jpg": target},
+        lambda _url: _Resp(200, body=_JPEG, content_type="image/jpeg"),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    assert asyncio.run(posts._download_image_bytes(conn, "https://cdn.example/a.jpg")) is None
+    assert session.calls == ["https://cdn.example/a.jpg"]
+
+
+def test_posts_download_follows_public_redirect(monkeypatch):
+    from core import posts
+
+    async def fake_safe(url: str) -> bool:
+        return _host_is_public(url)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    session = _FollowingSession(
+        {"https://cdn.example/a.jpg": "https://8.8.8.8/real.jpg"},
+        lambda url: _Resp(200, body=_JPEG, content_type="image/jpeg") if "8.8.8.8" in url
+        else _Resp(404),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    assert asyncio.run(posts._download_image_bytes(conn, "https://cdn.example/a.jpg")) == _JPEG
+    assert session.calls == ["https://cdn.example/a.jpg", "https://8.8.8.8/real.jpg"]
+
+
+def test_profiles_avatar_blocks_redirect_to_private(monkeypatch, tmp_path):
+    from core import profiles
+
+    async def fake_safe(url: str) -> bool:
+        return _host_is_public(url)
+
+    monkeypatch.setattr(profiles, "safe_remote_url", fake_safe)
+    session = _FollowingSession(
+        {"https://cdn.example/a.jpg": "http://127.0.0.1/secret.jpg"},
+        lambda _url: _Resp(200, body=_JPEG, content_type="image/jpeg"),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    dest = tmp_path / "avatar.jpg"
+    asyncio.run(profiles._download_avatar(conn, "https://cdn.example/a.jpg", dest))
+    assert not dest.exists()
+    assert session.calls == ["https://cdn.example/a.jpg"]
+
+
+def test_profiles_media_blocks_redirect_to_private(monkeypatch, tmp_path):
+    from core import profiles
+
+    async def fake_safe(url: str) -> bool:
+        return _host_is_public(url)
+
+    monkeypatch.setattr(profiles, "safe_remote_url", fake_safe)
+    session = _FollowingSession(
+        {"https://cdn.example/p.jpg": "http://169.254.169.254/secret.jpg"},
+        lambda _url: _Resp(200, body=_JPEG, content_type="image/jpeg"),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    dest = tmp_path / "photo.jpg"
+    assert asyncio.run(profiles._download_media(conn, "https://cdn.example/p.jpg", dest)) is False
+    assert not dest.exists()
+    assert session.calls == ["https://cdn.example/p.jpg"]
+
+
+def test_profiles_video_blocks_redirect_to_private(monkeypatch, tmp_path):
+    from core import profiles
+
+    async def fake_safe(url: str) -> bool:
+        return _host_is_public(url)
+
+    monkeypatch.setattr(profiles, "safe_remote_url", fake_safe)
+    session = _FollowingSession(
+        {"https://cdn.example/v.mp4": "http://127.0.0.1/secret.mp4"},
+        lambda _url: _Resp(200, body=_MP4, content_type="video/mp4"),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    dest = tmp_path / "video.mp4"
+    assert asyncio.run(profiles._download_video(conn, "https://cdn.example/v.mp4", dest)) is False
+    assert not dest.exists()
+    assert session.calls == ["https://cdn.example/v.mp4"]
+
+
+def test_amateurtv_fetch_text_blocks_redirect_to_private(monkeypatch):
+    import platforms.amateurtv as amateurtv_module
+    from platforms.amateurtv import AmateurTVPlatform
+
+    async def fake_safe(url: str) -> bool:
+        return _host_is_public(url)
+
+    monkeypatch.setattr(amateurtv_module, "safe_remote_url", fake_safe)
+    browser_calls = []
+
+    async def no_browser(*args, **kwargs):
+        browser_calls.append(1)
+        return None
+
+    session = _FollowingSession(
+        {"https://cdn.example/live.m3u8": "http://127.0.0.1/secret.m3u8"},
+        lambda _url: _Resp(200, body=b"#EXTM3U\n", content_type="application/vnd.apple.mpegurl"),
+    )
+    platform = AmateurTVPlatform(session, {})
+    platform.api_min_interval = 0
+    monkeypatch.setattr(platform, "_browser_fetch", no_browser)
+    assert asyncio.run(platform._fetch_text("https://cdn.example/live.m3u8")) is None
+    assert session.calls == ["https://cdn.example/live.m3u8"]
+    assert browser_calls == []
+
+
+def test_base_media_fetch_async_blocks_redirect_to_private(monkeypatch):
+    import platforms.base as base_module
+    from platforms.base import BasePlatform
+
+    async def fake_safe(url: str) -> bool:
+        return _host_is_public(url)
+
+    monkeypatch.setattr(base_module, "safe_remote_url", fake_safe)
+    monkeypatch.setattr(base_module, "SyncBrowserSession", None)
+    monkeypatch.setattr(base_module, "BrowserSession", None)
+    session = _FollowingSession(
+        {"https://cdn.example/seg.ts": "http://169.254.169.254/secret"},
+        lambda _url: _Resp(200, body=_TS, content_type="video/mp2t"),
+    )
+
+    class Plat(BasePlatform):
+        def __init__(self):
+            self.session = session
+            self.settings = {}
+            self.headers = {"User-Agent": "test"}
+            self._browser_session = None
+
+        async def get_stream_url(self, username):
+            return None
+
+    status, ctype, body = asyncio.run(Plat()._media_fetch("https://cdn.example/seg.ts"))
+    assert (status, ctype, body) == (0, "", b"")
+    assert session.calls == ["https://cdn.example/seg.ts"]
+
+
+def _poll_platform(base_module, handler):
+    class Plat(base_module.BasePlatform):
+        def __init__(self):
+            self.session = None
+            self.settings = {}
+            self.headers = {}
+            self._mouflon_secret = None
+            self.calls: list[str] = []
+
+        async def get_stream_url(self, username):
+            return None
+
+        async def _media_fetch(self, url, headers=None, timeout=20):
+            self.calls.append(url)
+            return await handler(url)
+
+    return Plat()
+
+
+@pytest.mark.parametrize("playlist", [
+    "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:1\n"
+    "#EXTINF:2,\nhttp://127.0.0.1/seg.ts\n",
+    "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:1\n"
+    '#EXT-X-KEY:METHOD=AES-128,URI="http://169.254.169.254/key.bin"\n'
+    "#EXTINF:2,\nseg.ts\n",
+])
+def test_hls_poll_rejects_private_segment_or_key(tmp_path, monkeypatch, playlist):
+    import platforms.base as base_module
+
+    async def fake_safe(url: str) -> bool:
+        return _host_is_public(url)
+
+    monkeypatch.setattr(base_module, "safe_remote_url", fake_safe)
+    segments = []
+
+    async def handler(url: str):
+        if url.endswith(".m3u8"):
+            return 200, "application/vnd.apple.mpegurl", playlist.encode()
+        segments.append(url)
+        return 200, "video/mp2t", _TS
+
+    plat = _poll_platform(base_module, handler)
+    count = asyncio.run(plat._poll_playlist(
+        "https://cdn.example/live.m3u8", tmp_path / "video",
+        grace_period=0.05, poll_interval=0.01,
+    ))
+    assert count == 0
+    assert segments == []
+
+
+def test_hls_poll_allows_public_segments_and_keys(tmp_path, monkeypatch):
+    import platforms.base as base_module
+
+    async def fake_safe(url: str) -> bool:
+        return _host_is_public(url)
+
+    monkeypatch.setattr(base_module, "safe_remote_url", fake_safe)
+    playlist = (
+        "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:1\n"
+        '#EXT-X-KEY:METHOD=AES-128,URI="key.bin"\n'
+        "#EXTINF:2,\nseg.ts\n"
+    )
+    segments = []
+
+    async def handler(url: str):
+        if url.endswith(".m3u8"):
+            return 200, "application/vnd.apple.mpegurl", playlist.encode()
+        segments.append(url)
+        return 200, "video/mp2t", _TS
+
+    plat = _poll_platform(base_module, handler)
+    count = asyncio.run(plat._poll_playlist(
+        "https://cdn.example/live.m3u8", tmp_path / "video",
+        grace_period=0.12, poll_interval=0.01,
+    ))
+    assert count == 1
+    assert segments == ["https://cdn.example/seg.ts"]
+
+
+def test_amateurtv_record_hls_rejects_private_segment_before_ffmpeg(monkeypatch, tmp_path):
+    import platforms.amateurtv as amateurtv_module
+    from platforms.amateurtv import AmateurTVPlatform
+
+    async def fake_safe(url: str) -> bool:
+        return _host_is_public(url)
+
+    monkeypatch.setattr(amateurtv_module, "safe_remote_url", fake_safe)
+    platform = AmateurTVPlatform(None, {"ffmpeg_path": "ffmpeg"})
+
+    async def fake_fetch(_url: str) -> str:
+        return (
+            "#EXTM3U\n"
+            '#EXT-X-KEY:METHOD=SAMPLE-AES,URI="http://127.0.0.1/key.bin"\n'
+            "#EXTINF:2,\nseg.m4s\n"
+        )
+
+    monkeypatch.setattr(platform, "_fetch_text", fake_fetch)
+    spawned = []
+
+    async def fake_exec(*args, **kwargs):
+        spawned.append(args)
+        raise AssertionError("ffmpeg no debería arrancar con una lista peligrosa")
+
+    monkeypatch.setattr(amateurtv_module.asyncio, "create_subprocess_exec", fake_exec)
+    asyncio.run(platform._record_hls("https://cdn.example/live.m3u8", tmp_path, None))
+    assert spawned == []
+
+
+def test_posts_hls_video_rejects_private_segment_before_ffmpeg(monkeypatch, tmp_path):
+    from core import posts
+
+    async def fake_safe(url: str) -> bool:
+        return _host_is_public(url)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    playlist = b"#EXTM3U\n#EXTINF:2,\nhttp://127.0.0.1/seg.ts\n"
+    session = _FollowingSession(
+        {},
+        lambda _url: _Resp(200, body=playlist, content_type="application/vnd.apple.mpegurl"),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    ffmpeg_calls = []
+
+    def fake_ffmpeg(*args, **kwargs):
+        ffmpeg_calls.append(args)
+        return True
+
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", fake_ffmpeg)
+    ok = asyncio.run(posts._download_video(
+        conn, "https://cdn.example/live.m3u8", tmp_path / "v.mp4", "ffmpeg", "",
+    ))
+    assert ok is False
+    assert ffmpeg_calls == []

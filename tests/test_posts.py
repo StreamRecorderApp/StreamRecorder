@@ -48,7 +48,7 @@ class _FakeSession:
         self.mapping = mapping
         self.calls = []
 
-    def get(self, url, headers=None, timeout=None):
+    def get(self, url, headers=None, timeout=None, allow_redirects=True):
         self.calls.append(url)
         return _Resp(self.mapping.get(url, b""))
 

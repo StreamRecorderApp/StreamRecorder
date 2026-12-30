@@ -1,8 +1,23 @@
 import asyncio
 import struct
 import time
+from urllib.parse import urlsplit
+
+import pytest
 
 from platforms.base import BasePlatform
+
+
+@pytest.fixture(autouse=True)
+def _fake_public_dns(monkeypatch):
+    """Los dominios .example de los tests no resuelven por DNS: se dan por públicos."""
+    import platforms.base as base_module
+
+    async def fake_safe(url: str) -> bool:
+        host = (urlsplit(url).hostname or "").lower()
+        return host not in {"localhost", "127.0.0.1", "::1"} and not host.startswith("192.168.")
+
+    monkeypatch.setattr(base_module, "safe_remote_url", fake_safe)
 
 
 def _box(typ: bytes, payload: bytes = b"") -> bytes:

@@ -27,7 +27,9 @@ from platforms.easystream import (
 from core import i18n
 from core.config_manager import ffmpeg_proxy_args
 from core.fmp4_fix import has_video
-from core.url_safety import safe_remote_url
+from core.url_safety import (
+    UnsafeRemoteUrl, hls_playlist_urls_allowed, safe_aiohttp_get, safe_remote_url,
+)
 
 API_URL = "https://www.amateur.tv/v3/readmodel/show/{user}/es"
 CACHE_URL = "https://www.amateur.tv/v3/readmodel/cache/show/{user}/es"
@@ -301,7 +303,22 @@ class AmateurTVPlatform(BasePlatform):
         La lista de AmateurTV apunta a un único fMP4 en directo que no termina nunca, así que
         descargar segmentos no sirve. ffmpeg lee la lista, descarga la clave SAMPLE-AES y
         descifra sobre la marcha; -f segment parte la salida para poder unirla después.
+
+        Antes de arrancar ffmpeg se lee la lista y se validan sus URLs embebidas (segmentos,
+        clave, mapa): `protocol_whitelist` no impide que ffmpeg siga a una IP privada.
         """
+        try:
+            text = await self._fetch_text(stream_url)
+        except RateLimited:
+            return
+        if text is None:
+            print(i18n.tr("[!] {name}: no se pudo leer la lista HLS para validarla; no se graba",
+                          name=self.name))
+            return
+        if not await hls_playlist_urls_allowed(text, stream_url, validate=safe_remote_url):
+            print(i18n.tr("[!] {name}: lista HLS con destino no permitido; no se graba",
+                          name=self.name))
+            return
         video = session_dir / "video"
         video.mkdir(parents=True, exist_ok=True)
         headers = "".join(f"{k}: {v}\r\n" for k, v in self.headers.items())
@@ -647,7 +664,10 @@ class AmateurTVPlatform(BasePlatform):
             await _HostThrottle.wait(host, self.api_min_interval, priority=10)
         status: int | None = None
         try:
-            async with self.session.get(url, headers=self.headers, timeout=15) as resp:
+            async with safe_aiohttp_get(
+                self.session, url, validate=safe_remote_url,
+                headers=self.headers, timeout=15,
+            ) as resp:
                 status = resp.status
                 if status == 429:
                     _HostThrottle.set_cooldown(host, 90.0)
@@ -657,6 +677,8 @@ class AmateurTVPlatform(BasePlatform):
                     return await resp.text()
         except RateLimited:
             raise
+        except UnsafeRemoteUrl:
+            return None
         except Exception:
             status = None
         if status is None or status in (403, 503):

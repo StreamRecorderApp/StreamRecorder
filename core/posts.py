@@ -25,7 +25,9 @@ from urllib.parse import quote, urlparse
 
 from core import filenames, i18n, models_store, profiles
 from core.atomic_io import replace_with_retry
-from core.url_safety import safe_remote_url
+from core.url_safety import (
+    hls_playlist_urls_allowed, safe_aiohttp_get, safe_remote_url,
+)
 from platforms.base import RateLimited, _HostThrottle
 from core.names import safe_component
 
@@ -228,8 +230,6 @@ def _file_ok(path: Path) -> bool:
 
 
 async def _download_image_bytes(conn, url: str, referer: str = "") -> bytes | None:
-    if not await safe_remote_url(url):
-        return None
     headers = {
         "User-Agent": profiles.SEARCH_UA,
         "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
@@ -238,7 +238,10 @@ async def _download_image_bytes(conn, url: str, referer: str = "") -> bytes | No
     if _http_url(referer):
         headers["Referer"] = referer
     try:
-        async with conn.session.get(url, headers=headers, timeout=30) as resp:
+        # Cada salto de redirección se valida con safe_remote_url.
+        async with safe_aiohttp_get(
+            conn.session, url, validate=safe_remote_url, headers=headers, timeout=30
+        ) as resp:
             if resp.status != 200:
                 return None
             ctype = str(resp.headers.get("Content-Type") or "").lower()
@@ -326,6 +329,23 @@ def _run_ffmpeg_hls(ffmpeg_bin: str, url: str, tmp: Path, referer: str) -> bool:
         return False
 
 
+async def _validate_hls_playlist(conn, url: str) -> bool:
+    """Valida la lista antes de pasarla a ffmpeg: segmentos y claves deben ser públicos."""
+    try:
+        async with safe_aiohttp_get(
+            conn.session, url, validate=safe_remote_url,
+            headers={"User-Agent": profiles.SEARCH_UA}, timeout=30,
+        ) as resp:
+            if resp.status != 200:
+                return False
+            text = await resp.text()
+    except Exception:
+        return False
+    if "#EXTM3U" not in text:
+        return True  # no es una lista HLS (p. ej. MPD o respuesta directa)
+    return await hls_playlist_urls_allowed(text, url, validate=safe_remote_url)
+
+
 async def _download_video(
     conn,
     url: str,
@@ -339,10 +359,14 @@ async def _download_video(
     try:
         path_only = url.split("?", 1)[0].lower()
         if path_only.endswith((".m3u8", ".mpd")) or not path_only.endswith((".mp4", ".m4v", ".mov")):
+            if not await _validate_hls_playlist(conn, url):
+                return False
             ok = await asyncio.to_thread(_run_ffmpeg_hls, ffmpeg_bin, url, tmp, referer) if ffmpeg_bin else False
         else:
             ok = await profiles._download_video(conn, url, target, referer)
             if not ok and ffmpeg_bin:
+                if not await _validate_hls_playlist(conn, url):
+                    return False
                 ok = await asyncio.to_thread(_run_ffmpeg_hls, ffmpeg_bin, url, tmp, referer)
         if not ok:
             try:
