@@ -148,29 +148,50 @@ def test_cli_acepta_firma_real_cuando_el_artefacto_existe(tmp_path):
     ) == 0
 
 
-def _sign_windows_run_text() -> str:
+def _sign_windows_steps() -> list[dict]:
     import yaml
 
     data = yaml.safe_load(
         (ROOT / ".github/workflows/sign-windows.yml").read_text(encoding="utf-8")
     )
-    return "\n".join(str(step.get("run", "")) for step in data["jobs"]["sign"]["steps"])
+    return data["jobs"]["sign"]["steps"]
+
+
+def _step_run(step: dict) -> str:
+    return str(step.get("run", ""))
 
 
 def test_sign_windows_ata_la_firma_a_la_version_y_la_revalida():
-    run = _sign_windows_run_text()
-    sign_at = run.find('tauri signer sign --app-version "$TAG"')
-    assert sign_at != -1, "sign-windows.yml firma sin --app-version \"$TAG\""
-    verify_at = run.find("scripts/verify_tauri_signature.py")
-    assert verify_at != -1, "sign-windows.yml no revalida la firma regenerada"
-    assert verify_at > sign_at, "la verificación debe ir después de firmar"
-    verify_tail = run[verify_at:verify_at + 300]
-    assert '--version "$TAG"' in verify_tail, "la verificación no compara con el tag"
+    steps = _sign_windows_steps()
+    sign_command = 'tauri signer sign --app-version "$TAG"'
+    sign_idx = next(
+        (i for i, step in enumerate(steps) if sign_command in _step_run(step)), None
+    )
+    assert sign_idx is not None, 'sign-windows.yml firma sin --app-version "$TAG"'
+    script = _step_run(steps[sign_idx])
+    verify_line = next(
+        (
+            line.strip()
+            for line in script.splitlines()
+            if "scripts/verify_tauri_signature.py" in line
+        ),
+        "",
+    )
+    # $SIG solo existe en este step: la verificación debe ir aquí, no en otro.
+    assert verify_line, "sign-windows.yml no revalida la firma regenerada en el mismo step"
+    assert '--signature "$SIG"' in verify_line, "la verificación no usa la firma generada"
+    assert '--version "$TAG"' in verify_line, "la verificación no compara con el tag"
+    verify_idx = script.index(verify_line)
+    assert verify_idx > script.index(sign_command), "la verificación debe ir después de firmar"
     # La firma debe verificarse antes de subirla al release o de tocar latest.json.
-    upload_at = run.find("gh release upload", verify_at)
-    latest_at = run.find("latest.json", verify_at)
-    for name, index in (("gh release upload", upload_at), ("latest.json", latest_at)):
-        assert index == -1 or verify_at < index, f"se usa {name} antes de verificar la firma"
+    for marker in ("gh release upload", "latest.json"):
+        used_before = [
+            i
+            for i, step in enumerate(steps)
+            if (pos := _step_run(step).find(marker)) != -1
+            and (i < sign_idx or (i == sign_idx and pos < verify_idx))
+        ]
+        assert not used_before, f"se usa {marker} antes de verificar la firma"
 
 
 def test_config_de_la_app_exige_version_firmada():
