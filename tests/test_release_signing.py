@@ -52,6 +52,33 @@ def test_firma_rechaza_otra_clave():
         vs.verify(pub, sig, "0.15.0-beta.10")
 
 
+def _sign_windows_run_text() -> str:
+    import yaml
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    data = yaml.safe_load(
+        (root / ".github/workflows/sign-windows.yml").read_text(encoding="utf-8")
+    )
+    return "\n".join(str(step.get("run", "")) for step in data["jobs"]["sign"]["steps"])
+
+
+def test_sign_windows_ata_la_firma_a_la_version_y_la_revalida():
+    run = _sign_windows_run_text()
+    sign_at = run.find('tauri signer sign --app-version "$TAG"')
+    assert sign_at != -1, "sign-windows.yml firma sin --app-version \"$TAG\""
+    verify_at = run.find("scripts/verify_tauri_signature.py")
+    assert verify_at != -1, "sign-windows.yml no revalida la firma regenerada"
+    assert verify_at > sign_at, "la verificación debe ir después de firmar"
+    verify_tail = run[verify_at:verify_at + 300]
+    assert '--version "$TAG"' in verify_tail, "la verificación no compara con el tag"
+    # La firma debe verificarse antes de subirla al release o de tocar latest.json.
+    upload_at = run.find("gh release upload", verify_at)
+    latest_at = run.find("latest.json", verify_at)
+    for name, index in (("gh release upload", upload_at), ("latest.json", latest_at)):
+        assert index == -1 or verify_at < index, f"se usa {name} antes de verificar la firma"
+
+
 def test_config_de_la_app_exige_version_firmada():
     import json
     from pathlib import Path

@@ -94,9 +94,12 @@ jobs:
           EXE=$(find signed -name '*.exe' | head -n 1)
           [ -n "$EXE" ] || { echo "::error::No se encontró el instalador firmado"; exit 1; }
           echo "firmado: $EXE"
-          tauri signer sign "$EXE"
+          # --app-version es obligatorio para que el updater con requireSignedVersion
+          # acepte la firma y para que no se pueda emparejar con otra versión.
+          tauri signer sign --app-version "$TAG" "$EXE"
           SIG="$EXE.sig"
           [ -f "$SIG" ] || { echo "::error::No se generó la firma del instalador"; exit 1; }
+          python3 scripts/verify_tauri_signature.py --signature "$SIG" --version "$TAG"
           gh release upload "$TAG" "$EXE" "$SIG" --repo "$GITHUB_REPOSITORY" --clobber
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --clobber
           python3 - "$SIG" <<'PY'
