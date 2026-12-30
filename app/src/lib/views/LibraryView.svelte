@@ -352,6 +352,20 @@
   };
   let comp = $state<CompState | null>(null);
   let compTimer: ReturnType<typeof setInterval> | null = null;
+  let compSeq = 0;
+
+  function clearCompPoll() {
+    if (compTimer) { clearInterval(compTimer); compTimer = null; }
+  }
+  function stopCompPoll() {
+    clearCompPoll();
+    compSeq++;
+  }
+  function startCompPoll(seq: number) {
+    if (destroyed || seq !== compSeq) return;
+    clearCompPoll();
+    compTimer = setInterval(() => { pollCompress(seq).catch(() => {}); }, 2500);
+  }
 
   async function compressSelected() {
     const list = selItems;
@@ -361,27 +375,28 @@
       t("lib.compressConfirm", { n: list.length, gb: fmtBytes(selBytes) }),
       { ok: t("lib.compressOk") },
     );
-    if (!ok) return;
+    if (!ok || destroyed) return;
     const res = await post<{ ok: boolean; msg: string }>("/library/compress", {
       ps: list.map((it) => it.p),
       codec: "hevc",
     }).catch(() => ({ ok: false, msg: t("common.engineDown") }));
+    if (destroyed) return;
     toast(res.msg, res.ok ? "ok" : "warn");
     if (!res.ok) return;
     clearSel();
-    await pollCompress();
-    if (comp?.running) {
-      if (compTimer) clearInterval(compTimer);
-      compTimer = setInterval(pollCompress, 2500);
-    }
+    const seq = ++compSeq;
+    // Arranca el seguimiento aunque el primer poll falle: el intervalo lo reintenta.
+    startCompPoll(seq);
+    await pollCompress(seq);
   }
 
-  async function pollCompress() {
+  async function pollCompress(seq: number) {
     const st = await get<CompState>("/library/compress").catch(() => null);
+    if (destroyed || seq !== compSeq) return;
     if (!st) return;
     comp = st;
     if (st.running) return;
-    if (compTimer) { clearInterval(compTimer); compTimer = null; }
+    clearCompPoll();
     toast(t("lib.compressDone", { saved: st.saved }), st.errors.length ? "warn" : "ok");
     load();
   }
@@ -432,7 +447,7 @@
   onDestroy(() => {
     destroyed = true;
     stopJunkPoll();
-    if (compTimer) { clearInterval(compTimer); compTimer = null; }
+    stopCompPoll();
     if (timer) { clearTimeout(timer); timer = null; }
     if (pvTimer) { clearTimeout(pvTimer); pvTimer = null; }
   });

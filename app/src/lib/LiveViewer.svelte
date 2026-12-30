@@ -25,6 +25,8 @@
   let volume = $state((() => { try { return Math.round(Number(localStorage.getItem("sr_volume") ?? 1) * 100); } catch { return 100; } })());
   let full = $state(false);
   let poll: ReturnType<typeof setInterval> | null = null;
+  let liveGen = 0;
+  let destroyed = false;
   const videos: Record<string, HTMLVideoElement | undefined> = $state({});
   const urls: Record<string, string> = $state({});
   const players: Record<string, Hls | undefined> = {};
@@ -256,11 +258,12 @@
   }
 
   async function openCell(c: Cell, name: string, depth = 0) {
-    if (isClosed(c)) return;
+    const gen = liveGen;
+    if (destroyed || gen !== liveGen || isClosed(c)) return;
     // Enlace nuevo cada vez: Chaturbate los da de un solo uso
     const q = c.quality ? `&quality=${encodeURIComponent(c.quality)}` : "";
     const res: Live = await get<Live>(`/api/live?name=${encodeURIComponent(name)}${q}`).catch(() => ({ ok: false, msg: t("viewer.engineDown") }));
-    if (isClosed(c)) return;
+    if (destroyed || gen !== liveGen || isClosed(c)) return;
     if (!res.ok || !res.url) {
       // La grabación pudo reiniciarse con otro nombre de sesión: si el modelo sigue en
       // directo, la casilla salta a la sesión nueva en vez de quedarse en error.
@@ -281,6 +284,7 @@
     c.variants = res.variants ?? [];
     c.status = "playing";
     await tick();
+    if (destroyed || gen !== liveGen || isClosed(c)) return;
     applyAudio(); // silencio antes de reproducir: los navegadores no dejan autoplay con sonido
     const v = videos[name];
     if (v) attach(c, v, res.url);
@@ -392,9 +396,10 @@
   }
 
   export function closeAll() {
+    liveGen++;
     if (poll) clearInterval(poll);
     poll = null;
-    for (const c of cells) dropVideo(c.name);
+    for (const c of cells) { c.status = "closed"; dropVideo(c.name); }
     clearRetryTimers();
     cells = [];
     order = [];
@@ -402,8 +407,11 @@
     if (full) setFull(false);
   }
   onDestroy(() => {
+    destroyed = true;
+    liveGen++;
     if (poll) clearInterval(poll);
-    for (const c of cells) dropVideo(c.name);
+    poll = null;
+    for (const c of cells) { c.status = "closed"; dropVideo(c.name); }
     clearRetryTimers();
     if (full) getCurrentWindow().setFullscreen(false).catch(() => {});
   });
