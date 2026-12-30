@@ -26,7 +26,8 @@ from urllib.parse import quote, urlparse
 from core import filenames, i18n, models_store, profiles
 from core.atomic_io import replace_with_retry
 from core.url_safety import (
-    hls_playlist_urls_allowed, safe_aiohttp_get, safe_remote_url,
+    dash_manifest_urls_allowed, hls_playlist_urls_allowed, looks_like_dash_manifest,
+    safe_aiohttp_get, safe_remote_url,
 )
 from platforms.base import RateLimited, _HostThrottle
 from core.names import safe_component
@@ -329,8 +330,15 @@ def _run_ffmpeg_hls(ffmpeg_bin: str, url: str, tmp: Path, referer: str) -> bool:
         return False
 
 
-async def _validate_hls_playlist(conn, url: str) -> bool:
-    """Valida la lista antes de pasarla a ffmpeg: segmentos y claves deben ser públicos."""
+async def _validate_media_manifest(conn, url: str) -> bool:
+    """Valida el manifiesto antes de pasarlo a ffmpeg según su contenido real.
+
+    HLS (m3u8) y DASH (mpd) se validan por separado: HLS revisa segmentos, variantes y
+    URI= de claves/mapas; DASH revisa `<BaseURL>` y los atributos media/initialization/
+    sourceURL de SegmentTemplate/SegmentList/SegmentURL. La extensión de la URL no decide
+    el tipo: un cuerpo MPD servido desde una URL sin `.mpd` también se valida como DASH.
+    Cualquier otro cuerpo se deja pasar (descarga directa de vídeo).
+    """
     try:
         async with safe_aiohttp_get(
             conn.session, url, validate=safe_remote_url,
@@ -341,9 +349,11 @@ async def _validate_hls_playlist(conn, url: str) -> bool:
             text = await resp.text()
     except Exception:
         return False
-    if "#EXTM3U" not in text:
-        return True  # no es una lista HLS (p. ej. MPD o respuesta directa)
-    return await hls_playlist_urls_allowed(text, url, validate=safe_remote_url)
+    if "#EXTM3U" in text:
+        return await hls_playlist_urls_allowed(text, url, validate=safe_remote_url)
+    if looks_like_dash_manifest(text):
+        return await dash_manifest_urls_allowed(text, url, validate=safe_remote_url)
+    return True  # no es un manifiesto (respuesta de vídeo directa)
 
 
 async def _download_video(
@@ -359,13 +369,13 @@ async def _download_video(
     try:
         path_only = url.split("?", 1)[0].lower()
         if path_only.endswith((".m3u8", ".mpd")) or not path_only.endswith((".mp4", ".m4v", ".mov")):
-            if not await _validate_hls_playlist(conn, url):
+            if not await _validate_media_manifest(conn, url):
                 return False
             ok = await asyncio.to_thread(_run_ffmpeg_hls, ffmpeg_bin, url, tmp, referer) if ffmpeg_bin else False
         else:
             ok = await profiles._download_video(conn, url, target, referer)
             if not ok and ffmpeg_bin:
-                if not await _validate_hls_playlist(conn, url):
+                if not await _validate_media_manifest(conn, url):
                     return False
                 ok = await asyncio.to_thread(_run_ffmpeg_hls, ffmpeg_bin, url, tmp, referer)
         if not ok:

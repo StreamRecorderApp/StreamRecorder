@@ -17,6 +17,7 @@ import re
 import socket
 import time
 from urllib.parse import urljoin, urlsplit
+import xml.etree.ElementTree as ET
 
 _IP_CACHE: dict[str, tuple[bool, float]] = {}
 _IP_CACHE_TTL = 300.0
@@ -230,6 +231,64 @@ async def hls_playlist_urls_allowed(text: str, base_url: str, *, validate=None) 
     """True si todas las URLs embebidas en la lista HLS apuntan a destinos públicos."""
     check = validate or safe_remote_url
     for url in hls_embedded_urls(text, base_url):
+        if not await check(url):
+            return False
+    return True
+
+
+# DASH manifests are handled here too (not only HLS): ffmpeg can fetch BaseURL and
+# SegmentTemplate/SegmentList/SegmentURL URLs, which must not point at local/private hosts.
+_DASH_ELEMENT_URL_ATTRS = ("media", "initialization", "sourceURL")
+
+
+def looks_like_dash_manifest(text: str) -> bool:
+    """True si el cuerpo parece un manifiesto DASH (MPD XML), mirando el contenido real."""
+    raw = str(text or "")
+    head = raw.lstrip("\ufeff \t\r\n")[:512]
+    if head.startswith("<MPD"):
+        return True
+    if head.startswith("<?xml"):
+        return "<MPD" in raw[:65536]
+    return False
+
+
+def dash_manifest_urls(text: str, base_url: str) -> list[str] | None:
+    """URLs de un manifiesto DASH: `<BaseURL>` y atributos media/initialization/sourceURL.
+
+    Devuelve None si el XML no se puede parsear (se rechaza un MPD mal formado en vez
+    de confiar en que ffmpeg lo interprete). Las relativas se resuelven contra base_url.
+    """
+    raw = str(text or "")
+    upper = raw[:65536].upper()
+    if "<!DOCTYPE" in upper or "<!ENTITY" in upper:
+        return None  # sin DTD/entidades en un manifiesto externo
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError:
+        return None
+    urls: list[str] = []
+    for elem in root.iter():
+        if not isinstance(elem.tag, str):
+            continue
+        tag = elem.tag.rsplit("}", 1)[-1]
+        if tag == "BaseURL":
+            base = (elem.text or "").strip()
+            if base:
+                urls.append(urljoin(base_url, base))
+        for attr in _DASH_ELEMENT_URL_ATTRS:
+            value = (elem.get(attr) or "").strip()
+            if value:
+                urls.append(urljoin(base_url, value))
+    return urls
+
+
+async def dash_manifest_urls_allowed(text: str, base_url: str, *, validate=None) -> bool:
+    """True si todas las URLs embebidas en el manifiesto DASH son públicas."""
+    check = validate or safe_remote_url
+    urls = dash_manifest_urls(text, base_url)
+    if urls is None:
+        return False
+    for url in urls:
         if not await check(url):
             return False
     return True

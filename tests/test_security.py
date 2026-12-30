@@ -582,6 +582,149 @@ def test_amateurtv_record_hls_rejects_private_segment_before_ffmpeg(monkeypatch,
     assert spawned == []
 
 
+def _fake_ffmpeg_writes_mp4(ffmpeg_calls):
+    def fake_ffmpeg(ffmpeg_bin, url, tmp, referer):
+        ffmpeg_calls.append(url)
+        Path(tmp).write_bytes(_MP4)
+        return True
+    return fake_ffmpeg
+
+
+_DASH_PRIVATE_MANIFESTS = [
+    (
+        "baseurl-loopback",
+        "https://cdn.example/video.mpd",
+        b'<MPD><Period><AdaptationSet><Representation>'
+        b'<BaseURL>http://127.0.0.1/</BaseURL>'
+        b'</Representation></AdaptationSet></Period></MPD>',
+    ),
+    (
+        "segmenttemplate-media-metadata",
+        "https://cdn.example/video.mpd",
+        b'<MPD><Period><AdaptationSet><Representation>'
+        b'<SegmentTemplate media="http://169.254.169.254/seg-$Number$.m4s" '
+        b'initialization="https://cdn.example/init.mp4"/>'
+        b'</Representation></AdaptationSet></Period></MPD>',
+    ),
+    (
+        "segmentlist-sourceurl-private",
+        "https://cdn.example/video.mpd",
+        b'<MPD><Period><AdaptationSet><Representation>'
+        b'<SegmentList><Initialization sourceURL="http://192.168.1.10/init.mp4"/>'
+        b'<SegmentURL media="seg.m4s"/></SegmentList>'
+        b'</Representation></AdaptationSet></Period></MPD>',
+    ),
+    (
+        "segmenturl-media-loopback",
+        "https://cdn.example/video.mpd",
+        b'<MPD><Period><AdaptationSet><Representation>'
+        b'<SegmentList><Initialization sourceURL="init.mp4"/>'
+        b'<SegmentURL media="http://127.0.0.1/seg.m4s"/></SegmentList>'
+        b'</Representation></AdaptationSet></Period></MPD>',
+    ),
+    (
+        "fallback-no-extension-mpd",
+        "https://cdn.example/media/12345",
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<MPD><Period><AdaptationSet><Representation>'
+        b'<BaseURL>http://169.254.169.254/latest/</BaseURL>'
+        b'</Representation></AdaptationSet></Period></MPD>',
+    ),
+]
+
+
+@pytest.mark.parametrize("_name,url,manifest", _DASH_PRIVATE_MANIFESTS)
+def test_posts_dash_rejects_private_urls_before_ffmpeg(monkeypatch, tmp_path, _name, url, manifest):
+    from core import posts
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    session = _FollowingSession(
+        {}, lambda _url: _Resp(200, body=manifest, content_type="application/dash+xml"),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    ffmpeg_calls = []
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", _fake_ffmpeg_writes_mp4(ffmpeg_calls))
+    ok = asyncio.run(posts._download_video(
+        conn, url, tmp_path / "v.mp4", "ffmpeg", "",
+    ))
+    assert ok is False
+    assert ffmpeg_calls == []
+    assert not (tmp_path / "v.mp4").exists()
+
+
+@pytest.mark.parametrize("url,manifest", [
+    (
+        "https://cdn.example/video.mpd",
+        b'<MPD><Period><AdaptationSet><Representation>'
+        b'<BaseURL>https://cdn2.example/media/</BaseURL>'
+        b'<SegmentTemplate media="seg-$Number$.m4s" initialization="init.mp4"/>'
+        b'</Representation></AdaptationSet></Period></MPD>',
+    ),
+    (
+        "https://cdn.example/video.mpd",
+        b'<MPD><Period><AdaptationSet><Representation>'
+        b'<SegmentList><Initialization sourceURL="https://cdn.example/init.mp4"/>'
+        b'<SegmentURL media="seg.m4s"/></SegmentList>'
+        b'</Representation></AdaptationSet></Period></MPD>',
+    ),
+    (
+        "https://cdn.example/stream",
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<MPD><Period><AdaptationSet><Representation>'
+        b'<BaseURL>https://cdn.example/media/</BaseURL>'
+        b'<SegmentTemplate media="chunk.m4s"/>'
+        b'</Representation></AdaptationSet></Period></MPD>',
+    ),
+])
+def test_posts_legit_dash_manifest_allowed(monkeypatch, tmp_path, url, manifest):
+    from core import posts
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    session = _FollowingSession(
+        {}, lambda _url: _Resp(200, body=manifest, content_type="application/dash+xml"),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    ffmpeg_calls = []
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", _fake_ffmpeg_writes_mp4(ffmpeg_calls))
+    ok = asyncio.run(posts._download_video(
+        conn, url, tmp_path / "v.mp4", "ffmpeg", "",
+    ))
+    assert ok is True
+    assert ffmpeg_calls == [url]
+    assert (tmp_path / "v.mp4").exists()
+
+
+def test_posts_legit_hls_allowed(monkeypatch, tmp_path):
+    from core import posts
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    playlist = (
+        b"#EXTM3U\n"
+        b'#EXT-X-KEY:METHOD=AES-128,URI="key.bin"\n'
+        b"#EXTINF:2,\nseg.ts\n"
+    )
+    session = _FollowingSession(
+        {}, lambda _url: _Resp(200, body=playlist, content_type="application/vnd.apple.mpegurl"),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    ffmpeg_calls = []
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", _fake_ffmpeg_writes_mp4(ffmpeg_calls))
+    ok = asyncio.run(posts._download_video(
+        conn, "https://cdn.example/live.m3u8", tmp_path / "v.mp4", "ffmpeg", "",
+    ))
+    assert ok is True
+    assert ffmpeg_calls == ["https://cdn.example/live.m3u8"]
+
+
 def test_posts_hls_video_rejects_private_segment_before_ffmpeg(monkeypatch, tmp_path):
     from core import posts
 
