@@ -294,10 +294,11 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-Every push and every release (including betas) runs the cross-platform test matrix on Linux,
-Windows and macOS with every supported Python (3.12–3.15) and Node (20–26) version, plus Rust
-checks; a single failing test blocks the release. On a Mac, `packaging/macos/build.sh` runs
-that same full matrix first and only compiles the app if every test passes:
+Every push and every release (including betas) runs the cross-platform test matrix on Linux and
+Windows with every supported Python (3.12–3.15) and Node (20–26) version, plus Rust checks; a
+single failing test blocks the release. macOS tests run on the Mac itself (not on GitHub's
+scarce Mac runners): `packaging/macos/build.sh` runs the full local matrix first and only
+compiles the app if every test passes:
 
 ```bash
 bash packaging/macos/build.sh

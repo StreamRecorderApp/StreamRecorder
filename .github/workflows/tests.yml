@@ -1,8 +1,10 @@
 name: Matriz de tests
 
-# Suite obligatoria en todas las plataformas y versiones soportadas.
+# Suite obligatoria de Linux y Windows en todas las versiones soportadas.
 # Se llama desde Checks, Compilar (incluidas betas), Docker y Arch: si un solo job
 # falla, el job dependiente no arranca y no se publica ni siquiera una beta.
+# Los tests de macOS se ejecutan en el Mac local con packaging/macos/build.sh
+# (antes de compilar), no en GitHub Actions para no consumir sus escasos runners Mac.
 on:
   workflow_call:
   workflow_dispatch:
@@ -24,8 +26,6 @@ jobs:
           - ubuntu-26.04
           - windows-2022
           - windows-2025
-          - macos-15-intel
-          - macos-latest
         python:
           - "3.12"
           - "3.13"
@@ -101,8 +101,6 @@ jobs:
           - ubuntu-26.04
           - windows-2022
           - windows-2025
-          - macos-15-intel
-          - macos-latest
         node:
           - "20"
           - "22"
@@ -142,8 +140,6 @@ jobs:
           - ubuntu-26.04
           - windows-2022
           - windows-2025
-          - macos-15-intel
-          - macos-latest
         rust:
           - stable
     steps:

@@ -14,7 +14,7 @@ offering an update).
 - Temporary watching pause (30 minutes from Directo, the app bar or the command palette): new channel checks pause while active recordings continue, then watching resumes automatically.
 - Export diagnostics from System: saves a redacted JSON with platform, engine state, paths, disks, settings without secrets and the latest log lines.
 - Release preflight (`scripts/preflight_release.py`) validates app versions, CHANGELOG section, bilingual notes and the signed-updater requirement before a build.
-- Cross-platform test matrix on Linux, Windows and macOS across every supported Python (3.12–3.15) and Node (20–26) version, plus Rust checks; every release (including betas) is blocked if a single test fails. On the Mac the single `packaging/macos/build.sh` script runs that full matrix first and only compiles if every test passes (`--dry-run` simulates tests and build).
+- Cross-platform test matrix: GitHub Actions runs Linux (22.04/24.04/26.04) and Windows (2022/2025) across every supported Python (3.12–3.15) and Node (20–26) version, plus Rust checks; every release (including betas) is blocked if a single test fails. On the Mac the single `packaging/macos/build.sh` script runs the full local matrix first and only compiles if every test passes (`--dry-run` simulates tests and build).
 
 ### Fixed
 - Frontend: destructive confirmation dialogs no longer accept a stray Enter, intervals/timers are cleaned up on unmount, stale Library loads and Player actions can no longer overwrite newer state, busy buttons recover after errors, `Cmd+K` and shortcuts respect modifiers, light theme contrast is improved and large logs are capped when rendered.

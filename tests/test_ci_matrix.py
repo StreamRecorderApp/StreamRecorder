@@ -21,11 +21,13 @@ def test_matriz_cubre_so_python_node_y_rust():
     expected_os = {
         "ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04",
         "windows-2022", "windows-2025",
-        "macos-15-intel", "macos-latest",
     }
     assert set(py_matrix["os"]) == expected_os
     assert set(node_matrix["os"]) == expected_os
     assert set(rust_matrix["os"]) == expected_os
+    # Los runners Mac se reservan para el Mac local (build.sh); no se gastan en CI.
+    for matrix in (py_matrix, node_matrix, rust_matrix):
+        assert all(not str(os_name).startswith("macos") for os_name in matrix["os"])
     assert {str(v) for v in py_matrix["python"]} == {"3.12", "3.13", "3.14", "3.15"}
     assert {str(v) for v in node_matrix["node"]} == {"20", "22", "24", "26"}
     assert "stable" in rust_matrix["rust"]
