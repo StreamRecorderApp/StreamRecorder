@@ -622,6 +622,8 @@ PY
     sig=$(ls app/src-tauri/target/release/bundle/macos/*.app.tar.gz.sig 2>/dev/null | head -n 1 || true)
     [ -n "$tarball" ] && [ -n "$sig" ] ||
       { echo "Se pidió firmar pero Tauri no generó el .app.tar.gz con su .sig."; return 1; }
+    python3 "$ROOT/packaging/macos/verify_updater_archive.py" "$tarball" ||
+      { echo "Un binario no tiene permiso de ejecución en el .app.tar.gz."; return 1; }
     cp "$tarball" "$sig" "$OUT"/
     python3 "$ROOT/scripts/verify_tauri_signature.py" \
       --config "$ROOT/app/src-tauri/tauri.conf.json" \

@@ -14,7 +14,7 @@ def _tree(tmp_path: Path, version: str = "1.2.3") -> Path:
     (tmp_path / "app/package-lock.json").write_text(
         json.dumps({"version": version, "packages": {"": {"version": version}}}), encoding="utf-8"
     )
-    (tmp_path / "CHANGELOG.md").write_text(f"# Changelog\n\n## {version} - 2026-01-01\n\n### Fixed\n- x\n", encoding="utf-8")
+    (tmp_path / "CHANGELOG.md").write_text(f"# Changelog\n\n## {version} - 2026-01-01\n\n### Fixed\n- Something\n", encoding="utf-8")
     notes = tmp_path / "packaging/release-notes"
     notes.mkdir(parents=True)
     (notes / f"{version}.md").write_text(
@@ -41,6 +41,26 @@ def test_preflight_requires_both_language_sections(tmp_path):
     (root / "packaging/release-notes/1.2.3.md").write_text("<!-- lang:en -->\nOnly English\n", encoding="utf-8")
     errors = preflight_release.check_release(root, "1.2.3")
     assert any("lang:es" in e for e in errors)
+
+
+def test_preflight_detecta_nota_sin_la_vineta_del_changelog(tmp_path):
+    root = _tree(tmp_path)
+    (root / "packaging/release-notes/1.2.3.md").write_text(
+        "<!-- lang:en -->\n### Fixed\n- Unrelated entry\n\n"
+        "<!-- lang:es -->\n### Corregido\n- Entrada sin relación\n",
+        encoding="utf-8",
+    )
+    errors = preflight_release.check_release(root, "1.2.3")
+    assert any("CHANGELOG" in e and "viñeta" in e for e in errors)
+
+
+def test_repo_release_notes_cover_their_changelog_sections():
+    root = Path(__file__).resolve().parents[1]
+    notes_dir = root / "packaging" / "release-notes"
+    for notes_path in sorted(notes_dir.glob("*.md")):
+        tag = notes_path.stem
+        errors = preflight_release.check_release(root, tag)
+        assert not any("viñeta" in e for e in errors), (tag, errors)
 
 
 def test_preflight_exige_firma_con_version_en_el_updater(tmp_path):

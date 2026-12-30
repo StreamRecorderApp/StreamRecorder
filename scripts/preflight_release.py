@@ -14,6 +14,64 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 TAG_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$")
+_TOKEN_RE = re.compile(r"[a-z0-9_]+")
+_STOPWORDS = frozenset(
+    """
+    a an and are as at be been being but by can could did do does each for from had has have
+    how in into is it its may more most no not of on one only or other our out over per same
+    should so some than that the their them then there these they this those through to two
+    under up use used using via was we were what when where which while who will with would
+    you your
+    """.split()
+)
+_MIN_BULLET_COVERAGE = 0.25
+
+
+def _changelog_section(text: str, tag: str) -> str:
+    heading = re.search(rf"^## {re.escape(tag)}(?:\s|$).*$", text, re.M)
+    if not heading:
+        return ""
+    rest = text[heading.end():]
+    next_heading = re.search(r"^## ", rest, re.M)
+    return rest[: next_heading.start()] if next_heading else rest
+
+
+def _markdown_bullets(text: str) -> list[str]:
+    bullets: list[str] = []
+    current: str | None = None
+    for line in text.splitlines():
+        if line.startswith("- "):
+            if current is not None:
+                bullets.append(current)
+            current = line[2:].strip()
+        elif line.startswith("#") or not line.strip():
+            if current is not None:
+                bullets.append(current)
+                current = None
+        elif current is not None:
+            current += " " + line.strip()
+    if current is not None:
+        bullets.append(current)
+    return bullets
+
+
+def _bullet_tokens(text: str) -> set[str]:
+    return {
+        token
+        for token in _TOKEN_RE.findall(text.lower())
+        if len(token) >= 3 and token not in _STOPWORDS
+    }
+
+
+def _bullet_covered(bullet: str, notes_bullets: list[str]) -> bool:
+    expected = _bullet_tokens(bullet)
+    if not expected:
+        return True
+    for note in notes_bullets:
+        shared = expected & _bullet_tokens(note)
+        if len(shared) / len(expected) >= _MIN_BULLET_COVERAGE:
+            return True
+    return False
 
 
 def _read_json(path: Path) -> object:
@@ -63,10 +121,19 @@ def check_release(root: Path, tag: str) -> list[str]:
                 errors.append(f"{notes_rel}: falta {marker}")
         if "<!-- lang:en -->" in notes and "<!-- lang:es -->" in notes:
             en, _, es = notes.partition("<!-- lang:es -->")
-            if not en.replace("<!-- lang:en -->", "").strip():
+            en_body = en.replace("<!-- lang:en -->", "").strip()
+            if not en_body:
                 errors.append(f"{notes_rel}: sección en inglés vacía")
             if not es.strip():
                 errors.append(f"{notes_rel}: sección en español vacía")
+            notes_bullets = _markdown_bullets(en_body)
+            for bullet in _markdown_bullets(_changelog_section(text, tag)):
+                if not _bullet_covered(bullet, notes_bullets):
+                    snippet = bullet if len(bullet) <= 80 else bullet[:77] + "..."
+                    errors.append(
+                        f"{notes_rel}: la sección en inglés no incluye la viñeta del "
+                        f"CHANGELOG: {snippet!r}"
+                    )
     return errors
 
 
