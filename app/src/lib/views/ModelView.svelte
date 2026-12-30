@@ -385,7 +385,8 @@
 </div>
 
 <svelte:window onkeydown={(ev) => {
-  if (!mediaOpen) return;
+  if (ev.defaultPrevented) return;
+  if (!mediaOpen || app.confirm || app.palette || ev.isComposing) return;
   if (ev.key === "Escape") mediaOpen = null;
   else if (ev.key === "ArrowLeft") stepMedia(-1);
   else if (ev.key === "ArrowRight") stepMedia(1);

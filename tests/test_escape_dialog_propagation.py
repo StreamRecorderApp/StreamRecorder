@@ -14,6 +14,7 @@ DIALOGS = ROOT / "app" / "src" / "lib" / "Dialogs.svelte"
 PLAYER = ROOT / "app" / "src" / "lib" / "Player.svelte"
 LIVE_VIEWER = ROOT / "app" / "src" / "lib" / "LiveViewer.svelte"
 LIBRARY_VIEW = ROOT / "app" / "src" / "lib" / "views" / "LibraryView.svelte"
+MODEL_VIEW = ROOT / "app" / "src" / "lib" / "views" / "ModelView.svelte"
 
 
 def _source(path: Path) -> str:
@@ -49,3 +50,20 @@ def test_views_ignore_events_already_handled_by_a_dialog():
     for path in (PLAYER, LIVE_VIEWER, LIBRARY_VIEW):
         body = _function_body(_source(path), "onKey")
         assert "defaultPrevented" in body, f"{path.name} must ignore handled key events"
+
+
+def test_model_view_lightbox_ignores_handled_events_and_open_dialogs():
+    text = _source(MODEL_VIEW)
+    match = re.search(r"<svelte:window\s+onkeydown=\{(.*?)\}\s*/>", text, re.S)
+    assert match, "ModelView must keep its window keydown handler"
+    handler = match.group(1)
+    assert "defaultPrevented" in handler, "ModelView lightbox must ignore handled key events"
+    assert "app.confirm" in handler, "ModelView lightbox must not act while a confirm dialog is open"
+    lines = handler.splitlines()
+    guard_line = next(i for i, line in enumerate(lines) if "defaultPrevented" in line)
+    confirm_line = next(i for i, line in enumerate(lines) if "app.confirm" in line)
+    escape_line = next(i for i, line in enumerate(lines) if '"Escape"' in line)
+    assert guard_line < escape_line
+    assert confirm_line < escape_line
+    assert "mediaOpen = null" in handler
+    assert "stepMedia(-1)" in handler and "stepMedia(1)" in handler
