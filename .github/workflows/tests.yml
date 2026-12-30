@@ -162,12 +162,17 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
             libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev rpm patchelf
 
-      - name: Crear sidecar de prueba para cargo check
+      - name: Crear sidecar y recursos de prueba para cargo check
         shell: bash
         run: |
           TRIPLE=$(rustc -vV | sed -n 's/^host: //p')
           EXT=""
-          if [ "$RUNNER_OS" = "Windows" ]; then EXT=".exe"; fi
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            EXT=".exe"
+            mkdir -p app/src-tauri/resources/ffmpeg
+            : > app/src-tauri/resources/ffmpeg/ffmpeg.exe
+            : > app/src-tauri/resources/ffmpeg/ffprobe.exe
+          fi
           mkdir -p app/src-tauri/binaries
           : > "app/src-tauri/binaries/StreamRecorderEngine-$TRIPLE$EXT"
 

@@ -337,7 +337,10 @@ class _HostThrottle:
                 waiters = state["waiters"]
                 overdue = [w for w in waiters if now - w[2] >= cls.FAIR_WAIT]
                 if overdue:
-                    best = min(overdue, key=lambda w: (w[2], -w[0], w[1]))
+                    # Entre peticiones ya pasadas de FAIR_WAIT manda el orden de llegada
+                    # (no la prioridad): en relojes de poca resolución dos entradas pueden
+                    # compartir marca de tiempo y la de fondo no debe quedar detrás.
+                    best = min(overdue, key=lambda w: (w[2], w[1]))
                 else:
                     best = min(waiters, key=lambda w: (-w[0], w[1]))
                 if best == entry:

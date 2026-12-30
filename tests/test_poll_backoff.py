@@ -142,7 +142,7 @@ def test_el_freno_no_se_bloquea_si_la_tarea_de_fondo_queda_obsoleta(monkeypatch)
             order.append(name)
 
         low = asyncio.create_task(waiter("fondo", 0))
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)
         high = asyncio.create_task(waiter("vigilancia", 10))
         # Antes se quedaba colgado: el de fondo pasaba a ser prioritario por FAIR_WAIT
         # justo mientras el de vigilancia dormía hasta su siguiente turno.
