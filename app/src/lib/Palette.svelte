@@ -78,10 +78,10 @@
           ? { group: t("palette.commands"), icon: "play", label: t("palette.resumeWatching"), run: async () => report(await post("/api/recording", { action: "resume" }).catch(() => ({ ok: false, msg: t("common.engineDown") }))) }
           : { group: t("palette.commands"), icon: "pause", label: t("palette.pauseWatching"), run: async () => report(await post("/api/recording", { action: "pause", minutes: 30 }).catch(() => ({ ok: false, msg: t("common.engineDown") }))) });
       }
-      if (e.recording.focus?.length) cmds.push({ group: t("palette.commands"), icon: "target", label: t("palette.exitFocus"), run: async () => report(await post("/api/model", { action: "focus_clear" })) });
+      if (e.recording.focus?.length) cmds.push({ group: t("palette.commands"), icon: "target", label: t("palette.exitFocus"), run: async () => report(await post("/api/model", { action: "focus_clear" }).catch(() => ({ ok: false, msg: t("common.engineDown") }))) });
     }
     cmds.push({ group: t("palette.commands"), icon: "plus", label: t("palette.addModel"), run: () => { app.addRequest = true; go("live"); } });
-    cmds.push({ group: t("palette.commands"), icon: "refresh", label: t("palette.recoverTemp"), run: async () => report(await post("/api/recover-temp")) });
+    cmds.push({ group: t("palette.commands"), icon: "refresh", label: t("palette.recoverTemp"), run: async () => report(await post("/api/recover-temp").catch(() => ({ ok: false, msg: t("common.engineDown") }))) });
     out.push(...cmds.filter((c) => has(c.label)));
     out.push(...sections.filter((x) => has(x.label)).map((x) => ({ group: t("palette.goTo"), icon: x.icon, label: x.label, run: () => go(x.id) })));
     return out;
