@@ -143,6 +143,39 @@ def test_build_ref_se_propaga_a_todos_los_jobs_y_por_defecto_no_cambia():
     assert "github.ref" in ref_expr
 
 
+def test_docker_latest_solo_se_genera_desde_ref_estable():
+    docker = _load("docker.yml")
+    pasos = docker["jobs"]["image"]["steps"]
+    meta = next(
+        s for s in pasos
+        if str(s.get("uses", "")).startswith("docker/metadata-action@")
+    )
+    tags = [line.strip() for line in meta["with"]["tags"].splitlines() if line.strip()]
+    assert "type=ref,event=branch" in tags
+    assert "type=sha" in tags
+
+    latest = [line for line in tags if ",value=latest" in line]
+    assert len(latest) == 1
+    assert "enable=" in latest[0], "latest debe estar condicionado a una ref estable"
+    condicion = latest[0].split("enable=", 1)[1].strip()
+    assert condicion.startswith("${{") and condicion.endswith("}}")
+
+    expr = condicion[3:-2].strip()
+    m = re.fullmatch(r"github\.ref\s*==\s*'([^']+)'", expr)
+    assert m, f"expresión enable no reconocida: {expr}"
+    ref_estable = m.group(1)
+    assert ref_estable == "refs/heads/main"
+
+    for ref in (
+        "refs/heads/main",
+        "refs/heads/beta",
+        "refs/heads/dev",
+        "refs/tags/0.15.0-beta.11",
+        "refs/tags/0.15.0",
+    ):
+        assert (ref == ref_estable) is ref.startswith("refs/heads/main"), ref
+
+
 def test_un_solo_script_de_build_en_mac_hace_tests_y_compila():
     build = (ROOT / "packaging" / "macos" / "build.sh").read_text(encoding="utf-8")
     for version in ("3.12", "3.13", "3.14", "3.15"):
