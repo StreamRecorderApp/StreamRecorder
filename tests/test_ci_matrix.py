@@ -106,6 +106,43 @@ def test_arch_prerelease_usa_tag_real_en_url_y_deb_y_pkgver_valido():
     assert tag not in pkgver
 
 
+def test_build_ref_se_propaga_a_todos_los_jobs_y_por_defecto_no_cambia():
+    ref_expr = "${{ inputs.build_ref || github.ref }}"
+
+    tests = _load("tests.yml")
+    # PyYAML interpreta la clave `on` como True booleano.
+    tests_on = tests.get("on", tests.get(True))
+    for evento in ("workflow_call", "workflow_dispatch"):
+        inputs = (tests_on.get(evento) or {}).get("inputs") or {}
+        assert "build_ref" in inputs, evento
+        assert not inputs["build_ref"].get("required", False), evento
+
+    # Todos los checkouts de la matriz usan el mismo ref (o github.ref por defecto).
+    for job_name, job in tests["jobs"].items():
+        for step in job["steps"]:
+            if str(step.get("uses", "")).startswith("actions/checkout@"):
+                assert step["with"]["ref"] == ref_expr, job_name
+
+    build = _load("build.yml")
+    jobs = build["jobs"]
+
+    # El job de tests de build.yml le pasa el build_ref elegido a la matriz.
+    assert jobs["tests"]["with"]["build_ref"] == ref_expr
+
+    # release_check, build y notas hacen checkout del mismo ref que se compila.
+    for job_name in ("release_check", "build", "notas"):
+        checkouts = [
+            s for s in jobs[job_name]["steps"]
+            if str(s.get("uses", "")).startswith("actions/checkout@")
+        ]
+        assert checkouts, job_name
+        for step in checkouts:
+            assert step["with"]["ref"] == ref_expr, job_name
+
+    # Sin input, `inputs.build_ref` está vacío y el `||` usa `github.ref` (comportamiento previo).
+    assert "github.ref" in ref_expr
+
+
 def test_un_solo_script_de_build_en_mac_hace_tests_y_compila():
     build = (ROOT / "packaging" / "macos" / "build.sh").read_text(encoding="utf-8")
     for version in ("3.12", "3.13", "3.14", "3.15"):

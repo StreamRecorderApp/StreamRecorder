@@ -34,6 +34,8 @@ jobs:
   tests:
     name: Matriz de tests
     uses: ./.github/workflows/tests.yml
+    with:
+      build_ref: ${{ inputs.build_ref || github.ref }}
 
   release_check:
     name: Comprobar versión, changelog y notas
@@ -229,6 +231,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.build_ref || github.ref }}
 
       - uses: actions/setup-python@v5
         with:
