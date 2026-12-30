@@ -263,6 +263,11 @@ test_node_version() {
 }
 
 test_rust() {
+  # cargo check exige que exista el sidecar configurado; en un worktree limpio todavía
+  # no se ha compilado el motor, así que se usa un placeholder si falta.
+  mkdir -p app/src-tauri/binaries
+  [ -f "app/src-tauri/binaries/StreamRecorderEngine-$TRIPLE" ] ||
+    : > "app/src-tauri/binaries/StreamRecorderEngine-$TRIPLE"
   cargo check --locked --manifest-path app/src-tauri/Cargo.toml
 }
 

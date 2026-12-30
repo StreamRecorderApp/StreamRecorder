@@ -298,27 +298,37 @@ def test_validacion_de_fragmentos(tmp_path):
 
 
 def test_token_caducado_en_lista_renueva_rapido_sin_esperar_la_gracia(tmp_path, capsys):
-    playlist_calls = 0
+    async def run():
+        playlist_calls = 0
+        downloaded = 0
+        segments_done = asyncio.Event()
 
-    async def handler(url: str):
-        nonlocal playlist_calls
-        if url.endswith(".m3u8"):
-            playlist_calls += 1
-            if playlist_calls == 1:
-                return 200, "application/vnd.apple.mpegurl", _playlist([1, 2])
-            return 403, "text/plain", b""
-        if "init.mp4" in url:
-            return 200, "video/mp4", _init()
-        seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
-        return 200, "video/mp4", _fmp4(str(seq).encode())
+        async def handler(url: str):
+            nonlocal playlist_calls, downloaded
+            if url.endswith(".m3u8"):
+                playlist_calls += 1
+                if playlist_calls == 1:
+                    return 200, "application/vnd.apple.mpegurl", _playlist([1, 2])
+                # Espera a que terminen los segmentos del primer refresco: así el
+                # mensaje no depende de si el 403 llega antes que las descargas.
+                await asyncio.wait_for(segments_done.wait(), timeout=1.0)
+                return 403, "text/plain", b""
+            if "init.mp4" in url:
+                return 200, "video/mp4", _init()
+            seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
+            downloaded += 1
+            if downloaded >= 2:
+                segments_done.set()
+            return 200, "video/mp4", _fmp4(str(seq).encode())
 
-    plat = _PollPlatform(handler)
-    video = tmp_path / "Modelo-Caducado" / "video"
-    t0 = time.monotonic()
-    count = asyncio.run(plat._poll_playlist(
-        "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.02))
-    elapsed = time.monotonic() - t0
+        plat = _PollPlatform(handler)
+        video = tmp_path / "Modelo-Caducado" / "video"
+        t0 = time.monotonic()
+        count = await plat._poll_playlist(
+            "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.02)
+        return count, time.monotonic() - t0
 
+    count, elapsed = asyncio.run(run())
     assert count == 2
     assert elapsed < 1.0  # no espera los 5 s de gracia con un 403 permanente
     out = capsys.readouterr().out
