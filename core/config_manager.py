@@ -139,15 +139,19 @@ class ConfigManager:
 
     def reload(self) -> dict:
         if not self.config_path.exists():
-            self.data = yaml.safe_load(yaml.safe_dump(DEFAULT_CONFIG))
-            self.save()
+            new_data = yaml.safe_load(yaml.safe_dump(DEFAULT_CONFIG))
+            needs_save = True
         else:
             with open(self.config_path, "r", encoding="utf-8") as f:
                 loaded = yaml.safe_load(f) or {}
-            self.data = self._merge_defaults(DEFAULT_CONFIG, loaded)
-        changed = self._resolve_paths()
-        self._resolve_ffmpeg()
-        if changed:
+            new_data = self._merge_defaults(DEFAULT_CONFIG, loaded)
+            needs_save = False
+        # Resolve on the new dict before publishing it, so readers never see a partial
+        # snapshot and never observe in-place mutations of the dict they hold.
+        changed = self._resolve_paths(new_data)
+        self._resolve_ffmpeg(new_data)
+        self.data = new_data
+        if needs_save or changed:
             self.save()
         self._last_stat = self._file_stat()
         self._last_check = time.monotonic()
@@ -164,10 +168,11 @@ class ConfigManager:
             return self.reload()
         return self.data
 
-    def _resolve_paths(self) -> bool:
+    def _resolve_paths(self, data: dict | None = None) -> bool:
         """Rutas de otro sistema (una config copiada de Windows a macOS, o al revés) -> las de este.
         Devuelve True si cambió algo, para guardarlo."""
-        paths = self.data.setdefault("paths", {})
+        data = self.data if data is None else data
+        paths = data.setdefault("paths", {})
         defaults = platform_paths()
         changed = False
         for key in ("temp_dir", "output_dir"):
@@ -178,9 +183,10 @@ class ConfigManager:
                     changed = True
         return changed
 
-    def _resolve_ffmpeg(self) -> None:
+    def _resolve_ffmpeg(self, data: dict | None = None) -> None:
         """Ruta vacía, de otro sistema o que no existe -> ffmpeg integrado (si lo hay)."""
-        paths = self.data.setdefault("paths", {})
+        data = self.data if data is None else data
+        paths = data.setdefault("paths", {})
         current = str(paths.get("ffmpeg_path") or "").strip()
         if foreign_path(current):
             current = paths["ffmpeg_path"] = "ffmpeg"

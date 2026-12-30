@@ -1273,9 +1273,9 @@ def register_api(
 
     async def build_diagnostics(app_version: str = "") -> dict:
         def _read_config():
-            config_mgr.reload()
-            paths = config_mgr.data.get("paths", {}) or {}
-            settings = config_mgr.data.get("settings", {}) or {}
+            snapshot = config_mgr.reload()
+            paths = snapshot.get("paths", {}) or {}
+            settings = snapshot.get("settings", {}) or {}
             store = models_store.get_store()
             store.reload_if_changed()
             return paths, settings, store.all()
