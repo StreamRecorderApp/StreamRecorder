@@ -511,3 +511,70 @@ def test_sync_model_posts_guarda_el_estado_una_sola_vez(tmp_path, monkeypatch):
     ))
     assert summary["photos"] == 2 and summary["videos"] == 1 and summary["avatar"] is True
     assert len(saves) == 1
+    assert state.model_entry("chaturbate::model")["last_scan"] > 0
+
+
+def test_sync_model_posts_ratelimited_no_marca_escaneo_ni_enmascara_si_falla_save(tmp_path, monkeypatch):
+    from platforms.base import RateLimited
+
+    state = PostsState(tmp_path / ".state.json")
+    settings = {"timezone_offset_hours": 0, "timezone_label": "+00_00",
+                "filename_template": "{model_username}-{platform}-{DateTime}"}
+
+    async def fake_fetch(*args, **kwargs):
+        return {"ok": True, "avatar_url": "https://cdn/a.jpg", "posts": []}
+
+    async def limited_avatar(*args, **kwargs):
+        raise RateLimited("429", retry_after=5)
+
+    saves = []
+
+    def broken_save():
+        saves.append(1)
+        raise OSError("disk full")
+
+    state.save = broken_save
+    monkeypatch.setattr(posts, "fetch_model_posts", fake_fetch)
+    monkeypatch.setattr(posts, "_handle_avatar", limited_avatar)
+
+    with pytest.raises(RateLimited):
+        asyncio.run(posts.sync_model_posts(
+            {"stripchat": SimpleNamespace()}, "Stripchat", "Modelo", "stripchat::modelo",
+            {}, settings, tmp_path, state, "ffmpeg",
+        ))
+
+    assert saves == []
+    assert state.model_entry("stripchat::modelo")["last_scan"] == 0.0
+
+
+def test_sync_model_posts_cancelacion_no_marca_escaneo_ni_enmascara_si_falla_save(tmp_path, monkeypatch):
+    state = PostsState(tmp_path / ".state.json")
+    settings = {"timezone_offset_hours": 0, "timezone_label": "+00_00",
+                "filename_template": "{model_username}-{platform}-{DateTime}"}
+
+    async def fake_fetch(*args, **kwargs):
+        return {"ok": True, "avatar_url": "", "posts": [
+            {"id": "p1", "kind": "photo", "url": "https://cdn/p.jpg"},
+        ]}
+
+    async def cancelled_item(*args, **kwargs):
+        raise asyncio.CancelledError()
+
+    saves = []
+
+    def broken_save():
+        saves.append(1)
+        raise OSError("disk full")
+
+    state.save = broken_save
+    monkeypatch.setattr(posts, "fetch_model_posts", fake_fetch)
+    monkeypatch.setattr(posts, "_handle_post_item", cancelled_item)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(posts.sync_model_posts(
+            {"stripchat": SimpleNamespace()}, "Stripchat", "Modelo", "stripchat::modelo",
+            {}, settings, tmp_path, state, "ffmpeg",
+        ))
+
+    assert saves == []
+    assert state.model_entry("stripchat::modelo")["last_scan"] == 0.0

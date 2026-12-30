@@ -795,6 +795,7 @@ async def sync_model_posts(
     key = model_key or demo_state_key(plat, username)
 
     avatar_url = str(result.get("avatar_url") or "")
+    completed = False
     try:
         if avatar_url:
             try:
@@ -825,10 +826,14 @@ async def sync_model_posts(
                 saved = False
             if saved:
                 summary["videos" if item.get("kind") == "video" else "photos"] += 1
+        completed = True
     finally:
         # Un solo guardado por modelo (y en un hilo) en vez de reescribir el índice por cada foto/vídeo.
-        state.touch_scan(key)
-        await asyncio.to_thread(state.save)
+        # Si el escaneo se aborta (RateLimited/cancelación) no se toca last_scan ni se guarda,
+        # para no enmascarar la excepción original con un fallo de save().
+        if completed:
+            state.touch_scan(key)
+            await asyncio.to_thread(state.save)
     return summary
 
 
