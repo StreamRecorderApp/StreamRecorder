@@ -37,6 +37,7 @@ from core.url_safety import (
     hls_playlist_urls_allowed as _hls_playlist_urls_allowed,
     ip_is_global as _ip_is_global,
     redact_url as _redact_url,
+    redact_webhook_tokens as _redact_webhook_tokens,
     safe_remote_url as _safe_remote_url,
 )
 
@@ -149,7 +150,7 @@ _DIAG_TG_RE = re.compile(r"(?i)(api\.telegram\.org/bot)[^/\s\"']+")
 
 
 def _redact_diag_text(text: object) -> str:
-    value = str(text)
+    value = _redact_webhook_tokens(str(text))
     value = _DIAG_TOKEN_RE.sub(r"\1=[redacted]", value)
     value = _DIAG_TG_RE.sub(r"\1[redacted]", value)
     return value

@@ -19,7 +19,7 @@ import time
 import aiohttp
 
 from core import i18n
-from core.url_safety import redact_url
+from core.url_safety import redact_url, redact_webhook_tokens
 
 DEFAULT_TEMPLATE = '{"content": "{title}: {message}"}'
 
@@ -67,7 +67,7 @@ async def send(session: aiohttp.ClientSession, url: str, template: str,
                 return False
             return True
     except Exception as exc:  # noqa: BLE001
-        detail = str(exc).replace(url, safe_url)
+        detail = redact_webhook_tokens(str(exc).replace(url, safe_url))
         print(i18n.tr("[!] Webhook: no se pudo enviar a {url}: {exc}",
                       url=safe_url, exc=detail))
         return False

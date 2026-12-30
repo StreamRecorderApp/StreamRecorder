@@ -22,6 +22,25 @@ _IP_CACHE: dict[str, tuple[bool, float]] = {}
 _IP_CACHE_TTL = 300.0
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _HLS_URI_ATTR = re.compile(r'URI=(?:"([^"]+)"|([^,\s]+))')
+# Discord (`/api/webhooks/<id>/<token>`) and Slack (`/services/<team>/<bot>/<token>`)
+# carry the webhook secret in the last path segment.
+_WEBHOOK_PATH_RE = re.compile(
+    r"^(/api(?:/v\d+)?/webhooks/\d+|/services/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+)/[^/]+(/.*)?$"
+)
+_WEBHOOK_URL_TEXT_RE = re.compile(
+    r"(?i)(https?://[^\s\"'<>]*(?:/api(?:/v\d+)?/webhooks/\d+|"
+    r"/services/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+))/[A-Za-z0-9._~-]+"
+)
+
+
+def redact_webhook_path(path: str) -> str:
+    """Redacta el token secreto de las rutas de webhook Discord/Slack."""
+    return _WEBHOOK_PATH_RE.sub(r"\1/[redacted]\2", path or "")
+
+
+def redact_webhook_tokens(text: str) -> str:
+    """Redacta URLs de webhook incrustadas en un texto libre (logs/diagnóstico)."""
+    return _WEBHOOK_URL_TEXT_RE.sub(r"\1/[redacted]", str(text))
 
 
 def ip_is_global(addr: str) -> bool:
@@ -51,7 +70,7 @@ def redact_url(url: str) -> str:
         port = f":{pu.port}" if pu.port else ""
     except ValueError:
         port = ""
-    path = pu.path or ""
+    path = redact_webhook_path(pu.path or "")
     if len(path) > 80:
         path = path[:77] + "..."
     return f"{pu.scheme}://{host}{port}{path}"

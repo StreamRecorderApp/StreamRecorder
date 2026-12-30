@@ -148,8 +148,75 @@ def test_redact_url_hides_credentials_and_query():
 
     assert redact_url("https://user:pass@cdn.example/live/user.m3u8?token=abc&exp=1#frag") == (
         "https://cdn.example/live/user.m3u8")
+    # The last path segment of Discord/Slack webhooks is the secret itself:
+    # keeping it exposed the token in logs and diagnostics.
     assert redact_url("https://discord.com/api/webhooks/123/secret?wait=1") == (
-        "https://discord.com/api/webhooks/123/secret")
+        "https://discord.com/api/webhooks/123/[redacted]")
+    assert redact_url("https://discordapp.com/api/v10/webhooks/123/secret") == (
+        "https://discordapp.com/api/v10/webhooks/123/[redacted]")
+    assert redact_url("https://hooks.slack.com/services/T000/B000/XXXX") == (
+        "https://hooks.slack.com/services/T000/B000/[redacted]")
+
+
+def test_webhook_error_log_hides_path_secret(capsys):
+    from core import webhooks
+
+    url = "https://discord.com/api/webhooks/123/SUPERSECRETO"
+
+    class Session:
+        def post(self, *args, **kwargs):
+            raise RuntimeError(f"cannot connect to {url}")
+
+    async def run():
+        return await webhooks.send(Session(), url, "", "title", "message")
+
+    assert asyncio.run(run()) is False
+    out = capsys.readouterr().out
+    assert "SUPERSECRETO" not in out
+    assert "https://discord.com/api/webhooks/123/[redacted]" in out
+
+
+def test_diagnostics_redacts_webhook_path_secrets(tmp_path, monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+    import web_panel as wp
+    from core import log_buffer
+    from core.session_manager import SessionManager
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(auth, "_TOKEN", "")
+    cfg = ConfigManager(tmp_path / "config.yaml")
+    cfg.data["settings"]["webhook_url"] = "https://discord.com/api/webhooks/123/secret"
+    cfg.save()
+    mgr = SessionManager(asyncio.Queue())
+    token = auth.load_or_create(cfg)
+    headers = {"X-SR-Token": token}
+    log_buffer.reset_for_tests()
+    log_buffer._lines.append((
+        "12:00:00", "error",
+        "[!] Webhook: HTTP 404 de https://discord.com/api/webhooks/123/SUPERSECRETO",
+    ))
+    log_buffer._lines.append((
+        "12:00:01", "error",
+        "[!] Webhook: no se pudo enviar a "
+        "https://hooks.slack.com/services/T1/B2/SLACKSECRETO: boom",
+    ))
+
+    async def run():
+        app = wp.create_web_app(cfg, mgr, asyncio.Queue())
+        async with TestClient(TestServer(app)) as client:
+            async with client.get("/api/diagnostics", headers=headers) as resp:
+                assert resp.status == 200
+                return await resp.json()
+
+    try:
+        data = asyncio.run(run())
+    finally:
+        log_buffer.reset_for_tests()
+    blob = json.dumps(data)
+    assert "SUPERSECRETO" not in blob
+    assert "SLACKSECRETO" not in blob
+    assert "https://discord.com/api/webhooks/123/[redacted]" in blob
+    assert data["settings"]["webhook_url"] == "[redacted]"
 
 
 def test_remote_url_blocks_local_destinations():
