@@ -97,8 +97,8 @@ PY
     { echo "[X] El tag $TAG no tiene scripts/preflight_release.py"; continue; }
   python3 "$WT/scripts/preflight_release.py" "$TAG" --root "$WT" ||
     { echo "[X] El preflight de $TAG falló"; continue; }
-  [ -f "$WT/scripts/macos_test_matrix.sh" ] ||
-    { echo "[X] El tag $TAG no tiene scripts/macos_test_matrix.sh; no se compila sin tests"; continue; }
+  grep -q 'matriz de tests del Mac' "$BUILD" ||
+    { echo "[X] El build.sh de $TAG no incluye la matriz de tests; no se compila sin tests"; continue; }
 
   rm -rf "$WT/dist" "$WT/build"
   if [ -f "$WT/app/src-tauri/tauri.ci.conf.json" ]; then

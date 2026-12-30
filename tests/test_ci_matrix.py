@@ -57,12 +57,14 @@ def test_checks_build_docker_y_arch_llaman_a_la_matriz():
     assert "tests" in arch["jobs"]["package"]["needs"]
 
 
-def test_script_local_del_mac_cubre_las_mismas_versiones():
-    script = (ROOT / "scripts" / "macos_test_matrix.sh").read_text(encoding="utf-8")
+def test_un_solo_script_de_build_en_mac_hace_tests_y_compila():
+    build = (ROOT / "packaging" / "macos" / "build.sh").read_text(encoding="utf-8")
     for version in ("3.12", "3.13", "3.14", "3.15"):
-        assert f'"{version}"' in script
+        assert f'"{version}"' in build
     for version in ("20", "22", "24", "26"):
-        assert f'"{version}"' in script
-    assert "packaging/macos/build.sh" in (
-        ROOT / "packaging" / "macos" / "build.sh"
-    ).read_text(encoding="utf-8")
+        assert f'"{version}"' in build
+    assert "matriz de tests del Mac" in build
+    assert "--dry-run" in build
+    assert "Si un solo test falla, no compila" in build
+    assert not (ROOT / "scripts" / "macos_test_matrix.sh").exists()
+    assert not (ROOT / "scripts" / "ui.sh").exists()

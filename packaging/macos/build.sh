@@ -4,17 +4,22 @@
 # Uso, en el Mac:
 #   git clone https://github.com/StreamRecorderApp/StreamRecorder.git
 #   cd StreamRecorder
-#   bash packaging/macos/build.sh            # .app + .zip (sin .dmg)
-#   bash packaging/macos/build.sh --dmg      # intenta también el .dmg
-#   bash packaging/macos/build.sh --unsigned # sin firma del actualizador, aunque haya clave
+#   bash packaging/macos/build.sh              # tests + .app + .zip
+#   bash packaging/macos/build.sh --dmg        # intenta también el .dmg
+#   bash packaging/macos/build.sh --unsigned   # sin firma del actualizador, aunque haya clave
+#   bash packaging/macos/build.sh --dry-run    # simula tests y compilación sin ejecutar nada
+#   bash packaging/macos/build.sh --no-install # falla si falta una versión en vez de instalarla
 #
-# Antes de compilar comprueba todo lo que puede salir mal y lo arregla si puede:
+# Antes de compilar pasa TODA la matriz de tests del Mac (Python 3.12-3.15,
+# Node 20-26, Rust y sintaxis de scripts). Si un solo test falla, no compila.
+# Después comprueba:
 #   - sistema, arquitectura, herramientas y versión de Python;
 #   - que el código sea de la versión publicada (etiqueta y cambios sin confirmar);
 #   - la clave del actualizador: la busca en la variable o en ~/.tauri, descarta la
 #     pública, saca la contraseña del llavero/archivo o la pide, y firma un archivo de
 #     prueba para comprobar que la clave es la misma que lleva la app;
-#   - al terminar, que existan el zip y (si se firmó) el .app.tar.gz con su .sig.
+#   - la firma de código de la app y del zip extraído;
+#   - que existan el zip y (si se firmó) el .app.tar.gz con su .sig de esta versión.
 #
 # El .dmg usa hdiutil, que en macOS nuevos está obsoleto y puede fallar; el .zip
 # del .app funciona igual para instalar a mano (se descomprime y se arrastra a
@@ -27,11 +32,15 @@ OUT="$ROOT/dist-macos"
 TRIPLE="aarch64-apple-darwin"
 WITH_DMG=0
 FORCE_UNSIGNED=0
+DRY_RUN=0
+AUTO_INSTALL=1
 for arg in "$@"; do
   case "$arg" in
     --dmg) WITH_DMG=1 ;;
     --unsigned) FORCE_UNSIGNED=1 ;;
-    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+    --dry-run) DRY_RUN=1 ;;
+    --no-install) AUTO_INSTALL=0 ;;
+    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
     *) echo "[!] Argumento desconocido: $arg (se ignora)" >&2 ;;
   esac
 done
@@ -39,46 +48,263 @@ done
 fail() { echo "[X] $1" >&2; exit 1; }
 warn() { echo "[!] $1" >&2; }
 have() { command -v "$1" >/dev/null 2>&1; }
-[ -f "$ROOT/scripts/ui.sh" ] || fail "Falta scripts/ui.sh"
-UI_PREFIX="Paso"
-# shellcheck disable=SC1091
-source "$ROOT/scripts/ui.sh"
-BUILD_LOG="$ROOT/build/build-logs"
-mkdir -p "$BUILD_LOG"
 
+# ------------------------------------------------------------------ salida con spinner
+UI_PREFIX="Paso"
+UI_STEP=0
+UI_DRY_RUN="$DRY_RUN"
+UI_SPIN=("⠋" "⠙" "⠹" "⠸" "⠼" "⠴" "⠦" "⠧" "⠇" "⠏")
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then UI_COLOR=1; else UI_COLOR=0; fi
+
+ui_step() {
+  local name="$1" log="$2"
+  shift 2
+  UI_STEP=$((UI_STEP + 1))
+  local label="$UI_PREFIX $UI_STEP - $name"
+  local code=0 pid i=0 frame
+
+  if [ "$UI_DRY_RUN" = "1" ]; then
+    if [ "$UI_COLOR" = "1" ]; then
+      printf '%s: \033[36m%s\033[0m' "$label" "${UI_SPIN[0]}"
+      for frame in "${UI_SPIN[@]}"; do
+        printf '\r\033[K%s: \033[36m%s\033[0m' "$label" "$frame"
+        sleep 0.14
+      done
+      printf '\r\033[K%s: \033[32m✓\033[0m\n' "$label"
+    else
+      printf '%s: ✓ (simulado)\n' "$label"
+    fi
+    return 0
+  fi
+
+  mkdir -p "$(dirname "$log")"
+  if [ "$UI_COLOR" = "0" ]; then
+    if "$@" >"$log" 2>&1; then code=0; else code=$?; fi
+    if [ "$code" -eq 0 ]; then
+      printf '%s: ✓\n' "$label"
+    else
+      printf '%s: ✗\n' "$label"
+    fi
+  else
+    "$@" >"$log" 2>&1 &
+    pid=$!
+    printf '%s: %s' "$label" "${UI_SPIN[0]}"
+    while kill -0 "$pid" 2>/dev/null; do
+      frame="${UI_SPIN[$i]}"
+      printf '\r\033[K%s: \033[36m%s\033[0m' "$label" "$frame"
+      sleep 0.12
+      i=$(( (i + 1) % ${#UI_SPIN[@]} ))
+    done
+    wait "$pid" || code=$?
+    printf '\r\033[K%s: ' "$label"
+    if [ "$code" -eq 0 ]; then
+      printf '\033[32m✓\033[0m\n'
+    else
+      printf '\033[31m✗\033[0m\n'
+    fi
+  fi
+
+  if [ "$code" -ne 0 ]; then
+    echo "   Falló. Últimas líneas de $log:" >&2
+    tail -n 20 "$log" 2>/dev/null | sed 's/^/   /' >&2
+  fi
+  return "$code"
+}
+
+# ------------------------------------------------------------------ comprobaciones
 echo "Comprobando entorno..."
 [ "$(uname -s)" = "Darwin" ] || fail "Esto hay que ejecutarlo en macOS."
-[ "$(uname -m)" = "arm64" ] || fail "El paquete es para Mac Apple Silicon (arm64) y este Mac es $(uname -m)."
-
-xcode-select -p >/dev/null 2>&1 || fail "Faltan las herramientas de Xcode: xcode-select --install"
-have node    || fail "Falta Node 20+: brew install node"
-node -e 'const v=Number(process.versions.node.split(".")[0]);process.exit(v>=20?0:1)' \
-  || fail "Node 20+ es necesario (tienes $(node -v 2>&1)): brew install node"
-have cargo   || fail "Falta Rust: curl https://sh.rustup.rs -sSf | sh"
 have python3 || fail "Falta Python 3.12+: brew install python"
-python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)' \
-  || fail "Python 3.12+ es necesario (tienes $(python3 -V 2>&1))."
 
 VERSION=$(python3 -c 'import json;print(json.load(open("app/src-tauri/tauri.conf.json"))["version"])')
 TAG=$(git describe --tags --exact-match 2>/dev/null || true)
-if [ -n "$TAG" ] && [ "$TAG" != "$VERSION" ]; then
-  warn "Estás en la etiqueta $TAG pero la versión del proyecto es $VERSION."
-elif [ -z "$TAG" ]; then
-  warn "No estás en una etiqueta exacta (HEAD $(git rev-parse --short HEAD)); lo compilado puede no ser lo publicado."
-fi
-if [ -n "$(git status --porcelain)" ]; then
-  warn "Hay cambios sin confirmar: lo compilado puede no coincidir con la versión publicada."
+if [ "$DRY_RUN" != "1" ]; then
+  [ "$(uname -m)" = "arm64" ] || fail "El paquete es para Mac Apple Silicon (arm64) y este Mac es $(uname -m)."
+  xcode-select -p >/dev/null 2>&1 || fail "Faltan las herramientas de Xcode: xcode-select --install"
+  have node    || fail "Falta Node 20+: brew install node"
+  node -e 'const v=Number(process.versions.node.split(".")[0]);process.exit(v>=20?0:1)' \
+    || fail "Node 20+ es necesario (tienes $(node -v 2>&1)): brew install node"
+  have cargo   || fail "Falta Rust: curl https://sh.rustup.rs -sSf | sh"
+  python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)' \
+    || fail "Python 3.12+ es necesario (tienes $(python3 -V 2>&1))."
+  have ffmpeg  || fail "Falta ffmpeg: brew install ffmpeg"
+  have ffprobe || fail "Falta ffprobe: brew install ffmpeg"
+  have curl || fail "Falta curl para descargar Node si hiciera falta."
+  have tar || fail "Falta tar."
+  if [ "$AUTO_INSTALL" = "1" ] && ! have brew; then
+    fail "Falta Homebrew para instalar las versiones de Python que falten (o usa --no-install)."
+  fi
+  if [ -n "$TAG" ] && [ "$TAG" != "$VERSION" ]; then
+    warn "Estás en la etiqueta $TAG pero la versión del proyecto es $VERSION."
+  elif [ -z "$TAG" ]; then
+    warn "No estás en una etiqueta exacta (HEAD $(git rev-parse --short HEAD)); lo compilado puede no ser lo publicado."
+  fi
+  if [ -n "$(git status --porcelain)" ]; then
+    warn "Hay cambios sin confirmar: lo compilado puede no coincidir con la versión publicada."
+  fi
 fi
 echo "   versión $VERSION"
 
-# Ningún build de Mac sale sin pasar toda la matriz de tests (Python, Node y Rust).
-[ -f scripts/macos_test_matrix.sh ] ||
-  fail "Falta scripts/macos_test_matrix.sh: no se compila sin pasar los tests."
-bash scripts/macos_test_matrix.sh || fail "Los tests del Mac fallaron: no se compila ni se publica."
+# ------------------------------------------------------------------ matriz de tests del Mac
+PYTHON_VERSIONS=("3.12" "3.13" "3.14" "3.15")
+NODE_VERSIONS=("20" "22" "24" "26")
+TEST_LOG_DIR="$ROOT/build/test-logs"
+BUILD_LOG="$ROOT/build/build-logs"
+mkdir -p "$TEST_LOG_DIR"
+export HOMEBREW_NO_AUTO_UPDATE="${HOMEBREW_NO_AUTO_UPDATE:-1}"
+TOTAL_TESTS=0
+FAILED_TESTS=0
+
+find_python() {
+  local v="$1" cand got
+  for cand in \
+    "/opt/homebrew/opt/python@$v/bin/python$v" \
+    "/opt/homebrew/bin/python$v" \
+    "/usr/local/opt/python@$v/bin/python$v" \
+    "/usr/local/bin/python$v" \
+    "$(command -v "python$v" 2>/dev/null || true)"; do
+    [ -n "$cand" ] && [ -x "$cand" ] || continue
+    got=$("$cand" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || true)
+    if [ "$got" = "$v" ]; then printf '%s\n' "$cand"; return 0; fi
+  done
+  return 1
+}
+
+find_node_dir() {
+  local v="$1" cand got prefix
+  prefix="$(brew --prefix "node@$v" 2>/dev/null || true)"
+  for cand in \
+    "$ROOT/build/toolchains/node-$v/bin" \
+    "${prefix:+$prefix/bin}" \
+    "/opt/homebrew/opt/node@$v/bin" \
+    "/usr/local/opt/node@$v/bin"; do
+    [ -n "$cand" ] && [ -x "$cand/node" ] || continue
+    got=$("$cand/node" -p 'process.versions.node.split(".")[0]' 2>/dev/null || true)
+    if [ "$got" = "$v" ]; then printf '%s\n' "$cand"; return 0; fi
+  done
+  if have node; then
+    got=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || true)
+    if [ "$got" = "$v" ]; then
+      dirname "$(command -v node)"
+      return 0
+    fi
+  fi
+  return 1
+}
+
+install_node_official() {
+  local v="$1" arch="$2" base sums fname sha tmpdir src dir
+  dir="$ROOT/build/toolchains/node-$v"
+  base="https://nodejs.org/dist/latest-v$v.x"
+  echo "Descargando Node $v oficial para darwin-$arch..."
+  sums="$(curl -fsSL "$base/SHASUMS256.txt")" || return 1
+  fname="$(printf '%s\n' "$sums" | awk -v a="$arch" '$2 ~ ("^node-v[0-9.]+-darwin-" a "\\.tar\\.gz$") {print $2; exit}')"
+  [ -n "$fname" ] || { echo "No se encontró tarball de Node $v para darwin-$arch."; return 1; }
+  sha="$(printf '%s\n' "$sums" | awk -v f="$fname" '$2 == f {print $1; exit}')"
+  [ -n "$sha" ] || return 1
+  tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/sr-node-$v.XXXXXX")" || return 1
+  curl -fsSL "$base/$fname" -o "$tmpdir/$fname" || { rm -rf "$tmpdir"; return 1; }
+  if ! printf '%s  %s\n' "$sha" "$tmpdir/$fname" | shasum -a 256 -c - >/dev/null; then
+    echo "SHA-256 incorrecto para $fname"
+    rm -rf "$tmpdir"
+    return 1
+  fi
+  tar -xzf "$tmpdir/$fname" -C "$tmpdir" || { rm -rf "$tmpdir"; return 1; }
+  src="$(find "$tmpdir" -maxdepth 1 -type d -name "node-v*-darwin-$arch" | head -n 1)"
+  [ -n "$src" ] || { rm -rf "$tmpdir"; return 1; }
+  rm -rf "$dir"
+  mkdir -p "$dir"
+  cp -R "$src/." "$dir/"
+  rm -rf "$tmpdir"
+}
+
+test_python_version() {
+  local v="$1" py got venv
+  if ! py="$(find_python "$v")"; then
+    if [ "$AUTO_INSTALL" != "1" ]; then
+      echo "Python $v no instalado (--no-install)."
+      return 1
+    fi
+    echo "Instalando python@$v con Homebrew..."
+    brew install "python@$v" || return 1
+    py="$(find_python "$v")" || { echo "Python $v sigue sin encontrarse tras instalarlo."; return 1; }
+  fi
+  echo "intérprete: $py ($("$py" --version 2>&1))"
+  venv="$ROOT/build/test-venvs/python-$v"
+  if [ -d "$venv" ]; then
+    got=$("$venv/bin/python" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || true)
+    if [ "$got" != "$v" ]; then rm -rf "$venv"; fi
+  fi
+  if [ ! -x "$venv/bin/python" ]; then
+    "$py" -m venv "$venv" || return 1
+  fi
+  "$venv/bin/python" -m pip install -q --upgrade pip || return 1
+  "$venv/bin/python" -m pip install -q -r requirements-dev.txt || return 1
+  "$venv/bin/python" -m compileall -q main.py engine.py web_panel.py api.py record_url.py core platforms scripts tests || return 1
+  "$venv/bin/python" -m pytest -q
+}
+
+test_node_version() {
+  local v="$1" ndir arch
+  if ! ndir="$(find_node_dir "$v")"; then
+    if [ "$AUTO_INSTALL" != "1" ]; then
+      echo "Node $v no instalado (--no-install)."
+      return 1
+    fi
+    arch="$(uname -m)"
+    [ "$arch" = "x86_64" ] && arch="x64"
+    install_node_official "$v" "$arch" || return 1
+    ndir="$(find_node_dir "$v")" || { echo "Node $v sigue sin encontrarse tras instalarlo."; return 1; }
+  fi
+  echo "node: $ndir/node ($("$ndir/node" -v))"
+  (cd app && PATH="$ndir:$PATH" npm ci --no-audit --no-fund) || return 1
+  (cd app && PATH="$ndir:$PATH" npm run check) || return 1
+  (cd app && PATH="$ndir:$PATH" npm run build)
+}
+
+test_rust() {
+  cargo check --locked --manifest-path app/src-tauri/Cargo.toml
+}
+
+test_scripts() {
+  local f
+  for f in packaging/macos/*.sh scripts/*.sh; do
+    [ -f "$f" ] || continue
+    bash -n "$f" || return 1
+  done
+}
+
+run_test() {
+  TOTAL_TESTS=$((TOTAL_TESTS + 1))
+  if ! ui_step "$1" "$2" "${@:3}"; then
+    FAILED_TESTS=$((FAILED_TESTS + 1))
+  fi
+}
+
+UI_PREFIX="Test"
+for v in "${PYTHON_VERSIONS[@]}"; do
+  run_test "Python $v · tests" "$TEST_LOG_DIR/python-$v.log" test_python_version "$v"
+done
+for v in "${NODE_VERSIONS[@]}"; do
+  run_test "Node $v · check + build" "$TEST_LOG_DIR/node-$v.log" test_node_version "$v"
+done
+run_test "Rust · cargo check" "$TEST_LOG_DIR/rust.log" test_rust
+run_test "Scripts · sintaxis bash" "$TEST_LOG_DIR/scripts.log" test_scripts
+echo
+if [ "$FAILED_TESTS" -ne 0 ]; then
+  echo "[X] $FAILED_TESTS de $TOTAL_TESTS tests fallaron. Logs en build/test-logs/." >&2
+  echo "[X] No se compila ni se publica." >&2
+  exit 1
+fi
+if [ "$DRY_RUN" = "1" ]; then
+  echo "[dry-run] $TOTAL_TESTS/$TOTAL_TESTS pasos simulados; no se ha ejecutado ningún test real."
+else
+  echo "[OK] $TOTAL_TESTS/$TOTAL_TESTS tests correctos (Python ${PYTHON_VERSIONS[*]} · Node ${NODE_VERSIONS[*]} · Rust)"
+fi
 
 # ------------------------------------------------------------------ firma de la app (Developer ID)
 SIGN_IDENTITY="${APPLE_SIGNING_IDENTITY:-}"
-if [ -z "$SIGN_IDENTITY" ] && have security; then
+if [ "$DRY_RUN" != "1" ] && [ -z "$SIGN_IDENTITY" ] && have security; then
   SIGN_IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null |
     sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -n 1 || true)
 fi
@@ -92,13 +318,30 @@ else
   fi
 fi
 
+if [ "$DRY_RUN" = "1" ]; then
+  UI_PREFIX="Paso"
+  UI_STEP=0
+  UI_DRY_RUN=1
+  ui_step "Dependencias de la app" "$BUILD_LOG/npm-ci.log" true
+  ui_step "Verificar clave del actualizador" "$BUILD_LOG/signer.log" true
+  ui_step "Dependencias de Python" "$BUILD_LOG/python-deps.log" true
+  ui_step "Motor (PyInstaller)" "$BUILD_LOG/engine.log" true
+  ui_step "Compilar app (Tauri)" "$BUILD_LOG/tauri.log" true
+  ui_step "Empaquetar y verificar firma" "$BUILD_LOG/package.log" true
+  echo "[dry-run] Simulación terminada: no se ha compilado ni modificado nada."
+  exit 0
+fi
+
 # ------------------------------------------------------------------ clave del actualizador
 UNSIGNED=0
 KEY_USED=""
 KEY_ENCRYPTED=0
 TAURI_CONFIG=""
 cleanup_tauri_config() {
-  [ -n "$TAURI_CONFIG" ] && rm -f "$TAURI_CONFIG"
+  if [ -n "$TAURI_CONFIG" ]; then
+    rm -f "$TAURI_CONFIG"
+  fi
+  return 0
 }
 trap cleanup_tauri_config EXIT
 
@@ -366,6 +609,10 @@ PY
     rm -f "$OUT"/*.app.tar.gz "$OUT"/*.app.tar.gz.sig
   fi
 }
+
+UI_PREFIX="Paso"
+UI_STEP=0
+UI_DRY_RUN=0
 
 ui_step "Dependencias de la app" "$BUILD_LOG/npm-ci.log" _npm_ci_app ||
   fail "No se pudieron instalar las dependencias de la app."

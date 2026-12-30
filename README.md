@@ -296,15 +296,15 @@ python -m pytest
 
 Every push and every release (including betas) runs the cross-platform test matrix on Linux,
 Windows and macOS with every supported Python (3.12–3.15) and Node (20–26) version, plus Rust
-checks; a single failing test blocks the release. On a Mac the same full matrix can be run
-locally with:
+checks; a single failing test blocks the release. On a Mac, `packaging/macos/build.sh` runs
+that same full matrix first and only compiles the app if every test passes:
 
 ```bash
-bash scripts/macos_test_matrix.sh
+bash packaging/macos/build.sh
+bash packaging/macos/build.sh --dry-run   # simula tests y compilación sin ejecutar nada
 ```
 
-The macOS build script (`packaging/macos/build.sh`) runs that matrix automatically before
-compiling and verifies the app and updater signatures afterwards.
+The macOS build script also verifies the app and updater signatures afterwards.
 
 </details>
 
