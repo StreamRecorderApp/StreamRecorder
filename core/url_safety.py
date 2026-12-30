@@ -22,7 +22,7 @@ import xml.etree.ElementTree as ET
 _IP_CACHE: dict[str, tuple[bool, float]] = {}
 _IP_CACHE_TTL = 300.0
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
-_HLS_URI_ATTR = re.compile(r'URI=(?:"([^"]+)"|([^,\s]+))')
+_HLS_URI_ATTR = re.compile(r"""URI=(?:"([^"]+)"|'([^']+)'|([^,\s]+))""")
 # Discord (`/api/webhooks/<id>/<token>`) and Slack (`/services/<team>/<bot>/<token>`)
 # carry the webhook secret in the last path segment.
 _WEBHOOK_PATH_RE = re.compile(
@@ -219,7 +219,7 @@ def hls_embedded_urls(text: str, base_url: str) -> list[str]:
             continue
         if line.startswith("#"):
             for match in _HLS_URI_ATTR.finditer(line):
-                uri = (match.group(1) or match.group(2) or "").strip()
+                uri = (match.group(1) or match.group(2) or match.group(3) or "").strip()
                 if uri:
                     urls.append(urljoin(base_url, uri))
             continue

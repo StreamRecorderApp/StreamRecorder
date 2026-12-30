@@ -553,6 +553,42 @@ def test_hls_poll_allows_public_segments_and_keys(tmp_path, monkeypatch):
     assert segments == ["https://cdn.example/seg.ts"]
 
 
+def test_hls_embedded_urls_single_quoted_uri_is_detected_and_blocked():
+    from core import url_safety
+
+    playlist = (
+        "#EXTM3U\n"
+        "#EXT-X-KEY:METHOD=AES-128,URI='http://127.0.0.1/key.bin'\n"
+        "#EXTINF:2,\nseg.ts\n"
+    )
+    urls = url_safety.hls_embedded_urls(playlist, "https://cdn.example/live.m3u8")
+    assert "http://127.0.0.1/key.bin" in urls
+    assert "https://cdn.example/seg.ts" in urls
+
+    async def fake_safe(url: str) -> bool:
+        return _host_is_public(url)
+
+    assert not asyncio.run(
+        url_safety.hls_playlist_urls_allowed(
+            playlist, "https://cdn.example/live.m3u8", validate=fake_safe
+        )
+    )
+
+
+def test_hls_embedded_urls_single_quoted_public_uri_allowed():
+    from core import url_safety
+
+    playlist = (
+        "#EXTM3U\n"
+        "#EXT-X-KEY:METHOD=AES-128,URI='https://cdn.example/key.bin'\n"
+        "#EXTINF:2,\nseg.ts\n"
+    )
+    assert url_safety.hls_embedded_urls(playlist, "https://cdn.example/live.m3u8") == [
+        "https://cdn.example/key.bin",
+        "https://cdn.example/seg.ts",
+    ]
+
+
 def test_amateurtv_record_hls_rejects_private_segment_before_ffmpeg(monkeypatch, tmp_path):
     import platforms.amateurtv as amateurtv_module
     from platforms.amateurtv import AmateurTVPlatform

@@ -95,6 +95,11 @@ def _same_point(p1: tuple[int, int, int, int], p2: tuple[int, int, int, int]) ->
     return (x1 * z2 - x2 * z1) % _P == 0 and (y1 * z2 - y2 * z1) % _P == 0
 
 
+def _is_small_order(point: tuple[int, int, int, int]) -> bool:
+    """True si el punto es de orden 1, 2, 4 u 8 (torsión de Ed25519)."""
+    return _same_point(_mul(point, 8), (0, 1, 1, 0))
+
+
 def _ed25519_verify(public_key: bytes, message: bytes, signature: bytes) -> bool:
     if len(public_key) != 32 or len(signature) != 64:
         return False
@@ -102,6 +107,8 @@ def _ed25519_verify(public_key: bytes, message: bytes, signature: bytes) -> bool
         key_point = _decode_point(public_key)
         r_point = _decode_point(signature[:32])
     except ValueError:
+        return False
+    if _is_small_order(key_point) or _is_small_order(r_point):
         return False
     scalar = int.from_bytes(signature[32:], "little")
     if scalar >= _L:

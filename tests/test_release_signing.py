@@ -122,6 +122,33 @@ def test_firmas_reales_del_release_0_15_0_beta_11():
             vs.verify(APP_PUB, sig, "0.15.0-beta.1")
 
 
+_SMALL_ORDER_ENCODINGS = [
+    "0100000000000000000000000000000000000000000000000000000000000000",  # order 1
+    "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",  # order 2
+    "0000000000000000000000000000000000000000000000000000000000000000",  # order 4
+    "0000000000000000000000000000000000000000000000000000000000000080",  # order 4
+    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",  # order 8
+    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",  # order 8
+]
+
+
+def test_clave_publica_de_orden_pequeno_no_valida_firma_forjada():
+    # R = B, S = 1 cumple [S]B = R + [h]A con cualquier A de orden 1 (identidad)
+    # y mensaje, así que sin rechazar puntos de orden pequeño la firma pasa.
+    base_encoded = bytes.fromhex("58" + "66" * 31)
+    forged = base_encoded + (1).to_bytes(32, "little")
+    for enc in _SMALL_ORDER_ENCODINGS:
+        pubkey = bytes.fromhex(enc)
+        assert not vs._ed25519_verify(pubkey, b"m", forged), enc
+
+
+def test_clave_publica_real_rechaza_r_de_orden_pequeno():
+    _, app_key = vs._parse_public_key(APP_PUB)
+    identity = bytes.fromhex(_SMALL_ORDER_ENCODINGS[0])
+    sig = identity + (0).to_bytes(32, "little")
+    assert not vs._ed25519_verify(app_key, b"m", sig)
+
+
 def test_cli_rechaza_firma_real_con_version_prefijo(tmp_path):
     sig_path = tmp_path / "app.tar.gz.sig"
     sig_path.write_text(RELEASE_SIG_TAR, encoding="utf-8")
