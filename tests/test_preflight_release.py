@@ -59,11 +59,47 @@ def test_preflight_detecta_nota_sin_la_vineta_del_changelog(tmp_path):
     assert any("CHANGELOG" in e and "viñeta" in e for e in errors)
 
 
+def test_preflight_rechaza_vineta_inventada_que_solo_comparte_palabras_genericas(tmp_path):
+    root = _tree(tmp_path)
+    (root / "CHANGELOG.md").write_text(
+        "# Changelog\n\n## 1.2.3 - 2026-01-01\n\n### Fixed\n- Fix release notes test\n",
+        encoding="utf-8",
+    )
+    (root / "packaging/release-notes/1.2.3.md").write_text(
+        "<!-- lang:en -->\n### Fixed\n"
+        "- Release preflight validates app versions, changelog section, "
+        "bilingual notes and signed updater requirement before build.\n\n"
+        "<!-- lang:es -->\n### Corregido\n- Algo\n",
+        encoding="utf-8",
+    )
+    errors = preflight_release.check_release(root, "1.2.3")
+    assert any("CHANGELOG" in e and "viñeta" in e for e in errors)
+
+
+def test_preflight_exige_cubrir_tokens_distintivos_de_la_vineta(tmp_path):
+    root = _tree(tmp_path)
+    (root / "CHANGELOG.md").write_text(
+        "# Changelog\n\n## 1.2.3 - 2026-01-01\n\n### Fixed\n"
+        "- Update release notes test camera_pipeline\n",
+        encoding="utf-8",
+    )
+    (root / "packaging/release-notes/1.2.3.md").write_text(
+        "<!-- lang:en -->\n### Fixed\n- Update release notes and test\n\n"
+        "<!-- lang:es -->\n### Corregido\n- Algo\n",
+        encoding="utf-8",
+    )
+    errors = preflight_release.check_release(root, "1.2.3")
+    assert any("CHANGELOG" in e and "viñeta" in e for e in errors)
+
+
 def test_repo_release_notes_cover_their_changelog_sections():
     root = Path(__file__).resolve().parents[1]
     notes_dir = root / "packaging" / "release-notes"
     for notes_path in sorted(notes_dir.glob("*.md")):
         tag = notes_path.stem
+        errors = preflight_release.check_release(root, tag)
+        assert not any("viñeta" in e for e in errors), (tag, errors)
+    for tag in ("0.15.0-beta.10", "0.15.0-beta.11"):
         errors = preflight_release.check_release(root, tag)
         assert not any("viñeta" in e for e in errors), (tag, errors)
 

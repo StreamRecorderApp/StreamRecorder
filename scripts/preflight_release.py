@@ -26,7 +26,15 @@ _STOPWORDS = frozenset(
     you your
     """.split()
 )
-_MIN_BULLET_COVERAGE = 0.25
+# Calibrado con las notas reales: 0.15.0-beta.10/beta.11 cubren sus viñetas con
+# >= 0.76 de tokens; 0.15.0-beta.9 baja a 0.64 en una paráfrasis sin tokens
+# distintivos y a 0.44 en otra que conserva el número distintivo (429). 0.25
+# dejaba pasar una viñeta inventada que solo compartía palabras genéricas
+# ("release", "notes", "fix", "test").
+_MIN_BULLET_COVERAGE = 0.6
+_MIN_DISTINCTIVE_BULLET_COVERAGE = 0.4
+# Tokens distintivos: números e identificadores/rutas con guion bajo.
+_MIN_DISTINCTIVE_COVERAGE = 0.5
 
 
 def _changelog_section(text: str, tag: str) -> str:
@@ -65,14 +73,26 @@ def _bullet_tokens(text: str) -> set[str]:
     }
 
 
+def _distinctive_tokens(tokens: set[str]) -> set[str]:
+    return {token for token in tokens if "_" in token or any(ch.isdigit() for ch in token)}
+
+
 def _bullet_covered(bullet: str, notes_bullets: list[str]) -> bool:
     expected = _bullet_tokens(bullet)
     if not expected:
         return True
+    distinctive = _distinctive_tokens(expected)
+    min_coverage = _MIN_DISTINCTIVE_BULLET_COVERAGE if distinctive else _MIN_BULLET_COVERAGE
     for note in notes_bullets:
-        shared = expected & _bullet_tokens(note)
-        if len(shared) / len(expected) >= _MIN_BULLET_COVERAGE:
-            return True
+        note_tokens = _bullet_tokens(note)
+        shared = expected & note_tokens
+        if len(shared) / len(expected) < min_coverage:
+            continue
+        if distinctive:
+            distinctive_shared = distinctive & note_tokens
+            if len(distinctive_shared) / len(distinctive) < _MIN_DISTINCTIVE_COVERAGE:
+                continue
+        return True
     return False
 
 
