@@ -2,10 +2,97 @@ import asyncio
 from pathlib import Path
 import re
 from typing import Any
+from urllib.parse import urlparse
 import aiohttp
 
 from core.url_safety import safe_aiohttp_get, safe_remote_url
 from .base import BasePlatform, RateLimited, TransientPlatformError, _HostThrottle
+
+
+def _json_object_at(text: str, start: int, limit: int = 20000) -> str:
+    """Devuelve el objeto JSON balanceado que empieza en `start` (índice de `{`)."""
+    if start < 0 or start >= len(text) or text[start] != "{":
+        return ""
+    depth = 0
+    in_string = False
+    escaped = False
+    for i in range(start, min(len(text), start + limit)):
+        ch = text[i]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:i + 1]
+    return ""
+
+
+def _model_json(html_text: str) -> str:
+    """Bloque `viewCamBase.model` de la pagina, para no leer datos de otra modelo."""
+    vc = re.search(r'"(?:viewCam|viewCamBase)"\s*:\s*\{', html_text, re.IGNORECASE)
+    if not vc:
+        return ""
+    viewcam = _json_object_at(html_text, vc.end() - 1)
+    if not viewcam:
+        viewcam = html_text[vc.start(): vc.start() + 30000]
+    mm = re.search(r'"model"\s*:\s*\{', viewcam, re.IGNORECASE)
+    if not mm:
+        return ""
+    model = _json_object_at(viewcam, mm.end() - 1)
+    return model or viewcam[mm.end() - 1: mm.end() - 1 + 8000]
+
+
+def _explicit_playlist_url(block: str) -> str | None:
+    if not block:
+        return None
+    for field in ("hlsPlaylist", "masterUrl", "streamUrl", "stream_url"):
+        m = re.search(rf'"{re.escape(field)}"\s*:\s*"([^"]+)"', block)
+        if not m:
+            continue
+        value = m.group(1).strip().replace("\\/", "/")
+        if value.lower().startswith(("http://", "https://")):
+            return value
+    return None
+
+
+def _stream_name(block: str, full_html: str) -> str | None:
+    for source in (block, full_html):
+        if not source:
+            continue
+        for m in re.finditer(r'"streamName"\s*:\s*"([^"]+)"', source):
+            val = m.group(1).strip()
+            if not val or val.lower() == "null":
+                continue
+            if val.lower().startswith(("http://", "https://")):
+                return val
+            if re.fullmatch(r"[A-Za-z0-9_.-]+", val):
+                return val
+    return None
+
+
+def _master_base(raw_host: str) -> str:
+    """Normaliza `hlsStreamHost` (con o sin esquema, con o sin `edge-hls.`)."""
+    host = str(raw_host or "").strip()
+    if "://" in host:
+        host = urlparse(host).hostname or ""
+    else:
+        host = host.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0].strip()
+    host = host.strip(".")
+    if not host or "." not in host:
+        host = "doppiocdn.media"
+    if host.lower().startswith("edge-hls."):
+        return f"https://{host}"
+    return f"https://edge-hls.{host}"
 
 
 class StripchatPlatform(BasePlatform):
@@ -73,21 +160,23 @@ class StripchatPlatform(BasePlatform):
 
         # Comprobar estado de emisión en viewCamBase o JSON embebido.
         # La página trae varios "status"/"isLive" (p. ej. estado de peticiones RTK con
-        # "fulfilled"); hay que quedarnos con el estado real de la cámara.
+        # "fulfilled" o tarjetas de otras modelos); primero se mira el bloque del modelo.
+        model_json = _model_json(html_text)
+        model_block = model_json or html_text
         cam_statuses = {"public", "private", "groupShow", "p2p", "p2pVoice", "off", "idle", "statusOff"}
         status = ""
-        for sm in re.finditer(r'"status"\s*:\s*"([^"]+)"', html_text, flags=re.IGNORECASE):
-            val = sm.group(1).strip()
-            if val.lower() in cam_statuses:
-                status = val.lower()
+        for source in (model_json, html_text):
+            if not source:
+                continue
+            for sm in re.finditer(r'"status"\s*:\s*"([^"]+)"', source, flags=re.IGNORECASE):
+                val = sm.group(1).strip()
+                if val.lower() in cam_statuses:
+                    status = val.lower()
+                    break
+            if status:
                 break
 
         is_live = False
-        viewcam = re.search(
-            r'"(?:viewCam|viewCamBase)"\s*:\s*\{.*?"model"\s*:\s*\{(?P<model>[^{}]{0,4000}?)\}',
-            html_text, flags=re.IGNORECASE | re.DOTALL,
-        )
-        model_block = viewcam.group("model") if viewcam else html_text
         live_match = re.search(r'"isLive"\s*:\s*(true|false)', model_block, flags=re.IGNORECASE)
         if live_match:
             is_live = live_match.group(1).lower() == "true"
@@ -107,29 +196,30 @@ class StripchatPlatform(BasePlatform):
             return None
         self.unrecordable.pop(key, None)
 
-        # Extraer identificador interno de stream (streamName numérico)
-        stream_matches = re.findall(r'"streamName"\s*:\s*"([^"]+)"', html_text)
-        stream_str = None
-        for sm in stream_matches:
-            val = sm.strip()
-            if val and val != "null":
-                stream_str = val
-                break
+        # Si la página ya trae la URL de la lista (del bloque del modelo), usarla tal cual.
+        explicit = _explicit_playlist_url(model_json)
+        if not explicit and not model_json:
+            explicit = _explicit_playlist_url(html_text)
+        if explicit:
+            return explicit
 
+        # Extraer identificador interno de stream del modelo (no de tarjetas de otras modelos)
+        stream_str = _stream_name(model_json, html_text)
         if not stream_str:
             return None
 
         if stream_str.startswith("http"):
             return stream_str
 
-        # Extraer CDN activa
-        cdn_match = re.search(r'"hlsStreamHost"\s*:\s*"([^"]+)"', html_text)
+        # Extraer CDN activa (del modelo si está ahí; si no, de la página)
+        cdn_match = re.search(r'"hlsStreamHost"\s*:\s*"([^"]+)"', model_json) if model_json else None
+        if not cdn_match:
+            cdn_match = re.search(r'"hlsStreamHost"\s*:\s*"([^"]+)"', html_text)
         cdn_host = cdn_match.group(1).strip() if cdn_match else "doppiocdn.media"
-        if not cdn_host or "." not in cdn_host:
-            cdn_host = "doppiocdn.media"
 
         # Construir URL del master playlist multivariante con sufijo _auto
-        return f"https://edge-hls.{cdn_host}/hls/{stream_str}/master/{stream_str}_auto.m3u8"
+        base = _master_base(cdn_host)
+        return f"{base}/hls/{stream_str}/master/{stream_str}_auto.m3u8"
 
     async def live_playlist_url(self, stream_url: str) -> str | None:
         # Sin los parámetros Mouflon solo se recibe el anuncio, y con ellos los segmentos van

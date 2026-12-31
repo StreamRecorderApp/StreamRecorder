@@ -467,6 +467,7 @@
   "[!] {session}: la lista anuncia {ew}x{eh} pero la emisión real es {rw}x{rh}: se graba la calidad real": "[!] {session}: playlist announces {ew}x{eh} but the actual stream is {rw}x{rh}: recording the real quality",
   "[!] {session}: no se pudo descargar el segmento de inicio de {track} ({reason}): el vídeo no se podrá unir": "[!] {session}: could not download the {track} init segment ({reason}): the video cannot be merged",
   "[!] {session}: no se pudo leer la lista de emisión; se reintentará más tarde": "[!] {session}: could not read the stream playlist; it will be retried later",
+  "[i] {session}: la lista de emisión no está disponible (HTTP {status}); se reintentará más tarde": "[i] {session}: the stream playlist is unavailable (HTTP {status}); it will be retried later",
   "[i] {username} ({platform}): {reason}": "[i] {username} ({platform}): {reason}",
   "[!] {user}: conexión de AmateurTV interrumpida ({text}); se reintenta": "[!] {user}: AmateurTV connection interrupted ({text}); retrying",
   "tiempo de espera agotado": "timed out",

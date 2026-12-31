@@ -894,7 +894,7 @@ async def _check_target(
         return
     except asyncio.CancelledError:
         raise
-    except TransientPlatformError as exc:
+    except (TransientPlatformError, asyncio.TimeoutError, TimeoutError) as exc:
         now = time.time()
         warned = float(session_mgr.transient_warned.get(key, 0.0) or 0.0)
         if now - warned >= 120.0:

@@ -282,3 +282,127 @@ def test_visor_distingue_desconexion_del_cliente_y_estado_upstream():
     assert not api._is_client_disconnect(TimeoutError())
     assert api._upstream_status_reason(404) == "HTTP 404"
     assert "sin respuesta" in api._upstream_status_reason(0)
+
+
+def _run_live_viewer(tmp_path, monkeypatch, conn, *, key: str, session_name: str):
+    import asyncio as _asyncio
+    from urllib.parse import urlsplit
+
+    import api
+    import web_panel as wp
+    from aiohttp.test_utils import TestClient, TestServer
+    from core import auth
+    from core.config_manager import ConfigManager
+    from core.session_manager import SessionManager
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(auth, "_TOKEN", "")
+    cfg = ConfigManager(tmp_path / "config.yaml")
+    cfg.data["paths"]["temp_dir"] = str(tmp_path / "temp")
+    cfg.data["paths"]["output_dir"] = str(tmp_path / "out")
+    cfg.save()
+    token = auth.load_or_create(cfg)
+    headers = {"X-SR-Token": token}
+    session_dir = tmp_path / session_name
+    session_dir.mkdir()
+    mgr = SessionManager(_asyncio.Queue())
+    conn.headers = {}
+    conn.mgr = mgr
+    conn.key = key
+    mgr.live_urls[key] = ("https://cdn.example/live.m3u8", {}, conn)
+    mgr.session_dirs[key] = session_dir
+
+    async def fake_safe(url: str) -> bool:
+        return True
+
+    monkeypatch.setattr(api, "_safe_remote_url", fake_safe)
+
+    async def run():
+        app = wp.create_web_app(cfg, mgr, _asyncio.Queue())
+        async with TestClient(TestServer(app)) as client:
+            async with client.get(
+                "/api/live", params={"name": session_name}, headers=headers,
+            ) as resp:
+                data = await resp.json()
+            assert data.get("ok") is True
+            async with client.get(urlsplit(data["url"]).path, headers=headers) as resp:
+                status, text = resp.status, await resp.text()
+            async with client.post("/api/shutdown", headers=headers):
+                pass
+            return status, text
+
+    return _asyncio.run(run())
+
+
+def test_visor_invalida_proxy_si_la_sesion_acaba_al_renovar(tmp_path, monkeypatch, capsys):
+    class Conn:
+        def __init__(self):
+            self.headers = {}
+            self.get_calls = 0
+            self.fetches: list[str] = []
+
+        async def get_stream_url(self, user):
+            self.get_calls += 1
+            if self.get_calls == 1:
+                return "https://cdn.example/old.m3u8"
+            # La sesión termina mientras el visor pide un enlace nuevo.
+            self.mgr.live_urls.pop(self.key, None)
+            self.mgr.session_dirs.pop(self.key, None)
+            return "https://cdn.example/new.m3u8"
+
+        async def _media_fetch(self, url, headers=None, timeout=10, lane="recording"):
+            self.fetches.append(url)
+            return 403, "text/plain", b""
+
+    conn = Conn()
+    key = "chaturbate::Modelo"
+    session_name = "Modelo-Chaturbate-2026-12-31T22_00_00+01_00"
+    status, _ = _run_live_viewer(
+        tmp_path, monkeypatch, conn, key=key, session_name=session_name,
+    )
+    out = capsys.readouterr().out
+    assert status == 404
+    assert conn.fetches == ["https://cdn.example/old.m3u8"]
+    assert "fallo en lista" not in out
+    assert "[!] Visor" not in out
+
+
+def test_visor_renueva_403_sin_registrar_error(tmp_path, monkeypatch, capsys):
+    from platforms.base import BasePlatform
+
+    class Conn(BasePlatform):
+        name = "Chaturbate"
+
+        def __init__(self):
+            self.headers = {}
+            self.get_calls = 0
+            self.fetches: list[str] = []
+
+        async def get_stream_url(self, user):
+            self.get_calls += 1
+            if self.get_calls == 1:
+                return "https://cdn.example/old.m3u8"
+            return "https://cdn.example/new.m3u8"
+
+        async def _media_fetch(self, url, headers=None, timeout=20, lane="recording"):
+            self.fetches.append(url)
+            if "old.m3u8" in url:
+                return 403, "text/plain", b""
+            return (
+                200,
+                "application/vnd.apple.mpegurl",
+                b"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nseg1.ts\n",
+            )
+
+    conn = Conn()
+    key = "chaturbate::Modelo"
+    session_name = "Modelo-Chaturbate-2026-12-31T22_00_00+01_00"
+    status, text = _run_live_viewer(
+        tmp_path, monkeypatch, conn, key=key, session_name=session_name,
+    )
+    out = capsys.readouterr().out
+    assert status == 200
+    assert "seg1" in text or "/api/live/seg/" in text
+    assert conn.get_calls == 2
+    assert "fallo en lista" not in out
+    assert "[!] Visor" not in out

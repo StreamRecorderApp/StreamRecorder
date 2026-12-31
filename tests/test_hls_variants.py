@@ -52,6 +52,36 @@ def test_master_404_se_marca_como_master_not_found(tmp_path):
     assert plat.media_variants == {}
 
 
+def test_master_404_no_escribe_error_ruidoso(tmp_path, capsys):
+    import asyncio
+    from platforms.base import BasePlatform
+
+    class Plat(BasePlatform):
+        def __init__(self):
+            self.headers = {}
+            self.settings = {"grace_period_seconds": 0.1, "segment_poll_seconds": 0.01}
+            self.media_urls = {}
+            self.media_variants = {}
+            self.media_secrets = {}
+            self.record_outcomes = {}
+            self.last_resolve_ok = True
+            self.last_master_variants = []
+
+        async def get_stream_url(self, username):
+            return None
+
+        async def _media_fetch(self, url, headers=None, timeout=20):
+            return 404, "text/plain", b""
+
+    plat = Plat()
+    session = tmp_path / "Modelo-Stripchat-2026-12-31T18_54_00+01_00"
+    asyncio.run(plat.record_stream("https://edge.example/master.m3u8", session))
+    out = capsys.readouterr().out
+    assert plat.record_outcomes[session.name] == "master_not_found"
+    assert "Error HTTP 404 al solicitar master playlist" not in out
+    assert "[!]" not in out
+
+
 def test_master_403_sigue_siendo_link_expired(tmp_path):
     import asyncio
     from platforms.base import BasePlatform

@@ -1591,14 +1591,20 @@ def register_api(
                 print(i18n.tr("[i] Visor en directo ({label}): no se pudo renovar el enlace ({exc})",
                               label=_live_label(e), exc=exc))
                 return False
+            if not _live_proxy_alive(e):
+                return False
             if not fresh or str(fresh).startswith("easystream://"):
                 return False
             video_url, audio_url = fresh, None
             text, _why = await _fetch_playlist_result(conn, fresh)
+            if not _live_proxy_alive(e):
+                return False
             if not _is_hls_playlist(text):
                 return False
             if "#EXT-X-STREAM-INF" in text:
                 resolution = await conn._resolve_playlists(fresh, text)
+                if not _live_proxy_alive(e):
+                    return False
                 if not resolution.ok and not resolution.video_url:
                     return False
                 if resolution.video_url:
@@ -1744,6 +1750,10 @@ def register_api(
         initial = first_result if track == "video" else None
         for _ in range(15):  # al empezar puede dar el anuncio unos segundos
             attempts += 1
+            if not _live_proxy_alive(e):
+                # La grabación terminó mientras el visor seguía pidiendo la lista: no
+                # insistir con la URL vieja ni registrar un fallo que ya no es de nadie.
+                raise web.HTTPNotFound()
             url = e["url"] if track == "video" else e.get("audio")
             if not url:
                 raise web.HTTPNotFound()
@@ -1752,12 +1762,16 @@ def register_api(
                 initial = None
             else:
                 text, why = await _fetch_playlist_result(conn, url)
+            if not _live_proxy_alive(e):
+                raise web.HTTPNotFound()
             if not text:
                 last_why = why
                 if _live_playlist_expired(why) and refreshed < 2:
                     current = int(e.get("url_version", 0))
                     if current == seen_version:
                         await _refresh_live_proxy(e)
+                        if not _live_proxy_alive(e):
+                            raise web.HTTPNotFound()
                         current = int(e.get("url_version", 0))
                     if current != seen_version:
                         # El enlace caducó a mitad de visionado: se reintenta con el nuevo

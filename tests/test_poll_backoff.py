@@ -200,6 +200,54 @@ def test_check_target_transitorio_no_cuenta_como_offline(tmp_path):
     asyncio.run(run())
 
 
+def test_check_target_timeout_es_transitorio_y_no_error(tmp_path, monkeypatch, capsys):
+    import time
+    from types import SimpleNamespace
+    import main
+    import asyncio as _asyncio
+
+    class Store:
+        def get_priority(self, key):
+            return 1
+
+        def get_settings(self, key):
+            return {}
+
+        def wants_notify(self, key):
+            return False
+
+    monkeypatch.setattr(main.models_store, "get_store", lambda: Store())
+
+    async def run():
+        class Conn:
+            unrecordable = {}
+
+            async def get_stream_url(self, user):
+                raise _asyncio.TimeoutError()
+
+        cm = SimpleNamespace(data={
+            "settings": {"check_interval_seconds": 30},
+            "paths": {"temp_dir": str(tmp_path), "output_dir": str(tmp_path)},
+        })
+        mgr = main.SessionManager(_asyncio.Queue())
+        mgr.recording_enabled = True
+        mgr.state = SimpleNamespace(in_focus=lambda key: True, focus_models=set())
+        t0 = time.time()
+        await main._check_target(
+            {"platform": "Chaturbate", "username": "Modelo"}, Conn(), cm, mgr,
+            _asyncio.Event(), 30)
+        return mgr, t0
+
+    mgr, t0 = asyncio.run(run())
+    out = capsys.readouterr().out
+    assert "[!] Error comprobando" not in out
+    assert "[aviso]" in out
+    assert "tardó demasiado" in out
+    key = "chaturbate::modelo"
+    assert key not in mgr.check_failures
+    assert 10.0 <= mgr.check_backoff[key] - t0 <= 65.0
+
+
 def test_offline_backoff_chaturbate_adapta_por_modelos_y_prioridad():
     assert offline_backoff(30, 1) == 30  # resto de plataformas no cambia
     mid = offline_backoff(30, 1, platform="Chaturbate", model_count=20, priority=1)

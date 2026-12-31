@@ -887,8 +887,11 @@ class BasePlatform(ABC):
                 http_status = status
                 if status != 200:
                     expired = status in EXPIRED_PLAYLIST_STATUSES
-                    print(i18n.tr("[!] Error HTTP {status} al solicitar master playlist: {url}",
-                                  status=status, url=redact_url(master_url)))
+                    if status not in (404, 410):
+                        # 404/410 en la lista maestra suele ser una emisión terminada o una
+                        # página que aún no refleja el fin del directo: no es un error ruidoso.
+                        print(i18n.tr("[!] Error HTTP {status} al solicitar master playlist: {url}",
+                                      status=status, url=redact_url(master_url)))
                     return _result(master_url, ok=False)
                 text = body.decode("utf-8", "replace")
             except Exception as exc:
@@ -1748,17 +1751,22 @@ class BasePlatform(ABC):
             secrets.pop(session_name, None)
         resolved_ok = resolution.ok
         if not resolved_ok and not variants:
-            if resolution.http_status in (404, 410):
+            master_missing = resolution.http_status in (404, 410)
+            if master_missing:
                 # Un 404/410 de la lista maestra no es un enlace de un solo uso caducado:
                 # suele ser una emisión terminada/privada o un CDN que ya no la sirve.
                 # El motor aplica un backoff creciente para no crear una sesión cada 5 s.
                 outcomes[session_name] = "master_not_found"
-            elif resolution.expired:
-                outcomes[session_name] = "link_expired"
-            # El enlace ya no vale (token de un solo uso o caducado): no insistir con la misma
-            # URL. El motor dará un respiro al modelo y lo reintentará más tarde.
-            print(i18n.tr("[!] {session}: no se pudo leer la lista de emisión; se reintentará más tarde",
-                          session=session_name))
+                print(i18n.tr("[i] {session}: la lista de emisión no está disponible "
+                              "(HTTP {status}); se reintentará más tarde",
+                              session=session_name, status=resolution.http_status))
+            else:
+                if resolution.expired:
+                    outcomes[session_name] = "link_expired"
+                # El enlace ya no vale (token de un solo uso o caducado): no insistir con la
+                # misma URL. El motor dará un respiro al modelo y lo reintentará más tarde.
+                print(i18n.tr("[!] {session}: no se pudo leer la lista de emisión; se reintentará más tarde",
+                              session=session_name))
             return session_dir
         quality_setting = recording_quality(self.settings)
         if variants:
