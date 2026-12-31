@@ -28,9 +28,9 @@ from core import i18n
 from core.config_manager import ffmpeg_proxy_args
 from core.fmp4_fix import has_video
 from core.url_safety import (
-    UnsafeRemoteUrl, hls_playlist_urls_allowed, local_validated_playlist_url,
-    loopback_bypass_proxy_env, rewrite_hls_playlist_urls, safe_aiohttp_get,
-    safe_remote_url,
+    UnsafeRemoteUrl, hls_playlist_urls_allowed, is_hls_playlist,
+    local_validated_playlist_url, loopback_bypass_proxy_env,
+    rewrite_hls_playlist_urls, safe_aiohttp_get, safe_remote_url,
 )
 
 API_URL = "https://www.amateur.tv/v3/readmodel/show/{user}/es"
@@ -41,18 +41,6 @@ EASY_SCHEME = "easystream://"
 ENCRYPTION_CACHE_TTL = 60.0
 VIEWER_CACHE_TTL = 60.0
 VIEWER_FIELDS = ("num_viewers", "viewers", "viewersCount", "viewerCount", "viewer_count")
-_MPD_TAG_RE = re.compile(r"<(?:[A-Za-z_][\w.-]*:)?mpd(?=[\s/>])", re.IGNORECASE)
-
-
-def _is_hls_playlist(text: str) -> bool:
-    """True si el cuerpo es una lista HLS y no un manifiesto DASH (MPD)."""
-    raw = str(text or "")
-    lower = raw.lower()
-    if "#EXTM3U" not in raw or "dash:profile" in lower or "dash+xml" in lower:
-        return False
-    return not _MPD_TAG_RE.search(raw)
-
-
 def _retry_delay(idle_rounds: int) -> float:
     """Espera entre intentos de reconexión: 2 s si acaba de llegar algo, y sube si no llega nada."""
     return 2.0 if idle_rounds <= 0 else min(8.0, 2.0 ** idle_rounds)
@@ -331,7 +319,7 @@ class AmateurTVPlatform(BasePlatform):
             print(i18n.tr("[!] {name}: no se pudo leer la lista HLS para validarla; no se graba",
                           name=self.name))
             return
-        if not _is_hls_playlist(text):
+        if not is_hls_playlist(text):
             print(i18n.tr("[!] {name}: la lista no es HLS válida o es un manifiesto DASH; no se graba",
                           name=self.name))
             return
@@ -749,7 +737,7 @@ class AmateurTVPlatform(BasePlatform):
         text = await self._fetch_text(playlist_url)
         if text is None:
             return None
-        if not _is_hls_playlist(text):
+        if not is_hls_playlist(text):
             return None
 
         def has_key(t: str) -> bool:
@@ -776,7 +764,7 @@ class AmateurTVPlatform(BasePlatform):
             )
             if variant:
                 sub = await self._fetch_text(urljoin(playlist_url, variant))
-                if sub is None:
+                if sub is None or not is_hls_playlist(sub):
                     return None
                 return has_key(sub)
         return False

@@ -36,6 +36,7 @@ from core.session_manager import SessionManager
 from core.url_safety import (
     hls_playlist_urls_allowed as _hls_playlist_urls_allowed,
     ip_is_global as _ip_is_global,
+    is_hls_playlist as _is_hls_playlist_shared,
     local_validated_playlist_url,
     loopback_bypass_proxy_env,
     redact_url as _redact_url,
@@ -286,8 +287,8 @@ def _live_playlist_expired(why: str) -> bool:
 
 
 def _is_hls_playlist(text: object) -> bool:
-    """True solo si el texto empieza por #EXTM3U (una lista HLS de verdad)."""
-    return isinstance(text, str) and text.lstrip("\ufeff \t\r\n").startswith("#EXTM3U")
+    """True solo si el texto es una lista HLS de verdad (helper compartido)."""
+    return _is_hls_playlist_shared(text)
 
 
 def _is_client_disconnect(exc: BaseException) -> bool:
@@ -332,18 +333,6 @@ async def _fetch_playlist(conn, url: str) -> str:
     return text
 
 
-_MPD_TAG_RE = re.compile(r"<(?:[A-Za-z_][\w.-]*:)?mpd(?=[\s/>])", re.IGNORECASE)
-
-
-def _looks_like_mpd(text: str) -> bool:
-    """True si el cuerpo contiene un manifiesto DASH (MPD) en cualquier punto."""
-    raw = str(text or "")
-    lower = raw.lower()
-    if "dash:profile" in lower or "dash+xml" in lower:
-        return True
-    return bool(_MPD_TAG_RE.search(raw)) or "<mpd" in lower
-
-
 async def _fetch_validated_remux_playlist(conn, url: str) -> str | None:
     """Descarga y valida una sola vez la lista HLS que leerá ffmpeg en el remux del visor.
 
@@ -369,7 +358,7 @@ async def _fetch_validated_remux_playlist(conn, url: str) -> str | None:
     if not path_only.endswith(".m3u8") and ("mpegurl" in low or "m3u8" in low):
         return None
     text = bytes(body[: 1 << 20]).decode("utf-8", "replace")
-    if _looks_like_mpd(text) or not _is_hls_playlist(text):
+    if not _is_hls_playlist(text):
         return None
     if not await _hls_playlist_urls_allowed(text, url, validate=_safe_remote_url):
         return None

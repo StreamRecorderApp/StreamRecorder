@@ -15,7 +15,6 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 import threading
@@ -26,9 +25,9 @@ from urllib.parse import quote, urlparse
 from core import filenames, i18n, models_store, profiles
 from core.atomic_io import replace_with_retry
 from core.url_safety import (
-    UnsafeRemoteUrl, hls_playlist_urls_allowed, local_validated_playlist_url,
-    loopback_bypass_proxy_env, rewrite_hls_playlist_urls, safe_aiohttp_get,
-    safe_remote_url,
+    UnsafeRemoteUrl, hls_playlist_urls_allowed, is_hls_playlist,
+    local_validated_playlist_url, loopback_bypass_proxy_env, looks_like_mpd,
+    rewrite_hls_playlist_urls, safe_aiohttp_get, safe_remote_url,
 )
 from platforms.base import RateLimited, _HostThrottle
 from core.names import safe_component
@@ -338,18 +337,6 @@ def _run_ffmpeg_hls(ffmpeg_bin: str, url: str, tmp: Path, referer: str) -> bool:
         return False
 
 
-_MPD_TAG_RE = re.compile(r"<(?:[A-Za-z_][\w.-]*:)?mpd(?=[\s/>])", re.IGNORECASE)
-
-
-def _looks_like_mpd(text: str) -> bool:
-    """True si el cuerpo contiene un manifiesto DASH (MPD) en cualquier punto."""
-    raw = str(text or "")
-    lower = raw.lower()
-    if "dash:profile" in lower or "dash+xml" in lower:
-        return True
-    return bool(_MPD_TAG_RE.search(raw)) or "<mpd" in lower
-
-
 async def _fetch_validated_manifest(conn, url: str) -> tuple[str, str | bytes] | None:
     """Descarga y valida el manifiesto una sola vez.
 
@@ -386,9 +373,9 @@ async def _fetch_validated_manifest(conn, url: str) -> tuple[str, str | bytes] |
     if not is_hls_url and ("mpegurl" in ctype or "m3u8" in ctype):
         return None
     text = body.decode("utf-8", "replace")
-    if _looks_like_mpd(text):
+    if looks_like_mpd(text):
         return None
-    if text.lstrip("\ufeff \t\r\n").startswith("#EXTM3U"):
+    if is_hls_playlist(text):
         if not await hls_playlist_urls_allowed(text, url, validate=safe_remote_url):
             return None
         return ("hls", text)
@@ -438,8 +425,11 @@ async def _download_video(
     if not _http_url(url) or not await safe_remote_url(url):
         return False
     path_only = url.split("?", 1)[0].split("#", 1)[0].lower()
-    # Decisión conservadora: solo vídeo directo y HLS. Cualquier .mpd u otra extensión
-    # (incluida URL sin extensión) se rechaza antes de abrir la URL o llamar a ffmpeg.
+    # Decisión conservadora (P-01/Q-04): solo vídeo directo (.mp4/.m4v/.mov) y HLS
+    # (.m3u8). `.m3u` (no `.m3u8`), `.mpd`, otras extensiones y URLs de vídeo sin
+    # extensión se rechazan antes de abrir la URL o llamar a ffmpeg, aunque antes pasaran
+    # por el camino de manifiesto. Si una plataforma emitiera esas URLs, su vídeo se
+    # omitiría en silencio; hoy ninguna plataforma de posts lo hace.
     is_hls = path_only.endswith(".m3u8")
     is_direct_video = path_only.endswith((".mp4", ".m4v", ".mov"))
     if not (is_hls or is_direct_video):

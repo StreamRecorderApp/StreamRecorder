@@ -8,7 +8,8 @@ offering an update).
 ### Security
 - Posts downloads no longer accept DASH manifests (`.mpd` URLs or MPD responses): only HLS
   playlists (`.m3u8`) and direct video files (`.mp4`/`.m4v`/`.mov`) are downloaded, and any
-  other URL or MPD body is rejected before calling ffmpeg. DASH manifests can reference
+  other URL (including `.m3u` and extensionless URLs) or MPD body is rejected before calling
+  ffmpeg. DASH manifests can reference
   arbitrary `BaseURL`/segment URLs, so removing DASH support closes that SSRF surface instead
   of relying on a home-grown manifest validator. AmateurTV HLS capture also rejects non-HLS
   or MPD playlist bodies before starting ffmpeg.

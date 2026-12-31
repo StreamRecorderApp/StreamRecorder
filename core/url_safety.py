@@ -207,6 +207,32 @@ async def safe_browser_get(browser, url: str, *, validate=None, max_redirects: i
         current = urljoin(current, str(location))
 
 
+_MPD_TAG_RE = re.compile(r"<(?:[A-Za-z_][\w.-]*:)?mpd(?=[\s/>])", re.IGNORECASE)
+
+
+def looks_like_mpd(text: object) -> bool:
+    """True si el cuerpo contiene un manifiesto DASH (MPD) en cualquier punto."""
+    raw = str(text or "")
+    lower = raw.lower()
+    if "dash:profile" in lower or "dash+xml" in lower:
+        return True
+    return bool(_MPD_TAG_RE.search(raw)) or "<mpd" in lower
+
+
+def is_hls_playlist(text: object) -> bool:
+    """Reconoce una lista HLS válida según la política única de P-01/Q-01.
+
+    Solo acepta texto que empiece por `#EXTM3U` (tras BOM o espacios en blanco) y que no
+    contenga indicios de manifiesto DASH/MPD; cuerpos HTML, XML, con comentarios delante o
+    con `#EXTM3U` a mitad se rechazan. La usan posts, AmateurTV y la API del visor.
+    """
+    if not isinstance(text, str):
+        return False
+    if looks_like_mpd(text):
+        return False
+    return text.lstrip("\ufeff \t\r\n").startswith("#EXTM3U")
+
+
 def hls_embedded_urls(text: str, base_url: str) -> list[str]:
     """URLs absolutas extraídas de una lista HLS: segmentos, variantes y URI= de claves/map."""
     urls: list[str] = []

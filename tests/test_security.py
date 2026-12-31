@@ -919,6 +919,8 @@ def test_posts_rejects_dash_mpd_extension_variants_before_network_or_ffmpeg(monk
     "https://cdn.example/live.ts",
     "https://cdn.example/seg.m4s",
     "https://cdn.example/video.webm",
+    "https://cdn.example/live.m3u",
+    "https://cdn.example/live.m3u?token=1",
 ])
 def test_posts_rejects_unknown_extension_before_network_or_ffmpeg(monkeypatch, tmp_path, url):
     from core import posts
@@ -1098,6 +1100,29 @@ def test_posts_validator_accepts_legit_hls_and_mp4(monkeypatch, url, content_typ
     )
     conn = SimpleNamespace(session=session, headers={})
     assert asyncio.run(posts._validate_media_manifest(conn, url)) is True
+
+
+def test_posts_validator_rejects_extensionless_mpd_body(monkeypatch):
+    from core import posts
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    session = _FollowingSession(
+        {}, lambda _url: _Resp(200, body=_MPD_UTF8, content_type="text/plain"),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    assert asyncio.run(posts._validate_media_manifest(
+        conn, "https://cdn.example/media/12345")) is False
+    assert session.calls == ["https://cdn.example/media/12345"]
+
+
+def test_resp_test_double_simulates_charset():
+    body = "<MPD></MPD>".encode("utf-16")
+    resp = _Resp(200, body=body, content_type="text/plain; charset=utf-16")
+    assert asyncio.run(resp.text()) == "<MPD></MPD>"
+    assert asyncio.run(resp.read()) == body
 
 
 def test_amateurtv_fetch_text_ignores_misleading_charset(monkeypatch):
@@ -1458,6 +1483,87 @@ def test_amateurtv_probe_rejects_mpd_body():
     async def fake_fetch(_url: str) -> str:
         return body
 
+    platform._fetch_text = fake_fetch
+    assert asyncio.run(platform._probe_encrypted("https://cdn.example/live.m3u8")) is None
+
+
+def test_hls_playlist_helper_accepts_only_valid_hls_at_start():
+    from core import url_safety
+
+    assert url_safety.is_hls_playlist("#EXTM3U\n#EXTINF:2,\nseg.ts\n")
+    assert url_safety.is_hls_playlist("\ufeff \t\r\n#EXTM3U\n")
+    assert not url_safety.is_hls_playlist(None)
+    assert not url_safety.is_hls_playlist("")
+    assert not url_safety.is_hls_playlist("<html>#EXTM3U</html>")
+    assert not url_safety.is_hls_playlist(
+        "<!-- comment -->#EXTM3U\n#EXTINF:2,\nseg.ts\n")
+    assert not url_safety.is_hls_playlist(
+        "garbage\n#EXTM3U\n#EXTINF:2,\nseg.ts\n")
+    assert not url_safety.is_hls_playlist(
+        "#EXTM3U\n<MPD><Period></Period></MPD>")
+    assert not url_safety.is_hls_playlist(
+        "#EXTM3U\n#EXT-X-STREAM-INF:PROFILES=dash:profile\nv.m3u8\n")
+
+
+def test_hls_playlist_helper_shared_across_api_posts_and_amateurtv():
+    import api
+    import platforms.amateurtv as amateurtv_module
+    from core import url_safety
+
+    assert amateurtv_module.is_hls_playlist is url_safety.is_hls_playlist
+    assert api._is_hls_playlist("#EXTM3U\n<MPD></MPD>") is False
+    assert api._is_hls_playlist("<!-- #EXTM3U --><MPD></MPD>") is False
+    assert api._is_hls_playlist("#EXTM3U\n#EXTINF:2,\nseg.ts\n") is True
+
+
+@pytest.mark.parametrize("body", [
+    "garbage\n#EXTM3U\n#EXTINF:2,\nseg.ts\n",
+    "<!-- #EXTM3U -->\n#EXTINF:2,\nseg.ts\n",
+    "#EXTM3U\n<MPD><Period></Period></MPD>",
+])
+def test_amateurtv_record_hls_rejects_invalid_hls_body(monkeypatch, tmp_path, body):
+    import platforms.amateurtv as amateurtv_module
+    from platforms.amateurtv import AmateurTVPlatform
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(amateurtv_module, "safe_remote_url", fake_safe)
+    platform = AmateurTVPlatform(None, {"ffmpeg_path": "ffmpeg"})
+
+    async def fake_fetch(_url: str) -> str:
+        return body
+
+    monkeypatch.setattr(platform, "_fetch_text", fake_fetch)
+    spawned = []
+
+    async def fake_exec(*args, **kwargs):
+        spawned.append(args)
+        raise AssertionError("ffmpeg no debería arrancar con un cuerpo que no es HLS válido")
+
+    monkeypatch.setattr(amateurtv_module.asyncio, "create_subprocess_exec", fake_exec)
+    asyncio.run(platform._record_hls("https://cdn.example/live.m3u8", tmp_path, None))
+    assert spawned == []
+
+
+@pytest.mark.parametrize("variant_body", [
+    "garbage\n#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n#EXTINF:2,\nseg.ts\n",
+    "<!-- #EXTM3U --><MPD><Period></Period></MPD>",
+    "<html><body>error</body></html>",
+])
+def test_amateurtv_probe_rejects_non_hls_variant_subplaylist(variant_body):
+    from platforms.amateurtv import AmateurTVPlatform
+
+    master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nlow.m3u8\n"
+    bodies = {
+        "https://cdn.example/live.m3u8": master,
+        "https://cdn.example/low.m3u8": variant_body,
+    }
+
+    async def fake_fetch(url: str) -> str:
+        return bodies[url]
+
+    platform = AmateurTVPlatform(None, {})
     platform._fetch_text = fake_fetch
     assert asyncio.run(platform._probe_encrypted("https://cdn.example/live.m3u8")) is None
 
