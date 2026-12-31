@@ -11,10 +11,13 @@ por IP fijada o un resolver propio. Las respuestas negativas se cachean 5 minuto
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
+import os
 import re
 import socket
+import threading
 import time
 from urllib.parse import urljoin, urlsplit
 
@@ -224,6 +227,106 @@ def hls_embedded_urls(text: str, base_url: str) -> list[str]:
             continue
         urls.append(urljoin(base_url, line))
     return urls
+
+
+def rewrite_hls_playlist_urls(text: str, base_url: str) -> str:
+    """Devuelve la lista HLS con todas sus URI resueltas a absolutas contra base_url.
+
+    Se usa para entregar a ffmpeg una copia local exacta de una lista ya validada: así
+    ffmpeg no resuelve rutas relativas por su cuenta ni puede releer el manifiesto remoto
+    (ventana TOCTOU). Todas las URI resultantes deben pasar antes por
+    `hls_playlist_urls_allowed`.
+    """
+    def _absolute(value: str) -> str:
+        return urljoin(base_url, value.strip())
+
+    def _rewrite_attr(match: re.Match) -> str:
+        value = (match.group(1) or match.group(2) or match.group(3) or "").strip()
+        if not value:
+            return match.group(0)
+        return 'URI="%s"' % _absolute(value)
+
+    out: list[str] = []
+    for raw in str(text or "").splitlines():
+        line = raw.strip()
+        bom = "\ufeff" if line.startswith("\ufeff") else ""
+        if bom:
+            line = line[1:]
+        if not line:
+            out.append(bom)
+            continue
+        if line.startswith("#EXT-X-MOUFLON:URI:"):
+            prefix = "#EXT-X-MOUFLON:URI:"
+            uri = line[len(prefix):].strip()
+            if uri:
+                line = prefix + _absolute(uri)
+            out.append(bom + line)
+            continue
+        if line.startswith("#"):
+            out.append(bom + _HLS_URI_ATTR.sub(_rewrite_attr, line))
+            continue
+        out.append(bom + _absolute(line))
+    return "\n".join(out) + "\n"
+
+
+def loopback_bypass_proxy_env(base: dict | None = None) -> dict[str, str]:
+    """Entorno para ffmpeg con 127.0.0.1/localhost fuera de `no_proxy` del proxy.
+
+    Si el usuario tiene proxy configurado, la lista validada se sirve en loopback y no
+    debe enrutarse por el proxy; los segmentos remotos siguen usando `-http_proxy`.
+    """
+    env = dict(os.environ if base is None else base)
+    existing = ""
+    for key in list(env):
+        if key.lower() == "no_proxy":
+            existing = env.pop(key)
+            break
+    hosts = [h.strip() for h in existing.split(",") if h.strip()]
+    for host in ("127.0.0.1", "localhost", "::1"):
+        if host not in hosts:
+            hosts.append(host)
+    value = ",".join(hosts)
+    env["no_proxy"] = value
+    env["NO_PROXY"] = value
+    return env
+
+
+@contextmanager
+def local_validated_playlist_url(text: str):
+    """Sirve una lista HLS validada en loopback y devuelve su URL local.
+
+    ffmpeg necesita leer la lista por HTTP para aceptar `-user_agent`/`-referer`/`-headers`
+    y propagarlos a los segmentos; servir los bytes ya validados desde 127.0.0.1 hace que
+    lea exactamente lo validado sin volver a pedir el manifiesto remoto (sin TOCTOU).
+    """
+    body = str(text).encode("utf-8")
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path.split("?", 1)[0] != "/playlist.m3u8":
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/vnd.apple.mpegurl")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    server.daemon_threads = True
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True,
+    )
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}/playlist.m3u8"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
 
 
 async def hls_playlist_urls_allowed(text: str, base_url: str, *, validate=None) -> bool:

@@ -26,7 +26,9 @@ from urllib.parse import quote, urlparse
 from core import filenames, i18n, models_store, profiles
 from core.atomic_io import replace_with_retry
 from core.url_safety import (
-    UnsafeRemoteUrl, hls_playlist_urls_allowed, safe_aiohttp_get, safe_remote_url,
+    UnsafeRemoteUrl, hls_playlist_urls_allowed, local_validated_playlist_url,
+    loopback_bypass_proxy_env, rewrite_hls_playlist_urls, safe_aiohttp_get,
+    safe_remote_url,
 )
 from platforms.base import RateLimited, _HostThrottle
 from core.names import safe_component
@@ -304,7 +306,12 @@ def _finalize_download(tmp: Path, target: Path) -> None:
 def _run_ffmpeg_hls(ffmpeg_bin: str, url: str, tmp: Path, referer: str) -> bool:
     cmd = [
         ffmpeg_bin, "-y", "-loglevel", "error",
+        # La lista se sirve en loopback ya validada; ffmpeg solo puede hablar http(s).
+        # Nota: ffmpeg no propaga -max_redirects a las peticiones hijas del demuxer HLS;
+        # la lista local evita re-descargar el manifiesto, pero un segmento que redirija
+        # sigue siendo responsabilidad de la URL ya validada por safe_remote_url.
         "-protocol_whitelist", "http,https,tcp,tls,crypto",
+        "-max_redirects", "0",
         "-user_agent", profiles.SEARCH_UA,
     ]
     if _http_url(referer):
@@ -316,7 +323,9 @@ def _run_ffmpeg_hls(ffmpeg_bin: str, url: str, tmp: Path, referer: str) -> bool:
         str(tmp),
     ])
     try:
-        res = subprocess.run(cmd, capture_output=True, timeout=900)
+        res = subprocess.run(
+            cmd, capture_output=True, timeout=900, env=loopback_bypass_proxy_env(),
+        )
     except (OSError, subprocess.TimeoutExpired):
         return False
     try:
@@ -341,13 +350,15 @@ def _looks_like_mpd(text: str) -> bool:
     return bool(_MPD_TAG_RE.search(raw)) or "<mpd" in lower
 
 
-async def _validate_media_manifest(conn, url: str) -> bool:
-    """Valida que el cuerpo sea una lista HLS clara o un MP4 directo; si no, falla cerrado.
+async def _fetch_validated_manifest(conn, url: str) -> tuple[str, str | bytes] | None:
+    """Descarga y valida el manifiesto una sola vez.
 
+    Devuelve `("hls", texto)` o `("mp4", bytes)` si el cuerpo es válido; None si no.
     La decisión se toma sobre los bytes crudos (no sobre el texto decodificado con el
     charset del `Content-Type`) y sobre las cabeceras, igual que olfatea ffmpeg. Un cuerpo
     MPD en cualquier posición o un `Content-Type` XML/DASH se rechazan antes de ffmpeg;
-    para HLS se revisan segmentos, variantes y URI= de claves/mapas.
+    para HLS se revisan segmentos, variantes y URI= de claves/mapas. Lo que devuelve es
+    exactamente lo validado: ffmpeg recibirá esos bytes desde un servidor local loopback.
     """
     try:
         async with safe_aiohttp_get(
@@ -355,7 +366,7 @@ async def _validate_media_manifest(conn, url: str) -> bool:
             headers={"User-Agent": profiles.SEARCH_UA}, timeout=30,
         ) as resp:
             if resp.status != 200:
-                return False
+                return None
             headers_obj = getattr(resp, "headers", None) or {}
             ctype = str(
                 headers_obj.get("Content-Type")
@@ -364,24 +375,57 @@ async def _validate_media_manifest(conn, url: str) -> bool:
             ).lower()
             raw = await resp.read()
     except Exception:
-        return False
+        return None
     if not isinstance(raw, (bytes, bytearray)):
-        return False
+        return None
     body = bytes(raw)
     if "dash+xml" in ctype or "xml" in ctype:
-        return False
+        return None
     path_only = url.split("?", 1)[0].split("#", 1)[0].lower()
     is_hls_url = path_only.endswith(".m3u8")
     if not is_hls_url and ("mpegurl" in ctype or "m3u8" in ctype):
-        return False
+        return None
     text = body.decode("utf-8", "replace")
     if _looks_like_mpd(text):
-        return False
+        return None
     if text.lstrip("\ufeff \t\r\n").startswith("#EXTM3U"):
-        return await hls_playlist_urls_allowed(text, url, validate=safe_remote_url)
+        if not await hls_playlist_urls_allowed(text, url, validate=safe_remote_url):
+            return None
+        return ("hls", text)
     if b"ftyp" in body[:64]:
-        return True  # vídeo directo MP4
-    return False
+        return ("mp4", body)  # vídeo directo MP4
+    return None
+
+
+async def _validate_media_manifest(conn, url: str) -> bool:
+    """True si el cuerpo remoto es una lista HLS clara o un MP4 directo; falla cerrado."""
+    return await _fetch_validated_manifest(conn, url) is not None
+
+
+def _write_download_bytes(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
+async def _run_validated_manifest(
+    manifest: tuple[str, str | bytes],
+    url: str,
+    tmp: Path,
+    ffmpeg_bin: str,
+    referer: str,
+) -> bool:
+    """Ejecuta ffmpeg sobre una copia local del manifiesto validado (o guarda el MP4)."""
+    kind, payload = manifest
+    if kind == "mp4":
+        await asyncio.to_thread(_write_download_bytes, tmp, payload)
+        return True
+    if not ffmpeg_bin:
+        return False
+    playlist = rewrite_hls_playlist_urls(str(payload), url)
+    with local_validated_playlist_url(playlist) as local_url:
+        return await asyncio.to_thread(
+            _run_ffmpeg_hls, ffmpeg_bin, local_url, tmp, referer,
+        )
 
 
 async def _download_video(
@@ -403,15 +447,17 @@ async def _download_video(
     tmp = target.with_name(target.stem + ".part" + target.suffix)
     try:
         if is_hls:
-            if not await _validate_media_manifest(conn, url):
+            manifest = await _fetch_validated_manifest(conn, url)
+            if manifest is None:
                 return False
-            ok = await asyncio.to_thread(_run_ffmpeg_hls, ffmpeg_bin, url, tmp, referer) if ffmpeg_bin else False
+            ok = await _run_validated_manifest(manifest, url, tmp, ffmpeg_bin, referer)
         else:
             ok = await profiles._download_video(conn, url, target, referer)
             if not ok and ffmpeg_bin:
-                if not await _validate_media_manifest(conn, url):
+                manifest = await _fetch_validated_manifest(conn, url)
+                if manifest is None:
                     return False
-                ok = await asyncio.to_thread(_run_ffmpeg_hls, ffmpeg_bin, url, tmp, referer)
+                ok = await _run_validated_manifest(manifest, url, tmp, ffmpeg_bin, referer)
         if not ok:
             try:
                 tmp.unlink(missing_ok=True)

@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urljoin, urlsplit
+from urllib.request import urlopen
 
 import pytest
 
@@ -595,6 +596,29 @@ def test_hls_embedded_urls_single_quoted_public_uri_allowed():
     assert url_safety.hls_embedded_urls(playlist, "https://cdn.example/live.m3u8") == [
         "https://cdn.example/key.bin",
         "https://cdn.example/seg.ts",
+    ]
+
+
+def test_hls_rewrite_makes_all_embedded_urls_absolute():
+    from core import url_safety
+
+    playlist = (
+        "#EXTM3U\n"
+        "#EXT-X-KEY:METHOD=AES-128,URI='key.bin'\n"
+        '#EXT-X-MAP:URI="init.mp4"\n'
+        "#EXTINF:2,\nseg.ts\n"
+        "#EXT-X-MOUFLON:URI:variant.m3u8\n"
+    )
+    out = url_safety.rewrite_hls_playlist_urls(playlist, "https://cdn.example/a/live.m3u8")
+    assert "URI=\"https://cdn.example/a/key.bin\"" in out
+    assert 'URI="https://cdn.example/a/init.mp4"' in out
+    assert "\nhttps://cdn.example/a/seg.ts\n" in out
+    assert "\n#EXT-X-MOUFLON:URI:https://cdn.example/a/variant.m3u8\n" in out
+    assert url_safety.hls_embedded_urls(out, "https://cdn.example/a/live.m3u8") == [
+        "https://cdn.example/a/key.bin",
+        "https://cdn.example/a/init.mp4",
+        "https://cdn.example/a/seg.ts",
+        "https://cdn.example/a/variant.m3u8",
     ]
 
 
@@ -1188,13 +1212,176 @@ def test_posts_legit_hls_allowed(monkeypatch, tmp_path):
         {}, lambda _url: _Resp(200, body=playlist, content_type="application/vnd.apple.mpegurl"),
     )
     conn = SimpleNamespace(session=session, headers={})
-    ffmpeg_calls = []
-    monkeypatch.setattr(posts, "_run_ffmpeg_hls", _fake_ffmpeg_writes_mp4(ffmpeg_calls))
+    ffmpeg_inputs = []
+    captured_text = {}
+
+    def fake_ffmpeg(ffmpeg_bin, source, tmp, referer):
+        ffmpeg_inputs.append(source)
+        if source.startswith("http://127.0.0.1:"):
+            with urlopen(source, timeout=5) as resp:
+                captured_text["text"] = resp.read().decode("utf-8")
+        Path(tmp).write_bytes(_MP4)
+        return True
+
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", fake_ffmpeg)
     ok = asyncio.run(posts._download_video(
         conn, "https://cdn.example/live.m3u8", tmp_path / "v.mp4", "ffmpeg", "",
     ))
     assert ok is True
-    assert ffmpeg_calls == ["https://cdn.example/live.m3u8"]
+    # ffmpeg recibe la lista validada en loopback, no vuelve a pedir la URL al servidor.
+    assert len(ffmpeg_inputs) == 1
+    assert ffmpeg_inputs[0] != "https://cdn.example/live.m3u8"
+    assert ffmpeg_inputs[0].startswith("http://127.0.0.1:")
+    assert "cdn.example" not in ffmpeg_inputs[0]
+    assert "seg.ts" not in captured_text["text"].splitlines()
+    assert "https://cdn.example/seg.ts" in captured_text["text"]
+    assert 'URI="https://cdn.example/key.bin"' in captured_text["text"]
+
+
+def test_posts_hls_toctou_hls_then_mpd_ffmpeg_only_reads_validated_local_file(monkeypatch, tmp_path):
+    from core import posts
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    hls = (
+        b"#EXTM3U\n"
+        b'#EXT-X-KEY:METHOD=AES-128,URI="key.bin"\n'
+        b"#EXTINF:2,\nseg.ts\n"
+    )
+    calls = []
+
+    def handler(url):
+        calls.append(url)
+        if len(calls) == 1:
+            return _Resp(200, body=hls, content_type="application/vnd.apple.mpegurl")
+        return _Resp(200, body=_MPD_UTF8, content_type="application/dash+xml")
+
+    session = _FollowingSession({}, handler)
+    conn = SimpleNamespace(session=session, headers={})
+    seen = {}
+
+    def fake_ffmpeg(ffmpeg_bin, source, tmp, referer):
+        seen["input"] = source
+        if source.startswith("http://127.0.0.1:"):
+            with urlopen(source, timeout=5) as resp:
+                seen["text"] = resp.read().decode("utf-8")
+        Path(tmp).write_bytes(_MP4)
+        return True
+
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", fake_ffmpeg)
+    ok = asyncio.run(posts._download_video(
+        conn, "https://cdn.example/live.m3u8", tmp_path / "v.mp4", "ffmpeg", "",
+    ))
+    assert ok is True
+    assert calls == ["https://cdn.example/live.m3u8"]
+    assert seen["input"] != "https://cdn.example/live.m3u8"
+    assert seen["input"].startswith("http://127.0.0.1:")
+    assert "https://cdn.example/seg.ts" in seen["text"]
+    assert 'URI="https://cdn.example/key.bin"' in seen["text"]
+    assert "<MPD" not in seen["text"]
+
+
+def test_amateurtv_record_hls_toctou_hls_then_mpd_ffmpeg_reads_local_playlist(monkeypatch, tmp_path):
+    import platforms.amateurtv as amateurtv_module
+    from platforms.amateurtv import AmateurTVPlatform
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(amateurtv_module, "safe_remote_url", fake_safe)
+    hls = (
+        b"#EXTM3U\n"
+        b'#EXT-X-KEY:METHOD=SAMPLE-AES,URI="key.bin"\n'
+        b"#EXTINF:2,\nseg.m4s\n"
+    )
+    calls = []
+
+    def handler(url):
+        calls.append(url)
+        if len(calls) == 1:
+            return _Resp(200, body=hls, content_type="application/vnd.apple.mpegurl")
+        return _Resp(200, body=_MPD_UTF8, content_type="application/dash+xml")
+
+    session = _FollowingSession({}, handler)
+    platform = AmateurTVPlatform(session, {"ffmpeg_path": "ffmpeg"})
+    platform.api_min_interval = 0
+    spawned = []
+    seen = {}
+
+    class _FakeProc:
+        returncode = 0
+
+        def terminate(self):
+            pass
+
+        async def wait(self):
+            return 0
+
+        def kill(self):
+            pass
+
+    async def fake_exec(*args, **kwargs):
+        spawned.append(args)
+        seen["env"] = kwargs.get("env") or {}
+        source = args[args.index("-i") + 1]
+        seen["input"] = source
+        if source.startswith("http://127.0.0.1:"):
+            with urlopen(source, timeout=5) as resp:
+                seen["text"] = resp.read().decode("utf-8")
+        return _FakeProc()
+
+    monkeypatch.setattr(amateurtv_module.asyncio, "create_subprocess_exec", fake_exec)
+    asyncio.run(platform._record_hls("https://cdn.example/live.m3u8", tmp_path, None))
+    assert calls == ["https://cdn.example/live.m3u8"]
+    assert len(spawned) == 1
+    assert seen["input"] != "https://cdn.example/live.m3u8"
+    assert seen["input"].startswith("http://127.0.0.1:")
+    assert "https://cdn.example/seg.m4s" in seen["text"]
+    assert 'URI="https://cdn.example/key.bin"' in seen["text"]
+    assert "127.0.0.1" in seen["env"].get("no_proxy", "")
+    args = spawned[0]
+    whitelist = args[args.index("-protocol_whitelist") + 1].split(",")
+    assert set(whitelist) == {"http", "https", "tcp", "tls", "crypto"}
+    assert args[args.index("-max_redirects") + 1] == "0"
+
+
+def test_run_ffmpeg_hls_uses_strict_whitelist_and_zero_redirects(monkeypatch, tmp_path):
+    from core import posts
+
+    captured = {}
+
+    class _Result:
+        returncode = 1
+
+    def fake_run(cmd, capture_output=True, timeout=0, env=None):
+        captured["cmd"] = list(cmd)
+        captured["env"] = env or {}
+        return _Result()
+
+    monkeypatch.setattr(posts.subprocess, "run", fake_run)
+    posts._run_ffmpeg_hls(
+        "ffmpeg", "http://127.0.0.1:1234/playlist.m3u8", tmp_path / "v.mp4",
+        "https://ref.example/",
+    )
+    cmd = captured["cmd"]
+    whitelist = cmd[cmd.index("-protocol_whitelist") + 1].split(",")
+    assert set(whitelist) == {"http", "https", "tcp", "tls", "crypto"}
+    assert cmd[cmd.index("-max_redirects") + 1] == "0"
+    assert cmd[cmd.index("-i") + 1] == "http://127.0.0.1:1234/playlist.m3u8"
+    assert "127.0.0.1" in captured["env"].get("no_proxy", "")
+
+
+def test_loopback_bypass_proxy_env_preserves_existing_hosts(monkeypatch):
+    from core import url_safety
+
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+    env = url_safety.loopback_bypass_proxy_env({"NO_PROXY": "example.com,.internal"})
+    hosts = env["no_proxy"].split(",")
+    assert "example.com" in hosts and ".internal" in hosts
+    assert {"127.0.0.1", "localhost", "::1"} <= set(hosts)
 
 
 def test_posts_hls_video_rejects_private_segment_before_ffmpeg(monkeypatch, tmp_path):
