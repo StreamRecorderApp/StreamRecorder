@@ -36,8 +36,11 @@ from core.session_manager import SessionManager
 from core.url_safety import (
     hls_playlist_urls_allowed as _hls_playlist_urls_allowed,
     ip_is_global as _ip_is_global,
+    local_validated_playlist_url,
+    loopback_bypass_proxy_env,
     redact_url as _redact_url,
     redact_webhook_tokens as _redact_webhook_tokens,
+    rewrite_hls_playlist_urls,
     safe_remote_url as _safe_remote_url,
 )
 
@@ -329,6 +332,50 @@ async def _fetch_playlist(conn, url: str) -> str:
     return text
 
 
+_MPD_TAG_RE = re.compile(r"<(?:[A-Za-z_][\w.-]*:)?mpd(?=[\s/>])", re.IGNORECASE)
+
+
+def _looks_like_mpd(text: str) -> bool:
+    """True si el cuerpo contiene un manifiesto DASH (MPD) en cualquier punto."""
+    raw = str(text or "")
+    lower = raw.lower()
+    if "dash:profile" in lower or "dash+xml" in lower:
+        return True
+    return bool(_MPD_TAG_RE.search(raw)) or "<mpd" in lower
+
+
+async def _fetch_validated_remux_playlist(conn, url: str) -> str | None:
+    """Descarga y valida una sola vez la lista HLS que leerá ffmpeg en el remux del visor.
+
+    Falla cerrado ante MPD/XML, respuestas que no son HLS o URLs embebidas no públicas;
+    la copia reescrita con URI absolutas se sirve a ffmpeg desde loopback.
+    """
+    if not await _safe_remote_url(url):
+        return None
+    try:
+        status, ctype, body = await conn._media_fetch(
+            url, _live_headers(conn, url), timeout=15,
+        )
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        return None
+    if status != 200 or not body:
+        return None
+    low = str(ctype or "").lower()
+    if "dash+xml" in low or "xml" in low:
+        return None
+    path_only = url.split("?", 1)[0].split("#", 1)[0].lower()
+    if not path_only.endswith(".m3u8") and ("mpegurl" in low or "m3u8" in low):
+        return None
+    text = bytes(body[: 1 << 20]).decode("utf-8", "replace")
+    if _looks_like_mpd(text) or not _is_hls_playlist(text):
+        return None
+    if not await _hls_playlist_urls_allowed(text, url, validate=_safe_remote_url):
+        return None
+    return text
+
+
 async def _resolve_live_playlist(e: dict) -> tuple[str, str, str] | None:
     """Resuelve una sola vez la lista maestra del proxy y reutiliza el texto si es media.
 
@@ -489,6 +536,11 @@ async def _stop_remux_entry(r: dict) -> None:
                 proc.kill()
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(proc.wait(), timeout=5.0)
+    playlist_cm = r.get("playlist_cm")
+    if playlist_cm is not None:
+        with contextlib.suppress(Exception):
+            playlist_cm.__exit__(None, None, None)
+        r["playlist_cm"] = None
     log = r.get("log")
     if log is not None:
         with contextlib.suppress(Exception):
@@ -1961,16 +2013,32 @@ def register_api(
                     r_new["feed"] = asyncio.create_task(_feed_easy(r_new["proc"], video, spawn_easy))
                 else:
                     conn, url = e["connector"], e["url"]
+                    playlist = await _fetch_validated_remux_playlist(conn, url)
+                    if playlist is None:
+                        _live_diag(e, "conversión", False,
+                                   i18n.tr("la lista no es HLS válida o contiene un destino no permitido"))
+                        raise web.HTTPServiceUnavailable()
                     headers = "".join(f"{k}: {v}\r\n" for k, v in conn.headers.items())
-                    cmd = [ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y", "-nostdin",
-                           "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
-                           "-user_agent", conn.headers.get("User-Agent", ""),
-                           "-headers", headers, *ffmpeg_proxy_args(config_mgr.data["settings"]),
-                           "-i", url, *tail]
-                    proc = await asyncio.create_subprocess_exec(
-                        *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=log)
+                    rewritten = rewrite_hls_playlist_urls(playlist, url)
+                    playlist_cm = local_validated_playlist_url(rewritten)
+                    local_url = playlist_cm.__enter__()
+                    try:
+                        cmd = [ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y", "-nostdin",
+                               "-protocol_whitelist", "http,https,tcp,tls,crypto",
+                               "-max_redirects", "0",
+                               "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
+                               "-user_agent", conn.headers.get("User-Agent", ""),
+                               "-headers", headers, *ffmpeg_proxy_args(config_mgr.data["settings"]),
+                               "-i", local_url, *tail]
+                        proc = await asyncio.create_subprocess_exec(
+                            *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=log,
+                            env=loopback_bypass_proxy_env())
+                    except BaseException:
+                        playlist_cm.__exit__(*sys.exc_info())
+                        raise
                     r_new = {"proc": proc, "dir": out, "last_seen": time.time(),
-                             "feed": None, "log": log, "session": session, "key": key}
+                             "feed": None, "log": log, "session": session, "key": key,
+                             "playlist_cm": playlist_cm}
             except BaseException:
                 with contextlib.suppress(Exception):
                     log.close()

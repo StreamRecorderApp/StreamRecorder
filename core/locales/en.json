@@ -729,6 +729,7 @@
   "Volver a descargar posts borrados": "Re-download deleted posts",
   "Guarda fotos y vídeos en Grabaciones/modelo/Posts y la foto de perfil en Profile-Picture. Ignora modelos pausadas o fuera del modo solo.": "Saves photos and videos in Recordings/model/Posts and the profile picture in Profile-Picture. Ignores paused or out-of-focus models.",
   "la lista contiene un destino no permitido": "the playlist contains a disallowed destination",
+  "la lista no es HLS válida o contiene un destino no permitido": "the playlist is not valid HLS or contains a disallowed destination",
   "[!] {name}: no se pudo leer la lista HLS para validarla; no se graba": "[!] {name}: couldn't read the HLS playlist to validate it; not recording",
   "[!] {name}: lista HLS con destino no permitido; no se graba": "[!] {name}: HLS playlist with a disallowed destination; not recording",
   "[!] Lista HLS con destino no permitido: {url}": "[!] HLS playlist with a disallowed destination: {url}",

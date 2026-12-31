@@ -1871,3 +1871,134 @@ def test_profiles_chaturbate_blocks_redirect_to_private(monkeypatch):
     res = asyncio.run(profiles._chaturbate(conn, "Modelo"))
     assert res["ok"] is True
     assert session.calls == [page]
+
+
+# --- Q-03: el remux del visor valida la lista antes de ffmpeg y restringe protocolos ---
+
+
+def _run_remux_viewer(tmp_path, monkeypatch, body: bytes, content_type: str):
+    import api
+    import web_panel as wp
+    from aiohttp.test_utils import TestClient, TestServer
+    from core.session_manager import SessionManager
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(auth, "_TOKEN", "")
+    cfg = ConfigManager(tmp_path / "config.yaml")
+    cfg.data["paths"]["temp_dir"] = str(tmp_path / "temp")
+    cfg.data["paths"]["output_dir"] = str(tmp_path / "out")
+    cfg.save()
+    token = auth.load_or_create(cfg)
+    headers = {"X-SR-Token": token}
+    stream_url = "https://cdn.example/live.m3u8"
+    calls: list[str] = []
+
+    class Conn:
+        headers = {"User-Agent": "TestUA", "Referer": "https://www.amateur.tv/"}
+
+        async def get_stream_url(self, _user):
+            return stream_url
+
+        async def _media_fetch(self, url, headers=None, timeout=20, lane="recording"):
+            calls.append(url)
+            return 200, content_type, body
+
+    conn = Conn()
+    session_name = "Modelo-AmateurTV-2026-12-31T02_00_00+01_00"
+    session_dir = tmp_path / session_name
+    session_dir.mkdir()
+    key = "amateurtv::Modelo"
+    mgr = SessionManager(asyncio.Queue())
+    mgr.live_urls[key] = (stream_url, {}, conn)
+    mgr.session_dirs[key] = session_dir
+
+    async def fake_safe(url: str) -> bool:
+        return _host_is_public(url)
+
+    monkeypatch.setattr(api, "_safe_remote_url", fake_safe)
+    spawned = []
+    seen = {}
+
+    class FakeProc:
+        returncode = None
+
+        def terminate(self):
+            self.returncode = 0
+
+        async def wait(self):
+            return 0
+
+    async def fake_exec(*args, **kwargs):
+        spawned.append(args)
+        seen["env"] = kwargs.get("env") or {}
+        source = args[args.index("-i") + 1]
+        seen["input"] = source
+        if source.startswith("http://127.0.0.1:"):
+            with urlopen(source, timeout=5) as resp:
+                seen["text"] = resp.read().decode("utf-8")
+        Path(args[-1]).write_text("#EXTM3U\n#EXTINF:2,\nseg.ts\n", encoding="utf-8")
+        return FakeProc()
+
+    monkeypatch.setattr(api.asyncio, "create_subprocess_exec", fake_exec)
+
+    async def run():
+        app = wp.create_web_app(cfg, mgr, asyncio.Queue())
+        async with TestClient(TestServer(app)) as client:
+            async with client.get(
+                "/api/live", params={"name": session_name}, headers=headers,
+            ) as resp:
+                data = await resp.json()
+            assert data.get("ok") is True
+            async with client.get(urlsplit(data["url"]).path, headers=headers) as resp:
+                status = resp.status
+                text = await resp.text()
+            async with client.post("/api/shutdown", headers=headers):
+                pass
+            return status, text
+
+    status, text = asyncio.run(run())
+    return status, text, spawned, seen, calls
+
+
+@pytest.mark.parametrize(("body", "content_type"), [
+    (
+        _MPD_UTF8,
+        "text/plain",
+    ),
+    (
+        b"#EXTM3U\n#EXTINF:2,\nhttp://127.0.0.1/seg.ts\n",
+        "application/vnd.apple.mpegurl",
+    ),
+])
+def test_remux_viewer_rejects_mpd_or_private_url_before_ffmpeg(
+    tmp_path, monkeypatch, body, content_type,
+):
+    status, _, spawned, seen, calls = _run_remux_viewer(
+        tmp_path, monkeypatch, body, content_type,
+    )
+    assert status == 503
+    assert spawned == []
+    assert calls == ["https://cdn.example/live.m3u8"]
+    assert "input" not in seen
+
+
+def test_remux_viewer_launches_ffmpeg_with_whitelist_and_validated_local_playlist(
+    tmp_path, monkeypatch,
+):
+    status, _, spawned, seen, calls = _run_remux_viewer(
+        tmp_path,
+        monkeypatch,
+        b"#EXTM3U\n#EXTINF:2,\nseg.ts\n",
+        "application/vnd.apple.mpegurl",
+    )
+    assert status == 200
+    assert calls == ["https://cdn.example/live.m3u8"]
+    assert len(spawned) == 1
+    args = spawned[0]
+    assert seen["input"] != "https://cdn.example/live.m3u8"
+    assert seen["input"].startswith("http://127.0.0.1:")
+    assert "https://cdn.example/seg.ts" in seen["text"]
+    whitelist = args[args.index("-protocol_whitelist") + 1].split(",")
+    assert set(whitelist) == {"http", "https", "tcp", "tls", "crypto"}
+    assert args[args.index("-max_redirects") + 1] == "0"
+    assert "127.0.0.1" in seen["env"].get("no_proxy", "")

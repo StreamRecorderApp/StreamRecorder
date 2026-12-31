@@ -52,7 +52,6 @@ Live, Viewer, Models, Library, Rendering, Activity, Schedule, Stats, System and 
 | `core/fmp4_fix.py` | Fragment merging and timestamp correction for fMP4 streams. |
 | `core/library.py` | Video listing, thumbnails, duration cache, stats, junk check. |
 | `core/favorites.py`, `playlists.py`, `watched.py` | Library metadata in JSON files. |
-| `core/recorder_watcher.py` | Watches segment folders for progress and stalls. |
 | `app/` | Tauri + Svelte desktop client: the Ledger workspace (Overview, Live, Viewer, Models, Library, Rendering, Activity, Schedule, Stats, System, Settings), themes and English/Spanish UI. |
 | `website/` | This documentation site (Docusaurus). |
 | `packaging/` | Build scripts, signing helpers and package manager manifests. |

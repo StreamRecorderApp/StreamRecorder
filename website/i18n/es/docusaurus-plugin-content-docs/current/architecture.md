@@ -54,7 +54,6 @@ Actividad, Programación, Estadísticas, Sistema y Ajustes).
 | `core/fmp4_fix.py` | Unión de fragmentos y corrección de tiempos para streams fMP4. |
 | `core/library.py` | Listado de vídeos, miniaturas, caché de duración, estadísticas y detección de basura. |
 | `core/favorites.py`, `playlists.py`, `watched.py` | Metadatos de biblioteca en archivos JSON. |
-| `core/recorder_watcher.py` | Vigila carpetas de segmentos para detectar progreso y bloqueos. |
 | `app/` | Cliente Tauri + Svelte: espacio Ledger, temas e interfaz en inglés/español. |
 | `website/` | Esta web de documentación (Docusaurus). |
 | `packaging/` | Scripts de compilación, firma y manifiestos de gestores de paquetes. |
