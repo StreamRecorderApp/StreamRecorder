@@ -666,7 +666,63 @@ _DASH_PRIVATE_MANIFESTS = [
         b'<BaseURL>http://169.254.169.254/latest/</BaseURL>'
         b'</Representation></AdaptationSet></Period></MPD>',
     ),
+    (
+        "prefixed-root-mpd-private-baseurl",
+        "https://cdn.example/video.mpd",
+        b'<d:MPD xmlns:d="urn:mpeg:dash:schema:mpd:2011">'
+        b'<d:Period><d:AdaptationSet><d:Representation>'
+        b'<d:BaseURL>http://127.0.0.1/</d:BaseURL>'
+        b'</d:Representation></d:AdaptationSet></d:Period></d:MPD>',
+    ),
+    (
+        "comment-before-root-mpd-private-baseurl",
+        "https://cdn.example/media/12345",
+        b'<!-- manifest -->'
+        b'<MPD><Period><AdaptationSet><Representation>'
+        b'<BaseURL>http://169.254.169.254/latest/</BaseURL>'
+        b'</Representation></AdaptationSet></Period></MPD>',
+    ),
 ]
+
+
+@pytest.mark.parametrize("body", [
+    '<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"></MPD>',
+    '<?xml version="1.0"?><MPD></MPD>',
+    '<d:MPD xmlns:d="urn:mpeg:dash:schema:mpd:2011"></d:MPD>',
+    '<!-- c --><MPD></MPD>',
+])
+def test_looks_like_dash_manifest_recognizes_xml_forms(body):
+    from core.url_safety import looks_like_dash_manifest
+
+    assert looks_like_dash_manifest(body) is True
+
+
+def test_looks_like_dash_manifest_fails_closed_for_malformed_mpd():
+    from core.url_safety import looks_like_dash_manifest
+
+    # Detected as DASH so validation rejects it when parsing fails instead of
+    # passing it through as direct video.
+    assert looks_like_dash_manifest("<MPD><Period>") is True
+
+
+def test_posts_malformed_dash_mpd_rejected_before_ffmpeg(monkeypatch, tmp_path):
+    from core import posts
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    session = _FollowingSession(
+        {}, lambda _url: _Resp(200, body=b"<MPD><Period>", content_type="application/dash+xml"),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    ffmpeg_calls = []
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", _fake_ffmpeg_writes_mp4(ffmpeg_calls))
+    ok = asyncio.run(posts._download_video(
+        conn, "https://cdn.example/video.mpd", tmp_path / "v.mp4", "ffmpeg", "",
+    ))
+    assert ok is False
+    assert ffmpeg_calls == []
 
 
 @pytest.mark.parametrize("_name,url,manifest", _DASH_PRIVATE_MANIFESTS)

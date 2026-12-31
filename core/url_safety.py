@@ -239,17 +239,27 @@ async def hls_playlist_urls_allowed(text: str, base_url: str, *, validate=None) 
 # DASH manifests are handled here too (not only HLS): ffmpeg can fetch BaseURL and
 # SegmentTemplate/SegmentList/SegmentURL URLs, which must not point at local/private hosts.
 _DASH_ELEMENT_URL_ATTRS = ("media", "initialization", "sourceURL")
+_MPD_ROOT_TAG_RE = re.compile(r"<(?:[A-Za-z_][\w.-]*:)?MPD(?=[\s/>])")
 
 
 def looks_like_dash_manifest(text: str) -> bool:
-    """True si el cuerpo parece un manifiesto DASH (MPD XML), mirando el contenido real."""
+    """True si el cuerpo es un manifiesto DASH (MPD XML), mirando el contenido real.
+
+    Se parsea el XML para reconocer raíces con prefijo de namespace o precedidas de
+    comentarios/declaración. Si no parsea pero contiene una etiqueta `<MPD` (con o sin
+    prefijo), devuelve True para que el llamador lo valide y lo rechace (fail closed).
+    """
     raw = str(text or "")
-    head = raw.lstrip("\ufeff \t\r\n")[:512]
-    if head.startswith("<MPD"):
-        return True
-    if head.startswith("<?xml"):
-        return "<MPD" in raw[:65536]
-    return False
+    stripped = raw.lstrip("\ufeff \t\r\n")
+    if not stripped.startswith("<"):
+        return False
+    try:
+        root = ET.fromstring(stripped)
+    except ET.ParseError:
+        return bool(_MPD_ROOT_TAG_RE.search(raw[:65536]))
+    if not isinstance(root.tag, str):
+        return False
+    return root.tag.rsplit("}", 1)[-1] == "MPD"
 
 
 def dash_manifest_urls(text: str, base_url: str) -> list[str] | None:
