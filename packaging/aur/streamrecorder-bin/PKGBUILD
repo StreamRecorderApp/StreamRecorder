@@ -1,6 +1,9 @@
 # Maintainer: StreamRecorderApp <StreamRecorderApp@users.noreply.github.com>
 pkgname=streamrecorder-bin
 pkgver=0.14.8
+# Etiqueta real del release en GitHub: puede llevar guiones (0.15.0-beta.10) y es la que
+# aparece en el nombre del .deb y en la URL; pkgver no admite guiones en Arch.
+_tag=0.14.8
 pkgrel=1
 pkgdesc='Record Chaturbate, Stripchat, AmateurTV and CamSoda live streams with a desktop app and a local engine.'
 arch=('x86_64')
@@ -9,12 +12,12 @@ license=('GPL-3.0-only')
 depends=('ffmpeg' 'gtk3' 'webkit2gtk-4.1' 'libayatana-appindicator')
 options=('!strip' '!debug')
 install="${pkgname}.install"
-source_x86_64=("StreamRecorder_${pkgver}_amd64.deb::https://github.com/StreamRecorderApp/StreamRecorder/releases/download/${pkgver}/StreamRecorder_${pkgver}_amd64.deb")
+source_x86_64=("StreamRecorder_${_tag}_amd64.deb::https://github.com/StreamRecorderApp/StreamRecorder/releases/download/${_tag}/StreamRecorder_${_tag}_amd64.deb")
 sha256sums_x86_64=('28dec8bb895d54f886a4c942a492b64046373c5e3309d2c616fb54b9ce097feb')
 
 package() {
   # El .deb trae la app y el motor en /usr/bin, el icono y el lanzador de escritorio.
   # Se extrae con bsdtar (libarchive) para no depender de dpkg.
-  bsdtar -xf "${srcdir}/StreamRecorder_${pkgver}_amd64.deb" 'data.tar.*'
+  bsdtar -xf "${srcdir}/StreamRecorder_${_tag}_amd64.deb" 'data.tar.*'
   bsdtar -xf "${srcdir}/data.tar."* -C "${pkgdir}"
 }

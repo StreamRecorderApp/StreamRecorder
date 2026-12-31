@@ -27,24 +27,37 @@ if (-not $Sha256) {
 
 if ($Sha256 -notmatch "^[0-9a-f]{64}$") { throw "Invalid sha256: $Sha256" }
 
-function Update-File([string]$Path, [string]$OldVersion, [string]$OldSum) {
+# Arch no admite guiones en pkgver; la etiqueta real del release va en _tag (PKGBUILD)
+# y en la URL de source_x86_64 (.SRCINFO).
+$newPkgver = $Version -replace "-", "."
+
+function Update-Pkgbuild([string]$Path, [string]$OldPkgver, [string]$OldTag, [string]$OldSum) {
   $text = Get-Content $Path -Raw
-  $next = $text.Replace("pkgver=$OldVersion", "pkgver=$Version").Replace("$OldVersion", $Version)
+  $next = $text.Replace("pkgver=$OldPkgver", "pkgver=$newPkgver").Replace("_tag=$OldTag", "_tag=$Version")
+  $next = $next.Replace($OldTag, $Version)
   $next = $next -replace "sha256sums_x86_64=\('?[0-9a-f]{64}'?\)", "sha256sums_x86_64=('$Sha256')"
+  return $next
+}
+
+function Update-Srcinfo([string]$Path, [string]$OldPkgver, [string]$OldTag, [string]$OldSum) {
+  $text = Get-Content $Path -Raw
+  $next = $text.Replace("pkgver = $OldPkgver", "pkgver = $newPkgver").Replace($OldTag, $Version)
   $next = $next -replace "sha256sums_x86_64 = [0-9a-f]{64}", "sha256sums_x86_64 = $Sha256"
   return $next
 }
 
 $pkgbuild = Get-Content $pkgbuildPath -Raw
-$oldVersion = ([regex]::Match($pkgbuild, "pkgver=([^\r\n]+)")).Groups[1].Value
+$oldPkgver = ([regex]::Match($pkgbuild, "pkgver=([^\r\n]+)")).Groups[1].Value
+$oldTag = ([regex]::Match($pkgbuild, "_tag=([^\r\n]+)")).Groups[1].Value
 $oldSum = ([regex]::Match($pkgbuild, "sha256sums_x86_64=\('([0-9a-f]{64})'\)")).Groups[1].Value
-if (-not $oldVersion) { throw "pkgver not found in PKGBUILD" }
+if (-not $oldPkgver) { throw "pkgver not found in PKGBUILD" }
+if (-not $oldTag) { throw "_tag not found in PKGBUILD" }
 
-"$oldVersion -> $Version"
+"$oldTag ($oldPkgver) -> $Version ($newPkgver)"
 "sha256 $oldSum -> $Sha256"
 
-$newPkgbuild = Update-File $pkgbuildPath $oldVersion $oldSum
-$newSrcinfo = Update-File $srcinfoPath $oldVersion $oldSum
+$newPkgbuild = Update-Pkgbuild $pkgbuildPath $oldPkgver $oldTag $oldSum
+$newSrcinfo = Update-Srcinfo $srcinfoPath $oldPkgver $oldTag $oldSum
 
 if ($DryRun) {
   "--- PKGBUILD (dry run) ---"

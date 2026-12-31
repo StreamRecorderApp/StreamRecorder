@@ -3,6 +3,8 @@ name: Paquete Arch
 # Compila el paquete de Arch (streamrecorder-bin) a partir del .deb publicado y lo adjunta al
 # release. Así se puede instalar con `pacman -U` sin depender de una cuenta de AUR, cuyo registro
 # está cerrado temporalmente. El PKGBUILD es el mismo que se publicará en AUR cuando se pueda.
+# También empaqueta los prereleases (betas): pkgver cambia los guiones por puntos para que sea
+# válido en Arch, mientras que la URL y el nombre del .deb usan la etiqueta real (_tag).
 on:
   release:
     types: [published]
@@ -43,7 +45,10 @@ jobs:
         run: |
           cd packaging/aur/streamrecorder-bin
           SUM=$(sha256sum "StreamRecorder_${TAG}_amd64.deb" | cut -d' ' -f1)
-          sed -i "s/^pkgver=.*/pkgver=${TAG}/" PKGBUILD
+          grep -q '^_tag=' PKGBUILD || { echo "ERROR: PKGBUILD sin _tag; actualiza la rama principal antes de empaquetar ${TAG}" >&2; exit 1; }
+          PKGVER="${TAG//-/.}"
+          sed -i "s/^pkgver=.*/pkgver=${PKGVER}/" PKGBUILD
+          sed -i "s/^_tag=.*/_tag=${TAG}/" PKGBUILD
           sed -i "s/^sha256sums_x86_64=.*/sha256sums_x86_64=('${SUM}')/" PKGBUILD
           useradd -m builder
           chown -R builder:builder "$GITHUB_WORKSPACE"
