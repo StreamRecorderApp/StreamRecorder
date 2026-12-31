@@ -2272,11 +2272,181 @@ def test_posts_hls_master_with_public_variants_downloads(monkeypatch, tmp_path):
     assert "cdn.example" not in text
     assert len(re.findall(r"/media/\d+", text)) == 1
     assert "seg-high.ts" not in text
-    assert set(session.calls) == {
+    # Solo se descarga la variante elegida (la primera), no todas en serie.
+    assert session.calls == [
         "https://cdn.example/master.m3u8",
         "https://cdn.example/low.m3u8",
-        "https://cdn.example/high.m3u8",
+    ]
+
+
+def test_posts_hls_master_accepts_missing_non_chosen_audio(monkeypatch, tmp_path):
+    import re
+    from core import posts
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    bodies = {
+        "https://cdn.example/master.m3u8": (
+            "#EXTM3U\n"
+            '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",DEFAULT=YES,'
+            'URI="audio-en.m3u8"\n'
+            '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Spanish",DEFAULT=NO,'
+            'URI="audio-es.m3u8"\n'
+            '#EXT-X-STREAM-INF:BANDWIDTH=900000,AUDIO="aud"\n'
+            "variant.m3u8\n"
+        ),
+        "https://cdn.example/variant.m3u8": (
+            "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nseg-v.ts\n"
+        ),
+        "https://cdn.example/audio-en.m3u8": (
+            "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nseg-a.ts\n"
+        ),
+        # audio-es.m3u8 no existe (404): no es el elegido y no debe tumbar la maestra.
     }
+    session = _hls_session(bodies)
+    conn = SimpleNamespace(session=session, headers={})
+    ffmpeg_inputs = []
+    served = {}
+
+    def fake_ffmpeg(ffmpeg_bin, source, tmp, referer):
+        ffmpeg_inputs.append(source)
+        if source.startswith("http://127.0.0.1:"):
+            with urlopen(source, timeout=5) as resp:
+                top = resp.read().decode("utf-8")
+            served["top"] = top
+            for link in re.findall(
+                r"http://127\.0\.0\.1:\d+/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+\.m3u8", top,
+            ):
+                with urlopen(link, timeout=5) as resp:
+                    served[link.rsplit("/", 1)[-1]] = resp.read().decode("utf-8")
+        Path(tmp).write_bytes(_MP4)
+        return True
+
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", fake_ffmpeg)
+    ok = asyncio.run(posts._download_video(
+        conn, "https://cdn.example/master.m3u8", tmp_path / "v.mp4", "ffmpeg", "",
+    ))
+    assert ok is True
+    assert len(ffmpeg_inputs) == 1
+    assert session.calls == [
+        "https://cdn.example/master.m3u8",
+        "https://cdn.example/variant.m3u8",
+        "https://cdn.example/audio-en.m3u8",
+    ]
+    assert "audio.m3u8" in served
+    assert "#EXTM3U" in served["audio.m3u8"]
+    assert "/media/" in served["audio.m3u8"]
+    assert "cdn.example" not in served["audio.m3u8"]
+
+
+def test_posts_hls_master_ignores_missing_non_chosen_variant(monkeypatch, tmp_path):
+    from core import posts
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    bodies = {
+        "https://cdn.example/master.m3u8": (
+            "#EXTM3U\n"
+            "#EXT-X-STREAM-INF:BANDWIDTH=300000\n"
+            "low.m3u8\n"
+            "#EXT-X-STREAM-INF:BANDWIDTH=900000\n"
+            "high.m3u8\n"
+        ),
+        "https://cdn.example/low.m3u8": (
+            "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nseg-low.ts\n"
+        ),
+        # high.m3u8 no existe (404): variante no elegida, no debe pedirse.
+    }
+    session = _hls_session(bodies)
+    conn = SimpleNamespace(session=session, headers={})
+    ffmpeg_inputs = []
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", lambda *a, **k: (
+        ffmpeg_inputs.append(a[1]) or Path(a[2]).write_bytes(_MP4) or True
+    ))
+    ok = asyncio.run(posts._download_video(
+        conn, "https://cdn.example/master.m3u8", tmp_path / "v.mp4", "ffmpeg", "",
+    ))
+    assert ok is True
+    assert len(ffmpeg_inputs) == 1
+    assert session.calls == [
+        "https://cdn.example/master.m3u8",
+        "https://cdn.example/low.m3u8",
+    ]
+
+
+def test_posts_hls_master_rejects_missing_chosen_variant(monkeypatch, tmp_path):
+    from core import posts
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    bodies = {
+        "https://cdn.example/master.m3u8": (
+            "#EXTM3U\n"
+            "#EXT-X-STREAM-INF:BANDWIDTH=300000\n"
+            "low.m3u8\n"
+            "#EXT-X-STREAM-INF:BANDWIDTH=900000\n"
+            "high.m3u8\n"
+        ),
+        # low.m3u8 (la variante elegida) no existe (404): debe rechazarse.
+        "https://cdn.example/high.m3u8": (
+            "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nseg-high.ts\n"
+        ),
+    }
+    session = _hls_session(bodies)
+    conn = SimpleNamespace(session=session, headers={})
+    ffmpeg_calls = []
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", _fake_ffmpeg_writes_mp4(ffmpeg_calls))
+    ok = asyncio.run(posts._download_video(
+        conn, "https://cdn.example/master.m3u8", tmp_path / "v.mp4", "ffmpeg", "",
+    ))
+    assert ok is False
+    assert ffmpeg_calls == []
+    assert not (tmp_path / "v.mp4").exists()
+    assert session.calls == [
+        "https://cdn.example/master.m3u8",
+        "https://cdn.example/low.m3u8",
+    ]
+
+
+def test_posts_hls_master_downloads_only_chosen_variant(monkeypatch, tmp_path):
+    from core import posts
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    bodies = {
+        "https://cdn.example/master.m3u8": (
+            "#EXTM3U\n" + "".join(
+                f"#EXT-X-STREAM-INF:BANDWIDTH={i + 1}\nv{i}.m3u8\n"
+                for i in range(10)
+            )
+        ),
+        **{
+            f"https://cdn.example/v{i}.m3u8": (
+                f"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nseg{i}.ts\n"
+            )
+            for i in range(10)
+        },
+    }
+    session = _hls_session(bodies)
+    conn = SimpleNamespace(session=session, headers={})
+    ffmpeg_calls = []
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", _fake_ffmpeg_writes_mp4(ffmpeg_calls))
+    ok = asyncio.run(posts._download_video(
+        conn, "https://cdn.example/master.m3u8", tmp_path / "v.mp4", "ffmpeg", "",
+    ))
+    assert ok is True
+    assert session.calls == [
+        "https://cdn.example/master.m3u8",
+        "https://cdn.example/v0.m3u8",
+    ]
 
 
 @pytest.mark.parametrize(("audio_uri", "audio_body"), [

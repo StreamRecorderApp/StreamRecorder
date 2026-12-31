@@ -550,15 +550,18 @@ async def resolve_validated_hls_playlist(
     Devuelve `{ruta_local: texto_reescrito}` listo para `local_validated_playlist_url`, o
     None si la lista no es HLS válida o algún destino/playlist hija no pasa la validación.
     - Lista de medios: se devuelve tal cual reescrita con URI absolutas validadas.
-    - Lista maestra: se validan las URI del nivel maestro y se descargan y validan todas las
-      playlists hijas que se van a seguir (variantes y URI= de EXT-X-MEDIA de audio; el resto
-      de URI= ya se validó en el nivel maestro y no se incluye en la salida). Se elige la
-      primera variante (la política por defecto de ffmpeg: la sonda con ffmpeg 2026-10
-      confirmó que elige la primera aunque sondee todas) y el audio por defecto de su grupo.
-      A ffmpeg se le sirve en loopback una playlist de medios (o una maestra local mínima
-      que solo apunta a video/audio locales ya validados), nunca la maestra remota.
+    - Lista maestra: se validan las URI del nivel maestro y se descargan y validan solo las
+      playlists hijas que se van a seguir: la primera variante (la política por defecto de
+      ffmpeg: la sonda con ffmpeg 2026-10 confirmó que elige la primera aunque sondee todas)
+      y el audio predeterminado de su grupo (el primero si ninguno es DEFAULT=YES). Los
+      hijos no elegidos (otras variantes, otros audios) no se descargan, así que un 404 o
+      una playlist rota en ellos no tumba la maestra. El resto de URI= ya se validó en el
+      nivel maestro y no se incluye en la salida. A ffmpeg se le sirve en loopback una
+      playlist de medios (o una maestra local mínima que solo apunta a video/audio locales
+      ya validados), nunca la maestra remota.
     - Las maestras anidadas se rechazan (el HLS solo admite maestra -> medios) y cualquier
-      fallo de red/validación falla cerrado. Como máximo se sigue una lista de 32 hijas.
+      fallo de red/validación del hijo elegido falla cerrado. Como máximo se admite una
+      lista de 32 hijas declaradas.
     """
     check = validate or safe_remote_url
     if not is_hls_playlist(text):
@@ -581,8 +584,23 @@ async def resolve_validated_hls_playlist(
             child_urls.append(url)
     if not child_urls or len(child_urls) > MAX_HLS_CHILD_PLAYLISTS:
         return None
+    # Solo se descargan los hijos elegidos: la primera variante y, si su grupo AUDIO
+    # tiene entradas con URI, el audio predeterminado (o el primero). Un fallo en un hijo
+    # no elegido no se toca; uno en el elegido rechaza la resolución (fallo cerrado).
+    chosen = variants[0]
+    audio_group = chosen.get("audio_group") or ""
+    audio_entries = [
+        m for m in media
+        if m["type"] == "AUDIO" and m["group_id"] == audio_group
+    ] if audio_group else []
+    audio_entry = None
+    if audio_entries:
+        audio_entry = next((m for m in audio_entries if m["default"]), audio_entries[0])
+    chosen_urls = [chosen["url"]]
+    if audio_entry is not None and audio_entry["url"] not in chosen_urls:
+        chosen_urls.append(audio_entry["url"])
     resolved: dict[str, str] = {}
-    for child_url in child_urls:
+    for child_url in chosen_urls:
         if not await check(child_url):
             return None
         try:
@@ -599,16 +617,7 @@ async def resolve_validated_hls_playlist(
         if not await hls_playlist_urls_allowed(child_text, child_base, validate=check):
             return None
         resolved[child_url] = rewrite_hls_playlist_urls(child_text, child_base)
-    chosen = variants[0]
     video = resolved[chosen["url"]]
-    audio_group = chosen.get("audio_group") or ""
-    audio_entries = [
-        m for m in media
-        if m["type"] == "AUDIO" and m["group_id"] == audio_group
-    ] if audio_group else []
-    audio_entry = None
-    if audio_entries:
-        audio_entry = next((m for m in audio_entries if m["default"]), audio_entries[0])
     if audio_entry is None:
         return {"/playlist.m3u8": video}
     audio_line = _rewrite_hls_tag_uri_attrs(
