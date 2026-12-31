@@ -3,6 +3,20 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.15.0-beta.14 - 2026-12-31
+
+### Fixed
+- Stripchat: the stream name, status and CDN host are now read from the viewed model's own
+  data block instead of any other card on the page, the CDN host is normalized (no duplicated
+  `edge-hls.` prefix or scheme) and an explicit playlist URL is honored when present;
+  master-playlist 404/410 responses are logged at info level instead of as errors and keep
+  the existing backoff.
+- Chaturbate: check timeouts are treated as transient (warning and short backoff) instead of a
+  hard error with a long backoff.
+- Live viewer: the proxy re-checks that its session is still alive inside playlist retries and
+  refreshes, so a finished session stops requesting stale URLs and does not log errors; a 403
+  that is renewed successfully no longer pollutes the log.
+
 ## 0.15.0-beta.13 - 2026-12-31
 
 ### Fixed
