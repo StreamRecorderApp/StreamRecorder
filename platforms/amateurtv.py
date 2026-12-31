@@ -28,10 +28,10 @@ from core import i18n
 from core.config_manager import ffmpeg_proxy_args
 from core.fmp4_fix import has_video
 from core.url_safety import (
-    MAX_MANIFEST_BYTES, UnsafeRemoteUrl, is_hls_playlist,
+    MAX_MANIFEST_BYTES, FetchedText, UnsafeRemoteUrl, is_hls_playlist,
     local_validated_playlist_url, loopback_bypass_proxy_env,
-    read_limited_response, resolve_validated_hls_playlist, safe_aiohttp_get,
-    safe_remote_url,
+    read_limited_response, resolve_validated_hls_playlist, response_final_url,
+    safe_aiohttp_get, safe_remote_url,
 )
 
 API_URL = "https://www.amateur.tv/v3/readmodel/show/{user}/es"
@@ -326,8 +326,9 @@ class AmateurTVPlatform(BasePlatform):
             print(i18n.tr("[!] {name}: la lista no es HLS válida o es un manifiesto DASH; no se graba",
                           name=self.name))
             return
+        base_url = getattr(text, "final_url", None) or stream_url
         playlists = await resolve_validated_hls_playlist(
-            text, stream_url,
+            text, base_url,
             fetch_text=self._fetch_text,
             validate=safe_remote_url,
         )
@@ -705,7 +706,10 @@ class AmateurTVPlatform(BasePlatform):
                     # Tope de manifiesto (W-03): leer por bloques y rechazar si se supera.
                     raw = await read_limited_response(resp, MAX_MANIFEST_BYTES)
                     if raw is not None:
-                        return raw.decode("utf-8", "replace")
+                        return FetchedText(
+                            raw.decode("utf-8", "replace"),
+                            response_final_url(resp, url),
+                        )
         except RateLimited:
             raise
         except UnsafeRemoteUrl:
@@ -715,7 +719,10 @@ class AmateurTVPlatform(BasePlatform):
         if status is None or status in (403, 503):
             fetched = await self._browser_fetch(url, headers=self.headers, timeout=15)
             if fetched is not None and fetched[0] == 200:
-                return fetched[2].decode("utf-8", "replace")
+                final_url = getattr(fetched, "final_url", None) or url
+                return FetchedText(
+                    fetched[2].decode("utf-8", "replace"), final_url,
+                )
         return None
 
     @staticmethod
@@ -778,7 +785,8 @@ class AmateurTVPlatform(BasePlatform):
                 None,
             )
             if variant:
-                sub = await self._fetch_text(urljoin(playlist_url, variant))
+                base_url = getattr(text, "final_url", None) or playlist_url
+                sub = await self._fetch_text(urljoin(base_url, variant))
                 if sub is None or not is_hls_playlist(sub):
                     return None
                 return has_key(sub)

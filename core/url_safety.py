@@ -122,6 +122,33 @@ class UnsafeRemoteUrl(ValueError):
     """URL remota rechazada por la validación SSRF o por exceso de redirecciones."""
 
 
+class FetchedText(str):
+    """Texto descargado que conserva la URL final efectiva tras redirecciones."""
+
+    final_url: str
+
+    def __new__(cls, value: str, final_url: str):
+        obj = super().__new__(cls, value)
+        obj.final_url = str(final_url)
+        return obj
+
+
+_FINAL_URL_ATTR = "_sr_final_url"
+
+
+def _remember_final_url(resp, url: str) -> None:
+    try:
+        setattr(resp, _FINAL_URL_ATTR, str(url))
+    except Exception:
+        pass
+
+
+def response_final_url(resp, fallback: str = "") -> str:
+    """URL final efectiva de una respuesta tras seguir redirecciones validadas."""
+    value = getattr(resp, _FINAL_URL_ATTR, None) or getattr(resp, "url", None)
+    return str(value) if value else str(fallback)
+
+
 def url_literal_allowed(url: str) -> bool:
     """Comprobación síncrona sin DNS: esquema http(s) y host no local ni IP privada literal.
 
@@ -166,11 +193,13 @@ async def safe_aiohttp_get(session, url: str, *, validate=None, max_redirects: i
         async with session.get(current, allow_redirects=False, **kwargs) as resp:
             status = int(getattr(resp, "status", 0) or 0)
             if status not in _REDIRECT_STATUSES:
+                _remember_final_url(resp, current)
                 yield resp
                 return
             headers = getattr(resp, "headers", None) or {}
             location = headers.get("Location") or headers.get("location")
             if not location:
+                _remember_final_url(resp, current)
                 yield resp
                 return
             if hop >= max_redirects:
@@ -196,10 +225,12 @@ async def safe_browser_get(browser, url: str, *, validate=None, max_redirects: i
             resp = await browser.get(current, **kwargs)
         status = int(getattr(resp, "status_code", 0) or 0)
         if status not in _REDIRECT_STATUSES:
+            _remember_final_url(resp, current)
             return resp
         headers = getattr(resp, "headers", None) or {}
         location = headers.get("Location") or headers.get("location")
         if not location:
+            _remember_final_url(resp, current)
             return resp
         if hop >= max_redirects:
             raise UnsafeRemoteUrl("demasiadas redirecciones")
@@ -381,8 +412,11 @@ def rewrite_hls_playlist_urls(text: str, base_url: str) -> str:
     def _absolute(value: str) -> str:
         return urljoin(base_url, value.strip())
 
+    # ffmpeg exige que la lista empiece exactamente por #EXTM3U: se valida tolerando
+    # BOM/espacios/líneas en blanco iniciales, pero la copia reescrita los elimina.
+    normalized = str(text or "").lstrip("\ufeff \t\r\n")
     out: list[str] = []
-    for raw in str(text or "").splitlines():
+    for raw in normalized.splitlines():
         line = raw.strip()
         bom = "\ufeff" if line.startswith("\ufeff") else ""
         if bom:
@@ -559,9 +593,10 @@ async def resolve_validated_hls_playlist(
             return None
         if _is_master_hls(child_text):
             return None
-        if not await hls_playlist_urls_allowed(child_text, child_url, validate=check):
+        child_base = getattr(child_text, "final_url", None) or child_url
+        if not await hls_playlist_urls_allowed(child_text, child_base, validate=check):
             return None
-        resolved[child_url] = rewrite_hls_playlist_urls(child_text, child_url)
+        resolved[child_url] = rewrite_hls_playlist_urls(child_text, child_base)
     chosen = variants[0]
     video = resolved[chosen["url"]]
     audio_group = chosen.get("audio_group") or ""
@@ -605,12 +640,13 @@ def _localize_hls_media_urls(text: str, register) -> str:
             return raw
         return register(value)
 
+    normalized = str(text or "").lstrip("\ufeff \t\r\n")
     out: list[str] = []
-    for raw in str(text or "").splitlines():
+    for raw in normalized.splitlines():
         line = raw.strip()
         bom = "\ufeff" if line.startswith("\ufeff") else ""
-        if bom:
-            line = line[1:]
+        if line.startswith("\ufeff"):
+            line = line.lstrip("\ufeff")
         if not line:
             out.append(bom)
             continue

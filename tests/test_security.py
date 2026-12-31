@@ -3029,3 +3029,373 @@ def test_amateurtv_fetch_text_over_limit_rejected_without_full_read(monkeypatch)
     assert resp.read_calls == 0
     assert resp.content.consumed <= 4096 + 1024
     assert resp.content.consumed < len(body)
+
+
+# --- W-04: resolver relativas contra la URL final y normalizar el inicio de la lista ---
+
+
+@pytest.mark.parametrize("prefix", [
+    "\n",
+    "\r\n\n",
+    "\ufeff",
+    "\ufeff \t\r\n",
+    "  \r\n\ufeff\n",
+])
+def test_hls_rewrite_normalizes_leading_bom_and_blank_lines(prefix):
+    from core import url_safety
+
+    playlist = prefix + "#EXTM3U\n#EXTINF:2,\nseg.ts\n"
+    assert url_safety.is_hls_playlist(playlist)
+    out = url_safety.rewrite_hls_playlist_urls(
+        playlist, "https://cdn.example/a/live.m3u8",
+    )
+    assert out.startswith("#EXTM3U\n")
+    assert "\ufeff" not in out.splitlines()[0]
+    assert "\nhttps://cdn.example/a/seg.ts\n" in out
+
+
+def test_local_validated_playlist_normalizes_leading_bom_and_blank_lines():
+    import re
+    from core import url_safety
+
+    async def validate(url: str) -> bool:
+        return _host_is_public(url)
+
+    # local_validated_playlist_url puede recibir texto directo (no reescrito).
+    playlist = "\ufeff \r\n\n#EXTM3U\n#EXTINF:2,\nseg.ts\n"
+    with url_safety.local_validated_playlist_url(
+        playlist, validate=validate,
+    ) as local_url:
+        with urlopen(local_url, timeout=5) as resp:
+            served = resp.read().decode("utf-8")
+    assert served.startswith("#EXTM3U\n")
+    assert "\ufeff" not in served.splitlines()[0]
+    assert re.search(r"http://127\.0\.0\.1:\d+/media/0", served)
+
+
+def _redirecting_hls_server(routes, requested):
+    def handler(req):
+        path = req.path.split("?", 1)[0]
+        requested.append(path)
+        entry = routes.get(path)
+        if entry is None:
+            req.send_response(404)
+            req.send_header("Content-Length", "0")
+            req.end_headers()
+            return
+        status, headers, body = entry
+        req.send_response(status)
+        for key, value in headers.items():
+            req.send_header(key, value)
+        req.send_header("Content-Length", str(len(body)))
+        req.end_headers()
+        if body:
+            req.wfile.write(body)
+
+    return handler
+
+
+def test_posts_hls_redirected_playlist_resolves_relatives_against_final_url(
+    monkeypatch, tmp_path,
+):
+    import re
+    import aiohttp
+    from core import posts
+
+    requested: list[str] = []
+    playlist = b"#EXTM3U\n#EXTINF:2,\nseg.ts\n"
+    routes = {
+        "/a/live.m3u8": (302, {"Location": "/b/media/live.m3u8"}, b""),
+        "/b/media/live.m3u8": (
+            200, {"Content-Type": "application/vnd.apple.mpegurl"}, playlist,
+        ),
+        "/b/media/seg.ts": (200, {"Content-Type": "video/mp2t"}, b"SEG-FINAL"),
+    }
+    srv, thread, port = _start_test_http_server(
+        _redirecting_hls_server(routes, requested),
+    )
+    up_base = f"http://127.0.0.1:{port}"
+
+    async def fake_safe(url: str) -> bool:
+        return url.startswith(up_base + "/")
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    seen: dict[str, bytes] = {}
+
+    def fake_ffmpeg(ffmpeg_bin, source, tmp, referer):
+        with urlopen(source, timeout=5) as resp:
+            text = resp.read().decode("utf-8")
+        assert text.startswith("#EXTM3U\n")
+        media = re.search(
+            r"http://127\.0\.0\.1:\d+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", text,
+        )
+        assert media is not None
+        with urlopen(media.group(0), timeout=5) as resp:
+            seen["body"] = resp.read()
+        Path(tmp).write_bytes(_MP4)
+        return True
+
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", fake_ffmpeg)
+
+    async def run():
+        async with aiohttp.ClientSession() as session:
+            conn = SimpleNamespace(session=session, headers={})
+            return await posts._download_video(
+                conn, f"{up_base}/a/live.m3u8", tmp_path / "v.mp4", "ffmpeg", "",
+            )
+
+    try:
+        ok = asyncio.run(run())
+        assert ok is True
+        assert seen["body"] == b"SEG-FINAL"
+        assert "/b/media/seg.ts" in requested
+        assert "/a/seg.ts" not in requested
+    finally:
+        _stop_test_http_server(srv, thread)
+
+
+def test_posts_hls_redirected_variant_resolves_relatives_against_final_url(
+    monkeypatch, tmp_path,
+):
+    import re
+    import aiohttp
+    from core import posts
+
+    requested: list[str] = []
+    routes = {
+        "/a/live.m3u8": (
+            200, {"Content-Type": "application/vnd.apple.mpegurl"},
+            b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000\nvariant.m3u8\n",
+        ),
+        "/a/variant.m3u8": (302, {"Location": "/b/media/variant.m3u8"}, b""),
+        "/b/media/variant.m3u8": (
+            200, {"Content-Type": "application/vnd.apple.mpegurl"},
+            b"#EXTM3U\n#EXTINF:2,\nseg.ts\n",
+        ),
+        "/b/media/seg.ts": (200, {"Content-Type": "video/mp2t"}, b"SEG-CHILD"),
+    }
+    srv, thread, port = _start_test_http_server(
+        _redirecting_hls_server(routes, requested),
+    )
+    up_base = f"http://127.0.0.1:{port}"
+
+    async def fake_safe(url: str) -> bool:
+        return url.startswith(up_base + "/")
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    seen: dict[str, bytes] = {}
+
+    def fake_ffmpeg(ffmpeg_bin, source, tmp, referer):
+        with urlopen(source, timeout=5) as resp:
+            text = resp.read().decode("utf-8")
+        assert text.startswith("#EXTM3U\n")
+        media = re.search(
+            r"http://127\.0\.0\.1:\d+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", text,
+        )
+        assert media is not None
+        with urlopen(media.group(0), timeout=5) as resp:
+            seen["body"] = resp.read()
+        Path(tmp).write_bytes(_MP4)
+        return True
+
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", fake_ffmpeg)
+
+    async def run():
+        async with aiohttp.ClientSession() as session:
+            conn = SimpleNamespace(session=session, headers={})
+            return await posts._download_video(
+                conn, f"{up_base}/a/live.m3u8", tmp_path / "v.mp4", "ffmpeg", "",
+            )
+
+    try:
+        ok = asyncio.run(run())
+        assert ok is True
+        assert seen["body"] == b"SEG-CHILD"
+        assert "/b/media/seg.ts" in requested
+        assert "/a/seg.ts" not in requested
+    finally:
+        _stop_test_http_server(srv, thread)
+
+
+def test_posts_hls_normalizes_leading_bom_and_blank_lines_before_ffmpeg(
+    monkeypatch, tmp_path,
+):
+    from core import posts
+
+    async def fake_safe(_url: str) -> bool:
+        return True
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    playlist = (
+        "\ufeff \r\n\n#EXTM3U\n#EXTINF:2,\nseg.ts\n"
+    ).encode("utf-8")
+    session = _FollowingSession(
+        {},
+        lambda _url: _Resp(
+            200, body=playlist, content_type="application/vnd.apple.mpegurl",
+        ),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    served: dict[str, str] = {}
+
+    def fake_ffmpeg(ffmpeg_bin, source, tmp, referer):
+        with urlopen(source, timeout=5) as resp:
+            served["text"] = resp.read().decode("utf-8")
+        Path(tmp).write_bytes(_MP4)
+        return True
+
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", fake_ffmpeg)
+    ok = asyncio.run(posts._download_video(
+        conn, "https://cdn.example/live.m3u8", tmp_path / "v.mp4", "ffmpeg", "",
+    ))
+    assert ok is True
+    assert served["text"].startswith("#EXTM3U\n")
+    assert "\ufeff" not in served["text"].splitlines()[0]
+
+
+def test_amateurtv_record_hls_redirected_playlist_uses_final_url(monkeypatch, tmp_path):
+    import re
+    import aiohttp
+    import platforms.amateurtv as amateurtv_module
+    from platforms.amateurtv import AmateurTVPlatform
+
+    requested: list[str] = []
+    routes = {
+        "/a/live.m3u8": (302, {"Location": "/b/media/live.m3u8"}, b""),
+        "/b/media/live.m3u8": (
+            200, {"Content-Type": "application/vnd.apple.mpegurl"},
+            b"#EXTM3U\n#EXTINF:2,\nseg.m4s\n",
+        ),
+        "/b/media/seg.m4s": (
+            200, {"Content-Type": "video/iso.segment"}, b"AMATEUR-SEG",
+        ),
+    }
+    srv, thread, port = _start_test_http_server(
+        _redirecting_hls_server(routes, requested),
+    )
+    up_base = f"http://127.0.0.1:{port}"
+
+    async def fake_safe(url: str) -> bool:
+        return url.startswith(up_base + "/")
+
+    monkeypatch.setattr(amateurtv_module, "safe_remote_url", fake_safe)
+    seen: dict[str, bytes] = {}
+
+    class _FakeProc:
+        returncode = 0
+
+        def terminate(self):
+            pass
+
+        async def wait(self):
+            return 0
+
+        def kill(self):
+            pass
+
+    async def fake_exec(*args, **kwargs):
+        source = args[args.index("-i") + 1]
+        with urlopen(source, timeout=5) as resp:
+            text = resp.read().decode("utf-8")
+        assert text.startswith("#EXTM3U\n")
+        media = re.search(
+            r"http://127\.0\.0\.1:\d+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", text,
+        )
+        assert media is not None
+        with urlopen(media.group(0), timeout=5) as resp:
+            seen["body"] = resp.read()
+        return _FakeProc()
+
+    monkeypatch.setattr(amateurtv_module.asyncio, "create_subprocess_exec", fake_exec)
+
+    async def run():
+        async with aiohttp.ClientSession() as session:
+            platform = AmateurTVPlatform(session, {"ffmpeg_path": "ffmpeg"})
+            platform.api_min_interval = 0
+            await platform._record_hls(f"{up_base}/a/live.m3u8", tmp_path, None)
+
+    try:
+        asyncio.run(run())
+        assert seen["body"] == b"AMATEUR-SEG"
+        assert "/b/media/seg.m4s" in requested
+        assert "/a/seg.m4s" not in requested
+    finally:
+        _stop_test_http_server(srv, thread)
+
+
+def test_api_remux_playlist_resolves_relatives_against_final_url(monkeypatch):
+    import api
+    from platforms.base import MediaFetchResult
+
+    async def fake_safe(url: str) -> bool:
+        return _host_is_public(url)
+
+    monkeypatch.setattr(api, "_safe_remote_url", fake_safe)
+    calls: list[str] = []
+
+    class Conn:
+        headers = {"User-Agent": "TestUA"}
+
+        async def _media_fetch(self, url, headers=None, timeout=20, lane="recording"):
+            calls.append(url)
+            return MediaFetchResult(
+                200,
+                "application/vnd.apple.mpegurl",
+                b"#EXTM3U\n#EXTINF:2,\nseg.ts\n",
+                "https://cdn.example/b/media/live.m3u8",
+            )
+
+    playlists = asyncio.run(api._fetch_validated_remux_playlist(
+        Conn(), "https://cdn.example/a/live.m3u8",
+    ))
+    assert playlists is not None
+    assert calls == ["https://cdn.example/a/live.m3u8"]
+    served = playlists["/playlist.m3u8"]
+    assert "https://cdn.example/b/media/seg.ts" in served
+    assert "/a/seg.ts" not in served
+
+
+def test_base_media_fetch_exposes_final_url_after_redirect(monkeypatch):
+    import platforms.base as base_module
+    from platforms.base import BasePlatform
+
+    async def fake_safe(url: str) -> bool:
+        return _host_is_public(url)
+
+    monkeypatch.setattr(base_module, "safe_remote_url", fake_safe)
+
+    class _SyncResp:
+        def __init__(self, status, headers, body=b""):
+            self.status_code = status
+            self.headers = dict(headers)
+            self.content = body
+
+    class FakeSession:
+        def __init__(self, **options):
+            pass
+
+        def get(self, url, headers=None, timeout=None, **kwargs):
+            if url.endswith("/a/live.m3u8"):
+                return _SyncResp(302, {"location": "/b/media/live.m3u8"})
+            if url.endswith("/b/media/live.m3u8"):
+                return _SyncResp(
+                    200, {"content-type": "application/vnd.apple.mpegurl"},
+                    b"#EXTM3U\n",
+                )
+            return _SyncResp(404, {})
+
+    monkeypatch.setattr(base_module, "SyncBrowserSession", FakeSession)
+
+    class Plat(BasePlatform):
+        def __init__(self):
+            self.session = None
+            self.settings = {}
+            self.headers = {"User-Agent": "test"}
+            self._browser_session = None
+
+        async def get_stream_url(self, username):
+            return None
+
+    result = asyncio.run(Plat()._media_fetch("https://cdn.example/a/live.m3u8"))
+    assert result == (200, "application/vnd.apple.mpegurl", b"#EXTM3U\n")
+    assert result.final_url == "https://cdn.example/b/media/live.m3u8"

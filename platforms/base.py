@@ -31,8 +31,8 @@ except ImportError:  # sin el paquete se sigue usando aiohttp (con los CDN que n
 from core import i18n
 from core.fmp4_fix import init_resolution
 from core.url_safety import (
-    hls_embedded_urls, hls_playlist_urls_allowed, redact_url, safe_aiohttp_get,
-    safe_browser_get, safe_remote_url, url_literal_allowed,
+    hls_embedded_urls, hls_playlist_urls_allowed, redact_url, response_final_url,
+    safe_aiohttp_get, safe_browser_get, safe_remote_url, url_literal_allowed,
 )
 
 # Claves conocidas de Mouflon (extraídas de bundle de producción de Stripchat)
@@ -92,6 +92,17 @@ _MEDIA_SEGMENT_POOL = _DaemonExecutor(MEDIA_SEGMENT_WORKERS, "media-segment")
 # Los segmentos del visor no deben quitar hilos de descarga a las grabaciones.
 _MEDIA_VIEWER_SEGMENT_POOL = _DaemonExecutor(MEDIA_VIEWER_SEGMENT_WORKERS, "media-viewer-seg")
 _THREAD_MEDIA_SESSION = threading.local()
+
+
+class MediaFetchResult(tuple):
+    """(status, content_type, body) con la URL final efectiva tras redirecciones."""
+
+    final_url: str
+
+    def __new__(cls, status, content_type, body, final_url: str):
+        obj = super().__new__(cls, (status, content_type, body))
+        obj.final_url = str(final_url)
+        return obj
 
 
 def _url_path_lower(url: str) -> str:
@@ -603,10 +614,11 @@ class BasePlatform(ABC):
                 browser, url, validate=safe_remote_url,
                 headers=headers or self.headers, timeout=timeout,
             )
-            return (
+            return MediaFetchResult(
                 int(resp.status_code),
                 str(resp.headers.get("content-type") or ""),
                 bytes(resp.content),
+                response_final_url(resp, url),
             )
         except Exception:
             return None
@@ -632,12 +644,18 @@ class BasePlatform(ABC):
                 self._warn_media_error(exc)
                 return 0, "", b""
             content_type = str(resp.headers.get("content-type") or "")
-            return resp.status_code, content_type, bytes(resp.content)
+            return MediaFetchResult(
+                resp.status_code, content_type, bytes(resp.content),
+                response_final_url(resp, url),
+            )
         try:
             async with safe_aiohttp_get(
                 self.session, url, validate=safe_remote_url, headers=headers, timeout=timeout
             ) as resp:
-                return resp.status, str(resp.content_type or ""), await resp.read()
+                return MediaFetchResult(
+                    resp.status, str(resp.content_type or ""), await resp.read(),
+                    response_final_url(resp, url),
+                )
         except Exception as exc:
             self._warn_media_error(exc)
             return 0, "", b""
@@ -690,7 +708,7 @@ class BasePlatform(ABC):
                     return 0, "", b""
                 current_url = next_url
                 continue
-            return status, ctype, body
+            return MediaFetchResult(status, ctype, body, current_url)
         self._warn_media_error(ValueError("demasiadas redirecciones"))
         return 0, "", b""
 

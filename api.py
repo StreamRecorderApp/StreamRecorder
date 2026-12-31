@@ -34,6 +34,7 @@ from core.config_manager import ConfigManager, bundled_ffmpeg, ffmpeg_proxy_args
 from core.encoders import CODECS
 from core.session_manager import SessionManager
 from core.url_safety import (
+    FetchedText,
     hls_playlist_urls_allowed as _hls_playlist_urls_allowed,
     ip_is_global as _ip_is_global,
     is_hls_playlist as _is_hls_playlist_shared,
@@ -345,13 +346,14 @@ async def _fetch_validated_remux_playlist(conn, url: str) -> dict[str, str] | No
     if not await _safe_remote_url(url):
         return None
     try:
-        status, ctype, body = await conn._media_fetch(
+        fetch_result = await conn._media_fetch(
             url, _live_headers(conn, url), timeout=15,
         )
     except asyncio.CancelledError:
         raise
     except Exception:
         return None
+    status, ctype, body = fetch_result
     if status != 200 or not body:
         return None
     low = str(ctype or "").lower()
@@ -363,27 +365,32 @@ async def _fetch_validated_remux_playlist(conn, url: str) -> dict[str, str] | No
     text = bytes(body[: 1 << 20]).decode("utf-8", "replace")
     if not _is_hls_playlist(text):
         return None
+    final_url = getattr(fetch_result, "final_url", None) or url
 
     async def _fetch_child(child_url: str) -> str | None:
         if not await _safe_remote_url(child_url):
             return None
         try:
-            c_status, c_ctype, c_body = await conn._media_fetch(
+            child_result = await conn._media_fetch(
                 child_url, _live_headers(conn, child_url), timeout=15,
             )
         except asyncio.CancelledError:
             raise
         except Exception:
             return None
+        c_status, c_ctype, c_body = child_result
         if c_status != 200 or not c_body:
             return None
         c_low = str(c_ctype or "").lower()
         if "dash+xml" in c_low or "xml" in c_low:
             return None
-        return bytes(c_body[: 1 << 20]).decode("utf-8", "replace")
+        child_final_url = getattr(child_result, "final_url", None) or child_url
+        return FetchedText(
+            bytes(c_body[: 1 << 20]).decode("utf-8", "replace"), child_final_url,
+        )
 
     return await _resolve_validated_hls_playlist(
-        text, url, fetch_text=_fetch_child, validate=_safe_remote_url,
+        text, final_url, fetch_text=_fetch_child, validate=_safe_remote_url,
     )
 
 

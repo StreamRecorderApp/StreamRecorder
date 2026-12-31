@@ -26,10 +26,10 @@ from urllib.parse import quote, urlparse
 from core import filenames, i18n, models_store, profiles
 from core.atomic_io import replace_with_retry
 from core.url_safety import (
-    MAX_MANIFEST_BYTES, UnsafeRemoteUrl, is_hls_playlist,
+    MAX_MANIFEST_BYTES, FetchedText, UnsafeRemoteUrl, is_hls_playlist,
     local_validated_playlist_url, loopback_bypass_proxy_env, looks_like_mpd,
-    read_limited_response, resolve_validated_hls_playlist, rewrite_hls_playlist_urls,
-    safe_aiohttp_get, safe_remote_url,
+    read_limited_response, resolve_validated_hls_playlist, response_final_url,
+    rewrite_hls_playlist_urls, safe_aiohttp_get, safe_remote_url,
 )
 from platforms.base import RateLimited, _HostThrottle
 from core.names import safe_component
@@ -363,6 +363,7 @@ def _mpd_scan_step(tail: bytes, chunk: bytes) -> tuple[bool, bytes]:
 
 async def _fetch_hls_child_text(conn, url: str) -> str | None:
     """Descarga una playlist hija HLS (variante o EXT-X-MEDIA) para validarla en Python."""
+    final_url = url
     try:
         async with safe_aiohttp_get(
             conn.session, url, validate=safe_remote_url,
@@ -370,6 +371,7 @@ async def _fetch_hls_child_text(conn, url: str) -> str | None:
         ) as resp:
             if resp.status != 200:
                 return None
+            final_url = response_final_url(resp, url)
             headers_obj = getattr(resp, "headers", None) or {}
             ctype = str(
                 headers_obj.get("Content-Type")
@@ -386,7 +388,7 @@ async def _fetch_hls_child_text(conn, url: str) -> str | None:
     text = raw.decode("utf-8", "replace")
     if looks_like_mpd(text):
         return None
-    return text
+    return FetchedText(text, final_url)
 
 
 async def _consume_validated_manifest(
@@ -571,7 +573,7 @@ async def _fetch_validated_manifest(
             if not is_hls_url and ("mpegurl" in ctype or "m3u8" in ctype):
                 return None
             return await _consume_validated_manifest(
-                resp, conn, url, is_hls_url, video_path,
+                resp, conn, response_final_url(resp, url), is_hls_url, video_path,
             )
     except Exception:
         return None
