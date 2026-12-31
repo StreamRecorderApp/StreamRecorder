@@ -91,6 +91,87 @@ def test_remux_tail_resume_el_registro_de_ffmpeg(tmp_path):
         assert api._remux_tail({"log": f}) == "sin errores en el registro de ffmpeg"
 
 
+def test_reap_remux_no_corta_easystream_mientras_reemplaza_parte(tmp_path):
+    import time
+    from types import SimpleNamespace
+
+    async def run():
+        session = "Modelo-AmateurTV-2026-12-31T05_00_00+01_00"
+        key = "amateurtv::Modelo"
+        rkey = (key, session)
+        out = tmp_path / "remux"
+        out.mkdir()
+        (out / "index.m3u8").write_text("#EXTM3U\n", encoding="utf-8")
+
+        old_proc = SimpleNamespace(returncode=0)
+        new_proc = SimpleNamespace(returncode=None)
+        feed_gate = asyncio.Event()
+
+        async def feed():
+            await feed_gate.wait()
+
+        feed_task = asyncio.create_task(feed())
+        r = {
+            "proc": old_proc, "feed": feed_task, "dir": out, "log": None,
+            "last_seen": time.time(),
+        }
+        remuxes = {rkey: r}
+        mgr = SimpleNamespace(
+            live_urls={key: ("url", {}, object())},
+            session_dirs={key: tmp_path / session},
+        )
+        (tmp_path / session).mkdir()
+
+        reap = asyncio.create_task(api._reap_remux(rkey, r, remuxes, mgr, poll=0.01))
+        # ffmpeg viejo muerto y ffmpeg nuevo aún en spawn (feed vivo): no debe cortar.
+        await asyncio.sleep(0.06)
+        assert remuxes.get(rkey) is r
+        assert out.exists()
+        assert not feed_task.cancelled()
+
+        # El nuevo proceso ya está vivo y el reemplazo ha terminado: sigue sin cortar.
+        r["proc"] = new_proc
+        new_proc.returncode = None
+        await asyncio.sleep(0.06)
+        assert remuxes.get(rkey) is r
+        assert out.exists()
+
+        # Ahora muere el proceso nuevo y el feed termina de verdad: el reap sí cierra.
+        new_proc.returncode = 0
+        feed_gate.set()
+        await feed_task
+        await asyncio.wait_for(reap, timeout=2.0)
+        assert rkey not in remuxes
+        assert not out.exists()
+
+    asyncio.run(run())
+
+
+def test_reap_remux_cierra_remux_normal_al_morir_ffmpeg(tmp_path):
+    import time
+    from types import SimpleNamespace
+
+    async def run():
+        out = tmp_path / "remux"
+        out.mkdir()
+        (out / "index.m3u8").write_text("#EXTM3U\n", encoding="utf-8")
+        proc = SimpleNamespace(returncode=0)
+        r = {
+            "proc": proc, "feed": None, "dir": out, "log": None,
+            "last_seen": time.time(),
+        }
+        rkey = ("chaturbate::Modelo", "Sesion")
+        remuxes = {rkey: r}
+        mgr = SimpleNamespace(live_urls={}, session_dirs={})
+        await asyncio.wait_for(
+            api._reap_remux(rkey, r, remuxes, mgr, poll=0.01), timeout=2.0,
+        )
+        assert rkey not in remuxes
+        assert not out.exists()
+
+    asyncio.run(run())
+
+
 def test_live_playlist_expired_solo_para_enlaces_caducados():
     for code in (401, 403, 404, 410, 424):
         assert api._live_playlist_expired(f"HTTP {code}") is True

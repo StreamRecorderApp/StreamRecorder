@@ -823,6 +823,46 @@ async def _feed_easy(proc, video: Path, spawn=None) -> None:
             proc.stdin.close()
 
 
+def _remux_finished(r: dict) -> bool:
+    """True si el ffmpeg del visor murió y no hay un reemplazo EasyStream en curso.
+
+    `_feed_easy` cambia `r['proc']` al cambiar de parte: entre que el ffmpeg viejo sale
+    y `spawn` asigna el nuevo, el proceso muerto no significa que el remux haya acabado.
+    Solo se da por terminado cuando el feed también ha terminado.
+    """
+    proc = r.get("proc")
+    if proc is None or getattr(proc, "returncode", None) is None:
+        return False
+    feed = r.get("feed")
+    return feed is None or feed.done()
+
+
+async def _reap_remux(rkey: tuple[str, str], r: dict, remuxes: dict,
+                      session_mgr, poll: float = 5.0) -> None:
+    """Cierra el ffmpeg cuando el visor deja de pedir la lista o cambia la sesión.
+
+    También cierra en cuanto el proceso ffmpeg termina (aunque sea un visor corto o un
+    fallo) para liberar el servidor loopback con token sin esperar el reap de 600 s.
+    """
+    while True:
+        await asyncio.sleep(poll)
+        if _remux_finished(r):
+            break
+        idle = time.time() - r["last_seen"]
+        key, session = rkey
+        sdir = session_mgr.session_dirs.get(key)
+        alive = (
+            key in session_mgr.live_urls
+            and sdir is not None
+            and (not session or Path(sdir).name == session)
+        )
+        if not alive or idle > 600:
+            break
+    if remuxes.get(rkey) is r:
+        remuxes.pop(rkey, None)
+    await _stop_remux_entry(r)
+
+
 async def _cached_bins(cache: dict, ff_key: str, resolver) -> tuple[str, str]:
     if cache["key"] != ff_key or cache["value"] is None:
         value = await asyncio.to_thread(resolver)
@@ -1940,31 +1980,6 @@ def register_api(
         safe = re.sub(r"[^\w.-]+", "_", f"{key}-{session}" if session else key)
         return Path(config_mgr.data["paths"]["temp_dir"]) / ".live" / safe
 
-    async def _reap_remux(rkey: tuple[str, str], r: dict) -> None:
-        """Cierra el ffmpeg cuando el visor deja de pedir la lista o cambia la sesión.
-
-        También cierra en cuanto el proceso ffmpeg termina (aunque sea un visor corto o un
-        fallo) para liberar el servidor loopback con token sin esperar el reap de 600 s.
-        """
-        while True:
-            await asyncio.sleep(5)
-            proc = r.get("proc")
-            if proc is not None and getattr(proc, "returncode", None) is not None:
-                break
-            idle = time.time() - r["last_seen"]
-            key, session = rkey
-            sdir = session_mgr.session_dirs.get(key)
-            alive = (
-                key in session_mgr.live_urls
-                and sdir is not None
-                and (not session or Path(sdir).name == session)
-            )
-            if not alive or idle > 600:
-                break
-        if remuxes.get(rkey) is r:
-            remuxes.pop(rkey, None)
-        await _stop_remux_entry(r)
-
     async def _start_remux(e: dict) -> dict:
         """Arranca (o reutiliza) el ffmpeg que convierte la captura en un HLS en claro."""
         rkey = _remux_key(e)
@@ -2092,7 +2107,7 @@ def register_api(
             if r_new is None:
                 raise web.HTTPInternalServerError()
             remuxes[rkey] = r_new
-            asyncio.create_task(_reap_remux(rkey, r_new))
+            asyncio.create_task(_reap_remux(rkey, r_new, remuxes, session_mgr))
             return r_new
 
     async def remux_playlist(request: web.Request) -> web.Response:
