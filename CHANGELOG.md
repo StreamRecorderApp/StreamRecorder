@@ -3,6 +3,15 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.15.0-beta.13 - 2026-12-31
+
+### Fixed
+- Render/orphan recovery: a temporary fMP4 session without an init/`moov` segment can no
+  longer be re-queued forever: orphan recovery discards unjoinable sessions directly, normal
+  renders keep a 3-attempt counter (`.render_attempts`) like split sessions, and the
+  "Terminados" render history deduplicates rows per session/result instead of filling with
+  the same failed session.
+
 ## 0.15.0-beta.12 - 2026-12-31
 
 ### Security
