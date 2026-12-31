@@ -238,32 +238,39 @@ async def hls_playlist_urls_allowed(text: str, base_url: str, *, validate=None) 
 
 # DASH manifests are handled here too (not only HLS): ffmpeg can fetch BaseURL and
 # SegmentTemplate/SegmentList/SegmentURL URLs, which must not point at local/private hosts.
-_DASH_ELEMENT_URL_ATTRS = ("media", "initialization", "sourceURL")
-_XLINK_NS = "http://www.w3.org/1999/xlink"
+# ffmpeg resolves DASH element/attribute names case-insensitively (av_strcasecmp),
+# so validation compares lowercased names too and never sees fewer URLs than ffmpeg.
+_DASH_URL_ATTR_NAMES = frozenset({
+    "media", "initialization", "sourceurl", "baseurl", "href",
+})
 # External DTDs and entity declarations are rejected; a bare <!DOCTYPE> without
 # entities/external subset is harmless and accepted so valid MPDs are not dropped.
 _DASH_EXTERNAL_DTD_RE = re.compile(r"<!DOCTYPE\b[^>\[]*(?:SYSTEM|PUBLIC)\b")
-_MPD_ROOT_TAG_RE = re.compile(r"<(?:[A-Za-z_][\w.-]*:)?MPD(?=[\s/>])")
+_MPD_ROOT_TAG_RE = re.compile(r"<(?:[A-Za-z_][\w.-]*:)?mpd(?=[\s/>])", re.IGNORECASE)
 
 
 def looks_like_dash_manifest(text: str) -> bool:
     """True si el cuerpo es un manifiesto DASH (MPD XML), mirando el contenido real.
 
     Se parsea el XML para reconocer raíces con prefijo de namespace o precedidas de
-    comentarios/declaración. Si no parsea pero contiene una etiqueta `<MPD` (con o sin
-    prefijo), devuelve True para que el llamador lo valide y lo rechace (fail closed).
+    comentarios/declaración y se compara el nombre sin distinguir mayúsculas, igual
+    que ffmpeg (`<MPD`, `dash:profile`). Si no parsea pero contiene una etiqueta
+    `<mpd`/`<MPD` (con o sin prefijo), o menciona `dash:profile`, devuelve True para
+    que el llamador lo valide y lo rechace (fail closed).
     """
     raw = str(text or "")
+    if "dash:profile" in raw.lower():
+        return True
     stripped = raw.lstrip("\ufeff \t\r\n")
     if not stripped.startswith("<"):
         return False
     try:
         root = ET.fromstring(stripped)
     except ET.ParseError:
-        return bool(_MPD_ROOT_TAG_RE.search(raw[:65536]))
+        return bool(_MPD_ROOT_TAG_RE.search(raw))
     if not isinstance(root.tag, str):
         return False
-    return root.tag.rsplit("}", 1)[-1] == "MPD"
+    return root.tag.rsplit("}", 1)[-1].lower() == "mpd"
 
 
 def _dash_local_name(tag) -> str:
@@ -272,16 +279,24 @@ def _dash_local_name(tag) -> str:
     return tag.rsplit("}", 1)[-1]
 
 
-def _dash_href_values(elem) -> list[str]:
-    """Valores de `xlink:href` (con namespace) o `href` de un elemento DASH."""
+def _dash_url_attr_values(elem) -> list[str]:
+    """Valores de atributos de URL DASH (`media`, `initialization`, `sourceURL`, `href`...).
+
+    Compara el nombre local del atributo sin distinguir mayúsculas ni el prefijo de
+    namespace (`xlink:href` o `{http://www.w3.org/1999/xlink}href`).
+    """
     values: list[str] = []
     for key, val in elem.attrib.items():
         if not isinstance(key, str) or not isinstance(val, str):
             continue
-        if key == "href" or key == "xlink:href" or key == f"{{{_XLINK_NS}}}href":
-            value = val.strip()
-            if value:
-                values.append(value)
+        local = key.rsplit("}", 1)[-1]
+        if ":" in local:
+            local = local.rsplit(":", 1)[-1]
+        if local.lower() not in _DASH_URL_ATTR_NAMES:
+            continue
+        value = val.strip()
+        if value:
+            values.append(value)
     return values
 
 
@@ -306,7 +321,7 @@ def dash_manifest_urls(text: str, base_url: str) -> list[str] | None:
     def walk(elem, bases: list[str]) -> None:
         child_bases: list[str] = []
         for child in elem:
-            if _dash_local_name(child.tag) != "BaseURL":
+            if _dash_local_name(child.tag).lower() != "baseurl":
                 continue
             child_text = (child.text or "").strip()
             if not child_text:
@@ -315,17 +330,12 @@ def dash_manifest_urls(text: str, base_url: str) -> list[str] | None:
                 resolved = urljoin(base, child_text)
                 urls.append(resolved)
                 child_bases.append(resolved)
-        for attr in _DASH_ELEMENT_URL_ATTRS:
-            value = (elem.get(attr) or "").strip()
-            if value:
-                for base in bases:
-                    urls.append(urljoin(base, value))
-        for href in _dash_href_values(elem):
+        for value in _dash_url_attr_values(elem):
             for base in bases:
-                urls.append(urljoin(base, href))
+                urls.append(urljoin(base, value))
         scope_bases = child_bases or bases
         for child in elem:
-            if _dash_local_name(child.tag) == "BaseURL":
+            if _dash_local_name(child.tag).lower() == "baseurl":
                 continue
             walk(child, scope_bases)
 

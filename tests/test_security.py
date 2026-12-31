@@ -683,6 +683,37 @@ _DASH_PRIVATE_MANIFESTS = [
         b'</Representation></AdaptationSet></Period></MPD>',
     ),
     (
+        "lowercase-root-and-baseurl-with-dash-profile",
+        "https://cdn.example/media/12345",
+        b'<mpd profiles="urn:mpeg:dash:profile:isoff-live:2011">'
+        b'<Period><AdaptationSet><Representation>'
+        b'<baseurl>http://127.0.0.1:9/x/</baseurl>'
+        b'</Representation></AdaptationSet></Period></mpd>',
+    ),
+    (
+        "mixed-case-baseurl-element",
+        "https://cdn.example/video.mpd",
+        b'<MPD><Period><AdaptationSet><Representation>'
+        b'<BaseUrl>http://127.0.0.1:9/x/</BaseUrl>'
+        b'</Representation></AdaptationSet></Period></MPD>',
+    ),
+    (
+        "lowercase-segmenttemplate-private-media",
+        "https://cdn.example/video.mpd",
+        b'<MPD><Period><AdaptationSet><Representation>'
+        b'<segmenttemplate media="http://127.0.0.1:9/x/init.mp4" '
+        b'initialization="https://cdn.example/init.mp4"/>'
+        b'</Representation></AdaptationSet></Period></MPD>',
+    ),
+    (
+        "mixed-case-segmentlist-private",
+        "https://cdn.example/video.mpd",
+        b'<MPD><Period><AdaptationSet><Representation>'
+        b'<SegmentList><initialization sourceURL="http://127.0.0.1/init.mp4"/>'
+        b'<segmenturl MEDIA="http://127.0.0.1/seg.m4s"/></SegmentList>'
+        b'</Representation></AdaptationSet></Period></MPD>',
+    ),
+    (
         "xlink-href-private-period",
         "https://cdn.example/video.mpd",
         b'<MPD xmlns:xlink="http://www.w3.org/1999/xlink"><Period '
@@ -710,6 +741,61 @@ def test_looks_like_dash_manifest_fails_closed_for_malformed_mpd():
     # Detected as DASH so validation rejects it when parsing fails instead of
     # passing it through as direct video.
     assert looks_like_dash_manifest("<MPD><Period>") is True
+
+
+@pytest.mark.parametrize("body", [
+    '<mpd profiles="urn:mpeg:dash:profile:isoff-live:2011"></mpd>',
+    '<MpD></MpD>',
+    '<foo>dash:profile</foo>',
+])
+def test_looks_like_dash_manifest_case_insensitive_and_dash_profile(body):
+    from core.url_safety import looks_like_dash_manifest
+
+    assert looks_like_dash_manifest(body) is True
+
+
+def test_looks_like_dash_manifest_fails_closed_for_lowercase_malformed_mpd():
+    from core.url_safety import looks_like_dash_manifest
+
+    assert looks_like_dash_manifest("<mpd><Period>") is True
+
+
+@pytest.mark.parametrize("manifest,expected_url", [
+    (
+        '<mpd><baseurl>http://127.0.0.1/</baseurl></mpd>',
+        "http://127.0.0.1/",
+    ),
+    (
+        '<MPD><Period><SegmentTemplate media="http://127.0.0.1/seg.m4s"/></Period></MPD>',
+        "http://127.0.0.1/seg.m4s",
+    ),
+    (
+        '<MPD><Period><SegmentTemplate MEDIA="http://127.0.0.1/seg.m4s" '
+        'Initialization="http://127.0.0.1/init.mp4"/></Period></MPD>',
+        "http://127.0.0.1/init.mp4",
+    ),
+    (
+        '<MPD><Period><SegmentList><SegmentURL media="http://127.0.0.1/seg.m4s"/>'
+        '</SegmentList></Period></MPD>',
+        "http://127.0.0.1/seg.m4s",
+    ),
+    (
+        '<MPD><Period><segmentlist><initialization sourceurl="http://127.0.0.1/init.mp4"/>'
+        '<segmenturl MEDIA="http://127.0.0.1/seg.m4s"/></segmentlist></Period></MPD>',
+        "http://127.0.0.1/init.mp4",
+    ),
+    (
+        '<MPD><Period><SegmentList><Initialization SourceURL="http://127.0.0.1/init.mp4"/>'
+        '</SegmentList></Period></MPD>',
+        "http://127.0.0.1/init.mp4",
+    ),
+])
+def test_dash_manifest_urls_case_insensitive_names(manifest, expected_url):
+    from core.url_safety import dash_manifest_urls
+
+    urls = dash_manifest_urls(manifest, "https://cdn.example/video.mpd")
+    assert urls is not None
+    assert expected_url in urls
 
 
 def test_dash_nested_relative_baseurl_resolves_in_hierarchy():
