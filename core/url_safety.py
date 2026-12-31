@@ -309,7 +309,9 @@ def dash_manifest_urls(text: str, base_url: str) -> list[str] | None:
     (MPD -> Period -> AdaptationSet -> Representation -> elementos de segmento).
     """
     raw = str(text or "")
-    upper = raw[:65536].upper()
+    # Check the whole document, not a prefix: ElementTree parses all of it, so a
+    # DTD/entity hidden after a large comment/header would otherwise be expanded.
+    upper = raw.upper()
     if "<!ENTITY" in upper or _DASH_EXTERNAL_DTD_RE.search(upper):
         return None  # sin entidades ni DTD externo en un manifiesto externo
     try:

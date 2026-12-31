@@ -922,6 +922,31 @@ def test_dash_external_dtd_or_entity_rejected(doctype):
     )) is False
 
 
+@pytest.mark.parametrize("doctype,media", [
+    ('<!DOCTYPE MPD SYSTEM "http://127.0.0.1/evil.dtd">', "seg.m4s"),
+    ('<!DOCTYPE MPD PUBLIC "-//evil//DTD//EN" "http://127.0.0.1/evil.dtd">', "seg.m4s"),
+    ('<!DOCTYPE MPD [<!ENTITY u "http://127.0.0.1/seg.m4s">]>', "&u;"),
+])
+def test_dash_external_dtd_or_entity_rejected_after_large_prefix(doctype, media):
+    from core.url_safety import dash_manifest_urls, dash_manifest_urls_allowed
+
+    padding = "<!-- " + ("A" * 65536) + " -->"
+    manifest = (
+        f'{padding}{doctype}'
+        '<MPD><Period><AdaptationSet><Representation>'
+        f'<SegmentTemplate media="{media}"/>'
+        '</Representation></AdaptationSet></Period></MPD>'
+    )
+    assert dash_manifest_urls(manifest, "https://cdn.example/video.mpd") is None
+
+    async def check(url: str) -> bool:
+        return _host_is_public(url)
+
+    assert asyncio.run(dash_manifest_urls_allowed(
+        manifest, "https://cdn.example/video.mpd", validate=check,
+    )) is False
+
+
 def test_posts_malformed_dash_mpd_rejected_before_ffmpeg(monkeypatch, tmp_path):
     from core import posts
 
