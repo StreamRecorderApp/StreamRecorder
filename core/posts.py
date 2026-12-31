@@ -333,24 +333,21 @@ _MPD_TAG_RE = re.compile(r"<(?:[A-Za-z_][\w.-]*:)?mpd(?=[\s/>])", re.IGNORECASE)
 
 
 def _looks_like_mpd(text: str) -> bool:
-    """True si el cuerpo parece un manifiesto DASH (MPD), para rechazarlo sin parsearlo."""
+    """True si el cuerpo contiene un manifiesto DASH (MPD) en cualquier punto."""
     raw = str(text or "")
     lower = raw.lower()
     if "dash:profile" in lower or "dash+xml" in lower:
         return True
-    stripped = raw.lstrip("\ufeff \t\r\n")
-    if not stripped.startswith("<"):
-        return False
     return bool(_MPD_TAG_RE.search(raw)) or "<mpd" in lower
 
 
 async def _validate_media_manifest(conn, url: str) -> bool:
-    """Valida una lista HLS antes de pasarla a ffmpeg y rechaza cualquier DASH.
+    """Valida que el cuerpo sea una lista HLS clara o un MP4 directo; si no, falla cerrado.
 
-    Las descargas de publicaciones ya no aceptan DASH: un cuerpo MPD (aunque venga desde
-    una URL `.m3u8` o `.mp4`) se descarta antes de invocar ffmpeg. Para HLS se revisan
-    segmentos, variantes y URI= de claves/mapas. Cualquier otro cuerpo se deja pasar
-    (respuesta de vídeo directa).
+    La decisión se toma sobre los bytes crudos (no sobre el texto decodificado con el
+    charset del `Content-Type`) y sobre las cabeceras, igual que olfatea ffmpeg. Un cuerpo
+    MPD en cualquier posición o un `Content-Type` XML/DASH se rechazan antes de ffmpeg;
+    para HLS se revisan segmentos, variantes y URI= de claves/mapas.
     """
     try:
         async with safe_aiohttp_get(
@@ -359,15 +356,32 @@ async def _validate_media_manifest(conn, url: str) -> bool:
         ) as resp:
             if resp.status != 200:
                 return False
-            ctype = str((getattr(resp, "headers", None) or {}).get("Content-Type") or "").lower()
-            text = await resp.text()
+            headers_obj = getattr(resp, "headers", None) or {}
+            ctype = str(
+                headers_obj.get("Content-Type")
+                or getattr(resp, "content_type", "")
+                or ""
+            ).lower()
+            raw = await resp.read()
     except Exception:
         return False
-    if "dash+xml" in ctype or _looks_like_mpd(text):
+    if not isinstance(raw, (bytes, bytearray)):
         return False
-    if "#EXTM3U" in text:
+    body = bytes(raw)
+    if "dash+xml" in ctype or "xml" in ctype:
+        return False
+    path_only = url.split("?", 1)[0].split("#", 1)[0].lower()
+    is_hls_url = path_only.endswith(".m3u8")
+    if not is_hls_url and ("mpegurl" in ctype or "m3u8" in ctype):
+        return False
+    text = body.decode("utf-8", "replace")
+    if _looks_like_mpd(text):
+        return False
+    if text.lstrip("\ufeff \t\r\n").startswith("#EXTM3U"):
         return await hls_playlist_urls_allowed(text, url, validate=safe_remote_url)
-    return True  # no es un manifiesto (respuesta de vídeo directa)
+    if b"ftyp" in body[:64]:
+        return True  # vídeo directo MP4
+    return False
 
 
 async def _download_video(

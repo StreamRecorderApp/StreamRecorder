@@ -298,7 +298,15 @@ class _Resp:
         return self._body
 
     async def text(self, *args, **kwargs) -> str:
-        return self._body.decode("utf-8", "replace")
+        charset = "utf-8"
+        for part in str(self.headers.get("Content-Type", "")).split(";")[1:]:
+            key, _, value = part.strip().partition("=")
+            if key.lower() == "charset" and value:
+                charset = value.strip().strip("\"'")
+        try:
+            return self._body.decode(charset, "replace")
+        except LookupError:
+            return self._body.decode("utf-8", "replace")
 
     async def json(self, content_type=None):
         return json.loads(self._body.decode("utf-8"))
@@ -930,6 +938,181 @@ def test_posts_rejects_mpd_body_at_hls_url_before_ffmpeg(monkeypatch, tmp_path, 
     assert session.calls == ["https://cdn.example/live.m3u8"]
     assert ffmpeg_calls == []
     assert not (tmp_path / "v.mp4").exists()
+
+
+_MPD_UTF8 = (
+    b'<MPD><Period><AdaptationSet><Representation>'
+    b'<BaseURL>http://127.0.0.1:9/x/</BaseURL>'
+    b'</Representation></AdaptationSet></Period></MPD>'
+)
+
+
+@pytest.mark.parametrize("url,content_type", [
+    ("https://cdn.example/video.mp4", "video/mp4; charset=utf-16"),
+    ("https://cdn.example/live.m3u8", "text/plain; charset=utf-16"),
+    ("https://cdn.example/video.mp4", "text/plain; charset=utf-16"),
+])
+def test_posts_rejects_mpd_bytes_with_misleading_charset_before_ffmpeg(
+    monkeypatch, tmp_path, url, content_type,
+):
+    from core import posts
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    monkeypatch.setattr(posts.profiles, "safe_remote_url", fake_safe)
+    session = _FollowingSession(
+        {}, lambda _url: _Resp(200, body=_MPD_UTF8, content_type=content_type),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    ffmpeg_calls = []
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", _fake_ffmpeg_writes_mp4(ffmpeg_calls))
+    ok = asyncio.run(posts._download_video(
+        conn, url, tmp_path / "v.mp4", "ffmpeg", "",
+    ))
+    assert ok is False
+    assert ffmpeg_calls == []
+    assert not (tmp_path / "v.mp4").exists()
+
+
+@pytest.mark.parametrize("url", [
+    "https://cdn.example/live.m3u8",
+    "https://cdn.example/video.mp4",
+])
+def test_posts_rejects_mpd_after_leading_garbage_before_ffmpeg(monkeypatch, tmp_path, url):
+    from core import posts
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    monkeypatch.setattr(posts.profiles, "safe_remote_url", fake_safe)
+    body = b"garbage before xml " + _MPD_UTF8
+    session = _FollowingSession(
+        {}, lambda _url: _Resp(200, body=body, content_type="video/mp4"),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    ffmpeg_calls = []
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", _fake_ffmpeg_writes_mp4(ffmpeg_calls))
+    ok = asyncio.run(posts._download_video(
+        conn, url, tmp_path / "v.mp4", "ffmpeg", "",
+    ))
+    assert ok is False
+    assert ffmpeg_calls == []
+    assert not (tmp_path / "v.mp4").exists()
+
+
+@pytest.mark.parametrize("url", [
+    "https://cdn.example/live.m3u8",
+    "https://cdn.example/video.mp4",
+])
+@pytest.mark.parametrize("body", [
+    b"<html><body>error</body></html>",
+    b'{"error": "not found"}',
+    b"plain text that is not a manifest",
+    b"<!-- comment -->#EXTM3U\n#EXTINF:2,\nseg.ts\n",
+])
+def test_posts_rejects_non_hls_non_mp4_body_before_ffmpeg(monkeypatch, tmp_path, url, body):
+    from core import posts
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    monkeypatch.setattr(posts.profiles, "safe_remote_url", fake_safe)
+    session = _FollowingSession(
+        {}, lambda _url: _Resp(200, body=body, content_type="video/mp4"),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    ffmpeg_calls = []
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", _fake_ffmpeg_writes_mp4(ffmpeg_calls))
+    ok = asyncio.run(posts._download_video(
+        conn, url, tmp_path / "v.mp4", "ffmpeg", "",
+    ))
+    assert ok is False
+    assert ffmpeg_calls == []
+    assert not (tmp_path / "v.mp4").exists()
+
+
+@pytest.mark.parametrize("url,content_type,body", [
+    ("https://cdn.example/video.mp4", "application/vnd.apple.mpegurl", _MP4),
+    ("https://cdn.example/video.mp4", "video/mp4; m3u8", _MP4),
+    ("https://cdn.example/video.mp4", "application/xml", _MP4),
+    ("https://cdn.example/live.m3u8", "application/dash+xml", b"#EXTM3U\n#EXTINF:2,\nseg.ts\n"),
+])
+def test_posts_validator_rejects_manifest_or_xml_content_type(
+    monkeypatch, url, content_type, body,
+):
+    from core import posts
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    session = _FollowingSession(
+        {}, lambda _url: _Resp(200, body=body, content_type=content_type),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    assert asyncio.run(posts._validate_media_manifest(conn, url)) is False
+
+
+@pytest.mark.parametrize("url,content_type,body", [
+    ("https://cdn.example/live.m3u8", "application/vnd.apple.mpegurl",
+     b"#EXTM3U\n#EXTINF:2,\nseg.ts\n"),
+    ("https://cdn.example/video.mp4", "video/mp4", _MP4),
+])
+def test_posts_validator_accepts_legit_hls_and_mp4(monkeypatch, url, content_type, body):
+    from core import posts
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    session = _FollowingSession(
+        {}, lambda _url: _Resp(200, body=body, content_type=content_type),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    assert asyncio.run(posts._validate_media_manifest(conn, url)) is True
+
+
+def test_amateurtv_fetch_text_ignores_misleading_charset(monkeypatch):
+    import platforms.amateurtv as amateurtv_module
+    from platforms.amateurtv import AmateurTVPlatform
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(amateurtv_module, "safe_remote_url", fake_safe)
+    session = _FollowingSession(
+        {},
+        lambda _url: _Resp(
+            200, body=b"#EXTM3U\n#EXTINF:2,\nseg.ts\n",
+            content_type="application/vnd.apple.mpegurl; charset=utf-16",
+        ),
+    )
+    platform = AmateurTVPlatform(session, {})
+    platform.api_min_interval = 0
+    assert asyncio.run(platform._fetch_text("https://cdn.example/live.m3u8")).startswith("#EXTM3U")
+
+
+def test_amateurtv_probe_rejects_mpd_with_misleading_charset(monkeypatch):
+    import platforms.amateurtv as amateurtv_module
+    from platforms.amateurtv import AmateurTVPlatform
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(amateurtv_module, "safe_remote_url", fake_safe)
+    session = _FollowingSession(
+        {},
+        lambda _url: _Resp(
+            200, body=_MPD_UTF8, content_type="text/plain; charset=utf-16",
+        ),
+    )
+    platform = AmateurTVPlatform(session, {})
+    platform.api_min_interval = 0
+    assert asyncio.run(platform._probe_encrypted("https://cdn.example/live.m3u8")) is None
 
 
 @pytest.mark.parametrize("url", [

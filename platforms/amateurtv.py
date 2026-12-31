@@ -692,7 +692,7 @@ class AmateurTVPlatform(BasePlatform):
                     raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
                                               platform=self.name), retry_after=90.0)
                 if status == 200:
-                    return await resp.text()
+                    return (await resp.read()).decode("utf-8", "replace")
         except RateLimited:
             raise
         except UnsafeRemoteUrl:
