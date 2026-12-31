@@ -627,7 +627,7 @@ def _fake_ffmpeg_writes_mp4(ffmpeg_calls):
     return fake_ffmpeg
 
 
-_DASH_PRIVATE_MANIFESTS = [
+_DASH_REJECT_CASES = [
     (
         "baseurl-loopback",
         "https://cdn.example/video.mpd",
@@ -660,7 +660,7 @@ _DASH_PRIVATE_MANIFESTS = [
         b'</Representation></AdaptationSet></Period></MPD>',
     ),
     (
-        "fallback-no-extension-mpd",
+        "no-extension-mpd",
         "https://cdn.example/media/12345",
         b'<?xml version="1.0" encoding="UTF-8"?>'
         b'<MPD><Period><AdaptationSet><Representation>'
@@ -741,293 +741,94 @@ _DASH_PRIVATE_MANIFESTS = [
 ]
 
 
-@pytest.mark.parametrize("body", [
-    '<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"></MPD>',
-    '<?xml version="1.0"?><MPD></MPD>',
-    '<d:MPD xmlns:d="urn:mpeg:dash:schema:mpd:2011"></d:MPD>',
-    '<!-- c --><MPD></MPD>',
-])
-def test_looks_like_dash_manifest_recognizes_xml_forms(body):
-    from core.url_safety import looks_like_dash_manifest
-
-    assert looks_like_dash_manifest(body) is True
-
-
-def test_looks_like_dash_manifest_fails_closed_for_malformed_mpd():
-    from core.url_safety import looks_like_dash_manifest
-
-    # Detected as DASH so validation rejects it when parsing fails instead of
-    # passing it through as direct video.
-    assert looks_like_dash_manifest("<MPD><Period>") is True
-
-
-@pytest.mark.parametrize("body", [
-    '<mpd profiles="urn:mpeg:dash:profile:isoff-live:2011"></mpd>',
-    '<MpD></MpD>',
-    '<foo>dash:profile</foo>',
-])
-def test_looks_like_dash_manifest_case_insensitive_and_dash_profile(body):
-    from core.url_safety import looks_like_dash_manifest
-
-    assert looks_like_dash_manifest(body) is True
-
-
-def test_looks_like_dash_manifest_fails_closed_for_lowercase_malformed_mpd():
-    from core.url_safety import looks_like_dash_manifest
-
-    assert looks_like_dash_manifest("<mpd><Period>") is True
-
-
-@pytest.mark.parametrize("manifest,expected_url", [
-    (
-        '<mpd><baseurl>http://127.0.0.1/</baseurl></mpd>',
-        "http://127.0.0.1/",
-    ),
-    (
-        '<MPD><Period><SegmentTemplate media="http://127.0.0.1/seg.m4s"/></Period></MPD>',
-        "http://127.0.0.1/seg.m4s",
-    ),
-    (
-        '<MPD><Period><SegmentTemplate MEDIA="http://127.0.0.1/seg.m4s" '
-        'Initialization="http://127.0.0.1/init.mp4"/></Period></MPD>',
-        "http://127.0.0.1/init.mp4",
-    ),
-    (
-        '<MPD><Period><SegmentList><SegmentURL media="http://127.0.0.1/seg.m4s"/>'
-        '</SegmentList></Period></MPD>',
-        "http://127.0.0.1/seg.m4s",
-    ),
-    (
-        '<MPD><Period><segmentlist><initialization sourceurl="http://127.0.0.1/init.mp4"/>'
-        '<segmenturl MEDIA="http://127.0.0.1/seg.m4s"/></segmentlist></Period></MPD>',
-        "http://127.0.0.1/init.mp4",
-    ),
-    (
-        '<MPD><Period><SegmentList><Initialization SourceURL="http://127.0.0.1/init.mp4"/>'
-        '</SegmentList></Period></MPD>',
-        "http://127.0.0.1/init.mp4",
-    ),
-])
-def test_dash_manifest_urls_case_insensitive_names(manifest, expected_url):
-    from core.url_safety import dash_manifest_urls
-
-    urls = dash_manifest_urls(manifest, "https://cdn.example/video.mpd")
-    assert urls is not None
-    assert expected_url in urls
-
-
-def test_dash_nested_relative_baseurl_resolves_in_hierarchy():
-    from core.url_safety import dash_manifest_urls
-
-    manifest = (
-        '<MPD><BaseURL>https://cdn2.example/x/</BaseURL>'
-        '<Period><BaseURL>p/</BaseURL><AdaptationSet><BaseURL>a/</BaseURL>'
-        '<Representation><BaseURL>r/</BaseURL>'
-        '<SegmentTemplate media="seg-$Number$.m4s" initialization="init.mp4"/>'
-        '</Representation></AdaptationSet></Period></MPD>'
-    )
-    urls = dash_manifest_urls(manifest, "https://cdn.example/a/b/video.mpd")
-    assert urls is not None
-    assert "https://cdn2.example/x/p/a/r/seg-$Number$.m4s" in urls
-    assert "https://cdn2.example/x/p/a/r/init.mp4" in urls
-
-
-def test_dash_nested_relative_baseurl_validated_after_resolution():
-    from core.url_safety import dash_manifest_urls_allowed
-
-    manifest = (
-        '<MPD><BaseURL>https://cdn2.example/x/</BaseURL>'
-        '<Period><BaseURL>p/</BaseURL><AdaptationSet><BaseURL>a/</BaseURL>'
-        '<Representation><BaseURL>r/</BaseURL>'
-        '<SegmentTemplate media="seg-$Number$.m4s"/>'
-        '</Representation></AdaptationSet></Period></MPD>'
-    )
-    expected = "https://cdn2.example/x/p/a/r/seg-$Number$.m4s"
-    seen: list[str] = []
-
-    async def check(url: str) -> bool:
-        seen.append(url)
-        return url != expected
-
-    allowed = asyncio.run(dash_manifest_urls_allowed(
-        manifest, "https://cdn.example/a/b/video.mpd", validate=check,
-    ))
-    assert allowed is False
-    assert expected in seen
-
-
-@pytest.mark.parametrize("attr", [
-    'xlink:href="http://127.0.0.1/period.xml"',
-    'href="http://127.0.0.1/period.xml"',
-])
-def test_dash_xlink_href_private_rejected(attr):
-    from core.url_safety import dash_manifest_urls_allowed
-
-    manifest = (
-        '<MPD xmlns:xlink="http://www.w3.org/1999/xlink">'
-        f'<Period {attr} xlink:actuate="onLoad"/>'
-        '</MPD>'
-    )
-
-    async def check(url: str) -> bool:
-        return _host_is_public(url)
-
-    assert asyncio.run(dash_manifest_urls_allowed(
-        manifest, "https://cdn.example/video.mpd", validate=check,
-    )) is False
-
-
-def test_dash_doctype_without_entities_accepted():
-    from core.url_safety import dash_manifest_urls, dash_manifest_urls_allowed
-
-    manifest = (
-        '<!DOCTYPE MPD>'
-        '<MPD><Period><AdaptationSet><Representation>'
-        '<BaseURL>https://cdn.example/media/</BaseURL>'
-        '<SegmentTemplate media="seg.m4s"/>'
-        '</Representation></AdaptationSet></Period></MPD>'
-    )
-    urls = dash_manifest_urls(manifest, "https://cdn.example/video.mpd")
-    assert urls is not None
-    assert "https://cdn.example/media/seg.m4s" in urls
-
-    async def check(url: str) -> bool:
-        return _host_is_public(url)
-
-    assert asyncio.run(dash_manifest_urls_allowed(
-        manifest, "https://cdn.example/video.mpd", validate=check,
-    )) is True
-
-
-@pytest.mark.parametrize("doctype", [
-    '<!DOCTYPE MPD SYSTEM "http://127.0.0.1/evil.dtd">',
-    '<!DOCTYPE MPD PUBLIC "-//evil//DTD//EN" "http://127.0.0.1/evil.dtd">',
-    '<!DOCTYPE MPD [<!ENTITY xxe SYSTEM "http://127.0.0.1/xxe.txt">]>',
-])
-def test_dash_external_dtd_or_entity_rejected(doctype):
-    from core.url_safety import dash_manifest_urls, dash_manifest_urls_allowed
-
-    manifest = (
-        f'{doctype}'
-        '<MPD><Period><AdaptationSet><Representation>'
-        '<SegmentTemplate media="seg.m4s"/>'
-        '</Representation></AdaptationSet></Period></MPD>'
-    )
-    assert dash_manifest_urls(manifest, "https://cdn.example/video.mpd") is None
-
-    async def check(url: str) -> bool:
-        return _host_is_public(url)
-
-    assert asyncio.run(dash_manifest_urls_allowed(
-        manifest, "https://cdn.example/video.mpd", validate=check,
-    )) is False
-
-
-@pytest.mark.parametrize("doctype,media", [
-    ('<!DOCTYPE MPD SYSTEM "http://127.0.0.1/evil.dtd">', "seg.m4s"),
-    ('<!DOCTYPE MPD PUBLIC "-//evil//DTD//EN" "http://127.0.0.1/evil.dtd">', "seg.m4s"),
-    ('<!DOCTYPE MPD [<!ENTITY u "http://127.0.0.1/seg.m4s">]>', "&u;"),
-])
-def test_dash_external_dtd_or_entity_rejected_after_large_prefix(doctype, media):
-    from core.url_safety import dash_manifest_urls, dash_manifest_urls_allowed
-
-    padding = "<!-- " + ("A" * 65536) + " -->"
-    manifest = (
-        f'{padding}{doctype}'
-        '<MPD><Period><AdaptationSet><Representation>'
-        f'<SegmentTemplate media="{media}"/>'
-        '</Representation></AdaptationSet></Period></MPD>'
-    )
-    assert dash_manifest_urls(manifest, "https://cdn.example/video.mpd") is None
-
-    async def check(url: str) -> bool:
-        return _host_is_public(url)
-
-    assert asyncio.run(dash_manifest_urls_allowed(
-        manifest, "https://cdn.example/video.mpd", validate=check,
-    )) is False
-
-
-def test_dash_nested_baseurls_exponential_fails_closed():
-    from core.url_safety import dash_manifest_urls, dash_manifest_urls_allowed
-
-    # 18 nested levels with two BaseURLs each would multiply into 2^18 bases and
-    # hundreds of thousands of URLs; must fail closed quickly instead.
+def _dash_mpd_bodies():
     depth = 18
-    opening = "<MPD>"
+    exponential = "<MPD>"
     for i in range(depth):
-        opening += f"<Period><BaseURL>a{i}/</BaseURL><BaseURL>b{i}/</BaseURL>"
-    manifest = opening + '<SegmentTemplate media="seg.m4s"/>' + "</Period>" * depth + "</MPD>"
-    assert len(manifest) < 4000
+        exponential += f"<Period><BaseURL>a{i}/</BaseURL><BaseURL>b{i}/</BaseURL>"
+    exponential += '<SegmentTemplate media="seg.m4s"/>' + "</Period>" * depth + "</MPD>"
+    deep = "<MPD>" + "<Period>" * 3500 + "</Period>" * 3500 + "</MPD>"
+    padding = "<!-- " + ("A" * 65536) + " -->"
+    return [
+        ("xml-default-ns", '<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"></MPD>'),
+        ("xml-declaration", '<?xml version="1.0"?><MPD></MPD>'),
+        ("xml-prefixed-root", '<d:MPD xmlns:d="urn:mpeg:dash:schema:mpd:2011"></d:MPD>'),
+        ("xml-comment-before-root", '<!-- c --><MPD></MPD>'),
+        ("lowercase-dash-profile", '<mpd profiles="urn:mpeg:dash:profile:isoff-live:2011"></mpd>'),
+        ("mixed-case-root", '<MpD></MpD>'),
+        ("dash-profile-mention", '<foo>dash:profile</foo>'),
+        ("malformed-upper", '<MPD><Period>'),
+        ("malformed-lower", '<mpd><Period>'),
+        (
+            "external-dtd-system",
+            '<!DOCTYPE MPD SYSTEM "http://127.0.0.1/evil.dtd">'
+            '<MPD><Period><AdaptationSet><Representation>'
+            '<SegmentTemplate media="seg.m4s"/>'
+            '</Representation></AdaptationSet></Period></MPD>',
+        ),
+        (
+            "external-dtd-public",
+            '<!DOCTYPE MPD PUBLIC "-//evil//DTD//EN" "http://127.0.0.1/evil.dtd">'
+            '<MPD><Period><AdaptationSet><Representation>'
+            '<SegmentTemplate media="seg.m4s"/>'
+            '</Representation></AdaptationSet></Period></MPD>',
+        ),
+        (
+            "entity-declaration",
+            '<!DOCTYPE MPD [<!ENTITY u "http://127.0.0.1/seg.m4s">]>'
+            '<MPD><Period><AdaptationSet><Representation>'
+            '<SegmentTemplate media="&u;"/>'
+            '</Representation></AdaptationSet></Period></MPD>',
+        ),
+        (
+            "external-dtd-after-large-prefix",
+            padding + '<!DOCTYPE MPD SYSTEM "http://127.0.0.1/evil.dtd">'
+            '<MPD><Period><AdaptationSet><Representation>'
+            '<SegmentTemplate media="seg.m4s"/>'
+            '</Representation></AdaptationSet></Period></MPD>',
+        ),
+        (
+            "prefixed-private-baseurl",
+            '<d:MPD xmlns:d="urn:mpeg:dash:schema:mpd:2011">'
+            '<d:Period><d:AdaptationSet><d:Representation>'
+            '<d:BaseURL>http://127.0.0.1/</d:BaseURL>'
+            '</d:Representation></d:AdaptationSet></d:Period></d:MPD>',
+        ),
+        (
+            "xlink-href-private",
+            '<MPD xmlns:xlink="http://www.w3.org/1999/xlink"><Period '
+            'xlink:href="http://127.0.0.1/period.xml" xlink:actuate="onLoad"/>'
+            '</MPD>',
+        ),
+        (
+            "extm3u-comment-private-baseurl",
+            '<!-- #EXTM3U --><MPD><Period><AdaptationSet><Representation>'
+            '<BaseURL>http://127.0.0.1:9/x/</BaseURL>'
+            '</Representation></AdaptationSet></Period></MPD>',
+        ),
+        (
+            "nested-relative-baseurl",
+            '<MPD><BaseURL>https://cdn2.example/x/</BaseURL>'
+            '<Period><BaseURL>p/</BaseURL><AdaptationSet><BaseURL>a/</BaseURL>'
+            '<Representation><BaseURL>r/</BaseURL>'
+            '<SegmentTemplate media="seg-$Number$.m4s" initialization="init.mp4"/>'
+            '</Representation></AdaptationSet></Period></MPD>',
+        ),
+        (
+            "doctype-without-entities",
+            '<!DOCTYPE MPD>'
+            '<MPD><Period><AdaptationSet><Representation>'
+            '<BaseURL>https://cdn.example/media/</BaseURL>'
+            '<SegmentTemplate media="seg.m4s"/>'
+            '</Representation></AdaptationSet></Period></MPD>',
+        ),
+        ("nested-baseurls-exponential", exponential),
+        ("deeply-nested-manifest", deep),
+    ]
 
-    start = time.monotonic()
-    urls = dash_manifest_urls(manifest, "https://cdn.example/video.mpd")
-    elapsed = time.monotonic() - start
-    assert urls is None
-    assert elapsed < 2.0
 
-    async def check(url: str) -> bool:
-        return _host_is_public(url)
-
-    assert asyncio.run(dash_manifest_urls_allowed(
-        manifest, "https://cdn.example/video.mpd", validate=check,
-    )) is False
-
-
-def test_dash_nested_baseurls_deduplicated():
-    from core.url_safety import dash_manifest_urls
-
-    manifest = (
-        '<MPD><BaseURL>https://cdn.example/x/</BaseURL>'
-        '<BaseURL>https://cdn.example/x/</BaseURL>'
-        '<BaseURL>https://cdn.example/x/</BaseURL>'
-        '<Period><BaseURL>p/</BaseURL><BaseURL>p/</BaseURL>'
-        '<SegmentTemplate media="seg.m4s"/></Period></MPD>'
-    )
-    urls = dash_manifest_urls(manifest, "https://cdn.example/video.mpd")
-    assert urls is not None
-    assert len(urls) == len(set(urls))
-    assert "https://cdn.example/x/p/seg.m4s" in urls
-
-
-def test_dash_deeply_nested_manifest_fails_closed():
-    from core.url_safety import dash_manifest_urls, dash_manifest_urls_allowed
-
-    depth = 3500
-    manifest = "<MPD>" + "<Period>" * depth + "</Period>" * depth + "</MPD>"
-    urls = dash_manifest_urls(manifest, "https://cdn.example/video.mpd")
-    assert urls is None
-
-    async def check(url: str) -> bool:
-        return _host_is_public(url)
-
-    assert asyncio.run(dash_manifest_urls_allowed(
-        manifest, "https://cdn.example/video.mpd", validate=check,
-    )) is False
-
-
-def test_posts_malformed_dash_mpd_rejected_before_ffmpeg(monkeypatch, tmp_path):
-    from core import posts
-
-    async def fake_safe(u: str) -> bool:
-        return _host_is_public(u)
-
-    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
-    session = _FollowingSession(
-        {}, lambda _url: _Resp(200, body=b"<MPD><Period>", content_type="application/dash+xml"),
-    )
-    conn = SimpleNamespace(session=session, headers={})
-    ffmpeg_calls = []
-    monkeypatch.setattr(posts, "_run_ffmpeg_hls", _fake_ffmpeg_writes_mp4(ffmpeg_calls))
-    ok = asyncio.run(posts._download_video(
-        conn, "https://cdn.example/video.mpd", tmp_path / "v.mp4", "ffmpeg", "",
-    ))
-    assert ok is False
-    assert ffmpeg_calls == []
-
-
-@pytest.mark.parametrize("_name,url,manifest", _DASH_PRIVATE_MANIFESTS)
-def test_posts_dash_rejects_private_urls_before_ffmpeg(monkeypatch, tmp_path, _name, url, manifest):
+@pytest.mark.parametrize("_name,url,manifest", _DASH_REJECT_CASES)
+def test_posts_rejects_dash_urls_before_network_or_ffmpeg(monkeypatch, tmp_path, _name, url, manifest):
     from core import posts
 
     async def fake_safe(u: str) -> bool:
@@ -1044,35 +845,18 @@ def test_posts_dash_rejects_private_urls_before_ffmpeg(monkeypatch, tmp_path, _n
         conn, url, tmp_path / "v.mp4", "ffmpeg", "",
     ))
     assert ok is False
+    assert session.calls == []
     assert ffmpeg_calls == []
     assert not (tmp_path / "v.mp4").exists()
 
 
-@pytest.mark.parametrize("url,manifest", [
-    (
-        "https://cdn.example/video.mpd",
-        b'<MPD><Period><AdaptationSet><Representation>'
-        b'<BaseURL>https://cdn2.example/media/</BaseURL>'
-        b'<SegmentTemplate media="seg-$Number$.m4s" initialization="init.mp4"/>'
-        b'</Representation></AdaptationSet></Period></MPD>',
-    ),
-    (
-        "https://cdn.example/video.mpd",
-        b'<MPD><Period><AdaptationSet><Representation>'
-        b'<SegmentList><Initialization sourceURL="https://cdn.example/init.mp4"/>'
-        b'<SegmentURL media="seg.m4s"/></SegmentList>'
-        b'</Representation></AdaptationSet></Period></MPD>',
-    ),
-    (
-        "https://cdn.example/stream",
-        b'<?xml version="1.0" encoding="UTF-8"?>'
-        b'<MPD><Period><AdaptationSet><Representation>'
-        b'<BaseURL>https://cdn.example/media/</BaseURL>'
-        b'<SegmentTemplate media="chunk.m4s"/>'
-        b'</Representation></AdaptationSet></Period></MPD>',
-    ),
+@pytest.mark.parametrize("url", [
+    "https://cdn.example/video.MPD",
+    "https://cdn.example/video.mpd?token=1",
+    "https://cdn.example/a/b/video.mpd?token=1&x=2",
+    "https://cdn.example/video.MPD?token=abc",
 ])
-def test_posts_legit_dash_manifest_allowed(monkeypatch, tmp_path, url, manifest):
+def test_posts_rejects_dash_mpd_extension_variants_before_network_or_ffmpeg(monkeypatch, tmp_path, url):
     from core import posts
 
     async def fake_safe(u: str) -> bool:
@@ -1080,7 +864,7 @@ def test_posts_legit_dash_manifest_allowed(monkeypatch, tmp_path, url, manifest)
 
     monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
     session = _FollowingSession(
-        {}, lambda _url: _Resp(200, body=manifest, content_type="application/dash+xml"),
+        {}, lambda _url: _Resp(200, body=b"<MPD></MPD>", content_type="application/dash+xml"),
     )
     conn = SimpleNamespace(session=session, headers={})
     ffmpeg_calls = []
@@ -1088,9 +872,121 @@ def test_posts_legit_dash_manifest_allowed(monkeypatch, tmp_path, url, manifest)
     ok = asyncio.run(posts._download_video(
         conn, url, tmp_path / "v.mp4", "ffmpeg", "",
     ))
+    assert ok is False
+    assert session.calls == []
+    assert ffmpeg_calls == []
+    assert not (tmp_path / "v.mp4").exists()
+
+
+@pytest.mark.parametrize("url", [
+    "https://cdn.example/media/12345",
+    "https://cdn.example/media/",
+    "https://cdn.example/page.html",
+    "https://cdn.example/manifest.xml",
+    "https://cdn.example/info.json",
+    "https://cdn.example/live.ts",
+    "https://cdn.example/seg.m4s",
+    "https://cdn.example/video.webm",
+])
+def test_posts_rejects_unknown_extension_before_network_or_ffmpeg(monkeypatch, tmp_path, url):
+    from core import posts
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    session = _FollowingSession(
+        {}, lambda _url: _Resp(200, body=b"<MPD></MPD>", content_type="application/dash+xml"),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    ffmpeg_calls = []
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", _fake_ffmpeg_writes_mp4(ffmpeg_calls))
+    ok = asyncio.run(posts._download_video(
+        conn, url, tmp_path / "v.mp4", "ffmpeg", "",
+    ))
+    assert ok is False
+    assert session.calls == []
+    assert ffmpeg_calls == []
+
+
+@pytest.mark.parametrize("_name,manifest", _dash_mpd_bodies())
+def test_posts_rejects_mpd_body_at_hls_url_before_ffmpeg(monkeypatch, tmp_path, _name, manifest):
+    from core import posts
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    session = _FollowingSession(
+        {}, lambda _url: _Resp(200, body=manifest.encode("utf-8"), content_type="text/plain"),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    ffmpeg_calls = []
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", _fake_ffmpeg_writes_mp4(ffmpeg_calls))
+    ok = asyncio.run(posts._download_video(
+        conn, "https://cdn.example/live.m3u8", tmp_path / "v.mp4", "ffmpeg", "",
+    ))
+    assert ok is False
+    assert session.calls == ["https://cdn.example/live.m3u8"]
+    assert ffmpeg_calls == []
+    assert not (tmp_path / "v.mp4").exists()
+
+
+@pytest.mark.parametrize("url", [
+    "https://cdn.example/video.mp4",
+    "https://cdn.example/video.m4v",
+    "https://cdn.example/video.mov",
+    "https://cdn.example/video.MP4?token=1",
+])
+def test_posts_direct_video_downloads_without_ffmpeg(monkeypatch, tmp_path, url):
+    from core import posts
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    monkeypatch.setattr(posts.profiles, "safe_remote_url", fake_safe)
+    session = _FollowingSession(
+        {}, lambda _url: _Resp(200, body=_MP4, content_type="video/mp4"),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    ffmpeg_calls = []
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", _fake_ffmpeg_writes_mp4(ffmpeg_calls))
+    target = tmp_path / "v.mp4"
+    ok = asyncio.run(posts._download_video(
+        conn, url, target, "ffmpeg", "",
+    ))
     assert ok is True
-    assert ffmpeg_calls == [url]
-    assert (tmp_path / "v.mp4").exists()
+    assert target.exists()
+    assert session.calls == [url]
+    assert ffmpeg_calls == []
+
+
+def test_posts_direct_video_fallback_rejects_mpd_body_before_ffmpeg(monkeypatch, tmp_path):
+    from core import posts
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    monkeypatch.setattr(posts.profiles, "safe_remote_url", fake_safe)
+    body = (
+        b'<MPD><Period><AdaptationSet><Representation>'
+        b'<BaseURL>http://127.0.0.1/</BaseURL>'
+        b'</Representation></AdaptationSet></Period></MPD>'
+    )
+    session = _FollowingSession(
+        {}, lambda _url: _Resp(200, body=body, content_type="video/mp4"),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    ffmpeg_calls = []
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", _fake_ffmpeg_writes_mp4(ffmpeg_calls))
+    ok = asyncio.run(posts._download_video(
+        conn, "https://cdn.example/video.mp4", tmp_path / "v.mp4", "ffmpeg", "",
+    ))
+    assert ok is False
+    assert ffmpeg_calls == []
+    assert not (tmp_path / "v.mp4").exists()
 
 
 def test_posts_legit_hls_allowed(monkeypatch, tmp_path):
@@ -1143,6 +1039,57 @@ def test_posts_hls_video_rejects_private_segment_before_ffmpeg(monkeypatch, tmp_
     ))
     assert ok is False
     assert ffmpeg_calls == []
+
+
+@pytest.mark.parametrize("text", [
+    (
+        '<MPD><Period><AdaptationSet><Representation>'
+        '<BaseURL>http://127.0.0.1/</BaseURL>'
+        '</Representation></AdaptationSet></Period></MPD>'
+    ),
+    (
+        '<!-- #EXTM3U --><MPD><Period><AdaptationSet><Representation>'
+        '<BaseURL>http://127.0.0.1/</BaseURL>'
+        '</Representation></AdaptationSet></Period></MPD>'
+    ),
+    "<html><body>error</body></html>",
+])
+def test_amateurtv_record_hls_rejects_non_hls_or_mpd_before_ffmpeg(monkeypatch, tmp_path, text):
+    import platforms.amateurtv as amateurtv_module
+    from platforms.amateurtv import AmateurTVPlatform
+
+    platform = AmateurTVPlatform(None, {"ffmpeg_path": "ffmpeg"})
+
+    async def fake_fetch(_url: str) -> str:
+        return text
+
+    monkeypatch.setattr(platform, "_fetch_text", fake_fetch)
+    spawned = []
+
+    async def fake_exec(*args, **kwargs):
+        spawned.append(args)
+        raise AssertionError("ffmpeg no debería arrancar con un cuerpo que no es HLS")
+
+    monkeypatch.setattr(amateurtv_module.asyncio, "create_subprocess_exec", fake_exec)
+    asyncio.run(platform._record_hls("https://cdn.example/live.m3u8", tmp_path, None))
+    assert spawned == []
+
+
+def test_amateurtv_probe_rejects_mpd_body():
+    from platforms.amateurtv import AmateurTVPlatform
+
+    platform = AmateurTVPlatform(None, {})
+    body = (
+        '<!-- #EXTM3U --><MPD><Period><AdaptationSet><Representation>'
+        '<BaseURL>http://127.0.0.1/</BaseURL>'
+        '</Representation></AdaptationSet></Period></MPD>'
+    )
+
+    async def fake_fetch(_url: str) -> str:
+        return body
+
+    platform._fetch_text = fake_fetch
+    assert asyncio.run(platform._probe_encrypted("https://cdn.example/live.m3u8")) is None
 
 
 def test_diagnostics_redacts_path_lists(tmp_path, monkeypatch):

@@ -39,6 +39,16 @@ EASY_SCHEME = "easystream://"
 ENCRYPTION_CACHE_TTL = 60.0
 VIEWER_CACHE_TTL = 60.0
 VIEWER_FIELDS = ("num_viewers", "viewers", "viewersCount", "viewerCount", "viewer_count")
+_MPD_TAG_RE = re.compile(r"<(?:[A-Za-z_][\w.-]*:)?mpd(?=[\s/>])", re.IGNORECASE)
+
+
+def _is_hls_playlist(text: str) -> bool:
+    """True si el cuerpo es una lista HLS y no un manifiesto DASH (MPD)."""
+    raw = str(text or "")
+    lower = raw.lower()
+    if "#EXTM3U" not in raw or "dash:profile" in lower or "dash+xml" in lower:
+        return False
+    return not _MPD_TAG_RE.search(raw)
 
 
 def _retry_delay(idle_rounds: int) -> float:
@@ -317,6 +327,10 @@ class AmateurTVPlatform(BasePlatform):
             return
         if text is None:
             print(i18n.tr("[!] {name}: no se pudo leer la lista HLS para validarla; no se graba",
+                          name=self.name))
+            return
+        if not _is_hls_playlist(text):
+            print(i18n.tr("[!] {name}: la lista no es HLS válida o es un manifiesto DASH; no se graba",
                           name=self.name))
             return
         if not await hls_playlist_urls_allowed(text, stream_url, validate=safe_remote_url):
@@ -724,6 +738,8 @@ class AmateurTVPlatform(BasePlatform):
     async def _probe_encrypted(self, playlist_url: str) -> bool | None:
         text = await self._fetch_text(playlist_url)
         if text is None:
+            return None
+        if not _is_hls_playlist(text):
             return None
 
         def has_key(t: str) -> bool:

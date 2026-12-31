@@ -26,8 +26,7 @@ from urllib.parse import quote, urlparse
 from core import filenames, i18n, models_store, profiles
 from core.atomic_io import replace_with_retry
 from core.url_safety import (
-    UnsafeRemoteUrl, dash_manifest_urls_allowed, hls_playlist_urls_allowed,
-    looks_like_dash_manifest, safe_aiohttp_get, safe_remote_url,
+    UnsafeRemoteUrl, hls_playlist_urls_allowed, safe_aiohttp_get, safe_remote_url,
 )
 from platforms.base import RateLimited, _HostThrottle
 from core.names import safe_component
@@ -330,16 +329,28 @@ def _run_ffmpeg_hls(ffmpeg_bin: str, url: str, tmp: Path, referer: str) -> bool:
         return False
 
 
-async def _validate_media_manifest(conn, url: str) -> bool:
-    """Valida el manifiesto antes de pasarlo a ffmpeg según su contenido real.
+_MPD_TAG_RE = re.compile(r"<(?:[A-Za-z_][\w.-]*:)?mpd(?=[\s/>])", re.IGNORECASE)
 
-    HLS (m3u8) y DASH (mpd) se validan por separado: HLS revisa segmentos, variantes y
-    URI= de claves/mapas; DASH revisa `<BaseURL>` y los atributos media/initialization/
-    sourceURL de SegmentTemplate/SegmentList/SegmentURL. La extensión de la URL no decide
-    el tipo: un cuerpo MPD servido desde una URL sin `.mpd` también se valida como DASH.
-    DASH tiene prioridad: un MPD que mencione `#EXTM3U` en un comentario se parsea como
-    DASH por ffmpeg y no debe validarse solo como HLS.
-    Cualquier otro cuerpo se deja pasar (descarga directa de vídeo).
+
+def _looks_like_mpd(text: str) -> bool:
+    """True si el cuerpo parece un manifiesto DASH (MPD), para rechazarlo sin parsearlo."""
+    raw = str(text or "")
+    lower = raw.lower()
+    if "dash:profile" in lower or "dash+xml" in lower:
+        return True
+    stripped = raw.lstrip("\ufeff \t\r\n")
+    if not stripped.startswith("<"):
+        return False
+    return bool(_MPD_TAG_RE.search(raw)) or "<mpd" in lower
+
+
+async def _validate_media_manifest(conn, url: str) -> bool:
+    """Valida una lista HLS antes de pasarla a ffmpeg y rechaza cualquier DASH.
+
+    Las descargas de publicaciones ya no aceptan DASH: un cuerpo MPD (aunque venga desde
+    una URL `.m3u8` o `.mp4`) se descarta antes de invocar ffmpeg. Para HLS se revisan
+    segmentos, variantes y URI= de claves/mapas. Cualquier otro cuerpo se deja pasar
+    (respuesta de vídeo directa).
     """
     try:
         async with safe_aiohttp_get(
@@ -348,11 +359,12 @@ async def _validate_media_manifest(conn, url: str) -> bool:
         ) as resp:
             if resp.status != 200:
                 return False
+            ctype = str((getattr(resp, "headers", None) or {}).get("Content-Type") or "").lower()
             text = await resp.text()
     except Exception:
         return False
-    if looks_like_dash_manifest(text):
-        return await dash_manifest_urls_allowed(text, url, validate=safe_remote_url)
+    if "dash+xml" in ctype or _looks_like_mpd(text):
+        return False
     if "#EXTM3U" in text:
         return await hls_playlist_urls_allowed(text, url, validate=safe_remote_url)
     return True  # no es un manifiesto (respuesta de vídeo directa)
@@ -367,10 +379,16 @@ async def _download_video(
 ) -> bool:
     if not _http_url(url) or not await safe_remote_url(url):
         return False
+    path_only = url.split("?", 1)[0].split("#", 1)[0].lower()
+    # Decisión conservadora: solo vídeo directo y HLS. Cualquier .mpd u otra extensión
+    # (incluida URL sin extensión) se rechaza antes de abrir la URL o llamar a ffmpeg.
+    is_hls = path_only.endswith(".m3u8")
+    is_direct_video = path_only.endswith((".mp4", ".m4v", ".mov"))
+    if not (is_hls or is_direct_video):
+        return False
     tmp = target.with_name(target.stem + ".part" + target.suffix)
     try:
-        path_only = url.split("?", 1)[0].lower()
-        if path_only.endswith((".m3u8", ".mpd")) or not path_only.endswith((".mp4", ".m4v", ".mov")):
+        if is_hls:
             if not await _validate_media_manifest(conn, url):
                 return False
             ok = await asyncio.to_thread(_run_ffmpeg_hls, ffmpeg_bin, url, tmp, referer) if ffmpeg_bin else False
