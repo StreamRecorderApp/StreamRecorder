@@ -424,7 +424,7 @@ async def _json_get(conn, url: str, headers: dict) -> Any:
     except RateLimited:
         raise
     except UnsafeRemoteUrl:
-        return None
+        raise
     except Exception:
         status = None
     if status in (None, 403, 503):
@@ -513,6 +513,17 @@ async def _stripchat_json(conn, url: str, referer: str) -> Any:
 
 
 async def _fetch_stripchat(conn, username: str) -> dict[str, Any]:
+    try:
+        return await _fetch_stripchat_data(conn, username)
+    except UnsafeRemoteUrl:
+        return {
+            "ok": False,
+            "security_blocked": True,
+            "msg": i18n.tr("Stripchat bloqueó una redirección por seguridad."),
+        }
+
+
+async def _fetch_stripchat_data(conn, username: str) -> dict[str, Any]:
     base = "https://es.stripchat.com"
     referer = f"{base}/{quote(username)}"
     info = await _stripchat_json(conn, f"{base}/api/front/users/user-ids/{quote(username)}", referer)

@@ -57,16 +57,25 @@ def test_model_view_lightbox_ignores_handled_events_and_open_dialogs():
     match = re.search(r"<svelte:window\s+onkeydown=\{(.*?)\}\s*/>", text, re.S)
     assert match, "ModelView must keep its window keydown handler"
     handler = match.group(1)
-    assert "defaultPrevented" in handler, "ModelView lightbox must ignore handled key events"
-    assert "app.confirm" in handler, "ModelView lightbox must not act while a confirm dialog is open"
-    assert "app.popup" in handler, "ModelView lightbox must not act while a popup menu is open"
-    lines = handler.splitlines()
-    guard_line = next(i for i, line in enumerate(lines) if "defaultPrevented" in line)
-    confirm_line = next(i for i, line in enumerate(lines) if "app.confirm" in line)
-    popup_line = next(i for i, line in enumerate(lines) if "app.popup" in line)
+    lines = [line.strip() for line in handler.splitlines() if line.strip()]
+    handled_line = next(
+        (i for i, line in enumerate(lines) if "ev.defaultPrevented" in line), None
+    )
+    assert handled_line is not None, "ModelView lightbox must ignore handled key events"
+    assert re.search(r"if\s*\(\s*ev\.defaultPrevented\s*\)\s*return\s*;", lines[handled_line])
+    guard_line = next(
+        (i for i, line in enumerate(lines) if "!mediaOpen" in line and "app.confirm" in line),
+        None,
+    )
+    assert guard_line is not None, "ModelView lightbox must keep its guard before acting"
+    guard = lines[guard_line]
+    for condition in ("!mediaOpen", "app.confirm", "app.popup", "app.palette", "ev.isComposing"):
+        assert condition in guard, f"ModelView lightbox guard must include {condition}"
+    assert "return" in guard, "ModelView lightbox guard must exit the handler"
     escape_line = next(i for i, line in enumerate(lines) if '"Escape"' in line)
-    assert guard_line < escape_line
-    assert confirm_line < escape_line
-    assert popup_line < escape_line
-    assert "mediaOpen = null" in handler
-    assert "stepMedia(-1)" in handler and "stepMedia(1)" in handler
+    arrow_left_line = next(i for i, line in enumerate(lines) if '"ArrowLeft"' in line)
+    arrow_right_line = next(i for i, line in enumerate(lines) if '"ArrowRight"' in line)
+    assert handled_line < guard_line < escape_line < arrow_left_line < arrow_right_line
+    assert re.search(r'if\s*\(\s*ev\.key === "Escape"\s*\)\s*mediaOpen = null', lines[escape_line])
+    assert "stepMedia(-1)" in lines[arrow_left_line]
+    assert "stepMedia(1)" in lines[arrow_right_line]

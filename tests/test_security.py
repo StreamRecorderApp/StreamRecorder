@@ -1170,6 +1170,7 @@ def test_api_get_json_follows_public_redirect(monkeypatch):
 
 def test_posts_json_get_blocks_redirect_to_private(monkeypatch):
     from core import posts
+    from core.url_safety import UnsafeRemoteUrl
 
     _patch_public_safe(monkeypatch, posts)
     session = _FollowingSession(
@@ -1177,8 +1178,27 @@ def test_posts_json_get_blocks_redirect_to_private(monkeypatch):
         lambda _url: _Resp(200, body=b'{"ok":true}', content_type="application/json"),
     )
     conn = SimpleNamespace(session=session, headers={})
-    assert asyncio.run(posts._json_get(conn, "https://api.example/api/x", {})) is None
+    with pytest.raises(UnsafeRemoteUrl):
+        asyncio.run(posts._json_get(conn, "https://api.example/api/x", {}))
     assert session.calls == ["https://api.example/api/x"]
+
+
+def test_posts_stripchat_blocked_redirect_reports_security_error(monkeypatch):
+    from core import posts
+
+    _patch_public_safe(monkeypatch, posts)
+    _patch_no_throttle_wait(monkeypatch, posts)
+    session = _FollowingSession(
+        {"https://es.stripchat.com/api/front/users/user-ids/Modelo": "http://127.0.0.1/secret"},
+        lambda _url: _Resp(200, body=b'{"id":7}', content_type="application/json"),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    res = asyncio.run(posts._fetch_stripchat(conn, "Modelo"))
+    assert res["ok"] is False
+    assert res.get("security_blocked") is True
+    assert "no encontró a esa modelo" not in res["msg"]
+    assert "seguridad" in res["msg"].lower()
+    assert session.calls == ["https://es.stripchat.com/api/front/users/user-ids/Modelo"]
 
 
 def test_posts_json_get_follows_public_redirect(monkeypatch):
