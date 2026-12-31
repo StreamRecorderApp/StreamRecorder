@@ -3803,3 +3803,43 @@ def test_stop_remux_entry_closes_playlist_server_even_if_cancelled(tmp_path):
         return port
 
     assert _port_is_closed(asyncio.run(run()))
+
+
+def test_local_validated_playlist_rejects_non_ascii_token_path_without_traceback():
+    import contextlib
+    import io
+    import socket
+    from core import url_safety
+
+    async def validate(url: str) -> bool:
+        return _host_is_public(url)
+
+    playlist = "#EXTM3U\n#EXTINF:2,\nhttps://cdn.example/seg.ts\n"
+    with url_safety.local_validated_playlist_url(
+        {"/playlist.m3u8": playlist}, validate=validate,
+    ) as local_url:
+        port = urlsplit(local_url).port
+        captured = io.StringIO()
+        with contextlib.redirect_stderr(captured):
+            for target in (
+                b"/\xc3\xa9/playlist.m3u8",
+                b"/\xff/playlist.m3u8",
+                b"/t\xc3\xb6ken/playlist.m3u8",
+            ):
+                with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+                    sock.sendall(
+                        b"GET " + target + b" HTTP/1.1\r\n"
+                        b"Host: 127.0.0.1\r\nConnection: close\r\n\r\n"
+                    )
+                    response = b""
+                    while True:
+                        chunk = sock.recv(65536)
+                        if not chunk:
+                            break
+                        response += chunk
+                status_line = response.split(b"\r\n", 1)[0]
+                assert b" 404 " in status_line
+                assert b"#EXTM3U" not in response
+            with urlopen(local_url, timeout=5) as resp:
+                assert "#EXTM3U" in resp.read().decode("utf-8")
+        assert captured.getvalue() == ""

@@ -734,6 +734,7 @@ def local_validated_playlist_url(
     media_index: dict[str, int] = {}
     # Token aleatorio por descarga, ligado a todas las rutas que se entregan a ffmpeg.
     token = secrets.token_urlsafe(32)
+    token_bytes = token.encode("utf-8")
 
     def _register(remote_url: str) -> str:
         idx = media_index.get(remote_url)
@@ -859,15 +860,21 @@ def local_validated_playlist_url(
                         if chunk:
                             self.wfile.write(chunk)
 
-        def do_GET(self):
+        def _serve_get(self):
             raw_path = self.path.split("?", 1)[0]
             parts = raw_path.split("/", 2)
-            if (
-                len(parts) != 3
-                or not parts[1]
-                or not hmac.compare_digest(parts[1], token)
-            ):
-                self.send_error(404)
+            if len(parts) != 3 or not parts[1]:
+                self._send_empty(404)
+                return
+            # http.server decodifica self.path como latin-1; comparar en bytes evita el
+            # TypeError de hmac.compare_digest con caracteres no ASCII.
+            try:
+                supplied = parts[1].encode("utf-8")
+            except UnicodeEncodeError:
+                self._send_empty(404)
+                return
+            if not hmac.compare_digest(supplied, token_bytes):
+                self._send_empty(404)
                 return
             path = "/" + parts[2]
             body = bodies.get(path)
@@ -876,6 +883,7 @@ def local_validated_playlist_url(
                 self.send_header("Content-Type", "application/vnd.apple.mpegurl")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
+                self._headers_sent = True
                 self.wfile.write(body)
                 return
             if path.startswith("/media/"):
@@ -883,7 +891,17 @@ def local_validated_playlist_url(
                 if match and int(match.group(1)) < len(media_urls):
                     self._proxy_media(media_urls[int(match.group(1))])
                     return
-            self.send_error(404)
+            self._send_empty(404)
+
+        def do_GET(self):
+            self._headers_sent = False
+            try:
+                self._serve_get()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
+            except Exception:
+                # Peticiones basura nunca dejan tracebacks en stderr: 404 limpio.
+                self._safe_send_empty(404)
 
         def log_message(self, *args):
             pass
