@@ -3,7 +3,7 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
-## Unreleased
+## 0.15.0-beta.12 - 2026-12-31
 
 ### Security
 - Hardening of the validated loopback HLS path: viewer remux playlists and child playlists
@@ -15,7 +15,8 @@ offering an update).
   accepted trade-offs.
 - The loopback HLS server used before ffmpeg now requires a random per-download token in the
   playlist and media paths and rejects requests without it (or with another download's token)
-  with 404. Each download binds its own ephemeral port without address reuse, the server is
+  with 404, including non-ASCII token paths without tracebacks. Each download binds its own
+  ephemeral port without address reuse, the server is
   always closed on exit, error or cancellation, and the viewer remux closes it as soon as its
   ffmpeg process exits instead of waiting for the 600 s reap.
 - Posts manifest and child-playlist downloads now read responses in chunks with a 4 MiB cap,
@@ -31,9 +32,14 @@ offering an update).
   HLS attribute lists (for example duplicate `URI=` attributes) are rejected, and the media
   proxy refuses playlist bodies so ffmpeg never receives unvalidated embedded URLs.
 - HLS master playlists downloaded by posts, AmateurTV and the viewer remux are now resolved and
-  validated in Python before ffmpeg: every variant and `EXT-X-MEDIA` child playlist is checked
-  for public URLs, nested masters are rejected, and ffmpeg only receives validated playlists
+  validated in Python before ffmpeg: the first variant and the default (or first) audio group
+  of `EXT-X-MEDIA` are checked for public URLs, unchosen children are not fetched and cannot
+  reject the master, nested masters are rejected, and ffmpeg only receives validated playlists
   served from a local loopback server, closing an SSRF bypass through nested playlists.
+- HLS playlists downloaded by posts, AmateurTV and the viewer remux now resolve relative URIs
+  (including child playlists) against the final URL after redirects, and the playlist served to
+  ffmpeg is normalized to start exactly with `#EXTM3U` (leading BOM, whitespace and blank
+  lines removed).
 - Posts downloads no longer accept DASH manifests (`.mpd` URLs or MPD responses): only HLS
   playlists (`.m3u8`) and direct video files (`.mp4`/`.m4v`/`.mov`) are downloaded, and any
   other URL (including `.m3u` and extensionless URLs) or MPD body is rejected before calling
@@ -41,12 +47,61 @@ offering an update).
   arbitrary `BaseURL`/segment URLs, so removing DASH support closes that SSRF surface instead
   of relying on a home-grown manifest validator. AmateurTV HLS capture also rejects non-HLS
   or MPD playlist bodies before starting ffmpeg.
+- API, profile, posts, AmateurTV, CamSoda and Stripchat fetchers validate every redirect hop
+  with `safe_remote_url`, and HLS playlists validate embedded URLs (segments, keys, maps,
+  variants, including single-quoted `URI='...'`) against private/loopback destinations.
+  Stripchat now reports a blocked redirect as a security error instead of claiming the model
+  was not found.
+- Discord and Slack webhook tokens in URLs are redacted in logs, diagnostics and webhook
+  error messages.
+- `verify_tauri_signature.py` now verifies the Ed25519 signature over the trusted comment and
+  the artifact content (blake2b-512 prehash or legacy), parses the trusted comment, compares
+  the version exactly, requires the signed artifact and rejects small-order Ed25519 points, so
+  forged signatures or a version prefix can no longer pass.
 
 ### Fixed
 - Library cache migration: cache keys now carry a format version and use normalized absolute
   paths. On the first library prune after updating, legacy duration/junk entries are migrated
   and existing thumbnails/frames are renamed to the new digests instead of being pruned and
   regenerated, leaving no orphan cache entries.
+- Windows signing: the `Firmar Windows` workflow now signs with the release version
+  (`--app-version`) and re-verifies the signature before uploading the installer, the `.sig`
+  and `latest.json`.
+- Library: the junk scan poll now stops on mode changes and unmounts, with its own request
+  sequence so stale responses cannot reopen an orphan interval.
+- Keyboard: Escape in a confirmation dialog no longer reaches Player, LiveViewer or
+  LibraryView, and the ModelView lightbox ignores already-handled events, IME composition and
+  open confirm, palette or popup menus.
+- Library and LiveViewer: compression tracking and viewer playback polls can no longer be
+  recreated after unmount or `closeAll`, closing race conditions with interval leaks.
+- Diagnostics: `/api/diagnostics` redacts path lists and dictionaries, `ConfigManager.reload()`
+  publishes a new complete snapshot atomically, and config reload, model SQLite queries and
+  library `exists`/`stat` checks run off the event loop.
+- Frontend errors: palette commands `focus_clear` and `/api/recover-temp` show the engine-down
+  notice on failure, and `retryEngine` catches restart rejections while a concurrent restart
+  returns a translated `engine.restarting` error.
+- Contrast: BarChart highlight opacity now affects only the background layer (bars and tooltip
+  stay sharp), and the light-theme online pill uses `#0b704d`, reaching AA contrast
+  (4.64:1-5.24:1).
+- Library caches: cache keys normalize paths (relative, symlink/junction, `..`, case/unit),
+  cache pruning is skipped when the library is unavailable, duration cache writes are atomic
+  and keep the dirty flag on failure or concurrent updates, and the binaries cache is updated
+  only after resolution completes.
+- Posts and recording: `sync_model_posts` no longer saves state or updates `last_scan` when a
+  scan is aborted by rate limits or cancellation, and pausing a model while its check is in
+  flight no longer starts a recording.
+- Recording: the EasyStream remux reap only stops a remux when ffmpeg has exited and the feed
+  has finished, so replacing the ffmpeg process on a part change no longer cuts the live
+  remux; normal remux shutdown still closes when ffmpeg dies.
+- CI/packaging: Arch packages are also built for betas with the real release tag (`_tag`) and
+  a dotted `pkgver`; `build_ref` is propagated to the test matrix and release notes checkout;
+  Docker `latest` is only updated from `main`; signing workflows share the
+  `checksums-<tag>` concurrency group.
+- Release tooling/docs: `packaging/macos/build.sh` verifies `+x` in the `.app.tar.gz` updater
+  archive, `preflight_release.py` checks that the English notes cover every CHANGELOG bullet
+  (coverage thresholds 0.6 overall and 0.4 plus 50% of distinctive tokens), signing docs match
+  the real SignPath and macOS workflows, and release tags use no `v` prefix in `build.yml`,
+  preflight and docs.
 
 ## 0.15.0-beta.11 - 2026-12-30
 
