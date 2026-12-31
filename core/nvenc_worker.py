@@ -31,6 +31,35 @@ def output_candidates(output_dir: Path, formatted_name: str) -> list[Path]:
 
 _MEDIA_CHUNK_SUFFIXES = (".ts", ".mp4", ".m4s")
 
+RENDER_ATTEMPTS_FILE = ".render_attempts"
+MAX_RENDER_ATTEMPTS = 3
+
+
+def read_render_attempts(session_dir: Path) -> int:
+    """Intentos de render fallidos del camino normal para una sesión temporal."""
+    try:
+        return max(0, int(
+            (Path(session_dir) / RENDER_ATTEMPTS_FILE).read_text(encoding="utf-8").strip() or 0
+        ))
+    except (OSError, ValueError):
+        return 0
+
+
+def record_failed_render_attempt(session_dir: Path) -> int:
+    """Incrementa el contador tras un render fallido del camino normal.
+
+    Las sesiones con `video/parts.json` conservan su propio tope (`.parts_attempts`).
+    """
+    session_dir = Path(session_dir)
+    if (session_dir / "video" / "parts.json").exists():
+        return 0
+    attempts = read_render_attempts(session_dir) + 1
+    try:
+        (session_dir / RENDER_ATTEMPTS_FILE).write_text(str(attempts), encoding="utf-8")
+    except OSError:
+        pass
+    return attempts
+
 
 def _list_media_chunks(seg_dir: Path) -> list[Path]:
     """Lista ordenada de fragmentos de una carpeta (se ejecuta en un hilo: puede haber miles)."""

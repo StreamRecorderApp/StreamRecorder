@@ -20,7 +20,9 @@ from core.session_manager import SessionManager
 from core import models_store
 from core import i18n
 from core import system_utils, library, log_buffer, favorites, playlists, watched, tags, filenames
-from core.nvenc_worker import CODECS, output_candidates
+from core.nvenc_worker import (
+    CODECS, MAX_RENDER_ATTEMPTS, output_candidates, read_render_attempts,
+)
 from core.fmp4_fix import init_resolution
 
 
@@ -1394,6 +1396,31 @@ def cleanup_partial_renders(session_dir: Path) -> None:
         tmp_file.unlink(missing_ok=True)
 
 
+def _video_session_joinable(v_dir: Path, segs: list[Path]) -> bool:
+    """True si los segmentos se pueden unir: .ts autocontenidos o un inicio fMP4 con `moov`."""
+    if any(f.suffix.lower() == ".ts" for f in segs):
+        return True
+    candidates: list[Path] = []
+    try:
+        for f in v_dir.iterdir():
+            if not f.is_file() or f.suffix.lower() not in _SEGMENT_SUFFIXES:
+                continue
+            if _is_init_segment(f) or (segs and f == segs[0]):
+                candidates.append(f)
+    except OSError:
+        return False
+    for f in candidates:
+        try:
+            if f.stat().st_size <= 0:
+                continue
+            with open(f, "rb") as fh:
+                if b"moov" in fh.read(4096):
+                    return True
+        except OSError:
+            continue
+    return False
+
+
 async def recover_orphan_temp_sessions(
     config_mgr: ConfigManager,
     session_mgr: SessionManager,
@@ -1493,7 +1520,8 @@ async def recover_orphan_temp_sessions(
                 if now - latest_mtime < idle_seconds:
                     continue
 
-                if _session_has_final_output(sdir, output_dir) and not (v_dir / "parts.json").exists():
+                parts_manifest = (v_dir / "parts.json").exists()
+                if _session_has_final_output(sdir, output_dir) and not parts_manifest:
                     # Ya tiene vídeo final: la carpeta temporal solo quedó de un cierre a medias.
                     # Con tramos a medias sí se reintenta: los ya renderizados se saltan solos
                     # (con un máximo de intentos dentro del render).
@@ -1502,6 +1530,21 @@ async def recover_orphan_temp_sessions(
                     print(i18n.tr("[i] Eliminada carpeta temporal ya renderizada: {name}",
                                   name=sdir.name))
                     continue
+
+                if not parts_manifest:
+                    if not await asyncio.to_thread(_video_session_joinable, v_dir, segs):
+                        shutil.rmtree(sdir, ignore_errors=True)
+                        (root / ".thumbs" / f"{sdir.name}.jpg").unlink(missing_ok=True)
+                        print(i18n.tr("[i] Descartada sesión temporal sin inicio de vídeo unible: {name}",
+                                      name=sdir.name))
+                        continue
+                    attempts = await asyncio.to_thread(read_render_attempts, sdir)
+                    if attempts >= MAX_RENDER_ATTEMPTS:
+                        shutil.rmtree(sdir, ignore_errors=True)
+                        (root / ".thumbs" / f"{sdir.name}.jpg").unlink(missing_ok=True)
+                        print(i18n.tr("[i] Descartada sesión temporal tras {n} intento(s) de render fallidos: {name}",
+                                      n=attempts, name=sdir.name))
+                        continue
 
                 cleanup_partial_renders(sdir)
                 await render_queue.put((sdir, sdir.name))

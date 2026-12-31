@@ -54,9 +54,32 @@ class SessionManager:
         if not isinstance(items, list):
             return
         self.render_history.clear()
+        seen = set()
         for item in items[: self.render_history.maxlen or 25]:
-            if isinstance(item, dict):
-                self.render_history.append(item)
+            if not isinstance(item, dict):
+                continue
+            key = (item.get("name"), bool(item.get("ok")))
+            if key in seen:
+                continue
+            seen.add(key)
+            self.render_history.append(item)
+
+    def add_render_entry(self, entry: dict) -> None:
+        """Añade una fila al historial sin repetir sesión y resultado (reemplaza la anterior)."""
+        name = entry.get("name")
+        ok = bool(entry.get("ok"))
+        if name is None:
+            self.render_history.appendleft(entry)
+            return
+        kept = [
+            item for item in self.render_history
+            if not (isinstance(item, dict) and item.get("name") == name
+                    and bool(item.get("ok")) == ok)
+        ]
+        maxlen = self.render_history.maxlen or 25
+        self.render_history.clear()
+        self.render_history.append(entry)
+        self.render_history.extend(kept[: maxlen - 1])
 
     def save_render_history(self, path: Path = HISTORY_FILE) -> None:
         """Guarda el historial para el siguiente arranque (best effort: nunca corta un render)."""

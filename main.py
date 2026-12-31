@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 import aiohttp
 
 from core.config_manager import ConfigManager, proxy_url
-from core.nvenc_worker import NvencWorker
+from core.nvenc_worker import NvencWorker, record_failed_render_attempt
 from core.session_manager import SessionManager
 from core.app_state import AppState, model_key
 from core import models_store
@@ -413,6 +413,8 @@ async def nvenc_consumer(
                     session_mgr.render_progress[name].update(info)
 
             ok = await worker.process_session(session_dir, formatted_name, on_progress=on_progress)
+            if not ok and sdir_path:
+                await asyncio.to_thread(record_failed_render_attempt, sdir_path)
             if session_mgr:
                 info = session_mgr.render_progress.get(formatted_name, {})
                 started = info.get("started_at") or time.time()
@@ -422,7 +424,7 @@ async def nvenc_consumer(
                         lambda: out_path.stat().st_size / 1048576 if ok and out_path.exists() else None)
                 except OSError:
                     size_mb = None
-                session_mgr.render_history.appendleft({
+                session_mgr.add_render_entry({
                     "name": formatted_name,
                     "ok": bool(ok),
                     "video_secs": info.get("total"),
@@ -447,7 +449,7 @@ async def nvenc_consumer(
                     except OSError:
                         extra_mb = None
                     # También salen en «Terminados recientemente»: no basta con el vídeo principal.
-                    session_mgr.render_history.appendleft({
+                    session_mgr.add_render_entry({
                         "name": extra_name, "ok": True, "video_secs": None,
                         "render_secs": 0.0, "finished": time.strftime("%H:%M"),
                         "codec": getattr(worker, "codec", "h264"), "size_mb": extra_mb,
@@ -458,6 +460,8 @@ async def nvenc_consumer(
         except Exception as exc:
             # Un archivo bloqueado o desaparecido no debe matar el puesto de render:
             # la sesión queda en temporal y la recuperación de huérfanos la reintenta.
+            if session_dir:
+                await asyncio.to_thread(record_failed_render_attempt, Path(session_dir))
             print(i18n.tr("[!] Error en el render de {name}: {exc}", name=formatted_name, exc=exc))
         finally:
             if session_mgr:

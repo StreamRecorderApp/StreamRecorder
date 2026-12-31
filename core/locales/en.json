@@ -733,5 +733,7 @@
   "[!] {name}: no se pudo leer la lista HLS para validarla; no se graba": "[!] {name}: couldn't read the HLS playlist to validate it; not recording",
   "[!] {name}: lista HLS con destino no permitido; no se graba": "[!] {name}: HLS playlist with a disallowed destination; not recording",
   "[!] Lista HLS con destino no permitido: {url}": "[!] HLS playlist with a disallowed destination: {url}",
-  "[!] {session}: la lista de {track} contiene una URL no permitida; se corta la captura": "[!] {session}: the {track} playlist contains a disallowed URL; stopping capture"
+  "[!] {session}: la lista de {track} contiene una URL no permitida; se corta la captura": "[!] {session}: the {track} playlist contains a disallowed URL; stopping capture",
+  "[i] Descartada sesión temporal sin inicio de vídeo unible: {name}": "[i] Discarded temporary session with no joinable video init: {name}",
+  "[i] Descartada sesión temporal tras {n} intento(s) de render fallidos: {name}": "[i] Discarded temporary session after {n} failed render attempt(s): {name}"
 }
