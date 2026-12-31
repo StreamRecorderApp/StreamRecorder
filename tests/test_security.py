@@ -714,6 +714,23 @@ _DASH_PRIVATE_MANIFESTS = [
         b'</Representation></AdaptationSet></Period></MPD>',
     ),
     (
+        "mpd-with-extm3u-comment-private-baseurl",
+        "https://cdn.example/video.mpd",
+        b'<!-- #EXTM3U -->'
+        b'<MPD><Period><AdaptationSet><Representation>'
+        b'<BaseURL>http://127.0.0.1:9/x/</BaseURL>'
+        b'</Representation></AdaptationSet></Period></MPD>',
+    ),
+    (
+        "mpd-with-extm3u-comment-private-baseurl-no-extension",
+        "https://cdn.example/media/12345",
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<!-- #EXTM3U -->'
+        b'<MPD><Period><AdaptationSet><Representation>'
+        b'<BaseURL>http://127.0.0.1:9/x/</BaseURL>'
+        b'</Representation></AdaptationSet></Period></MPD>',
+    ),
+    (
         "xlink-href-private-period",
         "https://cdn.example/video.mpd",
         b'<MPD xmlns:xlink="http://www.w3.org/1999/xlink"><Period '

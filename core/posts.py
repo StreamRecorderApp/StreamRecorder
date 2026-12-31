@@ -337,6 +337,8 @@ async def _validate_media_manifest(conn, url: str) -> bool:
     URI= de claves/mapas; DASH revisa `<BaseURL>` y los atributos media/initialization/
     sourceURL de SegmentTemplate/SegmentList/SegmentURL. La extensión de la URL no decide
     el tipo: un cuerpo MPD servido desde una URL sin `.mpd` también se valida como DASH.
+    DASH tiene prioridad: un MPD que mencione `#EXTM3U` en un comentario se parsea como
+    DASH por ffmpeg y no debe validarse solo como HLS.
     Cualquier otro cuerpo se deja pasar (descarga directa de vídeo).
     """
     try:
@@ -349,10 +351,10 @@ async def _validate_media_manifest(conn, url: str) -> bool:
             text = await resp.text()
     except Exception:
         return False
-    if "#EXTM3U" in text:
-        return await hls_playlist_urls_allowed(text, url, validate=safe_remote_url)
     if looks_like_dash_manifest(text):
         return await dash_manifest_urls_allowed(text, url, validate=safe_remote_url)
+    if "#EXTM3U" in text:
+        return await hls_playlist_urls_allowed(text, url, validate=safe_remote_url)
     return True  # no es un manifiesto (respuesta de vídeo directa)
 
 
