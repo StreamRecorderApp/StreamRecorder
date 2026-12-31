@@ -1,6 +1,7 @@
 """Comprobaciones de las defensas añadidas tras la auditoría (rutas, token, limpieza)."""
 import asyncio
 import json
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -938,6 +939,64 @@ def test_dash_external_dtd_or_entity_rejected_after_large_prefix(doctype, media)
         '</Representation></AdaptationSet></Period></MPD>'
     )
     assert dash_manifest_urls(manifest, "https://cdn.example/video.mpd") is None
+
+    async def check(url: str) -> bool:
+        return _host_is_public(url)
+
+    assert asyncio.run(dash_manifest_urls_allowed(
+        manifest, "https://cdn.example/video.mpd", validate=check,
+    )) is False
+
+
+def test_dash_nested_baseurls_exponential_fails_closed():
+    from core.url_safety import dash_manifest_urls, dash_manifest_urls_allowed
+
+    # 18 nested levels with two BaseURLs each would multiply into 2^18 bases and
+    # hundreds of thousands of URLs; must fail closed quickly instead.
+    depth = 18
+    opening = "<MPD>"
+    for i in range(depth):
+        opening += f"<Period><BaseURL>a{i}/</BaseURL><BaseURL>b{i}/</BaseURL>"
+    manifest = opening + '<SegmentTemplate media="seg.m4s"/>' + "</Period>" * depth + "</MPD>"
+    assert len(manifest) < 4000
+
+    start = time.monotonic()
+    urls = dash_manifest_urls(manifest, "https://cdn.example/video.mpd")
+    elapsed = time.monotonic() - start
+    assert urls is None
+    assert elapsed < 2.0
+
+    async def check(url: str) -> bool:
+        return _host_is_public(url)
+
+    assert asyncio.run(dash_manifest_urls_allowed(
+        manifest, "https://cdn.example/video.mpd", validate=check,
+    )) is False
+
+
+def test_dash_nested_baseurls_deduplicated():
+    from core.url_safety import dash_manifest_urls
+
+    manifest = (
+        '<MPD><BaseURL>https://cdn.example/x/</BaseURL>'
+        '<BaseURL>https://cdn.example/x/</BaseURL>'
+        '<BaseURL>https://cdn.example/x/</BaseURL>'
+        '<Period><BaseURL>p/</BaseURL><BaseURL>p/</BaseURL>'
+        '<SegmentTemplate media="seg.m4s"/></Period></MPD>'
+    )
+    urls = dash_manifest_urls(manifest, "https://cdn.example/video.mpd")
+    assert urls is not None
+    assert len(urls) == len(set(urls))
+    assert "https://cdn.example/x/p/seg.m4s" in urls
+
+
+def test_dash_deeply_nested_manifest_fails_closed():
+    from core.url_safety import dash_manifest_urls, dash_manifest_urls_allowed
+
+    depth = 3500
+    manifest = "<MPD>" + "<Period>" * depth + "</Period>" * depth + "</MPD>"
+    urls = dash_manifest_urls(manifest, "https://cdn.example/video.mpd")
+    assert urls is None
 
     async def check(url: str) -> bool:
         return _host_is_public(url)

@@ -243,6 +243,11 @@ async def hls_playlist_urls_allowed(text: str, base_url: str, *, validate=None) 
 _DASH_URL_ATTR_NAMES = frozenset({
     "media", "initialization", "sourceurl", "baseurl", "href",
 })
+# Hard limits against resource exhaustion from hostile MPDs: nested BaseURLs can
+# otherwise multiply the base list exponentially, and deeply nested XML can hit
+# Python's recursion limit. Exceeding either limit fails closed (returns None).
+_DASH_MAX_DEPTH = 64
+_DASH_MAX_URLS = 10_000
 # External DTDs and entity declarations are rejected; a bare <!DOCTYPE> without
 # entities/external subset is harmless and accepted so valid MPDs are not dropped.
 _DASH_EXTERNAL_DTD_RE = re.compile(r"<!DOCTYPE\b[^>\[]*(?:SYSTEM|PUBLIC)\b")
@@ -304,8 +309,10 @@ def dash_manifest_urls(text: str, base_url: str) -> list[str] | None:
     """URLs de un manifiesto DASH: `<BaseURL>`, atributos media/initialization/sourceURL y xlink:href.
 
     Devuelve None si el XML no se puede parsear (se rechaza un MPD mal formado en vez
-    de confiar en que ffmpeg lo interprete) o si declara entidades o un DTD externo.
-    Las relativas se resuelven respetando la jerarquía de `<BaseURL>`
+    de confiar en que ffmpeg lo interprete), si declara entidades o un DTD externo,
+    o si supera los topes anti-DoS: profundidad > 64 elementos o más de 10 000 URLs
+    distintas (se falla cerrado en vez de truncar en silencio). Las relativas se
+    resuelven respetando la jerarquía de `<BaseURL>`
     (MPD -> Period -> AdaptationSet -> Representation -> elementos de segmento).
     """
     raw = str(text or "")
@@ -316,12 +323,28 @@ def dash_manifest_urls(text: str, base_url: str) -> list[str] | None:
         return None  # sin entidades ni DTD externo en un manifiesto externo
     try:
         root = ET.fromstring(raw)
-    except ET.ParseError:
+    except (ET.ParseError, RecursionError):
         return None
     urls: list[str] = []
+    seen_urls: set[str] = set()
 
-    def walk(elem, bases: list[str]) -> None:
+    def add_url(url: str) -> bool:
+        if url in seen_urls:
+            return True
+        if len(seen_urls) >= _DASH_MAX_URLS:
+            return False
+        seen_urls.add(url)
+        urls.append(url)
+        return True
+
+    # Iterative walk (explicit stack) so deeply nested XML cannot raise RecursionError.
+    stack: list[tuple[object, tuple[str, ...], int]] = [(root, (base_url,), 0)]
+    while stack:
+        elem, bases, depth = stack.pop()
+        if depth > _DASH_MAX_DEPTH:
+            return None
         child_bases: list[str] = []
+        seen_child_bases: set[str] = set()
         for child in elem:
             if _dash_local_name(child.tag).lower() != "baseurl":
                 continue
@@ -330,18 +353,22 @@ def dash_manifest_urls(text: str, base_url: str) -> list[str] | None:
                 continue
             for base in bases:
                 resolved = urljoin(base, child_text)
-                urls.append(resolved)
-                child_bases.append(resolved)
+                if not add_url(resolved):
+                    return None
+                if resolved not in seen_child_bases:
+                    seen_child_bases.add(resolved)
+                    child_bases.append(resolved)
         for value in _dash_url_attr_values(elem):
             for base in bases:
-                urls.append(urljoin(base, value))
-        scope_bases = child_bases or bases
-        for child in elem:
-            if _dash_local_name(child.tag).lower() == "baseurl":
-                continue
-            walk(child, scope_bases)
-
-    walk(root, [base_url])
+                if not add_url(urljoin(base, value)):
+                    return None
+        scope_bases = tuple(child_bases) or bases
+        children = [
+            child for child in elem
+            if _dash_local_name(child.tag).lower() != "baseurl"
+        ]
+        for child in reversed(children):
+            stack.append((child, scope_bases, depth + 1))
     return urls
 
 
