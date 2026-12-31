@@ -59,11 +59,14 @@ def test_model_view_lightbox_ignores_handled_events_and_open_dialogs():
     handler = match.group(1)
     assert "defaultPrevented" in handler, "ModelView lightbox must ignore handled key events"
     assert "app.confirm" in handler, "ModelView lightbox must not act while a confirm dialog is open"
+    assert "app.popup" in handler, "ModelView lightbox must not act while a popup menu is open"
     lines = handler.splitlines()
     guard_line = next(i for i, line in enumerate(lines) if "defaultPrevented" in line)
     confirm_line = next(i for i, line in enumerate(lines) if "app.confirm" in line)
+    popup_line = next(i for i, line in enumerate(lines) if "app.popup" in line)
     escape_line = next(i for i, line in enumerate(lines) if '"Escape"' in line)
     assert guard_line < escape_line
     assert confirm_line < escape_line
+    assert popup_line < escape_line
     assert "mediaOpen = null" in handler
     assert "stepMedia(-1)" in handler and "stepMedia(1)" in handler
