@@ -1009,7 +1009,12 @@ class BasePlatform(ABC):
             return None
         rewritten = "\n".join(out) + "\n"
         # Comprobación síncrona de hosts/IP literales antes de servirla a otro proceso.
-        if any(not url_literal_allowed(u) for u in hls_embedded_urls(rewritten, playlist_url)):
+        # hls_embedded_urls falla cerrado (ValueError) ante líneas mal formadas.
+        try:
+            embedded = hls_embedded_urls(rewritten, playlist_url)
+        except ValueError:
+            return None
+        if any(not url_literal_allowed(u) for u in embedded):
             return None
         return rewritten
 

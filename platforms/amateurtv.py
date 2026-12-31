@@ -327,11 +327,16 @@ class AmateurTVPlatform(BasePlatform):
                           name=self.name))
             return
         base_url = getattr(text, "final_url", None) or stream_url
-        playlists = await resolve_validated_hls_playlist(
-            text, base_url,
-            fetch_text=self._fetch_text,
-            validate=safe_remote_url,
-        )
+        try:
+            playlists = await resolve_validated_hls_playlist(
+                text, base_url,
+                fetch_text=self._fetch_text,
+                validate=safe_remote_url,
+            )
+        except ValueError:
+            # `rewrite_hls_playlist_urls` puede rechazar atributos HLS inválidos con
+            # ValueError: se trata como la lista rechazada, sin excepción sin capturar.
+            playlists = None
         if playlists is None:
             print(i18n.tr("[!] {name}: lista HLS con destino no permitido; no se graba",
                           name=self.name))

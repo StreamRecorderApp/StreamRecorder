@@ -35,6 +35,8 @@ from core.encoders import CODECS
 from core.session_manager import SessionManager
 from core.url_safety import (
     FetchedText,
+    MAX_MANIFEST_BYTES,
+    bounded_manifest_bytes,
     hls_playlist_urls_allowed as _hls_playlist_urls_allowed,
     ip_is_global as _ip_is_global,
     is_hls_playlist as _is_hls_playlist_shared,
@@ -362,7 +364,10 @@ async def _fetch_validated_remux_playlist(conn, url: str) -> dict[str, str] | No
     path_only = url.split("?", 1)[0].split("#", 1)[0].lower()
     if not path_only.endswith(".m3u8") and ("mpegurl" in low or "m3u8" in low):
         return None
-    text = bytes(body[: 1 << 20]).decode("utf-8", "replace")
+    raw = bounded_manifest_bytes(body, MAX_MANIFEST_BYTES)
+    if raw is None:
+        return None
+    text = raw.decode("utf-8", "replace")
     if not _is_hls_playlist(text):
         return None
     final_url = getattr(fetch_result, "final_url", None) or url
@@ -384,9 +389,12 @@ async def _fetch_validated_remux_playlist(conn, url: str) -> dict[str, str] | No
         c_low = str(c_ctype or "").lower()
         if "dash+xml" in c_low or "xml" in c_low:
             return None
+        raw_child = bounded_manifest_bytes(c_body, MAX_MANIFEST_BYTES)
+        if raw_child is None:
+            return None
         child_final_url = getattr(child_result, "final_url", None) or child_url
         return FetchedText(
-            bytes(c_body[: 1 << 20]).decode("utf-8", "replace"), child_final_url,
+            raw_child.decode("utf-8", "replace"), child_final_url,
         )
 
     return await _resolve_validated_hls_playlist(

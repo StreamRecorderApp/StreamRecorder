@@ -3843,3 +3843,208 @@ def test_local_validated_playlist_rejects_non_ascii_token_path_without_traceback
             with urlopen(local_url, timeout=5) as resp:
                 assert "#EXTM3U" in resp.read().decode("utf-8")
         assert captured.getvalue() == ""
+
+
+# --- X-04: sugerencias de la revisión W (tope de hijo, fail-closed, AmateurTV, proxy) ---
+
+
+def test_api_remux_child_over_manifest_limit_rejected(monkeypatch):
+    import api
+    from platforms.base import MediaFetchResult
+
+    async def fake_safe(url: str) -> bool:
+        return _host_is_public(url)
+
+    monkeypatch.setattr(api, "_safe_remote_url", fake_safe)
+    monkeypatch.setattr(api, "MAX_MANIFEST_BYTES", 4096)
+    master = (
+        "#EXTM3U\n"
+        "#EXT-X-STREAM-INF:BANDWIDTH=900000\n"
+        "variant.m3u8\n"
+    ).encode("utf-8")
+    child = (
+        b"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nseg.ts\n" + (b"#" * 5000)
+    )
+
+    class Conn:
+        headers = {}
+
+        async def _media_fetch(self, url, headers=None, timeout=20, lane="recording"):
+            body = master if url.endswith("master.m3u8") else child
+            return MediaFetchResult(200, "application/vnd.apple.mpegurl", body, url)
+
+    assert asyncio.run(api._fetch_validated_remux_playlist(
+        Conn(), "https://cdn.example/master.m3u8",
+    )) is None
+
+
+def test_api_remux_playlist_over_manifest_limit_rejected(monkeypatch):
+    import api
+    from platforms.base import MediaFetchResult
+
+    async def fake_safe(url: str) -> bool:
+        return _host_is_public(url)
+
+    monkeypatch.setattr(api, "_safe_remote_url", fake_safe)
+    monkeypatch.setattr(api, "MAX_MANIFEST_BYTES", 512)
+    body = b"#EXTM3U\n#EXT-X-TARGETDURATION:2\n" + (b"#EXTINF:2,\nseg.ts\n" * 100)
+
+    class Conn:
+        headers = {}
+
+        async def _media_fetch(self, url, headers=None, timeout=20, lane="recording"):
+            return MediaFetchResult(200, "application/vnd.apple.mpegurl", body, url)
+
+    assert asyncio.run(api._fetch_validated_remux_playlist(
+        Conn(), "https://cdn.example/live.m3u8",
+    )) is None
+
+
+def test_hls_embedded_urls_and_allowed_fail_closed_on_malformed_ext_x_line():
+    from core import url_safety
+
+    playlist = (
+        "#EXTM3U\n"
+        '#EXT-X-KEY:METHOD=AES-128,URI="https://cdn.example/key.bin\n'
+        "#EXTINF:2,\nseg.ts\n"
+    )
+    with pytest.raises(ValueError):
+        url_safety.hls_embedded_urls(playlist, "https://cdn.example/live.m3u8")
+
+    async def allow_all(_url: str) -> bool:
+        return True
+
+    assert not asyncio.run(url_safety.hls_playlist_urls_allowed(
+        playlist, "https://cdn.example/live.m3u8", validate=allow_all,
+    ))
+
+
+def test_base_live_rewrite_fails_closed_on_malformed_ext_x_line():
+    from platforms.base import BasePlatform
+
+    class Plat(BasePlatform):
+        def __init__(self):
+            self.settings = {}
+            self.headers = {}
+
+        async def get_stream_url(self, username):
+            return None
+
+    playlist = (
+        "#EXTM3U\n"
+        '#EXT-X-KEY:METHOD=AES-128,URI="https://cdn.example/key.bin\n'
+        "#EXTINF:2,\nseg.ts\n"
+    )
+    assert Plat().live_rewrite(playlist, "https://cdn.example/live.m3u8") is None
+
+
+def test_amateurtv_record_hls_value_error_from_resolve_returns_cleanly(
+    monkeypatch, tmp_path, capsys,
+):
+    import platforms.amateurtv as amateurtv_module
+    from platforms.amateurtv import AmateurTVPlatform
+
+    async def fake_safe(_url: str) -> bool:
+        return True
+
+    monkeypatch.setattr(amateurtv_module, "safe_remote_url", fake_safe)
+    platform = AmateurTVPlatform(None, {"ffmpeg_path": "ffmpeg"})
+    # URI entre comillas simples con una comilla doble dentro: pasa la validación de
+    # atributos pero `rewrite_hls_playlist_urls` la rechaza con ValueError.
+    playlist = (
+        "#EXTM3U\n"
+        "#EXT-X-KEY:METHOD=AES-128,URI='https://cdn.example/a\"b.key'\n"
+        "#EXTINF:2,\nseg.ts\n"
+    )
+
+    async def fake_fetch(_url: str) -> str:
+        return playlist
+
+    monkeypatch.setattr(platform, "_fetch_text", fake_fetch)
+    spawned = []
+
+    async def fake_exec(*args, **kwargs):
+        spawned.append(args)
+        raise AssertionError("ffmpeg no debería arrancar")
+
+    monkeypatch.setattr(amateurtv_module.asyncio, "create_subprocess_exec", fake_exec)
+    asyncio.run(platform._record_hls("https://cdn.example/live.m3u8", tmp_path, None))
+    assert spawned == []
+    assert "no se graba" in capsys.readouterr().out
+
+
+def test_local_validated_playlist_proxy_rejects_media_over_limit(monkeypatch):
+    import re
+    from urllib.error import HTTPError
+    from core import url_safety
+
+    body = b"X" * 500
+
+    def upstream_handler(req):
+        req.send_response(200)
+        req.send_header("Content-Type", "video/mp2t")
+        req.send_header("Content-Length", str(len(body)))
+        req.end_headers()
+        req.wfile.write(body)
+
+    up_srv, up_thread, up_port = _start_test_http_server(upstream_handler)
+    up_base = f"http://127.0.0.1:{up_port}"
+
+    async def validate(url: str) -> bool:
+        return url.startswith(up_base + "/")
+
+    monkeypatch.setattr(url_safety, "MAX_LOCAL_MEDIA_BYTES", 128)
+    playlist = f"#EXTM3U\n#EXTINF:2,\n{up_base}/seg.ts\n"
+    try:
+        with url_safety.local_validated_playlist_url(
+            {"/playlist.m3u8": playlist}, validate=validate,
+        ) as local_url:
+            with urlopen(local_url, timeout=5) as resp:
+                served = resp.read().decode("utf-8")
+            media_url = re.search(
+                r"http://127\.0\.0\.1:\d+/[A-Za-z0-9_-]+/media/\d+(?:\.[A-Za-z0-9]{1,8})?",
+                served,
+            ).group(0)
+            with pytest.raises(HTTPError) as excinfo:
+                urlopen(media_url, timeout=5).read()
+            assert excinfo.value.code == 502
+    finally:
+        _stop_test_http_server(up_srv, up_thread)
+
+
+def test_local_validated_playlist_proxy_stops_streaming_media_over_limit(monkeypatch):
+    import re
+    from core import url_safety
+
+    body = b"Y" * (300 * 1024)
+
+    def upstream_handler(req):
+        req.send_response(200)
+        req.send_header("Content-Type", "video/mp2t")
+        req.end_headers()
+        req.wfile.write(body)
+
+    up_srv, up_thread, up_port = _start_test_http_server(upstream_handler)
+    up_base = f"http://127.0.0.1:{up_port}"
+
+    async def validate(url: str) -> bool:
+        return url.startswith(up_base + "/")
+
+    monkeypatch.setattr(url_safety, "MAX_LOCAL_MEDIA_BYTES", 100 * 1024)
+    playlist = f"#EXTM3U\n#EXTINF:2,\n{up_base}/seg.ts\n"
+    try:
+        with url_safety.local_validated_playlist_url(
+            {"/playlist.m3u8": playlist}, validate=validate,
+        ) as local_url:
+            with urlopen(local_url, timeout=5) as resp:
+                served = resp.read().decode("utf-8")
+            media_url = re.search(
+                r"http://127\.0\.0\.1:\d+/[A-Za-z0-9_-]+/media/\d+(?:\.[A-Za-z0-9]{1,8})?",
+                served,
+            ).group(0)
+            with urlopen(media_url, timeout=5) as resp:
+                received = resp.read()
+            assert 0 < len(received) < len(body)
+            assert len(received) <= 100 * 1024
+    finally:
+        _stop_test_http_server(up_srv, up_thread)

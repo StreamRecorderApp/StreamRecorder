@@ -6,6 +6,13 @@ offering an update).
 ## Unreleased
 
 ### Security
+- Hardening of the validated loopback HLS path: viewer remux playlists and child playlists
+  over the 4 MiB manifest cap are rejected instead of silently truncated;
+  `hls_embedded_urls` fails closed on malformed HLS attribute lines like the async playlist
+  validator, and AmateurTV turns a rejected attribute rewrite into the normal "not recorded"
+  path. The loopback media proxy enforces a 64 MiB per-resource cap (by `Content-Length` and
+  while streaming), and the token-in-argv and DNS re-resolution limits are documented as
+  accepted trade-offs.
 - The loopback HLS server used before ffmpeg now requires a random per-download token in the
   playlist and media paths and rejects requests without it (or with another download's token)
   with 404. Each download binds its own ephemeral port without address reuse, the server is

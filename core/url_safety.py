@@ -390,7 +390,12 @@ def _hls_line_urls(line: str, base_url: str) -> list[str] | None:
 
 
 def hls_embedded_urls(text: str, base_url: str) -> list[str]:
-    """URLs absolutas extraídas de una lista HLS: segmentos, variantes y URI= de claves/map."""
+    """URLs absolutas extraídas de una lista HLS: segmentos, variantes y URI= de claves/map.
+
+    Falla cerrado con `ValueError` si alguna línea de atributos HLS está mal formada (mismo
+    criterio que `hls_playlist_urls_allowed`): no se puede validar una lista sin entender
+    todas sus etiquetas, y omitir la línea dejaría pasar su URI a ffmpeg sin comprobar.
+    """
     urls: list[str] = []
     for raw in str(text or "").splitlines():
         line = raw.strip()
@@ -398,7 +403,7 @@ def hls_embedded_urls(text: str, base_url: str) -> list[str]:
             continue
         found = _hls_line_urls(line, base_url)
         if found is None:
-            continue
+            raise ValueError("atributos HLS inválidos")
         urls.extend(found)
     return urls
 
@@ -472,7 +477,24 @@ MAX_HLS_CHILD_PLAYLISTS = 32
 # no puede cargarse entera en memoria; el vídeo directo usa el tope compartido
 # profiles.MAX_VIDEO_BYTES en core/posts.py.
 MAX_MANIFEST_BYTES = 4 * 1024 * 1024
+# Tope de un medio reenviado por el proxy loopback de `local_validated_playlist_url`
+# (mismo orden que `MAX_SEGMENT_BYTES` de platforms.base): evita que un upstream
+# manipulado haga que ffmpeg reciba un cuerpo sin límite.
+MAX_LOCAL_MEDIA_BYTES = 64 * 1024 * 1024
 _LOCAL_PLAYLIST_BASE = "{LOCAL_BASE}"
+
+
+def bounded_manifest_bytes(
+    body: bytes | bytearray | None, limit: int = MAX_MANIFEST_BYTES,
+) -> bytes | None:
+    """Devuelve `body` como bytes solo si no supera `limit`; None si lo supera.
+
+    Mismo tope que `read_limited_response` (W-03) para clientes que ya reciben el cuerpo
+    en memoria (`_media_fetch` del visor): se rechaza en vez de truncar en silencio.
+    """
+    if body is None or len(body) > limit:
+        return None
+    return bytes(body)
 
 
 async def read_limited_response(
@@ -490,7 +512,7 @@ async def read_limited_response(
         if len(buf) + len(chunk) > limit:
             return None
         buf.extend(chunk)
-    return bytes(buf)
+    return bounded_manifest_bytes(buf, limit)
 
 
 def _is_master_hls(text: str) -> bool:
@@ -724,6 +746,18 @@ def local_validated_playlist_url(
       de la tarea que espera dentro del contexto), incluido fallo durante la construcción
       de las listas o el arranque del hilo. El llamador debe mantener el contexto solo
       mientras ffmpeg vaya a leer la lista o sus medios (vida mínima del proceso ffmpeg).
+    - El token también aparece en la URL de `-i` que se pasa a ffmpeg en `argv`, visible
+      para otros procesos del mismo usuario. Decisión aceptada (X-04): el token protege de
+      terceros locales que no controlan la máquina (p. ej. una página del navegador
+      haciendo peticiones a 127.0.0.1), no de un proceso del mismo usuario, que ya puede
+      leer los datos de la app o inspeccionar a ffmpeg; pasarlo por fichero/pipe obligaría
+      a cambiar el protocolo de entrada de ffmpeg sin ganancia real en ese modelo.
+    - El proxy `/media` valida cada URL con `safe_aiohttp_get`/`safe_remote_url`, pero
+      aiohttp vuelve a resolver el DNS al conectar: se mantiene la limitación TOCTOU/DNS
+      rebinding documentada en este módulo y en `_media_fetch` (fijar la IP exigiría un
+      conector/resolver propio y rompería SNI/proxies). El tamaño de cada medio se acota
+      por `Content-Length` y en streaming con `MAX_LOCAL_MEDIA_BYTES`; si se excede, se
+      corta la respuesta.
     """
     playlists = (
         {"/playlist.m3u8": str(text)}
@@ -829,11 +863,23 @@ def local_validated_playlist_url(
                         # (una playlist hija sin localizar volvería a exponer URI remotas).
                         self._send_empty(502)
                         return
+                    encoding = resp.headers.get("Content-Encoding")
+                    length = resp.headers.get("Content-Length")
+                    if length and not encoding:
+                        try:
+                            if int(length) > MAX_LOCAL_MEDIA_BYTES:
+                                self._send_empty(502)
+                                return
+                        except (TypeError, ValueError):
+                            pass
                     chunks = resp.content.iter_chunked(64 * 1024)
                     try:
                         first = await chunks.__anext__()
                     except StopAsyncIteration:
                         first = b""
+                    if len(first) > MAX_LOCAL_MEDIA_BYTES:
+                        self._send_empty(502)
+                        return
                     head = bytes(first[:4096]).decode("utf-8", "replace").lower()
                     if (
                         head.lstrip("\ufeff \t\r\n").startswith("#extm3u")
@@ -848,17 +894,23 @@ def local_validated_playlist_url(
                         content_range = resp.headers.get("Content-Range")
                         if content_range:
                             self.send_header("Content-Range", str(content_range))
-                    encoding = resp.headers.get("Content-Encoding")
-                    length = resp.headers.get("Content-Length")
                     if length and not encoding:
                         self.send_header("Content-Length", str(length))
                     self.end_headers()
                     self._headers_sent = True
+                    sent = len(first)
                     if first:
                         self.wfile.write(first)
                     async for chunk in chunks:
-                        if chunk:
-                            self.wfile.write(chunk)
+                        if not chunk:
+                            continue
+                        if sent + len(chunk) > MAX_LOCAL_MEDIA_BYTES:
+                            # Tope en streaming (cuerpo sin Content-Length o que miente):
+                            # se corta cuanto antes y se cierra la conexión.
+                            self.close_connection = True
+                            return
+                        self.wfile.write(chunk)
+                        sent += len(chunk)
 
         def _serve_get(self):
             raw_path = self.path.split("?", 1)[0]
