@@ -6,6 +6,11 @@ offering an update).
 ## Unreleased
 
 ### Security
+- Posts manifest and child-playlist downloads now read responses in chunks with a 4 MiB cap,
+  and direct MP4 fallbacks stream to a temporary file under the shared `MAX_VIDEO_BYTES`
+  limit instead of reading the whole body into memory. Oversized fake MP4 responses can no
+  longer exhaust memory or bypass the video size limit; AmateurTV playlist fetches use the
+  same manifest cap.
 - ffmpeg no longer contacts the upstream host for HLS segments, encryption keys or init maps:
   the validated local playlist hands ffmpeg only loopback `/media/...` URLs, and a local proxy
   downloads each resource in Python following redirects one hop at a time with

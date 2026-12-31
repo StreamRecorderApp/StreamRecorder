@@ -28,9 +28,10 @@ from core import i18n
 from core.config_manager import ffmpeg_proxy_args
 from core.fmp4_fix import has_video
 from core.url_safety import (
-    UnsafeRemoteUrl, is_hls_playlist,
+    MAX_MANIFEST_BYTES, UnsafeRemoteUrl, is_hls_playlist,
     local_validated_playlist_url, loopback_bypass_proxy_env,
-    resolve_validated_hls_playlist, safe_aiohttp_get, safe_remote_url,
+    read_limited_response, resolve_validated_hls_playlist, safe_aiohttp_get,
+    safe_remote_url,
 )
 
 API_URL = "https://www.amateur.tv/v3/readmodel/show/{user}/es"
@@ -701,7 +702,10 @@ class AmateurTVPlatform(BasePlatform):
                     raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
                                               platform=self.name), retry_after=90.0)
                 if status == 200:
-                    return (await resp.read()).decode("utf-8", "replace")
+                    # Tope de manifiesto (W-03): leer por bloques y rechazar si se supera.
+                    raw = await read_limited_response(resp, MAX_MANIFEST_BYTES)
+                    if raw is not None:
+                        return raw.decode("utf-8", "replace")
         except RateLimited:
             raise
         except UnsafeRemoteUrl:

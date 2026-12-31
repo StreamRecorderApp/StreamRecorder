@@ -432,7 +432,29 @@ def loopback_bypass_proxy_env(base: dict | None = None) -> dict[str, str]:
 _HLS_MASTER_STREAM_TAG = "#EXT-X-STREAM-INF:"
 _HLS_MASTER_MEDIA_TAG = "#EXT-X-MEDIA:"
 MAX_HLS_CHILD_PLAYLISTS = 32
+# Tope de una lista HLS/manifiesto leída por bloques (W-03): una respuesta manipulada
+# no puede cargarse entera en memoria; el vídeo directo usa el tope compartido
+# profiles.MAX_VIDEO_BYTES en core/posts.py.
+MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 _LOCAL_PLAYLIST_BASE = "{LOCAL_BASE}"
+
+
+async def read_limited_response(
+    resp, limit: int, chunk_size: int = 64 * 1024,
+) -> bytes | None:
+    """Lee `resp.content` por bloques hasta `limit` bytes; None si lo supera.
+
+    Nunca llama a `resp.read()`: corta la descarga en cuanto el cuerpo excede el tope,
+    así que no se carga en memoria un cuerpo arbitrario.
+    """
+    buf = bytearray()
+    async for chunk in resp.content.iter_chunked(chunk_size):
+        if not chunk:
+            continue
+        if len(buf) + len(chunk) > limit:
+            return None
+        buf.extend(chunk)
+    return bytes(buf)
 
 
 def _is_master_hls(text: str) -> bool:

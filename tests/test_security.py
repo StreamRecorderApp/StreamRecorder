@@ -2849,3 +2849,183 @@ def test_local_validated_playlist_proxy_preserves_extension_from_query():
                 assert resp.read() == b"QUERYSEG"
     finally:
         _stop_test_http_server(up_srv, up_thread)
+
+
+# --- W-03: tope de tamaño y descarga en streaming (sin leer el cuerpo entero) ---
+
+
+class _ChunkedBody:
+    def __init__(self, data: bytes, chunk_size: int):
+        self.data = data
+        self.chunk_size = chunk_size
+        self.consumed = 0
+
+    async def iter_chunked(self, _size: int):
+        for offset in range(0, len(self.data), self.chunk_size):
+            chunk = self.data[offset:offset + self.chunk_size]
+            self.consumed += len(chunk)
+            yield chunk
+
+
+class _TrackedResp:
+    def __init__(
+        self, data: bytes, content_type: str, chunk_size: int,
+    ):
+        self.status = 200
+        self.headers = {"Content-Type": content_type}
+        self.content_type = content_type
+        self._data = data
+        self.content = _ChunkedBody(data, chunk_size)
+        self.read_calls = 0
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def read(self) -> bytes:
+        self.read_calls += 1
+        return self._data
+
+
+class _TrackedSession:
+    def __init__(self, data: bytes, content_type: str, chunk_size: int = 64 * 1024):
+        self.data = data
+        self.content_type = content_type
+        self.chunk_size = chunk_size
+        self.responses: list[_TrackedResp] = []
+
+    def get(self, url, **kwargs):
+        resp = _TrackedResp(self.data, self.content_type, self.chunk_size)
+        self.responses.append(resp)
+        return resp
+
+
+def test_posts_direct_video_over_limit_rejected_without_reading_whole_body(
+    monkeypatch, tmp_path,
+):
+    from core import posts
+
+    async def fake_safe(_url: str) -> bool:
+        return True
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    monkeypatch.setattr(posts.profiles, "safe_remote_url", fake_safe)
+    limit = 256 * 1024
+    monkeypatch.setattr(posts.profiles, "MAX_VIDEO_BYTES", limit)
+    chunk = 64 * 1024
+    body = _MP4[:64] + b"v" * (4 * 1024 * 1024)
+    session = _TrackedSession(body, "video/mp4", chunk_size=chunk)
+    conn = SimpleNamespace(session=session, headers={})
+    target = tmp_path / "v.mp4"
+    ok = asyncio.run(posts._download_video(
+        conn, "https://cdn.example/video.mp4", target, "ffmpeg", "",
+    ))
+    assert ok is False
+    assert not target.exists()
+    assert not (tmp_path / "v.part").exists()
+    assert not (tmp_path / "v.part.mp4").exists()
+    assert session.responses
+    assert all(resp.read_calls == 0 for resp in session.responses)
+    for resp in session.responses:
+        assert resp.content.consumed <= limit + 2 * chunk
+
+
+def test_posts_direct_video_fallback_streams_to_target_without_full_read(
+    monkeypatch, tmp_path,
+):
+    from core import posts
+
+    async def fake_safe(_url: str) -> bool:
+        return True
+
+    async def fake_profile_download(*_args, **_kwargs) -> bool:
+        return False
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    monkeypatch.setattr(posts.profiles, "safe_remote_url", fake_safe)
+    monkeypatch.setattr(posts.profiles, "_download_video", fake_profile_download)
+    body = _MP4 + b"v" * (512 * 1024)
+    session = _TrackedSession(body, "video/mp4", chunk_size=64 * 1024)
+    conn = SimpleNamespace(session=session, headers={})
+    target = tmp_path / "v.mp4"
+    ok = asyncio.run(posts._download_video(
+        conn, "https://cdn.example/video.mp4", target, "ffmpeg", "",
+    ))
+    assert ok is True
+    assert target.read_bytes() == body
+    assert len(session.responses) == 1
+    assert session.responses[0].read_calls == 0
+    assert session.responses[0].content.consumed == len(body)
+
+
+def test_posts_manifest_over_limit_rejected_without_full_read(monkeypatch):
+    from core import posts
+
+    async def fake_safe(_url: str) -> bool:
+        return True
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    monkeypatch.setattr(posts, "MAX_MANIFEST_BYTES", 4096)
+    body = b"#EXTM3U\n" + (b"#EXTINF:2,\nseg.ts\n" * 1000)
+    session = _TrackedSession(body, "application/vnd.apple.mpegurl", chunk_size=1024)
+    conn = SimpleNamespace(session=session, headers={})
+    assert asyncio.run(posts._validate_media_manifest(
+        conn, "https://cdn.example/live.m3u8",
+    )) is False
+    assert len(session.responses) == 1
+    resp = session.responses[0]
+    assert resp.read_calls == 0
+    assert resp.content.consumed <= 4096 + 1024
+    assert resp.content.consumed < len(body)
+
+
+def test_posts_hls_child_over_limit_rejected_before_ffmpeg(monkeypatch, tmp_path):
+    from core import posts
+
+    async def fake_safe(_url: str) -> bool:
+        return True
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    monkeypatch.setattr(posts, "MAX_MANIFEST_BYTES", 4096)
+    bodies = {
+        "https://cdn.example/master.m3u8": _master_body(),
+        "https://cdn.example/variant.m3u8": (
+            "#EXTM3U\n" + ("#EXTINF:2,\nseg.ts\n" * 1000)
+        ),
+    }
+    session = _hls_session(bodies)
+    conn = SimpleNamespace(session=session, headers={})
+    ffmpeg_calls = []
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", _fake_ffmpeg_writes_mp4(ffmpeg_calls))
+    ok = asyncio.run(posts._download_video(
+        conn, "https://cdn.example/master.m3u8", tmp_path / "v.mp4", "ffmpeg", "",
+    ))
+    assert ok is False
+    assert ffmpeg_calls == []
+    assert set(session.calls) == {
+        "https://cdn.example/master.m3u8",
+        "https://cdn.example/variant.m3u8",
+    }
+
+
+def test_amateurtv_fetch_text_over_limit_rejected_without_full_read(monkeypatch):
+    import platforms.amateurtv as amateurtv_module
+    from platforms.amateurtv import AmateurTVPlatform
+
+    async def fake_safe(_url: str) -> bool:
+        return True
+
+    monkeypatch.setattr(amateurtv_module, "safe_remote_url", fake_safe)
+    monkeypatch.setattr(amateurtv_module, "MAX_MANIFEST_BYTES", 4096)
+    body = b"#EXTM3U\n" + (b"#EXTINF:2,\nseg.ts\n" * 1000)
+    session = _TrackedSession(body, "application/vnd.apple.mpegurl", chunk_size=1024)
+    platform = AmateurTVPlatform(session, {})
+    platform.api_min_interval = 0
+    assert asyncio.run(platform._fetch_text("https://cdn.example/live.m3u8")) is None
+    assert len(session.responses) == 1
+    resp = session.responses[0]
+    assert resp.read_calls == 0
+    assert resp.content.consumed <= 4096 + 1024
+    assert resp.content.consumed < len(body)

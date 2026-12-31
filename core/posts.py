@@ -13,6 +13,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 import subprocess
@@ -25,10 +26,10 @@ from urllib.parse import quote, urlparse
 from core import filenames, i18n, models_store, profiles
 from core.atomic_io import replace_with_retry
 from core.url_safety import (
-    UnsafeRemoteUrl, is_hls_playlist,
+    MAX_MANIFEST_BYTES, UnsafeRemoteUrl, is_hls_playlist,
     local_validated_playlist_url, loopback_bypass_proxy_env, looks_like_mpd,
-    resolve_validated_hls_playlist, rewrite_hls_playlist_urls, safe_aiohttp_get,
-    safe_remote_url,
+    read_limited_response, resolve_validated_hls_playlist, rewrite_hls_playlist_urls,
+    safe_aiohttp_get, safe_remote_url,
 )
 from platforms.base import RateLimited, _HostThrottle
 from core.names import safe_component
@@ -49,6 +50,11 @@ MAX_STRIPCHAT_ALBUM_PAGES = 10
 MAX_STRIPCHAT_PHOTO_PAGES = 20
 MAX_STRIPCHAT_VIDEO_PAGES = 10
 IMAGE_MAX_BYTES = 30 * 1024 * 1024
+_MEDIA_CHUNK_BYTES = 64 * 1024
+_MPD_SCAN_TAIL_BYTES = 4096
+_MPD_TAG_BYTES_RE = re.compile(
+    rb"<(?:[a-z_][\w.-]*:)?mpd(?=[\s/>])", re.IGNORECASE,
+)
 _EXTENSIONS = {
     "image/jpeg": ".jpg",
     "image/png": ".png",
@@ -338,6 +344,23 @@ def _run_ffmpeg_hls(ffmpeg_bin: str, url: str, tmp: Path, referer: str) -> bool:
         return False
 
 
+def _bytes_look_like_mpd(data: bytes) -> bool:
+    low = data.lower()
+    if b"dash:profile" in low or b"dash+xml" in low or b"<mpd" in low:
+        return True
+    return bool(_MPD_TAG_BYTES_RE.search(low))
+
+
+def _mpd_scan_step(tail: bytes, chunk: bytes) -> tuple[bool, bytes]:
+    if _bytes_look_like_mpd(chunk) or _bytes_look_like_mpd(
+        tail + chunk[:_MPD_SCAN_TAIL_BYTES]
+    ):
+        return True, b""
+    if len(chunk) >= _MPD_SCAN_TAIL_BYTES:
+        return False, chunk[-_MPD_SCAN_TAIL_BYTES:]
+    return False, (tail + chunk)[-_MPD_SCAN_TAIL_BYTES:]
+
+
 async def _fetch_hls_child_text(conn, url: str) -> str | None:
     """Descarga una playlist hija HLS (variante o EXT-X-MEDIA) para validarla en Python."""
     try:
@@ -355,31 +378,181 @@ async def _fetch_hls_child_text(conn, url: str) -> str | None:
             ).lower()
             if "dash+xml" in ctype or "xml" in ctype:
                 return None
-            raw = await resp.read()
+            raw = await read_limited_response(resp, MAX_MANIFEST_BYTES)
     except Exception:
         return None
-    if not isinstance(raw, (bytes, bytearray)):
+    if raw is None:
         return None
-    text = bytes(raw).decode("utf-8", "replace")
+    text = raw.decode("utf-8", "replace")
     if looks_like_mpd(text):
         return None
     return text
 
 
+async def _consume_validated_manifest(
+    resp,
+    conn,
+    url: str,
+    is_hls_url: bool,
+    video_path: Path | None,
+) -> tuple[str, str | bytes | dict[str, str] | Path | None] | None:
+    """Lee la respuesta por bloques, con topes y escribiendo el vídeo en streaming."""
+    mode = "manifest" if is_hls_url else None
+    manifest = bytearray()
+    manifest_total = 0
+    head = bytearray()
+    video_total = 0
+    video_head = b""
+    scan_tail = b""
+    fh = None
+    wrote_video = False
+    success = False
+
+    async def _open_video() -> None:
+        nonlocal fh, wrote_video
+        if video_path is None:
+            return
+        await asyncio.to_thread(video_path.parent.mkdir, parents=True, exist_ok=True)
+        fh = await asyncio.to_thread(open, video_path, "wb")
+        wrote_video = True
+
+    async def _feed_video(chunk: bytes) -> bool:
+        nonlocal video_total, video_head, scan_tail
+        if not chunk:
+            return True
+        if video_total + len(chunk) > profiles.MAX_VIDEO_BYTES:
+            return False
+        if len(video_head) < 64:
+            video_head = video_head + chunk[:64 - len(video_head)]
+        has_mpd, scan_tail = _mpd_scan_step(scan_tail, chunk)
+        if has_mpd:
+            return False
+        if fh is not None:
+            await asyncio.to_thread(fh.write, chunk)
+        video_total += len(chunk)
+        return True
+
+    async def _add_manifest(chunk: bytes) -> bool:
+        nonlocal manifest_total
+        if not chunk:
+            return True
+        if manifest_total + len(chunk) > MAX_MANIFEST_BYTES:
+            return False
+        manifest.extend(chunk)
+        manifest_total += len(chunk)
+        return True
+
+    try:
+        async for chunk in resp.content.iter_chunked(_MEDIA_CHUNK_BYTES):
+            if not chunk:
+                continue
+            if mode == "manifest":
+                if not await _add_manifest(chunk):
+                    return None
+                continue
+            if mode == "video":
+                if not await _feed_video(chunk):
+                    return None
+                continue
+            # Aún no se sabe si es vídeo directo o manifiesto: se decide con los 64
+            # primeros bytes (ftyp = MP4) sin acumular el cuerpo en memoria.
+            if len(head) + len(chunk) < 64:
+                head.extend(chunk)
+                continue
+            preview = bytes(head) + bytes(chunk[:64 - len(head)])
+            if b"ftyp" in preview:
+                mode = "video"
+                await _open_video()
+                if head:
+                    if not await _feed_video(bytes(head)):
+                        return None
+                    head.clear()
+                if not await _feed_video(chunk):
+                    return None
+            else:
+                mode = "manifest"
+                if head:
+                    if not await _add_manifest(bytes(head)):
+                        return None
+                    head.clear()
+                if not await _add_manifest(chunk):
+                    return None
+
+        if mode is None:
+            if b"ftyp" in head[:64]:
+                mode = "video"
+                await _open_video()
+                if not await _feed_video(bytes(head)):
+                    return None
+            else:
+                mode = "manifest"
+                if not await _add_manifest(bytes(head)):
+                    return None
+
+        if mode == "video":
+            if fh is not None:
+                await asyncio.to_thread(fh.close)
+                fh = None
+            if video_total <= 0 or b"ftyp" not in video_head:
+                return None
+            success = True
+            return ("mp4", video_path if video_path is not None else None)
+
+        body = bytes(manifest)
+        text = body.decode("utf-8", "replace")
+        if looks_like_mpd(text):
+            return None
+        if is_hls_playlist(text):
+            playlists = await resolve_validated_hls_playlist(
+                text, url,
+                fetch_text=lambda child_url: _fetch_hls_child_text(conn, child_url),
+                validate=safe_remote_url,
+            )
+            if playlists is None:
+                return None
+            success = True
+            return ("hls", playlists)
+        if b"ftyp" in body[:64]:
+            if video_path is not None:
+                wrote_video = True
+                await asyncio.to_thread(_write_download_bytes, video_path, body)
+                success = True
+                return ("mp4", video_path)
+            success = True
+            return ("mp4", body)
+        return None
+    finally:
+        if fh is not None:
+            try:
+                await asyncio.to_thread(fh.close)
+            except OSError:
+                pass
+        if video_path is not None and wrote_video and not success:
+            try:
+                await asyncio.to_thread(video_path.unlink, missing_ok=True)
+            except OSError:
+                pass
+
+
 async def _fetch_validated_manifest(
-    conn, url: str,
-) -> tuple[str, str | bytes | dict[str, str]] | None:
+    conn, url: str, *, video_path: Path | None = None,
+) -> tuple[str, str | bytes | dict[str, str] | Path | None] | None:
     """Descarga y valida el manifiesto una sola vez, incluidas las playlists hijas HLS.
 
-    Devuelve `("hls", playlists)` o `("mp4", bytes)` si el cuerpo es válido; None si no.
-    La decisión se toma sobre los bytes crudos (no sobre el texto decodificado con el
+    Devuelve `("hls", playlists)` o `("mp4", ruta/bytes)` si el cuerpo es válido; None si
+    no. La decisión se toma sobre los bytes crudos (no sobre el texto decodificado con el
     charset del `Content-Type`) y sobre las cabeceras, igual que olfatea ffmpeg. Un cuerpo
     MPD en cualquier posición o un `Content-Type` XML/DASH se rechazan antes de ffmpeg;
     para HLS se revisan segmentos, claves/mapas y URI= en cada nivel: si es una maestra se
     resuelven y validan sus variantes y audios EXT-X-MEDIA en Python (W-01), de modo que
     ffmpeg solo recibe playlists ya validadas desde un servidor local loopback cuyas URI
     de medios apuntan a ese mismo proxy y se descargan validando cada redirección (W-02).
+    Los cuerpos se leen por bloques: los manifiestos tienen tope `MAX_MANIFEST_BYTES`
+    (unos MB) y el vídeo directo se escribe en streaming a `video_path` con el tope
+    compartido `profiles.MAX_VIDEO_BYTES`, sin cargarlo entero en memoria (W-03).
     """
+    path_only = url.split("?", 1)[0].split("#", 1)[0].lower()
+    is_hls_url = path_only.endswith(".m3u8")
     try:
         async with safe_aiohttp_get(
             conn.session, url, validate=safe_remote_url,
@@ -393,33 +566,15 @@ async def _fetch_validated_manifest(
                 or getattr(resp, "content_type", "")
                 or ""
             ).lower()
-            raw = await resp.read()
+            if "dash+xml" in ctype or "xml" in ctype:
+                return None
+            if not is_hls_url and ("mpegurl" in ctype or "m3u8" in ctype):
+                return None
+            return await _consume_validated_manifest(
+                resp, conn, url, is_hls_url, video_path,
+            )
     except Exception:
         return None
-    if not isinstance(raw, (bytes, bytearray)):
-        return None
-    body = bytes(raw)
-    if "dash+xml" in ctype or "xml" in ctype:
-        return None
-    path_only = url.split("?", 1)[0].split("#", 1)[0].lower()
-    is_hls_url = path_only.endswith(".m3u8")
-    if not is_hls_url and ("mpegurl" in ctype or "m3u8" in ctype):
-        return None
-    text = body.decode("utf-8", "replace")
-    if looks_like_mpd(text):
-        return None
-    if is_hls_playlist(text):
-        playlists = await resolve_validated_hls_playlist(
-            text, url,
-            fetch_text=lambda child_url: _fetch_hls_child_text(conn, child_url),
-            validate=safe_remote_url,
-        )
-        if playlists is None:
-            return None
-        return ("hls", playlists)
-    if b"ftyp" in body[:64]:
-        return ("mp4", body)  # vídeo directo MP4
-    return None
 
 
 async def _validate_media_manifest(conn, url: str) -> bool:
@@ -433,7 +588,7 @@ def _write_download_bytes(path: Path, data: bytes) -> None:
 
 
 async def _run_validated_manifest(
-    manifest: tuple[str, str | bytes | dict[str, str]],
+    manifest: tuple[str, str | bytes | dict[str, str] | Path | None],
     url: str,
     tmp: Path,
     ffmpeg_bin: str,
@@ -445,8 +600,10 @@ async def _run_validated_manifest(
     """Ejecuta ffmpeg sobre una copia local del manifiesto validado (o guarda el MP4)."""
     kind, payload = manifest
     if kind == "mp4":
-        await asyncio.to_thread(_write_download_bytes, tmp, payload)
-        return True
+        if isinstance(payload, (bytes, bytearray)):
+            await asyncio.to_thread(_write_download_bytes, tmp, bytes(payload))
+            return True
+        return await asyncio.to_thread(_file_ok, tmp)
     if not ffmpeg_bin:
         return False
     playlists = (
@@ -494,7 +651,7 @@ async def _download_video(
         upstream_headers["Referer"] = referer
     try:
         if is_hls:
-            manifest = await _fetch_validated_manifest(conn, url)
+            manifest = await _fetch_validated_manifest(conn, url, video_path=tmp)
             if manifest is None:
                 return False
             ok = await _run_validated_manifest(
@@ -504,7 +661,7 @@ async def _download_video(
         else:
             ok = await profiles._download_video(conn, url, target, referer)
             if not ok and ffmpeg_bin:
-                manifest = await _fetch_validated_manifest(conn, url)
+                manifest = await _fetch_validated_manifest(conn, url, video_path=tmp)
                 if manifest is None:
                     return False
                 ok = await _run_validated_manifest(

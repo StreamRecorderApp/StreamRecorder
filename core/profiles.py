@@ -1063,7 +1063,8 @@ async def _download_avatar(conn, url: str, dest: Path) -> None:
         pass
 
 
-MAX_VIDEO_BYTES = 800 * 1024 * 1024  # tope de un vídeo público de la galería
+# Tope compartido de vídeo (galería de perfiles y fallback de vídeo directo en posts).
+MAX_VIDEO_BYTES = 800 * 1024 * 1024
 
 
 async def _download_media(conn, url: str, dest: Path, referer: str = "") -> bool:
