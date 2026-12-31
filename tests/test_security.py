@@ -1222,6 +1222,7 @@ def test_posts_direct_video_fallback_rejects_mpd_body_before_ffmpeg(monkeypatch,
 
 
 def test_posts_legit_hls_allowed(monkeypatch, tmp_path):
+    import re
     from core import posts
 
     async def fake_safe(u: str) -> bool:
@@ -1259,11 +1260,17 @@ def test_posts_legit_hls_allowed(monkeypatch, tmp_path):
     assert ffmpeg_inputs[0].startswith("http://127.0.0.1:")
     assert "cdn.example" not in ffmpeg_inputs[0]
     assert "seg.ts" not in captured_text["text"].splitlines()
-    assert "https://cdn.example/seg.ts" in captured_text["text"]
-    assert 'URI="https://cdn.example/key.bin"' in captured_text["text"]
+    # W-02: ffmpeg solo recibe URI al proxy loopback; las remotas se descargan en Python.
+    assert "cdn.example" not in captured_text["text"]
+    media_urls = re.findall(
+        r"http://127\.0\.0\.1:\d+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", captured_text["text"],
+    )
+    assert len(media_urls) == 2
+    assert 'URI="' in captured_text["text"]
 
 
 def test_posts_hls_toctou_hls_then_mpd_ffmpeg_only_reads_validated_local_file(monkeypatch, tmp_path):
+    import re
     from core import posts
 
     async def fake_safe(u: str) -> bool:
@@ -1303,12 +1310,13 @@ def test_posts_hls_toctou_hls_then_mpd_ffmpeg_only_reads_validated_local_file(mo
     assert calls == ["https://cdn.example/live.m3u8"]
     assert seen["input"] != "https://cdn.example/live.m3u8"
     assert seen["input"].startswith("http://127.0.0.1:")
-    assert "https://cdn.example/seg.ts" in seen["text"]
-    assert 'URI="https://cdn.example/key.bin"' in seen["text"]
+    assert "cdn.example" not in seen["text"]
+    assert len(re.findall(r"/media/\d+", seen["text"])) == 2
     assert "<MPD" not in seen["text"]
 
 
 def test_amateurtv_record_hls_toctou_hls_then_mpd_ffmpeg_reads_local_playlist(monkeypatch, tmp_path):
+    import re
     import platforms.amateurtv as amateurtv_module
     from platforms.amateurtv import AmateurTVPlatform
 
@@ -1363,8 +1371,9 @@ def test_amateurtv_record_hls_toctou_hls_then_mpd_ffmpeg_reads_local_playlist(mo
     assert len(spawned) == 1
     assert seen["input"] != "https://cdn.example/live.m3u8"
     assert seen["input"].startswith("http://127.0.0.1:")
-    assert "https://cdn.example/seg.m4s" in seen["text"]
-    assert 'URI="https://cdn.example/key.bin"' in seen["text"]
+    assert "cdn.example" not in seen["text"]
+    assert len(re.findall(r"/media/\d+", seen["text"])) == 2
+    assert 'URI="' in seen["text"]
     assert "127.0.0.1" in seen["env"].get("no_proxy", "")
     args = spawned[0]
     whitelist = args[args.index("-protocol_whitelist") + 1].split(",")
@@ -2102,6 +2111,8 @@ def test_remux_viewer_rejects_mpd_or_private_url_before_ffmpeg(
 def test_remux_viewer_launches_ffmpeg_with_whitelist_and_validated_local_playlist(
     tmp_path, monkeypatch,
 ):
+    import re
+
     status, _, spawned, seen, calls = _run_remux_viewer(
         tmp_path,
         monkeypatch,
@@ -2114,7 +2125,10 @@ def test_remux_viewer_launches_ffmpeg_with_whitelist_and_validated_local_playlis
     args = spawned[0]
     assert seen["input"] != "https://cdn.example/live.m3u8"
     assert seen["input"].startswith("http://127.0.0.1:")
-    assert "https://cdn.example/seg.ts" in seen["text"]
+    assert "cdn.example" not in seen["text"]
+    assert re.search(
+        r"http://127\.0\.0\.1:\d+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", seen["text"],
+    )
     whitelist = args[args.index("-protocol_whitelist") + 1].split(",")
     assert set(whitelist) == {"http", "https", "tcp", "tls", "crypto"}
     assert args[args.index("-max_redirects") + 1] == "0"
@@ -2211,6 +2225,7 @@ def test_posts_hls_master_rejects_private_variant_uri_before_ffmpeg(
 
 
 def test_posts_hls_master_with_public_variants_downloads(monkeypatch, tmp_path):
+    import re
     from core import posts
 
     async def fake_safe(u: str) -> bool:
@@ -2254,7 +2269,8 @@ def test_posts_hls_master_with_public_variants_downloads(monkeypatch, tmp_path):
     assert ffmpeg_inputs[0].startswith("http://127.0.0.1:")
     text = captured["text"]
     assert "#EXT-X-STREAM-INF" not in text
-    assert "https://cdn.example/seg-low.ts" in text
+    assert "cdn.example" not in text
+    assert len(re.findall(r"/media/\d+", text)) == 1
     assert "seg-high.ts" not in text
     assert set(session.calls) == {
         "https://cdn.example/master.m3u8",
@@ -2344,8 +2360,10 @@ def test_posts_hls_master_with_public_ext_x_media_audio_works(monkeypatch, tmp_p
     assert "#EXT-X-MEDIA" in top and "http://127.0.0.1:" in top
     assert "#EXT-X-STREAM-INF" in top
     assert "https://cdn.example" not in top
-    assert "https://cdn.example/seg-v.ts" in served["video.m3u8"]
-    assert "https://cdn.example/seg-a.ts" in served["audio.m3u8"]
+    assert "cdn.example" not in served["video.m3u8"]
+    assert "cdn.example" not in served["audio.m3u8"]
+    assert "/media/" in served["video.m3u8"]
+    assert "/media/" in served["audio.m3u8"]
 
 
 def test_amateurtv_record_hls_master_rejects_nested_private_before_ffmpeg(monkeypatch, tmp_path):
@@ -2428,7 +2446,8 @@ def test_amateurtv_record_hls_master_with_public_variant_records(monkeypatch, tm
     assert len(spawned) == 1
     assert seen["input"].startswith("http://127.0.0.1:")
     assert "#EXT-X-STREAM-INF" not in seen["text"]
-    assert "https://cdn.example/seg.m4s" in seen["text"]
+    assert "cdn.example" not in seen["text"]
+    assert "/media/" in seen["text"]
 
 
 def test_remux_viewer_rejects_master_with_nested_private_variant(tmp_path, monkeypatch):
@@ -2464,8 +2483,369 @@ def test_remux_viewer_accepts_master_with_public_variant(tmp_path, monkeypatch):
     assert len(spawned) == 1
     assert seen["input"].startswith("http://127.0.0.1:")
     assert "#EXT-X-STREAM-INF" not in seen["text"]
-    assert "https://cdn.example/seg.ts" in seen["text"]
+    assert "cdn.example" not in seen["text"]
+    assert "/media/" in seen["text"]
     assert calls == [
         "https://cdn.example/live.m3u8",
         "https://cdn.example/variant.m3u8",
     ]
+
+
+# --- W-02: ffmpeg no puede seguir redirecciones de segmentos/claves/mapas a hosts privados ---
+
+
+def _start_test_http_server(handler_fn):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            handler_fn(self)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    server.daemon_threads = True
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True,
+    )
+    thread.start()
+    return server, thread, server.server_address[1]
+
+
+def _stop_test_http_server(server, thread):
+    server.shutdown()
+    server.server_close()
+    thread.join(timeout=5)
+
+
+def test_local_validated_playlist_proxy_blocks_private_redirects_and_allows_public():
+    import re
+    from urllib.error import HTTPError
+    from core import url_safety
+
+    private_hits: list[str] = []
+    seen_checks: list[str] = []
+    upstream_headers: list[tuple[str, dict[str, str]]] = []
+
+    def private_handler(req):
+        private_hits.append(req.path)
+        req.send_response(200)
+        req.send_header("Content-Length", "6")
+        req.end_headers()
+        req.wfile.write(b"SECRET")
+
+    priv_srv, priv_thread, priv_port = _start_test_http_server(private_handler)
+
+    bodies = {
+        "/key.bin": b"KEY",
+        "/map.mp4": b"MAP",
+        "/seg.ts": b"SEGMENT",
+        "/real-seg.ts": b"REAL",
+    }
+
+    def upstream_handler(req):
+        path = req.path.split("?", 1)[0]
+        upstream_headers.append((path, {k.lower(): v for k, v in req.headers.items()}))
+        if path in bodies:
+            data = bodies[path]
+            req.send_response(200)
+            req.send_header("Content-Type", "application/octet-stream")
+            req.send_header("Content-Length", str(len(data)))
+            req.end_headers()
+            req.wfile.write(data)
+        elif path == "/public-redirect":
+            req.send_response(302)
+            req.send_header("Location", "/real-seg.ts")
+            req.send_header("Content-Length", "0")
+            req.end_headers()
+        elif path == "/private-redirect":
+            req.send_response(302)
+            req.send_header("Location", f"http://127.0.0.1:{priv_port}/secret-seg.ts")
+            req.send_header("Content-Length", "0")
+            req.end_headers()
+        elif path == "/private-redirect-loopback2":
+            req.send_response(302)
+            req.send_header("Location", f"http://127.0.0.2:{priv_port}/secret-seg.ts")
+            req.send_header("Content-Length", "0")
+            req.end_headers()
+        else:
+            req.send_response(404)
+            req.send_header("Content-Length", "0")
+            req.end_headers()
+
+    up_srv, up_thread, up_port = _start_test_http_server(upstream_handler)
+    up_base = f"http://127.0.0.1:{up_port}"
+
+    async def validate(url: str) -> bool:
+        seen_checks.append(url)
+        return url.startswith(up_base + "/")
+
+    playlist = "\n".join([
+        "#EXTM3U",
+        f'#EXT-X-KEY:METHOD=AES-128,URI="{up_base}/key.bin"',
+        f'#EXT-X-MAP:URI="{up_base}/map.mp4"',
+        "#EXTINF:2,",
+        f"{up_base}/seg.ts",
+        "#EXTINF:2,",
+        f"{up_base}/public-redirect",
+        "#EXTINF:2,",
+        f"{up_base}/private-redirect",
+        "#EXTINF:2,",
+        f"{up_base}/private-redirect-loopback2",
+        "",
+    ])
+    try:
+        with url_safety.local_validated_playlist_url(
+            {"/playlist.m3u8": playlist},
+            validate=validate,
+            headers={"Referer": "https://ref.example/", "User-Agent": "TestUA"},
+        ) as local_url:
+            with urlopen(local_url, timeout=5) as resp:
+                served = resp.read().decode("utf-8")
+            assert up_base not in served
+            assert f"127.0.0.1:{priv_port}" not in served
+            # La extensión original se conserva (ffmpeg rechaza segmentos sin extensión).
+            assert "/media/0.bin" in served
+            assert "/media/1.mp4" in served
+            assert "/media/2.ts" in served
+            media_urls = re.findall(
+                r"http://127\.0\.0\.1:\d+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", served,
+            )
+            assert len(media_urls) == 6
+            results = []
+            for media_url in media_urls:
+                try:
+                    with urlopen(media_url, timeout=5) as resp:
+                        results.append((resp.status, resp.read()))
+                except HTTPError as exc:
+                    results.append((exc.code, b""))
+            assert results == [
+                (200, b"KEY"),
+                (200, b"MAP"),
+                (200, b"SEGMENT"),
+                (200, b"REAL"),
+                (403, b""),
+                (403, b""),
+            ]
+            assert f"http://127.0.0.1:{priv_port}/secret-seg.ts" in seen_checks
+            assert f"http://127.0.0.2:{priv_port}/secret-seg.ts" in seen_checks
+            assert private_hits == []
+            by_path = dict(upstream_headers)
+            assert by_path["/seg.ts"]["referer"] == "https://ref.example/"
+            assert by_path["/seg.ts"]["user-agent"] == "TestUA"
+    finally:
+        _stop_test_http_server(up_srv, up_thread)
+        _stop_test_http_server(priv_srv, priv_thread)
+
+
+def test_posts_hls_segment_and_key_redirect_to_private_never_reach_private_host(
+    monkeypatch, tmp_path,
+):
+    import re
+    from urllib.error import HTTPError
+    from core import posts
+
+    private_hits: list[str] = []
+
+    def private_handler(req):
+        private_hits.append(req.path)
+        req.send_response(200)
+        req.send_header("Content-Length", "6")
+        req.end_headers()
+        req.wfile.write(b"SECRET")
+
+    priv_srv, priv_thread, priv_port = _start_test_http_server(private_handler)
+
+    def upstream_handler(req):
+        path = req.path.split("?", 1)[0]
+        if path in ("/seg.ts", "/key.bin"):
+            req.send_response(302)
+            req.send_header(
+                "Location", f"http://127.0.0.1:{priv_port}/secret{path}",
+            )
+            req.send_header("Content-Length", "0")
+            req.end_headers()
+        else:
+            req.send_response(404)
+            req.send_header("Content-Length", "0")
+            req.end_headers()
+
+    up_srv, up_thread, up_port = _start_test_http_server(upstream_handler)
+    up_base = f"http://127.0.0.1:{up_port}"
+
+    async def fake_safe(url: str) -> bool:
+        return url == "https://cdn.example/live.m3u8" or url.startswith(up_base + "/")
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    playlist = (
+        "#EXTM3U\n"
+        f'#EXT-X-KEY:METHOD=AES-128,URI="{up_base}/key.bin"\n'
+        "#EXTINF:2,\n"
+        f"{up_base}/seg.ts\n"
+    ).encode("utf-8")
+    session = _FollowingSession(
+        {},
+        lambda _url: _Resp(
+            200, body=playlist, content_type="application/vnd.apple.mpegurl",
+        ),
+    )
+    conn = SimpleNamespace(session=session, headers={})
+    statuses: list[int] = []
+    served: dict[str, str] = {}
+
+    def fake_ffmpeg(ffmpeg_bin, source, tmp, referer):
+        with urlopen(source, timeout=5) as resp:
+            served["text"] = resp.read().decode("utf-8")
+        assert up_base not in served["text"]
+        assert f"127.0.0.1:{priv_port}" not in served["text"]
+        media_urls = re.findall(
+            r"http://127\.0\.0\.1:\d+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", served["text"],
+        )
+        assert len(media_urls) == 2
+        for media_url in media_urls:
+            try:
+                with urlopen(media_url, timeout=5) as resp:
+                    resp.read()
+            except HTTPError as exc:
+                statuses.append(exc.code)
+        return False
+
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", fake_ffmpeg)
+    try:
+        ok = asyncio.run(posts._download_video(
+            conn, "https://cdn.example/live.m3u8", tmp_path / "v.mp4", "ffmpeg", "",
+        ))
+        assert ok is False
+        assert statuses == [403, 403]
+        assert private_hits == []
+        assert not (tmp_path / "v.mp4").exists()
+    finally:
+        _stop_test_http_server(up_srv, up_thread)
+        _stop_test_http_server(priv_srv, priv_thread)
+
+
+def test_posts_hls_master_rejects_duplicate_uri_attribute_before_ffmpeg(monkeypatch, tmp_path):
+    from core import posts
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    bodies = {
+        "https://cdn.example/master.m3u8": (
+            "#EXTM3U\n"
+            '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Audio",DEFAULT=YES,'
+            'URI="https://cdn.example/decoy-audio.m3u8",'
+            'URI="https://cdn.example/evil-audio.m3u8"\n'
+            '#EXT-X-STREAM-INF:BANDWIDTH=900000,AUDIO="aud"\n'
+            "variant.m3u8\n"
+        ),
+        "https://cdn.example/variant.m3u8": (
+            "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nseg-v.ts\n"
+        ),
+        "https://cdn.example/decoy-audio.m3u8": (
+            "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nseg-a.ts\n"
+        ),
+        "https://cdn.example/evil-audio.m3u8": (
+            "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nhttp://127.0.0.1/evil.ts\n"
+        ),
+    }
+    session = _hls_session(bodies)
+    conn = SimpleNamespace(session=session, headers={})
+    ffmpeg_calls = []
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", _fake_ffmpeg_writes_mp4(ffmpeg_calls))
+    ok = asyncio.run(posts._download_video(
+        conn, "https://cdn.example/master.m3u8", tmp_path / "v.mp4", "ffmpeg", "",
+    ))
+    assert ok is False
+    assert ffmpeg_calls == []
+    assert "https://cdn.example/evil-audio.m3u8" not in session.calls
+
+
+def test_local_validated_playlist_proxy_refuses_hls_playlist_body_on_media_route():
+    import re
+    from urllib.error import HTTPError
+    from core import url_safety
+
+    private_url = "http://127.0.0.1/evil.ts"
+
+    def upstream_handler(req):
+        path = req.path.split("?", 1)[0]
+        if path == "/nested.m3u8":
+            body = f"#EXTM3U\n#EXTINF:2,\n{private_url}\n".encode("utf-8")
+            req.send_response(200)
+            req.send_header("Content-Type", "application/vnd.apple.mpegurl")
+            req.send_header("Content-Length", str(len(body)))
+            req.end_headers()
+            req.wfile.write(body)
+        else:
+            req.send_response(404)
+            req.send_header("Content-Length", "0")
+            req.end_headers()
+
+    up_srv, up_thread, up_port = _start_test_http_server(upstream_handler)
+    up_base = f"http://127.0.0.1:{up_port}"
+
+    async def validate(url: str) -> bool:
+        return url.startswith(up_base + "/")
+
+    playlist = f"#EXTM3U\n#EXTINF:2,\n{up_base}/nested.m3u8\n"
+    try:
+        with url_safety.local_validated_playlist_url(
+            {"/playlist.m3u8": playlist}, validate=validate,
+        ) as local_url:
+            with urlopen(local_url, timeout=5) as resp:
+                served = resp.read().decode("utf-8")
+            assert up_base not in served
+            media_url = re.search(
+                r"http://127\.0\.0\.1:\d+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", served,
+            ).group(0)
+            with pytest.raises(HTTPError) as excinfo:
+                urlopen(media_url, timeout=5).read()
+            assert excinfo.value.code != 200
+            assert private_url.encode() not in excinfo.value.read()
+    finally:
+        _stop_test_http_server(up_srv, up_thread)
+
+
+def test_local_validated_playlist_proxy_preserves_extension_from_query():
+    import re
+    from core import url_safety
+
+    def upstream_handler(req):
+        path = req.path.split("?", 1)[0]
+        if path == "/get":
+            body = b"QUERYSEG"
+            req.send_response(200)
+            req.send_header("Content-Type", "video/mp2t")
+            req.send_header("Content-Length", str(len(body)))
+            req.end_headers()
+            req.wfile.write(body)
+        else:
+            req.send_response(404)
+            req.send_header("Content-Length", "0")
+            req.end_headers()
+
+    up_srv, up_thread, up_port = _start_test_http_server(upstream_handler)
+    up_base = f"http://127.0.0.1:{up_port}"
+
+    async def validate(url: str) -> bool:
+        return url.startswith(up_base + "/")
+
+    playlist = f"#EXTM3U\n#EXTINF:2,\n{up_base}/get?file=seg.ts\n"
+    try:
+        with url_safety.local_validated_playlist_url(
+            {"/playlist.m3u8": playlist}, validate=validate,
+        ) as local_url:
+            with urlopen(local_url, timeout=5) as resp:
+                served = resp.read().decode("utf-8")
+            assert "/media/0.ts" in served
+            media_url = re.search(
+                r"http://127\.0\.0\.1:\d+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", served,
+            ).group(0)
+            with urlopen(media_url, timeout=5) as resp:
+                assert resp.read() == b"QUERYSEG"
+    finally:
+        _stop_test_http_server(up_srv, up_thread)

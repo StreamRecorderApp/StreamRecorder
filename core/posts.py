@@ -306,10 +306,10 @@ def _finalize_download(tmp: Path, target: Path) -> None:
 def _run_ffmpeg_hls(ffmpeg_bin: str, url: str, tmp: Path, referer: str) -> bool:
     cmd = [
         ffmpeg_bin, "-y", "-loglevel", "error",
-        # La lista se sirve en loopback ya validada; ffmpeg solo puede hablar http(s).
-        # Nota: ffmpeg no propaga -max_redirects a las peticiones hijas del demuxer HLS;
-        # la lista local evita re-descargar el manifiesto, pero un segmento que redirija
-        # sigue siendo responsabilidad de la URL ya validada por safe_remote_url.
+        # La lista se sirve en loopback ya validada y todas sus URI de segmentos/claves/
+        # mapas apuntan a ese mismo proxy local (W-02): ffmpeg nunca habla con el remoto y
+        # Python valida cada salto de redirección al descargar los medios.
+        # -max_redirects 0 y la whitelist quedan como defensa en profundidad.
         "-protocol_whitelist", "http,https,tcp,tls,crypto",
         "-max_redirects", "0",
         "-user_agent", profiles.SEARCH_UA,
@@ -377,7 +377,8 @@ async def _fetch_validated_manifest(
     MPD en cualquier posición o un `Content-Type` XML/DASH se rechazan antes de ffmpeg;
     para HLS se revisan segmentos, claves/mapas y URI= en cada nivel: si es una maestra se
     resuelven y validan sus variantes y audios EXT-X-MEDIA en Python (W-01), de modo que
-    ffmpeg solo recibe playlists ya validadas desde un servidor local loopback.
+    ffmpeg solo recibe playlists ya validadas desde un servidor local loopback cuyas URI
+    de medios apuntan a ese mismo proxy y se descargan validando cada redirección (W-02).
     """
     try:
         async with safe_aiohttp_get(
@@ -437,6 +438,9 @@ async def _run_validated_manifest(
     tmp: Path,
     ffmpeg_bin: str,
     referer: str,
+    *,
+    upstream_headers: dict[str, str] | None = None,
+    proxy: str | None = None,
 ) -> bool:
     """Ejecuta ffmpeg sobre una copia local del manifiesto validado (o guarda el MP4)."""
     kind, payload = manifest
@@ -449,7 +453,12 @@ async def _run_validated_manifest(
         payload if isinstance(payload, dict)
         else rewrite_hls_playlist_urls(str(payload), url)
     )
-    with local_validated_playlist_url(playlists) as local_url:
+    with local_validated_playlist_url(
+        playlists,
+        validate=safe_remote_url,
+        headers=upstream_headers,
+        proxy=proxy,
+    ) as local_url:
         return await asyncio.to_thread(
             _run_ffmpeg_hls, ffmpeg_bin, local_url, tmp, referer,
         )
@@ -475,19 +484,33 @@ async def _download_video(
     if not (is_hls or is_direct_video):
         return False
     tmp = target.with_name(target.stem + ".part" + target.suffix)
+    settings = getattr(conn, "settings", None)
+    proxy = (
+        str(settings.get("proxy_url") or "").strip()
+        if isinstance(settings, dict) else ""
+    )
+    upstream_headers = {"User-Agent": profiles.SEARCH_UA}
+    if _http_url(referer):
+        upstream_headers["Referer"] = referer
     try:
         if is_hls:
             manifest = await _fetch_validated_manifest(conn, url)
             if manifest is None:
                 return False
-            ok = await _run_validated_manifest(manifest, url, tmp, ffmpeg_bin, referer)
+            ok = await _run_validated_manifest(
+                manifest, url, tmp, ffmpeg_bin, referer,
+                upstream_headers=upstream_headers, proxy=proxy or None,
+            )
         else:
             ok = await profiles._download_video(conn, url, target, referer)
             if not ok and ffmpeg_bin:
                 manifest = await _fetch_validated_manifest(conn, url)
                 if manifest is None:
                     return False
-                ok = await _run_validated_manifest(manifest, url, tmp, ffmpeg_bin, referer)
+                ok = await _run_validated_manifest(
+                    manifest, url, tmp, ffmpeg_bin, referer,
+                    upstream_headers=upstream_headers, proxy=proxy or None,
+                )
         if not ok:
             try:
                 tmp.unlink(missing_ok=True)

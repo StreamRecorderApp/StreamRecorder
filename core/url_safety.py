@@ -24,7 +24,6 @@ from urllib.parse import urljoin, urlsplit
 _IP_CACHE: dict[str, tuple[bool, float]] = {}
 _IP_CACHE_TTL = 300.0
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
-_HLS_URI_ATTR = re.compile(r"""URI=(?:"([^"]+)"|'([^']+)'|([^,\s]+))""")
 # Discord (`/api/webhooks/<id>/<token>`) and Slack (`/services/<team>/<bot>/<token>`)
 # carry the webhook secret in the last path segment.
 _WEBHOOK_PATH_RE = re.compile(
@@ -233,6 +232,130 @@ def is_hls_playlist(text: object) -> bool:
     return text.lstrip("\ufeff \t\r\n").startswith("#EXTM3U")
 
 
+def _parse_hls_attr_list(text: str) -> list[tuple[str, str, str]] | None:
+    """Lista `[(nombre, valor, token)]` de atributos HLS o None si es inválida/ambigua.
+
+    Respeta comillas (un valor entrecomillado puede contener comas o `URI=`) y rechaza
+    atributos duplicados: si una línea trae dos `URI=`, ffmpeg podría usar otro que el
+    validado (bypass W-02), así que se rechaza la lista entera (fallo cerrado).
+    """
+    attrs: list[tuple[str, str, str]] = []
+    seen: set[str] = set()
+    i = 0
+    n = len(text)
+    while i < n:
+        while i < n and text[i] in ", \t":
+            i += 1
+        if i >= n:
+            break
+        start = i
+        j = i
+        while j < n and text[j] not in "=,":
+            j += 1
+        if j >= n or text[j] != "=":
+            return None
+        name = text[i:j].strip()
+        if not name or not re.fullmatch(r"[A-Za-z0-9-]+", name):
+            return None
+        i = j + 1
+        if i < n and text[i] in "\"'":
+            quote = text[i]
+            i += 1
+            val_start = i
+            while i < n and text[i] != quote:
+                i += 1
+            if i >= n:
+                return None
+            value = text[val_start:i]
+            i += 1
+        else:
+            val_start = i
+            while i < n and text[i] != ",":
+                i += 1
+            value = text[val_start:i].strip()
+            if not value:
+                return None
+        token = text[start:i].strip()
+        key = name.upper()
+        if key in seen:
+            return None
+        seen.add(key)
+        attrs.append((name, value, token))
+        while i < n and text[i] in " \t":
+            i += 1
+        if i < n:
+            if text[i] != ",":
+                return None
+            i += 1
+    return attrs
+
+
+def _hls_tag_attrs(line: str) -> list[tuple[str, str, str]] | None:
+    """Atributos de una línea de tag HLS; [] si no es lista de atributos; None si inválida."""
+    if not line.startswith("#EXT-X-") or ":" not in line:
+        return []
+    if line.startswith("#EXT-X-MOUFLON:URI:"):
+        return []
+    _, _, rest = line.partition(":")
+    if "=" not in rest:
+        return []
+    return _parse_hls_attr_list(rest)
+
+
+def _hls_attr(line: str, name: str) -> str | None:
+    attrs = _hls_tag_attrs(line)
+    if attrs is None:
+        return None
+    want = name.upper()
+    for key, value, _token in attrs:
+        if key.upper() == want:
+            return value
+    return None
+
+
+def _rewrite_hls_tag_uri_attrs(line: str, transform) -> str | None:
+    """Reescribe todos los atributos URI= reales de una línea de tag HLS."""
+    if not line.startswith("#EXT-X-") or ":" not in line:
+        return line
+    if line.startswith("#EXT-X-MOUFLON:URI:"):
+        return line
+    _, _, rest = line.partition(":")
+    if "=" not in rest:
+        return line
+    attrs = _parse_hls_attr_list(rest)
+    if attrs is None:
+        return None
+    tag = line.partition(":")[0]
+    rebuilt: list[str] = []
+    for name, value, token in attrs:
+        if name.upper() == "URI":
+            new_value = transform(value)
+            if new_value is None or any(ch in new_value for ch in ('"', "\r", "\n")):
+                return None
+            rebuilt.append('%s="%s"' % (name, new_value))
+        else:
+            rebuilt.append(token)
+    return tag + ":" + ",".join(rebuilt)
+
+
+def _hls_line_urls(line: str, base_url: str) -> list[str] | None:
+    if line.startswith("#EXT-X-MOUFLON:URI:"):
+        uri = line[len("#EXT-X-MOUFLON:URI:"):].strip()
+        return [urljoin(base_url, uri)] if uri else []
+    if line.startswith("#"):
+        attrs = _hls_tag_attrs(line)
+        if attrs is None:
+            return None
+        urls: list[str] = []
+        for name, value, _token in attrs:
+            if name.upper() == "URI":
+                uri = value.strip()
+                if uri:
+                    urls.append(urljoin(base_url, uri))
+        return urls
+    return [urljoin(base_url, line)]
+
+
 def hls_embedded_urls(text: str, base_url: str) -> list[str]:
     """URLs absolutas extraídas de una lista HLS: segmentos, variantes y URI= de claves/map."""
     urls: list[str] = []
@@ -240,18 +363,10 @@ def hls_embedded_urls(text: str, base_url: str) -> list[str]:
         line = raw.strip()
         if not line:
             continue
-        if line.startswith("#EXT-X-MOUFLON:URI:"):
-            uri = line[len("#EXT-X-MOUFLON:URI:"):].strip()
-            if uri:
-                urls.append(urljoin(base_url, uri))
+        found = _hls_line_urls(line, base_url)
+        if found is None:
             continue
-        if line.startswith("#"):
-            for match in _HLS_URI_ATTR.finditer(line):
-                uri = (match.group(1) or match.group(2) or match.group(3) or "").strip()
-                if uri:
-                    urls.append(urljoin(base_url, uri))
-            continue
-        urls.append(urljoin(base_url, line))
+        urls.extend(found)
     return urls
 
 
@@ -265,12 +380,6 @@ def rewrite_hls_playlist_urls(text: str, base_url: str) -> str:
     """
     def _absolute(value: str) -> str:
         return urljoin(base_url, value.strip())
-
-    def _rewrite_attr(match: re.Match) -> str:
-        value = (match.group(1) or match.group(2) or match.group(3) or "").strip()
-        if not value:
-            return match.group(0)
-        return 'URI="%s"' % _absolute(value)
 
     out: list[str] = []
     for raw in str(text or "").splitlines():
@@ -289,7 +398,10 @@ def rewrite_hls_playlist_urls(text: str, base_url: str) -> str:
             out.append(bom + line)
             continue
         if line.startswith("#"):
-            out.append(bom + _HLS_URI_ATTR.sub(_rewrite_attr, line))
+            rewritten = _rewrite_hls_tag_uri_attrs(line, _absolute)
+            if rewritten is None:
+                raise ValueError("atributos HLS inválidos")
+            out.append(bom + rewritten)
             continue
         out.append(bom + _absolute(line))
     return "\n".join(out) + "\n"
@@ -323,13 +435,6 @@ MAX_HLS_CHILD_PLAYLISTS = 32
 _LOCAL_PLAYLIST_BASE = "{LOCAL_BASE}"
 
 
-def _hls_attr(line: str, name: str) -> str | None:
-    match = re.search(rf'(?:^|[:,\s]){re.escape(name)}=(?:"([^"]*)"|([^,\s]+))', line)
-    if not match:
-        return None
-    return match.group(1) if match.group(1) is not None else match.group(2)
-
-
 def _is_master_hls(text: str) -> bool:
     for raw in str(text or "").splitlines():
         line = raw.strip().lstrip("\ufeff")
@@ -347,6 +452,8 @@ def _parse_master_hls(text: str, base_url: str):
     i = 0
     while i < len(lines):
         line = lines[i]
+        if _hls_tag_attrs(line) is None:
+            return None
         if line.startswith(_HLS_MASTER_MEDIA_TAG):
             uri = _hls_attr(line, "URI")
             if uri:
@@ -445,9 +552,11 @@ async def resolve_validated_hls_playlist(
         audio_entry = next((m for m in audio_entries if m["default"]), audio_entries[0])
     if audio_entry is None:
         return {"/playlist.m3u8": video}
-    audio_line = _HLS_URI_ATTR.sub(
-        'URI="%s/audio.m3u8"' % _LOCAL_PLAYLIST_BASE, audio_entry["line"], count=1,
+    audio_line = _rewrite_hls_tag_uri_attrs(
+        audio_entry["line"], lambda _value: "%s/audio.m3u8" % _LOCAL_PLAYLIST_BASE,
     )
+    if audio_line is None:
+        return None
     master = "\n".join([
         "#EXTM3U",
         audio_line,
@@ -461,35 +570,218 @@ async def resolve_validated_hls_playlist(
     }
 
 
+def _localize_hls_media_urls(text: str, register) -> str:
+    """Sustituye las URI remotas de una lista ya validada por rutas al proxy local.
+
+    Las playlists hijas locales con marcador `{LOCAL_BASE}` se dejan intactas; el resto de
+    URIs (segmentos, claves, mapas, tags MOUFLON) pasan por `register`, que devuelve la ruta
+    `/media/<id>` del servidor loopback para que ffmpeg nunca hable con el host remoto.
+    """
+    def _map(raw: str) -> str:
+        value = raw.strip()
+        if not value or value.startswith(_LOCAL_PLAYLIST_BASE):
+            return raw
+        return register(value)
+
+    out: list[str] = []
+    for raw in str(text or "").splitlines():
+        line = raw.strip()
+        bom = "\ufeff" if line.startswith("\ufeff") else ""
+        if bom:
+            line = line[1:]
+        if not line:
+            out.append(bom)
+            continue
+        if line.startswith("#EXT-X-MOUFLON:URI:"):
+            prefix = "#EXT-X-MOUFLON:URI:"
+            uri = line[len(prefix):].strip()
+            if uri:
+                mapped = _map(uri)
+                if mapped != uri:
+                    line = prefix + mapped
+            out.append(bom + line)
+            continue
+        if line.startswith("#"):
+            rewritten = _rewrite_hls_tag_uri_attrs(line, _map)
+            if rewritten is None:
+                raise ValueError("atributos HLS inválidos")
+            out.append(bom + rewritten)
+            continue
+        mapped = _map(line)
+        out.append(bom + (line if mapped == line else mapped))
+    return "\n".join(out) + "\n"
+
+
 @contextmanager
-def local_validated_playlist_url(text: str | dict[str, str]):
-    """Sirve listas HLS validadas en loopback y devuelve la URL local de la principal.
+def local_validated_playlist_url(
+    text: str | dict[str, str],
+    *,
+    validate=None,
+    headers: dict[str, str] | None = None,
+    proxy: str | None = None,
+):
+    """Sirve listas HLS validadas en loopback y descarga sus medios validando cada salto.
 
     Acepta un único texto (servido en `/playlist.m3u8`) o un mapa `{ruta: texto}` devuelto
     por `resolve_validated_hls_playlist`. ffmpeg necesita leer la lista por HTTP para
-    aceptar `-user_agent`/`-referer`/`-headers` y propagarlos a los segmentos; servir los
-    bytes ya validados desde 127.0.0.1 hace que lea exactamente lo validado sin volver a
-    pedir el manifiesto remoto (sin TOCTOU). El marcador `{LOCAL_BASE}` se sustituye por
-    la URL base del servidor para que las playlists hijas locales sean absolutas.
+    aceptar `-user_agent`/`-referer`/`-headers`, pero no se le entregan URI remotas:
+    todas las URI embebidas (segmentos, claves, mapas) se reescriben a rutas `/media/<id>`
+    de este servidor loopback. Al pedir cada medio, Python descarga la URL remota con
+    `safe_aiohttp_get` validando la URL y cada `Location` con `validate`/`safe_remote_url`
+    (decisión W-02 (a)): `-max_redirects 0` de ffmpeg no se propaga al demuxer HLS, así
+    que la única forma de cerrar las redirecciones hijas es que ffmpeg no hable con el
+    remoto. Las redirecciones públicas se siguen y las privadas devuelven 403 sin tocar el
+    destino. El marcador `{LOCAL_BASE}` se sustituye por la URL base del servidor para que
+    las playlists hijas locales sean absolutas.
     """
     playlists = (
         {"/playlist.m3u8": str(text)}
         if isinstance(text, str)
         else {"/" + str(path).lstrip("/"): str(content) for path, content in text.items()}
     )
+    media_urls: list[str] = []
+    media_index: dict[str, int] = {}
+
+    def _register(remote_url: str) -> str:
+        idx = media_index.get(remote_url)
+        if idx is None:
+            idx = len(media_urls)
+            media_index[remote_url] = idx
+            media_urls.append(remote_url)
+        # ffmpeg rechaza segmentos HLS cuya URL no tenga una extensión permitida
+        # (allowed_segment_extensions); conservamos la extensión original, también cuando
+        # solo aparece al final de la query (`/get?file=seg.ts`).
+        clean_url = remote_url.split("#", 1)[0]
+        ext_match = re.search(r"(\.[A-Za-z0-9]{1,8})$", urlsplit(clean_url).path)
+        if not ext_match:
+            ext_match = re.search(r"(\.[A-Za-z0-9]{1,8})$", clean_url)
+        if not ext_match:
+            ext_match = re.search(r"(\.[A-Za-z0-9]{1,8})(?=&|$)", clean_url)
+        suffix = ext_match.group(1) if ext_match else ""
+        return f"{_LOCAL_PLAYLIST_BASE}/media/{idx}{suffix}"
+
+    base_headers = {
+        str(key): str(value) for key, value in (headers or {}).items()
+        if value is not None and str(value).strip()
+    }
+    check_url = validate or safe_remote_url
+    proxy_url = str(proxy or "").strip() or None
     bodies: dict[str, bytes] = {}
 
     class _Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
-            body = bodies.get(self.path.split("?", 1)[0])
-            if body is None:
-                self.send_error(404)
-                return
-            self.send_response(200)
-            self.send_header("Content-Type", "application/vnd.apple.mpegurl")
-            self.send_header("Content-Length", str(len(body)))
+        def _send_empty(self, status: int) -> None:
+            self.send_response(status)
+            self.send_header("Content-Length", "0")
             self.end_headers()
-            self.wfile.write(body)
+            self._headers_sent = True
+
+        def _upstream_headers(self) -> dict[str, str]:
+            skip = {
+                "host", "connection", "keep-alive", "proxy-connection",
+                "transfer-encoding", "te", "trailer", "upgrade",
+                "content-length", "accept-encoding",
+            }
+            out: dict[str, str] = {}
+            for key, value in self.headers.items():
+                if key.lower() in skip or not str(value).strip():
+                    continue
+                out[key] = value
+            # Las cabeceras explícitas del llamador (UA/Referer/plataforma) prevalecen.
+            out.update(base_headers)
+            return out
+
+        def _safe_send_empty(self, status: int) -> None:
+            if self._headers_sent:
+                return
+            try:
+                self._send_empty(status)
+            except OSError:
+                pass
+
+        def _proxy_media(self, remote_url: str) -> None:
+            self._headers_sent = False
+            try:
+                asyncio.run(self._proxy_media_async(remote_url))
+            except UnsafeRemoteUrl:
+                self._safe_send_empty(403)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
+            except Exception:
+                self._safe_send_empty(502)
+
+        async def _proxy_media_async(self, remote_url: str) -> None:
+            import aiohttp
+
+            timeout = aiohttp.ClientTimeout(total=None, sock_connect=20, sock_read=300)
+            async with aiohttp.ClientSession(proxy=proxy_url) as session:
+                async with safe_aiohttp_get(
+                    session, remote_url, validate=check_url,
+                    headers=self._upstream_headers(), timeout=timeout,
+                ) as resp:
+                    status = int(getattr(resp, "status", 0) or 0)
+                    if status not in (200, 206):
+                        if 400 <= status < 600:
+                            self._send_empty(status)
+                        else:
+                            self._send_empty(502)
+                        return
+                    ctype = str(resp.headers.get("Content-Type") or "")
+                    low_ctype = ctype.lower()
+                    if (
+                        "mpegurl" in low_ctype or "m3u8" in low_ctype
+                        or "dash+xml" in low_ctype or "xml" in low_ctype
+                    ):
+                        # Defensa en profundidad: /media/ solo sirve medios, nunca playlists
+                        # (una playlist hija sin localizar volvería a exponer URI remotas).
+                        self._send_empty(502)
+                        return
+                    chunks = resp.content.iter_chunked(64 * 1024)
+                    try:
+                        first = await chunks.__anext__()
+                    except StopAsyncIteration:
+                        first = b""
+                    head = bytes(first[:4096]).decode("utf-8", "replace").lower()
+                    if (
+                        head.lstrip("\ufeff \t\r\n").startswith("#extm3u")
+                        or "<mpd" in head or "dash:profile" in head
+                    ):
+                        self._send_empty(502)
+                        return
+                    self.send_response(status)
+                    if ctype:
+                        self.send_header("Content-Type", ctype)
+                    if status == 206:
+                        content_range = resp.headers.get("Content-Range")
+                        if content_range:
+                            self.send_header("Content-Range", str(content_range))
+                    encoding = resp.headers.get("Content-Encoding")
+                    length = resp.headers.get("Content-Length")
+                    if length and not encoding:
+                        self.send_header("Content-Length", str(length))
+                    self.end_headers()
+                    self._headers_sent = True
+                    if first:
+                        self.wfile.write(first)
+                    async for chunk in chunks:
+                        if chunk:
+                            self.wfile.write(chunk)
+
+        def do_GET(self):
+            path = self.path.split("?", 1)[0]
+            body = bodies.get(path)
+            if body is not None:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/vnd.apple.mpegurl")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if path.startswith("/media/"):
+                match = re.fullmatch(r"(\d+)(?:\.[A-Za-z0-9]{1,8})?", path[len("/media/"):])
+                if match and int(match.group(1)) < len(media_urls):
+                    self._proxy_media(media_urls[int(match.group(1))])
+                    return
+            self.send_error(404)
 
         def log_message(self, *args):
             pass
@@ -498,7 +790,8 @@ def local_validated_playlist_url(text: str | dict[str, str]):
     port = server.server_address[1]
     base = f"http://127.0.0.1:{port}"
     for path, content in playlists.items():
-        bodies[path] = content.replace(_LOCAL_PLAYLIST_BASE, base).encode("utf-8")
+        localized = _localize_hls_media_urls(content, _register)
+        bodies[path] = localized.replace(_LOCAL_PLAYLIST_BASE, base).encode("utf-8")
     server.daemon_threads = True
     thread = threading.Thread(
         target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True,
@@ -513,10 +806,17 @@ def local_validated_playlist_url(text: str | dict[str, str]):
 
 
 async def hls_playlist_urls_allowed(text: str, base_url: str, *, validate=None) -> bool:
-    """True si todas las URLs embebidas en la lista HLS apuntan a destinos públicos."""
+    """True si la lista HLS es sintácticamente válida y todas sus URLs son públicas."""
     check = validate or safe_remote_url
-    for url in hls_embedded_urls(text, base_url):
-        if not await check(url):
+    for raw in str(text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        found = _hls_line_urls(line, base_url)
+        if found is None:
             return False
+        for url in found:
+            if not await check(url):
+                return False
     return True
 

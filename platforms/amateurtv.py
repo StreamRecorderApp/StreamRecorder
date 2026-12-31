@@ -309,7 +309,9 @@ class AmateurTVPlatform(BasePlatform):
         descifra sobre la marcha; -f segment parte la salida para poder unirla después.
 
         Antes de arrancar ffmpeg se lee la lista y se validan sus URLs embebidas (segmentos,
-        clave, mapa): `protocol_whitelist` no impide que ffmpeg siga a una IP privada.
+        clave, mapa). ffmpeg recibe solo la lista local con URI `/media/...` de loopback y
+        Python descarga cada medio validando cada salto de redirección (W-02): la whitelist
+        y `-max_redirects 0` son defensa en profundidad, no la única barrera.
         """
         try:
             text = await self._fetch_text(stream_url)
@@ -336,13 +338,18 @@ class AmateurTVPlatform(BasePlatform):
         video.mkdir(parents=True, exist_ok=True)
         headers = "".join(f"{k}: {v}\r\n" for k, v in self.headers.items())
         ffmpeg = str(self.settings.get("ffmpeg_path") or "ffmpeg")
-        # ffmpeg lee una copia local (loopback) de la lista ya validada con URI absolutas:
-        # así no vuelve a pedir la URL remota y no hay ventana TOCTOU hacia un MPD.
-        with local_validated_playlist_url(playlists) as local_url:
+        # ffmpeg lee una copia local (loopback) de la lista ya validada y todas sus URI
+        # (segmentos, claves, mapas) son rutas `/media/<id>` de ese mismo servidor: Python
+        # descarga cada medio validando cada salto de redirección (W-02), así ffmpeg no
+        # vuelve a pedir la URL remota ni puede seguir un 302 hacia una IP privada.
+        proxy = str((self.settings or {}).get("proxy_url") or "").strip() or None
+        with local_validated_playlist_url(
+            playlists, validate=safe_remote_url, headers=dict(self.headers), proxy=proxy,
+        ) as local_url:
             cmd = [
                 ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error",
-                # La lista se sirve en loopback ya validada; ffmpeg solo puede hablar http(s).
-                # Nota: ffmpeg no propaga -max_redirects a las peticiones hijas del demuxer HLS.
+                # La lista y los medios se sirven en loopback; -max_redirects 0 y la
+                # whitelist quedan como defensa en profundidad.
                 "-protocol_whitelist", "http,https,tcp,tls,crypto",
                 "-max_redirects", "0",
                 "-rw_timeout", "30000000", "-user_agent", self.headers.get("User-Agent", ""),

@@ -338,8 +338,9 @@ async def _fetch_validated_remux_playlist(conn, url: str) -> dict[str, str] | No
 
     Falla cerrado ante MPD/XML, respuestas que no son HLS o URLs embebidas no públicas;
     si la lista es maestra, resuelve y valida también sus variantes y audios EXT-X-MEDIA
-    en Python (W-01). Las playlists validadas con URI absolutas se sirven a ffmpeg desde
-    loopback, nunca la maestra remota.
+    en Python (W-01). Las playlists validadas se sirven a ffmpeg desde loopback, nunca la
+    maestra remota; sus segmentos/claves/mapas también pasan por el proxy local, que
+    descarga en Python validando cada salto de redirección (W-02).
     """
     if not await _safe_remote_url(url):
         return None
@@ -2029,7 +2030,15 @@ def register_api(
                                    i18n.tr("la lista no es HLS válida o contiene un destino no permitido"))
                         raise web.HTTPServiceUnavailable()
                     headers = "".join(f"{k}: {v}\r\n" for k, v in conn.headers.items())
-                    playlist_cm = local_validated_playlist_url(playlists)
+                    # La lista y sus medios (segmentos/claves/mapas) se sirven en loopback:
+                    # el proxy valida cada salto de redirección en Python (W-02) y ffmpeg
+                    # nunca habla con el host remoto ni puede seguir un 302 a una IP privada.
+                    playlist_cm = local_validated_playlist_url(
+                        playlists,
+                        validate=_safe_remote_url,
+                        headers=dict(conn.headers),
+                        proxy=proxy_url(config_mgr.data["settings"]) or None,
+                    )
                     local_url = playlist_cm.__enter__()
                     try:
                         cmd = [ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y", "-nostdin",

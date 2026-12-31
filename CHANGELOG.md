@@ -6,6 +6,13 @@ offering an update).
 ## Unreleased
 
 ### Security
+- ffmpeg no longer contacts the upstream host for HLS segments, encryption keys or init maps:
+  the validated local playlist hands ffmpeg only loopback `/media/...` URLs, and a local proxy
+  downloads each resource in Python following redirects one hop at a time with
+  `safe_remote_url`. Redirects to private/loopback addresses are refused without reaching the
+  destination, while legitimate redirects to public URLs keep working. Ambiguous or malformed
+  HLS attribute lists (for example duplicate `URI=` attributes) are rejected, and the media
+  proxy refuses playlist bodies so ffmpeg never receives unvalidated embedded URLs.
 - HLS master playlists downloaded by posts, AmateurTV and the viewer remux are now resolved and
   validated in Python before ffmpeg: every variant and `EXT-X-MEDIA` child playlist is checked
   for public URLs, nested masters are rejected, and ffmpeg only receives validated playlists
