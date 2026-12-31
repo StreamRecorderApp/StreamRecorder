@@ -28,9 +28,9 @@ from core import i18n
 from core.config_manager import ffmpeg_proxy_args
 from core.fmp4_fix import has_video
 from core.url_safety import (
-    UnsafeRemoteUrl, hls_playlist_urls_allowed, is_hls_playlist,
+    UnsafeRemoteUrl, is_hls_playlist,
     local_validated_playlist_url, loopback_bypass_proxy_env,
-    rewrite_hls_playlist_urls, safe_aiohttp_get, safe_remote_url,
+    resolve_validated_hls_playlist, safe_aiohttp_get, safe_remote_url,
 )
 
 API_URL = "https://www.amateur.tv/v3/readmodel/show/{user}/es"
@@ -323,18 +323,22 @@ class AmateurTVPlatform(BasePlatform):
             print(i18n.tr("[!] {name}: la lista no es HLS válida o es un manifiesto DASH; no se graba",
                           name=self.name))
             return
-        if not await hls_playlist_urls_allowed(text, stream_url, validate=safe_remote_url):
+        playlists = await resolve_validated_hls_playlist(
+            text, stream_url,
+            fetch_text=self._fetch_text,
+            validate=safe_remote_url,
+        )
+        if playlists is None:
             print(i18n.tr("[!] {name}: lista HLS con destino no permitido; no se graba",
                           name=self.name))
             return
-        playlist = rewrite_hls_playlist_urls(text, stream_url)
         video = session_dir / "video"
         video.mkdir(parents=True, exist_ok=True)
         headers = "".join(f"{k}: {v}\r\n" for k, v in self.headers.items())
         ffmpeg = str(self.settings.get("ffmpeg_path") or "ffmpeg")
         # ffmpeg lee una copia local (loopback) de la lista ya validada con URI absolutas:
         # así no vuelve a pedir la URL remota y no hay ventana TOCTOU hacia un MPD.
-        with local_validated_playlist_url(playlist) as local_url:
+        with local_validated_playlist_url(playlists) as local_url:
             cmd = [
                 ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error",
                 # La lista se sirve en loopback ya validada; ffmpeg solo puede hablar http(s).

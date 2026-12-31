@@ -25,9 +25,10 @@ from urllib.parse import quote, urlparse
 from core import filenames, i18n, models_store, profiles
 from core.atomic_io import replace_with_retry
 from core.url_safety import (
-    UnsafeRemoteUrl, hls_playlist_urls_allowed, is_hls_playlist,
+    UnsafeRemoteUrl, is_hls_playlist,
     local_validated_playlist_url, loopback_bypass_proxy_env, looks_like_mpd,
-    rewrite_hls_playlist_urls, safe_aiohttp_get, safe_remote_url,
+    resolve_validated_hls_playlist, rewrite_hls_playlist_urls, safe_aiohttp_get,
+    safe_remote_url,
 )
 from platforms.base import RateLimited, _HostThrottle
 from core.names import safe_component
@@ -337,15 +338,46 @@ def _run_ffmpeg_hls(ffmpeg_bin: str, url: str, tmp: Path, referer: str) -> bool:
         return False
 
 
-async def _fetch_validated_manifest(conn, url: str) -> tuple[str, str | bytes] | None:
-    """Descarga y valida el manifiesto una sola vez.
+async def _fetch_hls_child_text(conn, url: str) -> str | None:
+    """Descarga una playlist hija HLS (variante o EXT-X-MEDIA) para validarla en Python."""
+    try:
+        async with safe_aiohttp_get(
+            conn.session, url, validate=safe_remote_url,
+            headers={"User-Agent": profiles.SEARCH_UA}, timeout=30,
+        ) as resp:
+            if resp.status != 200:
+                return None
+            headers_obj = getattr(resp, "headers", None) or {}
+            ctype = str(
+                headers_obj.get("Content-Type")
+                or getattr(resp, "content_type", "")
+                or ""
+            ).lower()
+            if "dash+xml" in ctype or "xml" in ctype:
+                return None
+            raw = await resp.read()
+    except Exception:
+        return None
+    if not isinstance(raw, (bytes, bytearray)):
+        return None
+    text = bytes(raw).decode("utf-8", "replace")
+    if looks_like_mpd(text):
+        return None
+    return text
 
-    Devuelve `("hls", texto)` o `("mp4", bytes)` si el cuerpo es válido; None si no.
+
+async def _fetch_validated_manifest(
+    conn, url: str,
+) -> tuple[str, str | bytes | dict[str, str]] | None:
+    """Descarga y valida el manifiesto una sola vez, incluidas las playlists hijas HLS.
+
+    Devuelve `("hls", playlists)` o `("mp4", bytes)` si el cuerpo es válido; None si no.
     La decisión se toma sobre los bytes crudos (no sobre el texto decodificado con el
     charset del `Content-Type`) y sobre las cabeceras, igual que olfatea ffmpeg. Un cuerpo
     MPD en cualquier posición o un `Content-Type` XML/DASH se rechazan antes de ffmpeg;
-    para HLS se revisan segmentos, variantes y URI= de claves/mapas. Lo que devuelve es
-    exactamente lo validado: ffmpeg recibirá esos bytes desde un servidor local loopback.
+    para HLS se revisan segmentos, claves/mapas y URI= en cada nivel: si es una maestra se
+    resuelven y validan sus variantes y audios EXT-X-MEDIA en Python (W-01), de modo que
+    ffmpeg solo recibe playlists ya validadas desde un servidor local loopback.
     """
     try:
         async with safe_aiohttp_get(
@@ -376,9 +408,14 @@ async def _fetch_validated_manifest(conn, url: str) -> tuple[str, str | bytes] |
     if looks_like_mpd(text):
         return None
     if is_hls_playlist(text):
-        if not await hls_playlist_urls_allowed(text, url, validate=safe_remote_url):
+        playlists = await resolve_validated_hls_playlist(
+            text, url,
+            fetch_text=lambda child_url: _fetch_hls_child_text(conn, child_url),
+            validate=safe_remote_url,
+        )
+        if playlists is None:
             return None
-        return ("hls", text)
+        return ("hls", playlists)
     if b"ftyp" in body[:64]:
         return ("mp4", body)  # vídeo directo MP4
     return None
@@ -395,7 +432,7 @@ def _write_download_bytes(path: Path, data: bytes) -> None:
 
 
 async def _run_validated_manifest(
-    manifest: tuple[str, str | bytes],
+    manifest: tuple[str, str | bytes | dict[str, str]],
     url: str,
     tmp: Path,
     ffmpeg_bin: str,
@@ -408,8 +445,11 @@ async def _run_validated_manifest(
         return True
     if not ffmpeg_bin:
         return False
-    playlist = rewrite_hls_playlist_urls(str(payload), url)
-    with local_validated_playlist_url(playlist) as local_url:
+    playlists = (
+        payload if isinstance(payload, dict)
+        else rewrite_hls_playlist_urls(str(payload), url)
+    )
+    with local_validated_playlist_url(playlists) as local_url:
         return await asyncio.to_thread(
             _run_ffmpeg_hls, ffmpeg_bin, local_url, tmp, referer,
         )

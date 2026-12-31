@@ -6,6 +6,10 @@ offering an update).
 ## Unreleased
 
 ### Security
+- HLS master playlists downloaded by posts, AmateurTV and the viewer remux are now resolved and
+  validated in Python before ffmpeg: every variant and `EXT-X-MEDIA` child playlist is checked
+  for public URLs, nested masters are rejected, and ffmpeg only receives validated playlists
+  served from a local loopback server, closing an SSRF bypass through nested playlists.
 - Posts downloads no longer accept DASH manifests (`.mpd` URLs or MPD responses): only HLS
   playlists (`.m3u8`) and direct video files (`.mp4`/`.m4v`/`.mov`) are downloaded, and any
   other URL (including `.m3u` and extensionless URLs) or MPD body is rejected before calling

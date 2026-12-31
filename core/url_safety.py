@@ -317,19 +317,172 @@ def loopback_bypass_proxy_env(base: dict | None = None) -> dict[str, str]:
     return env
 
 
-@contextmanager
-def local_validated_playlist_url(text: str):
-    """Sirve una lista HLS validada en loopback y devuelve su URL local.
+_HLS_MASTER_STREAM_TAG = "#EXT-X-STREAM-INF:"
+_HLS_MASTER_MEDIA_TAG = "#EXT-X-MEDIA:"
+MAX_HLS_CHILD_PLAYLISTS = 32
+_LOCAL_PLAYLIST_BASE = "{LOCAL_BASE}"
 
-    ffmpeg necesita leer la lista por HTTP para aceptar `-user_agent`/`-referer`/`-headers`
-    y propagarlos a los segmentos; servir los bytes ya validados desde 127.0.0.1 hace que
-    lea exactamente lo validado sin volver a pedir el manifiesto remoto (sin TOCTOU).
+
+def _hls_attr(line: str, name: str) -> str | None:
+    match = re.search(rf'(?:^|[:,\s]){re.escape(name)}=(?:"([^"]*)"|([^,\s]+))', line)
+    if not match:
+        return None
+    return match.group(1) if match.group(1) is not None else match.group(2)
+
+
+def _is_master_hls(text: str) -> bool:
+    for raw in str(text or "").splitlines():
+        line = raw.strip().lstrip("\ufeff")
+        if line.startswith((_HLS_MASTER_STREAM_TAG, _HLS_MASTER_MEDIA_TAG)):
+            return True
+    return False
+
+
+def _parse_master_hls(text: str, base_url: str):
+    """Variantes de vídeo (en orden del manifiesto) y EXT-X-MEDIA con URI de una maestra."""
+    lines = [raw.strip().lstrip("\ufeff") for raw in str(text or "").splitlines()]
+    lines = [line for line in lines if line]
+    variants: list[dict] = []
+    media: list[dict] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if line.startswith(_HLS_MASTER_MEDIA_TAG):
+            uri = _hls_attr(line, "URI")
+            if uri:
+                media.append({
+                    "line": line,
+                    "url": urljoin(base_url, uri),
+                    "type": (_hls_attr(line, "TYPE") or "").upper(),
+                    "group_id": _hls_attr(line, "GROUP-ID") or "",
+                    "default": (_hls_attr(line, "DEFAULT") or "").upper() == "YES",
+                })
+        elif line.startswith(_HLS_MASTER_STREAM_TAG):
+            j = i + 1
+            while j < len(lines) and lines[j].startswith("#"):
+                j += 1
+            if j >= len(lines):
+                return None
+            variants.append({
+                "line": line,
+                "url": urljoin(base_url, lines[j]),
+                "audio_group": _hls_attr(line, "AUDIO") or "",
+            })
+            i = j
+        i += 1
+    return variants, media
+
+
+async def resolve_validated_hls_playlist(
+    text: str,
+    base_url: str,
+    *,
+    fetch_text,
+    validate=None,
+) -> dict[str, str] | None:
+    """Valida una lista HLS y resuelve en Python sus playlists hijas (decisión W-01 (a)).
+
+    Devuelve `{ruta_local: texto_reescrito}` listo para `local_validated_playlist_url`, o
+    None si la lista no es HLS válida o algún destino/playlist hija no pasa la validación.
+    - Lista de medios: se devuelve tal cual reescrita con URI absolutas validadas.
+    - Lista maestra: se validan las URI del nivel maestro y se descargan y validan todas las
+      playlists hijas que se van a seguir (variantes y URI= de EXT-X-MEDIA de audio; el resto
+      de URI= ya se validó en el nivel maestro y no se incluye en la salida). Se elige la
+      primera variante (la política por defecto de ffmpeg: la sonda con ffmpeg 2026-10
+      confirmó que elige la primera aunque sondee todas) y el audio por defecto de su grupo.
+      A ffmpeg se le sirve en loopback una playlist de medios (o una maestra local mínima
+      que solo apunta a video/audio locales ya validados), nunca la maestra remota.
+    - Las maestras anidadas se rechazan (el HLS solo admite maestra -> medios) y cualquier
+      fallo de red/validación falla cerrado. Como máximo se sigue una lista de 32 hijas.
     """
-    body = str(text).encode("utf-8")
+    check = validate or safe_remote_url
+    if not is_hls_playlist(text):
+        return None
+    if not await hls_playlist_urls_allowed(text, base_url, validate=check):
+        return None
+    if not _is_master_hls(text):
+        return {"/playlist.m3u8": rewrite_hls_playlist_urls(text, base_url)}
+    parsed = _parse_master_hls(text, base_url)
+    if parsed is None:
+        return None
+    variants, media = parsed
+    if not variants:
+        return None
+    child_urls: list[str] = []
+    for url in [v["url"] for v in variants] + [
+        m["url"] for m in media if m["type"] == "AUDIO"
+    ]:
+        if url not in child_urls:
+            child_urls.append(url)
+    if not child_urls or len(child_urls) > MAX_HLS_CHILD_PLAYLISTS:
+        return None
+    resolved: dict[str, str] = {}
+    for child_url in child_urls:
+        if not await check(child_url):
+            return None
+        try:
+            child_text = await fetch_text(child_url)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return None
+        if not isinstance(child_text, str) or not is_hls_playlist(child_text):
+            return None
+        if _is_master_hls(child_text):
+            return None
+        if not await hls_playlist_urls_allowed(child_text, child_url, validate=check):
+            return None
+        resolved[child_url] = rewrite_hls_playlist_urls(child_text, child_url)
+    chosen = variants[0]
+    video = resolved[chosen["url"]]
+    audio_group = chosen.get("audio_group") or ""
+    audio_entries = [
+        m for m in media
+        if m["type"] == "AUDIO" and m["group_id"] == audio_group
+    ] if audio_group else []
+    audio_entry = None
+    if audio_entries:
+        audio_entry = next((m for m in audio_entries if m["default"]), audio_entries[0])
+    if audio_entry is None:
+        return {"/playlist.m3u8": video}
+    audio_line = _HLS_URI_ATTR.sub(
+        'URI="%s/audio.m3u8"' % _LOCAL_PLAYLIST_BASE, audio_entry["line"], count=1,
+    )
+    master = "\n".join([
+        "#EXTM3U",
+        audio_line,
+        chosen["line"],
+        f"{_LOCAL_PLAYLIST_BASE}/video.m3u8",
+    ]) + "\n"
+    return {
+        "/playlist.m3u8": master,
+        "/video.m3u8": video,
+        "/audio.m3u8": resolved[audio_entry["url"]],
+    }
+
+
+@contextmanager
+def local_validated_playlist_url(text: str | dict[str, str]):
+    """Sirve listas HLS validadas en loopback y devuelve la URL local de la principal.
+
+    Acepta un único texto (servido en `/playlist.m3u8`) o un mapa `{ruta: texto}` devuelto
+    por `resolve_validated_hls_playlist`. ffmpeg necesita leer la lista por HTTP para
+    aceptar `-user_agent`/`-referer`/`-headers` y propagarlos a los segmentos; servir los
+    bytes ya validados desde 127.0.0.1 hace que lea exactamente lo validado sin volver a
+    pedir el manifiesto remoto (sin TOCTOU). El marcador `{LOCAL_BASE}` se sustituye por
+    la URL base del servidor para que las playlists hijas locales sean absolutas.
+    """
+    playlists = (
+        {"/playlist.m3u8": str(text)}
+        if isinstance(text, str)
+        else {"/" + str(path).lstrip("/"): str(content) for path, content in text.items()}
+    )
+    bodies: dict[str, bytes] = {}
 
     class _Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path.split("?", 1)[0] != "/playlist.m3u8":
+            body = bodies.get(self.path.split("?", 1)[0])
+            if body is None:
                 self.send_error(404)
                 return
             self.send_response(200)
@@ -342,13 +495,17 @@ def local_validated_playlist_url(text: str):
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    port = server.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    for path, content in playlists.items():
+        bodies[path] = content.replace(_LOCAL_PLAYLIST_BASE, base).encode("utf-8")
     server.daemon_threads = True
     thread = threading.Thread(
         target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True,
     )
     thread.start()
     try:
-        yield f"http://127.0.0.1:{server.server_address[1]}/playlist.m3u8"
+        yield f"{base}/playlist.m3u8"
     finally:
         server.shutdown()
         server.server_close()

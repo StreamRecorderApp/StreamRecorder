@@ -41,7 +41,7 @@ from core.url_safety import (
     loopback_bypass_proxy_env,
     redact_url as _redact_url,
     redact_webhook_tokens as _redact_webhook_tokens,
-    rewrite_hls_playlist_urls,
+    resolve_validated_hls_playlist as _resolve_validated_hls_playlist,
     safe_remote_url as _safe_remote_url,
 )
 
@@ -333,11 +333,13 @@ async def _fetch_playlist(conn, url: str) -> str:
     return text
 
 
-async def _fetch_validated_remux_playlist(conn, url: str) -> str | None:
+async def _fetch_validated_remux_playlist(conn, url: str) -> dict[str, str] | None:
     """Descarga y valida una sola vez la lista HLS que leerá ffmpeg en el remux del visor.
 
     Falla cerrado ante MPD/XML, respuestas que no son HLS o URLs embebidas no públicas;
-    la copia reescrita con URI absolutas se sirve a ffmpeg desde loopback.
+    si la lista es maestra, resuelve y valida también sus variantes y audios EXT-X-MEDIA
+    en Python (W-01). Las playlists validadas con URI absolutas se sirven a ffmpeg desde
+    loopback, nunca la maestra remota.
     """
     if not await _safe_remote_url(url):
         return None
@@ -360,9 +362,28 @@ async def _fetch_validated_remux_playlist(conn, url: str) -> str | None:
     text = bytes(body[: 1 << 20]).decode("utf-8", "replace")
     if not _is_hls_playlist(text):
         return None
-    if not await _hls_playlist_urls_allowed(text, url, validate=_safe_remote_url):
-        return None
-    return text
+
+    async def _fetch_child(child_url: str) -> str | None:
+        if not await _safe_remote_url(child_url):
+            return None
+        try:
+            c_status, c_ctype, c_body = await conn._media_fetch(
+                child_url, _live_headers(conn, child_url), timeout=15,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return None
+        if c_status != 200 or not c_body:
+            return None
+        c_low = str(c_ctype or "").lower()
+        if "dash+xml" in c_low or "xml" in c_low:
+            return None
+        return bytes(c_body[: 1 << 20]).decode("utf-8", "replace")
+
+    return await _resolve_validated_hls_playlist(
+        text, url, fetch_text=_fetch_child, validate=_safe_remote_url,
+    )
 
 
 async def _resolve_live_playlist(e: dict) -> tuple[str, str, str] | None:
@@ -2002,14 +2023,13 @@ def register_api(
                     r_new["feed"] = asyncio.create_task(_feed_easy(r_new["proc"], video, spawn_easy))
                 else:
                     conn, url = e["connector"], e["url"]
-                    playlist = await _fetch_validated_remux_playlist(conn, url)
-                    if playlist is None:
+                    playlists = await _fetch_validated_remux_playlist(conn, url)
+                    if playlists is None:
                         _live_diag(e, "conversión", False,
                                    i18n.tr("la lista no es HLS válida o contiene un destino no permitido"))
                         raise web.HTTPServiceUnavailable()
                     headers = "".join(f"{k}: {v}\r\n" for k, v in conn.headers.items())
-                    rewritten = rewrite_hls_playlist_urls(playlist, url)
-                    playlist_cm = local_validated_playlist_url(rewritten)
+                    playlist_cm = local_validated_playlist_url(playlists)
                     local_url = playlist_cm.__enter__()
                     try:
                         cmd = [ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y", "-nostdin",

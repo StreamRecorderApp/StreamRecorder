@@ -2007,6 +2007,17 @@ def _run_remux_viewer(tmp_path, monkeypatch, body: bytes, content_type: str):
 
         async def _media_fetch(self, url, headers=None, timeout=20, lane="recording"):
             calls.append(url)
+            if isinstance(body, dict):
+                entry = body.get(url)
+                if entry is None:
+                    return 404, "text/plain", b""
+                if isinstance(entry, tuple):
+                    payload, ctype = entry
+                else:
+                    payload, ctype = entry, content_type
+                if isinstance(payload, str):
+                    payload = payload.encode("utf-8")
+                return 200, ctype, payload
             return 200, content_type, body
 
     conn = Conn()
@@ -2108,3 +2119,353 @@ def test_remux_viewer_launches_ffmpeg_with_whitelist_and_validated_local_playlis
     assert set(whitelist) == {"http", "https", "tcp", "tls", "crypto"}
     assert args[args.index("-max_redirects") + 1] == "0"
     assert "127.0.0.1" in seen["env"].get("no_proxy", "")
+
+
+# --- W-01: validar también las playlists hijas de una lista maestra HLS ---
+
+
+def _hls_session(bodies: dict):
+    def handler(url: str):
+        entry = bodies.get(url)
+        if entry is None:
+            return _Resp(404, body=b"", content_type="text/plain")
+        if isinstance(entry, tuple):
+            text, ctype = entry
+        else:
+            text, ctype = entry, "application/vnd.apple.mpegurl"
+        return _Resp(200, body=text.encode("utf-8"), content_type=ctype)
+
+    return _FollowingSession({}, handler)
+
+
+def _master_body(variant_uri: str = "variant.m3u8", audio_uri: str | None = None) -> str:
+    lines = ["#EXTM3U"]
+    if audio_uri is not None:
+        lines.append(
+            '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Audio",DEFAULT=YES,'
+            f'URI="{audio_uri}"'
+        )
+        lines.append('#EXT-X-STREAM-INF:BANDWIDTH=900000,AUDIO="aud"')
+    else:
+        lines.append("#EXT-X-STREAM-INF:BANDWIDTH=900000")
+    lines.append(variant_uri)
+    return "\n".join(lines) + "\n"
+
+
+@pytest.mark.parametrize("private_segment", [
+    "http://127.0.0.1/seg.ts",
+    "http://127.0.0.3/seg.ts",
+])
+def test_posts_hls_master_rejects_nested_private_variant_before_ffmpeg(
+    monkeypatch, tmp_path, private_segment,
+):
+    from core import posts
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    bodies = {
+        "https://cdn.example/master.m3u8": _master_body(),
+        "https://cdn.example/variant.m3u8": (
+            "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\n"
+            f"{private_segment}\n"
+        ),
+    }
+    session = _hls_session(bodies)
+    conn = SimpleNamespace(session=session, headers={})
+    ffmpeg_calls = []
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", _fake_ffmpeg_writes_mp4(ffmpeg_calls))
+    ok = asyncio.run(posts._download_video(
+        conn, "https://cdn.example/master.m3u8", tmp_path / "v.mp4", "ffmpeg", "",
+    ))
+    assert ok is False
+    assert ffmpeg_calls == []
+    assert not (tmp_path / "v.mp4").exists()
+
+
+@pytest.mark.parametrize("variant_uri", [
+    "http://127.0.0.1/variant.m3u8",
+    "http://127.0.0.3/variant.m3u8",
+])
+def test_posts_hls_master_rejects_private_variant_uri_before_ffmpeg(
+    monkeypatch, tmp_path, variant_uri,
+):
+    from core import posts
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    bodies = {"https://cdn.example/master.m3u8": _master_body(variant_uri)}
+    session = _hls_session(bodies)
+    conn = SimpleNamespace(session=session, headers={})
+    ffmpeg_calls = []
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", _fake_ffmpeg_writes_mp4(ffmpeg_calls))
+    ok = asyncio.run(posts._download_video(
+        conn, "https://cdn.example/master.m3u8", tmp_path / "v.mp4", "ffmpeg", "",
+    ))
+    assert ok is False
+    assert ffmpeg_calls == []
+    assert session.calls == ["https://cdn.example/master.m3u8"]
+
+
+def test_posts_hls_master_with_public_variants_downloads(monkeypatch, tmp_path):
+    from core import posts
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    bodies = {
+        "https://cdn.example/master.m3u8": (
+            "#EXTM3U\n"
+            "#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=640x360\n"
+            "low.m3u8\n"
+            "#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=1280x720\n"
+            "high.m3u8\n"
+        ),
+        "https://cdn.example/low.m3u8": (
+            "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nseg-low.ts\n"
+        ),
+        "https://cdn.example/high.m3u8": (
+            "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nseg-high.ts\n"
+        ),
+    }
+    session = _hls_session(bodies)
+    conn = SimpleNamespace(session=session, headers={})
+    ffmpeg_inputs = []
+    captured = {}
+
+    def fake_ffmpeg(ffmpeg_bin, source, tmp, referer):
+        ffmpeg_inputs.append(source)
+        if source.startswith("http://127.0.0.1:"):
+            with urlopen(source, timeout=5) as resp:
+                captured["text"] = resp.read().decode("utf-8")
+        Path(tmp).write_bytes(_MP4)
+        return True
+
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", fake_ffmpeg)
+    ok = asyncio.run(posts._download_video(
+        conn, "https://cdn.example/master.m3u8", tmp_path / "v.mp4", "ffmpeg", "",
+    ))
+    assert ok is True
+    assert len(ffmpeg_inputs) == 1
+    assert ffmpeg_inputs[0].startswith("http://127.0.0.1:")
+    text = captured["text"]
+    assert "#EXT-X-STREAM-INF" not in text
+    assert "https://cdn.example/seg-low.ts" in text
+    assert "seg-high.ts" not in text
+    assert set(session.calls) == {
+        "https://cdn.example/master.m3u8",
+        "https://cdn.example/low.m3u8",
+        "https://cdn.example/high.m3u8",
+    }
+
+
+@pytest.mark.parametrize(("audio_uri", "audio_body"), [
+    ("http://127.0.0.3/audio.m3u8", None),
+    (
+        "audio.m3u8",
+        "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nhttp://127.0.0.3/seg-a.ts\n",
+    ),
+])
+def test_posts_hls_master_rejects_private_ext_x_media_before_ffmpeg(
+    monkeypatch, tmp_path, audio_uri, audio_body,
+):
+    from core import posts
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    bodies = {
+        "https://cdn.example/master.m3u8": _master_body(audio_uri=audio_uri),
+        "https://cdn.example/variant.m3u8": (
+            "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nseg-v.ts\n"
+        ),
+    }
+    if audio_body is not None:
+        bodies["https://cdn.example/audio.m3u8"] = audio_body
+    session = _hls_session(bodies)
+    conn = SimpleNamespace(session=session, headers={})
+    ffmpeg_calls = []
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", _fake_ffmpeg_writes_mp4(ffmpeg_calls))
+    ok = asyncio.run(posts._download_video(
+        conn, "https://cdn.example/master.m3u8", tmp_path / "v.mp4", "ffmpeg", "",
+    ))
+    assert ok is False
+    assert ffmpeg_calls == []
+    assert not (tmp_path / "v.mp4").exists()
+
+
+def test_posts_hls_master_with_public_ext_x_media_audio_works(monkeypatch, tmp_path):
+    import re
+    from core import posts
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    bodies = {
+        "https://cdn.example/master.m3u8": _master_body(audio_uri="audio.m3u8"),
+        "https://cdn.example/variant.m3u8": (
+            "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nseg-v.ts\n"
+        ),
+        "https://cdn.example/audio.m3u8": (
+            "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nseg-a.ts\n"
+        ),
+    }
+    session = _hls_session(bodies)
+    conn = SimpleNamespace(session=session, headers={})
+    ffmpeg_inputs = []
+    served = {}
+
+    def fake_ffmpeg(ffmpeg_bin, source, tmp, referer):
+        ffmpeg_inputs.append(source)
+        if source.startswith("http://127.0.0.1:"):
+            with urlopen(source, timeout=5) as resp:
+                top = resp.read().decode("utf-8")
+            served["top"] = top
+            for link in re.findall(r"http://127\.0\.0\.1:\d+/[A-Za-z0-9_.-]+\.m3u8", top):
+                with urlopen(link, timeout=5) as resp:
+                    served[link.rsplit("/", 1)[-1]] = resp.read().decode("utf-8")
+        Path(tmp).write_bytes(_MP4)
+        return True
+
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", fake_ffmpeg)
+    ok = asyncio.run(posts._download_video(
+        conn, "https://cdn.example/master.m3u8", tmp_path / "v.mp4", "ffmpeg", "",
+    ))
+    assert ok is True
+    assert len(ffmpeg_inputs) == 1
+    assert ffmpeg_inputs[0].startswith("http://127.0.0.1:")
+    top = served["top"]
+    assert "#EXT-X-MEDIA" in top and "http://127.0.0.1:" in top
+    assert "#EXT-X-STREAM-INF" in top
+    assert "https://cdn.example" not in top
+    assert "https://cdn.example/seg-v.ts" in served["video.m3u8"]
+    assert "https://cdn.example/seg-a.ts" in served["audio.m3u8"]
+
+
+def test_amateurtv_record_hls_master_rejects_nested_private_before_ffmpeg(monkeypatch, tmp_path):
+    import platforms.amateurtv as amateurtv_module
+    from platforms.amateurtv import AmateurTVPlatform
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(amateurtv_module, "safe_remote_url", fake_safe)
+    bodies = {
+        "https://cdn.example/master.m3u8": _master_body(),
+        "https://cdn.example/variant.m3u8": (
+            "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nhttp://127.0.0.3/seg.ts\n"
+        ),
+    }
+    platform = AmateurTVPlatform(None, {"ffmpeg_path": "ffmpeg"})
+
+    async def fake_fetch(url: str) -> str:
+        return bodies[url]
+
+    monkeypatch.setattr(platform, "_fetch_text", fake_fetch)
+    spawned = []
+
+    async def fake_exec(*args, **kwargs):
+        spawned.append(args)
+        raise AssertionError("ffmpeg no debería arrancar con una variante privada")
+
+    monkeypatch.setattr(amateurtv_module.asyncio, "create_subprocess_exec", fake_exec)
+    asyncio.run(platform._record_hls("https://cdn.example/master.m3u8", tmp_path, None))
+    assert spawned == []
+
+
+def test_amateurtv_record_hls_master_with_public_variant_records(monkeypatch, tmp_path):
+    import platforms.amateurtv as amateurtv_module
+    from platforms.amateurtv import AmateurTVPlatform
+
+    async def fake_safe(u: str) -> bool:
+        return _host_is_public(u)
+
+    monkeypatch.setattr(amateurtv_module, "safe_remote_url", fake_safe)
+    bodies = {
+        "https://cdn.example/master.m3u8": _master_body(),
+        "https://cdn.example/variant.m3u8": (
+            "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nseg.m4s\n"
+        ),
+    }
+    platform = AmateurTVPlatform(None, {"ffmpeg_path": "ffmpeg"})
+
+    async def fake_fetch(url: str) -> str:
+        return bodies[url]
+
+    monkeypatch.setattr(platform, "_fetch_text", fake_fetch)
+    spawned = []
+    seen = {}
+
+    class _FakeProc:
+        returncode = 0
+
+        def terminate(self):
+            pass
+
+        async def wait(self):
+            return 0
+
+        def kill(self):
+            pass
+
+    async def fake_exec(*args, **kwargs):
+        spawned.append(args)
+        source = args[args.index("-i") + 1]
+        seen["input"] = source
+        if source.startswith("http://127.0.0.1:"):
+            with urlopen(source, timeout=5) as resp:
+                seen["text"] = resp.read().decode("utf-8")
+        return _FakeProc()
+
+    monkeypatch.setattr(amateurtv_module.asyncio, "create_subprocess_exec", fake_exec)
+    asyncio.run(platform._record_hls("https://cdn.example/master.m3u8", tmp_path, None))
+    assert len(spawned) == 1
+    assert seen["input"].startswith("http://127.0.0.1:")
+    assert "#EXT-X-STREAM-INF" not in seen["text"]
+    assert "https://cdn.example/seg.m4s" in seen["text"]
+
+
+def test_remux_viewer_rejects_master_with_nested_private_variant(tmp_path, monkeypatch):
+    bodies = {
+        "https://cdn.example/live.m3u8": _master_body(),
+        "https://cdn.example/variant.m3u8": (
+            "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nhttp://127.0.0.3/seg.ts\n"
+        ),
+    }
+    status, _, spawned, seen, calls = _run_remux_viewer(
+        tmp_path, monkeypatch, bodies, "application/vnd.apple.mpegurl",
+    )
+    assert status == 503
+    assert spawned == []
+    assert "input" not in seen
+    assert calls == [
+        "https://cdn.example/live.m3u8",
+        "https://cdn.example/variant.m3u8",
+    ]
+
+
+def test_remux_viewer_accepts_master_with_public_variant(tmp_path, monkeypatch):
+    bodies = {
+        "https://cdn.example/live.m3u8": _master_body(),
+        "https://cdn.example/variant.m3u8": (
+            "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nseg.ts\n"
+        ),
+    }
+    status, _, spawned, seen, calls = _run_remux_viewer(
+        tmp_path, monkeypatch, bodies, "application/vnd.apple.mpegurl",
+    )
+    assert status == 200
+    assert len(spawned) == 1
+    assert seen["input"].startswith("http://127.0.0.1:")
+    assert "#EXT-X-STREAM-INF" not in seen["text"]
+    assert "https://cdn.example/seg.ts" in seen["text"]
+    assert calls == [
+        "https://cdn.example/live.m3u8",
+        "https://cdn.example/variant.m3u8",
+    ]
