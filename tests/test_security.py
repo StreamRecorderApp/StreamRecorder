@@ -1263,7 +1263,7 @@ def test_posts_legit_hls_allowed(monkeypatch, tmp_path):
     # W-02: ffmpeg solo recibe URI al proxy loopback; las remotas se descargan en Python.
     assert "cdn.example" not in captured_text["text"]
     media_urls = re.findall(
-        r"http://127\.0\.0\.1:\d+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", captured_text["text"],
+        r"http://127\.0\.0\.1:\d+/[A-Za-z0-9_-]+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", captured_text["text"],
     )
     assert len(media_urls) == 2
     assert 'URI="' in captured_text["text"]
@@ -2127,7 +2127,7 @@ def test_remux_viewer_launches_ffmpeg_with_whitelist_and_validated_local_playlis
     assert seen["input"].startswith("http://127.0.0.1:")
     assert "cdn.example" not in seen["text"]
     assert re.search(
-        r"http://127\.0\.0\.1:\d+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", seen["text"],
+        r"http://127\.0\.0\.1:\d+/[A-Za-z0-9_-]+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", seen["text"],
     )
     whitelist = args[args.index("-protocol_whitelist") + 1].split(",")
     assert set(whitelist) == {"http", "https", "tcp", "tls", "crypto"}
@@ -2343,7 +2343,9 @@ def test_posts_hls_master_with_public_ext_x_media_audio_works(monkeypatch, tmp_p
             with urlopen(source, timeout=5) as resp:
                 top = resp.read().decode("utf-8")
             served["top"] = top
-            for link in re.findall(r"http://127\.0\.0\.1:\d+/[A-Za-z0-9_.-]+\.m3u8", top):
+            for link in re.findall(
+                r"http://127\.0\.0\.1:\d+/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+\.m3u8", top,
+            ):
                 with urlopen(link, timeout=5) as resp:
                     served[link.rsplit("/", 1)[-1]] = resp.read().decode("utf-8")
         Path(tmp).write_bytes(_MP4)
@@ -2611,7 +2613,7 @@ def test_local_validated_playlist_proxy_blocks_private_redirects_and_allows_publ
             assert "/media/1.mp4" in served
             assert "/media/2.ts" in served
             media_urls = re.findall(
-                r"http://127\.0\.0\.1:\d+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", served,
+                r"http://127\.0\.0\.1:\d+/[A-Za-z0-9_-]+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", served,
             )
             assert len(media_urls) == 6
             results = []
@@ -2701,7 +2703,7 @@ def test_posts_hls_segment_and_key_redirect_to_private_never_reach_private_host(
         assert up_base not in served["text"]
         assert f"127.0.0.1:{priv_port}" not in served["text"]
         media_urls = re.findall(
-            r"http://127\.0\.0\.1:\d+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", served["text"],
+            r"http://127\.0\.0\.1:\d+/[A-Za-z0-9_-]+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", served["text"],
         )
         assert len(media_urls) == 2
         for media_url in media_urls:
@@ -2800,7 +2802,7 @@ def test_local_validated_playlist_proxy_refuses_hls_playlist_body_on_media_route
                 served = resp.read().decode("utf-8")
             assert up_base not in served
             media_url = re.search(
-                r"http://127\.0\.0\.1:\d+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", served,
+                r"http://127\.0\.0\.1:\d+/[A-Za-z0-9_-]+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", served,
             ).group(0)
             with pytest.raises(HTTPError) as excinfo:
                 urlopen(media_url, timeout=5).read()
@@ -2843,7 +2845,7 @@ def test_local_validated_playlist_proxy_preserves_extension_from_query():
                 served = resp.read().decode("utf-8")
             assert "/media/0.ts" in served
             media_url = re.search(
-                r"http://127\.0\.0\.1:\d+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", served,
+                r"http://127\.0\.0\.1:\d+/[A-Za-z0-9_-]+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", served,
             ).group(0)
             with urlopen(media_url, timeout=5) as resp:
                 assert resp.read() == b"QUERYSEG"
@@ -3070,7 +3072,7 @@ def test_local_validated_playlist_normalizes_leading_bom_and_blank_lines():
             served = resp.read().decode("utf-8")
     assert served.startswith("#EXTM3U\n")
     assert "\ufeff" not in served.splitlines()[0]
-    assert re.search(r"http://127\.0\.0\.1:\d+/media/0", served)
+    assert re.search(r"http://127\.0\.0\.1:\d+/[A-Za-z0-9_-]+/media/0", served)
 
 
 def _redirecting_hls_server(routes, requested):
@@ -3127,7 +3129,7 @@ def test_posts_hls_redirected_playlist_resolves_relatives_against_final_url(
             text = resp.read().decode("utf-8")
         assert text.startswith("#EXTM3U\n")
         media = re.search(
-            r"http://127\.0\.0\.1:\d+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", text,
+            r"http://127\.0\.0\.1:\d+/[A-Za-z0-9_-]+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", text,
         )
         assert media is not None
         with urlopen(media.group(0), timeout=5) as resp:
@@ -3190,7 +3192,7 @@ def test_posts_hls_redirected_variant_resolves_relatives_against_final_url(
             text = resp.read().decode("utf-8")
         assert text.startswith("#EXTM3U\n")
         media = re.search(
-            r"http://127\.0\.0\.1:\d+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", text,
+            r"http://127\.0\.0\.1:\d+/[A-Za-z0-9_-]+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", text,
         )
         assert media is not None
         with urlopen(media.group(0), timeout=5) as resp:
@@ -3299,7 +3301,7 @@ def test_amateurtv_record_hls_redirected_playlist_uses_final_url(monkeypatch, tm
             text = resp.read().decode("utf-8")
         assert text.startswith("#EXTM3U\n")
         media = re.search(
-            r"http://127\.0\.0\.1:\d+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", text,
+            r"http://127\.0\.0\.1:\d+/[A-Za-z0-9_-]+/media/\d+(?:\.[A-Za-z0-9]{1,8})?", text,
         )
         assert media is not None
         with urlopen(media.group(0), timeout=5) as resp:
@@ -3399,3 +3401,235 @@ def test_base_media_fetch_exposes_final_url_after_redirect(monkeypatch):
     result = asyncio.run(Plat()._media_fetch("https://cdn.example/a/live.m3u8"))
     assert result == (200, "application/vnd.apple.mpegurl", b"#EXTM3U\n")
     assert result.final_url == "https://cdn.example/b/media/live.m3u8"
+
+
+# --- W-05: token por descarga y cierre garantizado del servidor loopback ---
+
+
+def _port_is_closed(port: int) -> bool:
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(1.0)
+        return sock.connect_ex(("127.0.0.1", port)) != 0
+
+
+def test_local_validated_playlist_requires_path_token_bound_to_download():
+    import re
+    from urllib.error import HTTPError
+    from core import url_safety
+
+    async def validate(url: str) -> bool:
+        return _host_is_public(url)
+
+    playlist_a = "#EXTM3U\n#EXTINF:2,\nhttps://cdn.example/a.ts\n"
+    playlist_b = "#EXTM3U\n#EXTINF:2,\nhttps://cdn.example/b.ts\n"
+    with url_safety.local_validated_playlist_url(
+        {"/playlist.m3u8": playlist_a}, validate=validate,
+    ) as url_a, url_safety.local_validated_playlist_url(
+        {"/playlist.m3u8": playlist_b}, validate=validate,
+    ) as url_b:
+        parts_a = urlsplit(url_a)
+        parts_b = urlsplit(url_b)
+        assert parts_a.port != parts_b.port
+        segments_a = [part for part in parts_a.path.split("/") if part]
+        segments_b = [part for part in parts_b.path.split("/") if part]
+        # La ruta es /<token>/playlist.m3u8: el token no es trivial ni fijo.
+        assert len(segments_a) == 2 and segments_a[1] == "playlist.m3u8"
+        assert len(segments_b) == 2 and segments_b[1] == "playlist.m3u8"
+        token_a, token_b = segments_a[0], segments_b[0]
+        assert token_a != token_b
+        assert len(token_a) >= 24 and len(token_b) >= 24
+
+        with urlopen(url_a, timeout=5) as resp:
+            served = resp.read().decode("utf-8")
+        assert "#EXTM3U" in served
+        assert "cdn.example" not in served
+        media_match = re.search(
+            r"http://127\.0\.0\.1:\d+/[^/]+/media/\d+\.[A-Za-z0-9]{1,8}", served,
+        )
+        assert media_match is not None
+        assert media_match.group(0).startswith(
+            f"http://127.0.0.1:{parts_a.port}/{token_a}/",
+        )
+
+        base_a = f"http://127.0.0.1:{parts_a.port}"
+        unauthorized = [
+            f"{base_a}/playlist.m3u8",
+            f"{base_a}/media/0.ts",
+            f"{base_a}/wrong-token/playlist.m3u8",
+            f"{base_a}/{token_b}/playlist.m3u8",
+            f"{base_a}/{token_b}/media/0.ts",
+        ]
+        for bad_url in unauthorized:
+            with pytest.raises(HTTPError) as excinfo:
+                urlopen(bad_url, timeout=5).read()
+            assert excinfo.value.code in (403, 404)
+            assert b"#EXTM3U" not in excinfo.value.read()
+        port_a, port_b = parts_a.port, parts_b.port
+
+    assert _port_is_closed(port_a)
+    assert _port_is_closed(port_b)
+
+
+def test_local_validated_playlist_closes_server_on_exception_and_cancellation():
+    from core import url_safety
+
+    async def validate(url: str) -> bool:
+        return _host_is_public(url)
+
+    playlist = "#EXTM3U\n#EXTINF:2,\nhttps://cdn.example/seg.ts\n"
+    with pytest.raises(RuntimeError):
+        with url_safety.local_validated_playlist_url(
+            {"/playlist.m3u8": playlist}, validate=validate,
+        ) as local_url:
+            error_port = urlsplit(local_url).port
+            raise RuntimeError("fallo simulado")
+    assert _port_is_closed(error_port)
+
+    async def run_cancelled():
+        started = asyncio.Event()
+        state = {}
+
+        async def worker():
+            with url_safety.local_validated_playlist_url(
+                {"/playlist.m3u8": playlist}, validate=validate,
+            ) as local_url:
+                state["url"] = local_url
+                started.set()
+                await asyncio.sleep(60)
+
+        task = asyncio.create_task(worker())
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return urlsplit(state["url"]).port
+
+    cancel_port = asyncio.run(run_cancelled())
+    assert _port_is_closed(cancel_port)
+
+
+def test_concurrent_validated_playlist_downloads_do_not_cross(monkeypatch, tmp_path):
+    import re
+    import threading
+    from core import posts
+
+    async def fake_safe(url: str) -> bool:
+        return _host_is_public(url)
+
+    monkeypatch.setattr(posts, "safe_remote_url", fake_safe)
+    playlists = {
+        "https://a.example/live.m3u8": (
+            b"#EXTM3U\n#EXTINF:2,\nseg-a.ts\n"
+        ),
+        "https://b.example/live.m3u8": (
+            b"#EXTM3U\n#EXTINF:2,\nseg-b.m4s\n"
+        ),
+    }
+
+    def handler(url: str):
+        body = playlists.get(url)
+        if body is None:
+            return _Resp(404, body=b"", content_type="text/plain")
+        return _Resp(
+            200, body=body, content_type="application/vnd.apple.mpegurl",
+        )
+
+    session = _FollowingSession({}, handler)
+    barrier = threading.Barrier(2, timeout=10)
+    results: list[tuple[str, str]] = []
+    lock = threading.Lock()
+
+    def fake_ffmpeg(ffmpeg_bin, source, tmp, referer):
+        barrier.wait()
+        with urlopen(source, timeout=5) as resp:
+            text = resp.read().decode("utf-8")
+        with lock:
+            results.append((source, text))
+        Path(tmp).write_bytes(_MP4)
+        return True
+
+    monkeypatch.setattr(posts, "_run_ffmpeg_hls", fake_ffmpeg)
+
+    async def run():
+        conn_a = SimpleNamespace(session=session, headers={})
+        conn_b = SimpleNamespace(session=session, headers={})
+        return await asyncio.gather(
+            posts._download_video(
+                conn_a, "https://a.example/live.m3u8", tmp_path / "a.mp4", "ffmpeg", "",
+            ),
+            posts._download_video(
+                conn_b, "https://b.example/live.m3u8", tmp_path / "b.mp4", "ffmpeg", "",
+            ),
+        )
+
+    assert asyncio.run(run()) == [True, True]
+    assert len(results) == 2
+    parsed = [urlsplit(source) for source, _text in results]
+    assert parsed[0].port != parsed[1].port
+    tokens = [parts.path.split("/")[1] for parts in parsed]
+    assert tokens[0] != tokens[1]
+    by_ext = {}
+    for (source, text), parts, token in zip(results, parsed, tokens):
+        assert f"http://127.0.0.1:{parts.port}/{token}/" in text
+        assert "a.example" not in text and "b.example" not in text
+        media = re.search(r"/media/0\.[A-Za-z0-9]+", text)
+        assert media is not None
+        by_ext[media.group(0)] = text
+    assert "/media/0.ts" in by_ext and "/media/0.m4s" in by_ext
+    assert "seg-a.ts" not in by_ext["/media/0.m4s"]
+    assert "seg-b.m4s" not in by_ext["/media/0.ts"]
+
+
+def test_stop_remux_entry_closes_playlist_server_even_if_cancelled(tmp_path):
+    import api
+    from core import url_safety
+
+    async def validate(url: str) -> bool:
+        return _host_is_public(url)
+
+    out = tmp_path / "remux"
+    out.mkdir()
+    playlist = "#EXTM3U\n#EXTINF:2,\nhttps://cdn.example/seg.ts\n"
+
+    async def run():
+        started = asyncio.Event()
+        cm = url_safety.local_validated_playlist_url(
+            {"/playlist.m3u8": playlist}, validate=validate,
+        )
+        local_url = cm.__enter__()
+        port = urlsplit(local_url).port
+
+        class FakeProc:
+            returncode = None
+
+            def terminate(self):
+                pass
+
+            async def kill(self):
+                pass
+
+            async def wait(self):
+                started.set()
+                await asyncio.sleep(60)
+
+        log = open(out / "ffmpeg.log", "ab")
+        r = {
+            "proc": FakeProc(), "feed": None, "dir": out, "log": log,
+            "playlist_cm": cm,
+        }
+        try:
+            task = asyncio.create_task(api._stop_remux_entry(r))
+            await asyncio.wait_for(started.wait(), timeout=2)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        finally:
+            if r.get("playlist_cm") is not None:
+                r["playlist_cm"].__exit__(None, None, None)
+            if r.get("log") is not None:
+                r["log"].close()
+        return port
+
+    assert _port_is_closed(asyncio.run(run()))

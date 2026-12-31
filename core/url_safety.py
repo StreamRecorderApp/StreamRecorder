@@ -13,9 +13,11 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hmac
 import ipaddress
 import os
 import re
+import secrets
 import socket
 import threading
 import time
@@ -670,6 +672,14 @@ def _localize_hls_media_urls(text: str, register) -> str:
     return "\n".join(out) + "\n"
 
 
+class _LoopbackPlaylistServer(ThreadingHTTPServer):
+    """Servidor efímero solo en 127.0.0.1; no comparte ni reutiliza puerto entre descargas."""
+
+    allow_reuse_address = False
+    allow_reuse_port = False
+    daemon_threads = True
+
+
 @contextmanager
 def local_validated_playlist_url(
     text: str | dict[str, str],
@@ -691,6 +701,20 @@ def local_validated_playlist_url(
     remoto. Las redirecciones públicas se siguen y las privadas devuelven 403 sin tocar el
     destino. El marcador `{LOCAL_BASE}` se sustituye por la URL base del servidor para que
     las playlists hijas locales sean absolutas.
+
+    Seguridad (W-05):
+    - Cada descarga usa un token aleatorio propio en la ruta `/<token>/playlist.m3u8` y
+      `/<token>/media/<id>` (también en las playlists hijas). Cualquier petición sin ese
+      token o con el token de otra descarga recibe 404 y nunca ve la lista ni los medios,
+      porque la lista reescrita contiene rutas internas y el proxy accede a las URLs
+      firmadas remotas por cuenta de ffmpeg.
+    - Cada llamada crea su propio servidor en un puerto efímero de 127.0.0.1 con
+      `allow_reuse_address=False`, su propio token y sus propios cierres de `bodies` y
+      `media_urls`: descargas concurrentes no comparten puerto, token ni respuestas.
+    - El servidor se cierra siempre en `finally` (salida normal, excepción o cancelación
+      de la tarea que espera dentro del contexto), incluido fallo durante la construcción
+      de las listas o el arranque del hilo. El llamador debe mantener el contexto solo
+      mientras ffmpeg vaya a leer la lista o sus medios (vida mínima del proceso ffmpeg).
     """
     playlists = (
         {"/playlist.m3u8": str(text)}
@@ -699,6 +723,8 @@ def local_validated_playlist_url(
     )
     media_urls: list[str] = []
     media_index: dict[str, int] = {}
+    # Token aleatorio por descarga, ligado a todas las rutas que se entregan a ffmpeg.
+    token = secrets.token_urlsafe(32)
 
     def _register(remote_url: str) -> str:
         idx = media_index.get(remote_url)
@@ -825,7 +851,16 @@ def local_validated_playlist_url(
                             self.wfile.write(chunk)
 
         def do_GET(self):
-            path = self.path.split("?", 1)[0]
+            raw_path = self.path.split("?", 1)[0]
+            parts = raw_path.split("/", 2)
+            if (
+                len(parts) != 3
+                or not parts[1]
+                or not hmac.compare_digest(parts[1], token)
+            ):
+                self.send_error(404)
+                return
+            path = "/" + parts[2]
             body = bodies.get(path)
             if body is not None:
                 self.send_response(200)
@@ -844,23 +879,26 @@ def local_validated_playlist_url(
         def log_message(self, *args):
             pass
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-    port = server.server_address[1]
-    base = f"http://127.0.0.1:{port}"
-    for path, content in playlists.items():
-        localized = _localize_hls_media_urls(content, _register)
-        bodies[path] = localized.replace(_LOCAL_PLAYLIST_BASE, base).encode("utf-8")
-    server.daemon_threads = True
-    thread = threading.Thread(
-        target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True,
-    )
-    thread.start()
+    server = _LoopbackPlaylistServer(("127.0.0.1", 0), _Handler)
+    thread: threading.Thread | None = None
     try:
+        port = server.server_address[1]
+        base = f"http://127.0.0.1:{port}/{token}"
+        for path, content in playlists.items():
+            localized = _localize_hls_media_urls(content, _register)
+            bodies[path] = localized.replace(_LOCAL_PLAYLIST_BASE, base).encode("utf-8")
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True,
+        )
+        thread.start()
         yield f"{base}/playlist.m3u8"
     finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
+        try:
+            if thread is not None:
+                server.shutdown()
+                thread.join(timeout=5)
+        finally:
+            server.server_close()
 
 
 async def hls_playlist_urls_allowed(text: str, base_url: str, *, validate=None) -> bool:

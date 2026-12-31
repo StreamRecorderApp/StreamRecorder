@@ -6,6 +6,11 @@ offering an update).
 ## Unreleased
 
 ### Security
+- The loopback HLS server used before ffmpeg now requires a random per-download token in the
+  playlist and media paths and rejects requests without it (or with another download's token)
+  with 404. Each download binds its own ephemeral port without address reuse, the server is
+  always closed on exit, error or cancellation, and the viewer remux closes it as soon as its
+  ffmpeg process exits instead of waiting for the 600 s reap.
 - Posts manifest and child-playlist downloads now read responses in chunks with a 4 MiB cap,
   and direct MP4 fallbacks stream to a temporary file under the shared `MAX_VIDEO_BYTES`
   limit instead of reading the whole body into memory. Oversized fake MP4 responses can no

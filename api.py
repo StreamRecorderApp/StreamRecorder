@@ -537,33 +537,39 @@ def _proxy_matches_session(entry: dict, live_urls: dict, session_dirs: dict) -> 
 
 
 async def _stop_remux_entry(r: dict) -> None:
-    """Detiene el ffmpeg del visor y espera a que suelte sus archivos antes de borrar."""
-    feed = r.get("feed")
-    if feed is not None and not feed.done():
-        feed.cancel()
-        with contextlib.suppress(BaseException):
-            await feed
-    proc = r.get("proc")
-    if proc is not None and getattr(proc, "returncode", None) is None:
-        with contextlib.suppress(Exception):
-            proc.terminate()
-        try:
-            await asyncio.wait_for(proc.wait(), timeout=5.0)
-        except Exception:
+    """Detiene el ffmpeg del visor y espera a que suelte sus archivos antes de borrar.
+
+    El servidor loopback de la lista validada se cierra siempre en el `finally`, aunque la
+    espera del proceso se cancele, para que no quede vivo tras el remux ni tras un fallo.
+    """
+    try:
+        feed = r.get("feed")
+        if feed is not None and not feed.done():
+            feed.cancel()
+            with contextlib.suppress(BaseException):
+                await feed
+        proc = r.get("proc")
+        if proc is not None and getattr(proc, "returncode", None) is None:
             with contextlib.suppress(Exception):
-                proc.kill()
-            with contextlib.suppress(Exception):
+                proc.terminate()
+            try:
                 await asyncio.wait_for(proc.wait(), timeout=5.0)
-    playlist_cm = r.get("playlist_cm")
-    if playlist_cm is not None:
-        with contextlib.suppress(Exception):
-            playlist_cm.__exit__(None, None, None)
-        r["playlist_cm"] = None
-    log = r.get("log")
-    if log is not None:
-        with contextlib.suppress(Exception):
-            log.close()
-        r["log"] = None
+            except Exception:
+                with contextlib.suppress(Exception):
+                    proc.kill()
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(proc.wait(), timeout=5.0)
+    finally:
+        playlist_cm = r.get("playlist_cm")
+        if playlist_cm is not None:
+            with contextlib.suppress(Exception):
+                playlist_cm.__exit__(None, None, None)
+            r["playlist_cm"] = None
+        log = r.get("log")
+        if log is not None:
+            with contextlib.suppress(Exception):
+                log.close()
+            r["log"] = None
     await asyncio.to_thread(shutil.rmtree, r["dir"], ignore_errors=True)
 
 
@@ -1935,9 +1941,16 @@ def register_api(
         return Path(config_mgr.data["paths"]["temp_dir"]) / ".live" / safe
 
     async def _reap_remux(rkey: tuple[str, str], r: dict) -> None:
-        """Cierra el ffmpeg cuando el visor deja de pedir la lista o cambia la sesión."""
+        """Cierra el ffmpeg cuando el visor deja de pedir la lista o cambia la sesión.
+
+        También cierra en cuanto el proceso ffmpeg termina (aunque sea un visor corto o un
+        fallo) para liberar el servidor loopback con token sin esperar el reap de 600 s.
+        """
         while True:
             await asyncio.sleep(5)
+            proc = r.get("proc")
+            if proc is not None and getattr(proc, "returncode", None) is not None:
+                break
             idle = time.time() - r["last_seen"]
             key, session = rkey
             sdir = session_mgr.session_dirs.get(key)
@@ -2040,6 +2053,10 @@ def register_api(
                     # La lista y sus medios (segmentos/claves/mapas) se sirven en loopback:
                     # el proxy valida cada salto de redirección en Python (W-02) y ffmpeg
                     # nunca habla con el host remoto ni puede seguir un 302 a una IP privada.
+                    # W-05: cada remux usa su propio puerto y token aleatorio en la ruta
+                    # (otro proceso local no puede leer la lista ni los medios); el
+                    # contexto se guarda en la entrada y se cierra al terminar/cancelar
+                    # el ffmpeg (también en el reap si el proceso muere antes).
                     playlist_cm = local_validated_playlist_url(
                         playlists,
                         validate=_safe_remote_url,
