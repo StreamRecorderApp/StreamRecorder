@@ -239,6 +239,10 @@ async def hls_playlist_urls_allowed(text: str, base_url: str, *, validate=None) 
 # DASH manifests are handled here too (not only HLS): ffmpeg can fetch BaseURL and
 # SegmentTemplate/SegmentList/SegmentURL URLs, which must not point at local/private hosts.
 _DASH_ELEMENT_URL_ATTRS = ("media", "initialization", "sourceURL")
+_XLINK_NS = "http://www.w3.org/1999/xlink"
+# External DTDs and entity declarations are rejected; a bare <!DOCTYPE> without
+# entities/external subset is harmless and accepted so valid MPDs are not dropped.
+_DASH_EXTERNAL_DTD_RE = re.compile(r"<!DOCTYPE\b[^>\[]*(?:SYSTEM|PUBLIC)\b")
 _MPD_ROOT_TAG_RE = re.compile(r"<(?:[A-Za-z_][\w.-]*:)?MPD(?=[\s/>])")
 
 
@@ -262,33 +266,70 @@ def looks_like_dash_manifest(text: str) -> bool:
     return root.tag.rsplit("}", 1)[-1] == "MPD"
 
 
+def _dash_local_name(tag) -> str:
+    if not isinstance(tag, str):
+        return ""
+    return tag.rsplit("}", 1)[-1]
+
+
+def _dash_href_values(elem) -> list[str]:
+    """Valores de `xlink:href` (con namespace) o `href` de un elemento DASH."""
+    values: list[str] = []
+    for key, val in elem.attrib.items():
+        if not isinstance(key, str) or not isinstance(val, str):
+            continue
+        if key == "href" or key == "xlink:href" or key == f"{{{_XLINK_NS}}}href":
+            value = val.strip()
+            if value:
+                values.append(value)
+    return values
+
+
 def dash_manifest_urls(text: str, base_url: str) -> list[str] | None:
-    """URLs de un manifiesto DASH: `<BaseURL>` y atributos media/initialization/sourceURL.
+    """URLs de un manifiesto DASH: `<BaseURL>`, atributos media/initialization/sourceURL y xlink:href.
 
     Devuelve None si el XML no se puede parsear (se rechaza un MPD mal formado en vez
-    de confiar en que ffmpeg lo interprete). Las relativas se resuelven contra base_url.
+    de confiar en que ffmpeg lo interprete) o si declara entidades o un DTD externo.
+    Las relativas se resuelven respetando la jerarquía de `<BaseURL>`
+    (MPD -> Period -> AdaptationSet -> Representation -> elementos de segmento).
     """
     raw = str(text or "")
     upper = raw[:65536].upper()
-    if "<!DOCTYPE" in upper or "<!ENTITY" in upper:
-        return None  # sin DTD/entidades en un manifiesto externo
+    if "<!ENTITY" in upper or _DASH_EXTERNAL_DTD_RE.search(upper):
+        return None  # sin entidades ni DTD externo en un manifiesto externo
     try:
         root = ET.fromstring(raw)
     except ET.ParseError:
         return None
     urls: list[str] = []
-    for elem in root.iter():
-        if not isinstance(elem.tag, str):
-            continue
-        tag = elem.tag.rsplit("}", 1)[-1]
-        if tag == "BaseURL":
-            base = (elem.text or "").strip()
-            if base:
-                urls.append(urljoin(base_url, base))
+
+    def walk(elem, bases: list[str]) -> None:
+        child_bases: list[str] = []
+        for child in elem:
+            if _dash_local_name(child.tag) != "BaseURL":
+                continue
+            child_text = (child.text or "").strip()
+            if not child_text:
+                continue
+            for base in bases:
+                resolved = urljoin(base, child_text)
+                urls.append(resolved)
+                child_bases.append(resolved)
         for attr in _DASH_ELEMENT_URL_ATTRS:
             value = (elem.get(attr) or "").strip()
             if value:
-                urls.append(urljoin(base_url, value))
+                for base in bases:
+                    urls.append(urljoin(base, value))
+        for href in _dash_href_values(elem):
+            for base in bases:
+                urls.append(urljoin(base, href))
+        scope_bases = child_bases or bases
+        for child in elem:
+            if _dash_local_name(child.tag) == "BaseURL":
+                continue
+            walk(child, scope_bases)
+
+    walk(root, [base_url])
     return urls
 
 

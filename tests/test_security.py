@@ -682,6 +682,13 @@ _DASH_PRIVATE_MANIFESTS = [
         b'<BaseURL>http://169.254.169.254/latest/</BaseURL>'
         b'</Representation></AdaptationSet></Period></MPD>',
     ),
+    (
+        "xlink-href-private-period",
+        "https://cdn.example/video.mpd",
+        b'<MPD xmlns:xlink="http://www.w3.org/1999/xlink"><Period '
+        b'xlink:href="http://127.0.0.1/period.xml" xlink:actuate="onLoad"/>'
+        b'</MPD>',
+    ),
 ]
 
 
@@ -703,6 +710,113 @@ def test_looks_like_dash_manifest_fails_closed_for_malformed_mpd():
     # Detected as DASH so validation rejects it when parsing fails instead of
     # passing it through as direct video.
     assert looks_like_dash_manifest("<MPD><Period>") is True
+
+
+def test_dash_nested_relative_baseurl_resolves_in_hierarchy():
+    from core.url_safety import dash_manifest_urls
+
+    manifest = (
+        '<MPD><BaseURL>https://cdn2.example/x/</BaseURL>'
+        '<Period><BaseURL>p/</BaseURL><AdaptationSet><BaseURL>a/</BaseURL>'
+        '<Representation><BaseURL>r/</BaseURL>'
+        '<SegmentTemplate media="seg-$Number$.m4s" initialization="init.mp4"/>'
+        '</Representation></AdaptationSet></Period></MPD>'
+    )
+    urls = dash_manifest_urls(manifest, "https://cdn.example/a/b/video.mpd")
+    assert urls is not None
+    assert "https://cdn2.example/x/p/a/r/seg-$Number$.m4s" in urls
+    assert "https://cdn2.example/x/p/a/r/init.mp4" in urls
+
+
+def test_dash_nested_relative_baseurl_validated_after_resolution():
+    from core.url_safety import dash_manifest_urls_allowed
+
+    manifest = (
+        '<MPD><BaseURL>https://cdn2.example/x/</BaseURL>'
+        '<Period><BaseURL>p/</BaseURL><AdaptationSet><BaseURL>a/</BaseURL>'
+        '<Representation><BaseURL>r/</BaseURL>'
+        '<SegmentTemplate media="seg-$Number$.m4s"/>'
+        '</Representation></AdaptationSet></Period></MPD>'
+    )
+    expected = "https://cdn2.example/x/p/a/r/seg-$Number$.m4s"
+    seen: list[str] = []
+
+    async def check(url: str) -> bool:
+        seen.append(url)
+        return url != expected
+
+    allowed = asyncio.run(dash_manifest_urls_allowed(
+        manifest, "https://cdn.example/a/b/video.mpd", validate=check,
+    ))
+    assert allowed is False
+    assert expected in seen
+
+
+@pytest.mark.parametrize("attr", [
+    'xlink:href="http://127.0.0.1/period.xml"',
+    'href="http://127.0.0.1/period.xml"',
+])
+def test_dash_xlink_href_private_rejected(attr):
+    from core.url_safety import dash_manifest_urls_allowed
+
+    manifest = (
+        '<MPD xmlns:xlink="http://www.w3.org/1999/xlink">'
+        f'<Period {attr} xlink:actuate="onLoad"/>'
+        '</MPD>'
+    )
+
+    async def check(url: str) -> bool:
+        return _host_is_public(url)
+
+    assert asyncio.run(dash_manifest_urls_allowed(
+        manifest, "https://cdn.example/video.mpd", validate=check,
+    )) is False
+
+
+def test_dash_doctype_without_entities_accepted():
+    from core.url_safety import dash_manifest_urls, dash_manifest_urls_allowed
+
+    manifest = (
+        '<!DOCTYPE MPD>'
+        '<MPD><Period><AdaptationSet><Representation>'
+        '<BaseURL>https://cdn.example/media/</BaseURL>'
+        '<SegmentTemplate media="seg.m4s"/>'
+        '</Representation></AdaptationSet></Period></MPD>'
+    )
+    urls = dash_manifest_urls(manifest, "https://cdn.example/video.mpd")
+    assert urls is not None
+    assert "https://cdn.example/media/seg.m4s" in urls
+
+    async def check(url: str) -> bool:
+        return _host_is_public(url)
+
+    assert asyncio.run(dash_manifest_urls_allowed(
+        manifest, "https://cdn.example/video.mpd", validate=check,
+    )) is True
+
+
+@pytest.mark.parametrize("doctype", [
+    '<!DOCTYPE MPD SYSTEM "http://127.0.0.1/evil.dtd">',
+    '<!DOCTYPE MPD PUBLIC "-//evil//DTD//EN" "http://127.0.0.1/evil.dtd">',
+    '<!DOCTYPE MPD [<!ENTITY xxe SYSTEM "http://127.0.0.1/xxe.txt">]>',
+])
+def test_dash_external_dtd_or_entity_rejected(doctype):
+    from core.url_safety import dash_manifest_urls, dash_manifest_urls_allowed
+
+    manifest = (
+        f'{doctype}'
+        '<MPD><Period><AdaptationSet><Representation>'
+        '<SegmentTemplate media="seg.m4s"/>'
+        '</Representation></AdaptationSet></Period></MPD>'
+    )
+    assert dash_manifest_urls(manifest, "https://cdn.example/video.mpd") is None
+
+    async def check(url: str) -> bool:
+        return _host_is_public(url)
+
+    assert asyncio.run(dash_manifest_urls_allowed(
+        manifest, "https://cdn.example/video.mpd", validate=check,
+    )) is False
 
 
 def test_posts_malformed_dash_mpd_rejected_before_ffmpeg(monkeypatch, tmp_path):
