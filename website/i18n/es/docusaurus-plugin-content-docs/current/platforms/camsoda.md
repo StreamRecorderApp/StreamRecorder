@@ -14,8 +14,9 @@ keywords:
 # Cómo grabar un directo de CamSoda
 
 StreamRecorder vigila las salas de CamSoda y las graba automáticamente mientras están **en directo y
-públicas**. La grabación usa la propia API de directos de CamSoda, así que la misma sala funciona para el grabador y para
-el **visor en directo** al mismo tiempo.
+públicas**. La grabación lee la página pública de la sala y su estado incrustado con huella TLS de
+navegador, así que la misma sala funciona para el grabador y para el **visor en directo** al mismo
+tiempo.
 
 El resultado es **un MP4 por sesión**, con vídeo y audio.
 
@@ -36,18 +37,21 @@ El resultado es **un MP4 por sesión**, con vídeo y audio.
 
 ## Cómo funciona la grabación en CamSoda
 
-El motor consulta la API de vídeo de CamSoda para conocer el estado de la sala. Si la sala es pública, la API devuelve el
-servidor perimetral, el nombre del directo y un **token**. El grabador construye la URL del directo a partir de esas tres
-partes y escribe los segmentos en una carpeta temporal.
+El motor lee la página pública de la sala y el JSON incrustado `__PRELOADED_STATE__` para conocer
+el estado. Si la sala es pública, el estado proporciona el servidor perimetral, el nombre del
+directo y un **token**. El grabador construye la URL del directo a partir de esas partes y escribe
+los segmentos en una carpeta temporal. Las peticiones de medios usan huella TLS de navegador porque
+el CDN de CamSoda rechaza clientes de script con HTTP 403.
 
 Cuando caduca el token o se corta la conexión, el motor pide uno nuevo y continúa la
 misma sesión, así que obtienes un archivo por emisión.
 
 ## Cuando CamSoda bloquea la petición
 
-CamSoda está detrás de Cloudflare y a veces responde a una petición automatizada con **HTTP 403**. En
-ese caso la aplicación marca la sala como *no grabable* y lo explica en la tarjeta, en lugar de
-hacer como si estuviera sin conexión o escribir un archivo dañado.
+CamSoda está detrás de Cloudflare y a veces responde incluso a una petición de navegador con
+**HTTP 403** o una página de desafío. En ese caso la aplicación marca la sala como *no grabable* y
+lo explica en la tarjeta, en lugar de hacer como si estuviera sin conexión o escribir un archivo
+dañado. Las salas privadas se indican aparte y una sala sin conexión no se marca como bloqueada.
 
 Si una sala vuelve a funcionar más tarde, la aplicación borra el aviso por sí sola en la siguiente comprobación.
 
@@ -74,8 +78,8 @@ de días.
 **¿Puede grabar varias salas a la vez?** Sí, hasta el límite de **Ajustes → Grabación**, con una
 prioridad por modelo.
 
-**¿Por qué una sala aparece como «no grabable»?** Casi siempre es el 403 de Cloudflare descrito antes. La
-aplicación lo reintenta por su cuenta.
+**¿Por qué una sala aparece como «no grabable»?** Casi siempre es el 403 o desafío de Cloudflare
+descrito antes. La aplicación lo reintenta por su cuenta.
 
 **¿Funciona el visor en directo?** Sí, con sonido, y no interrumpe una grabación en curso.
 

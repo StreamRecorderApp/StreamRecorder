@@ -90,7 +90,7 @@
   "Buscar modelo…": "Search model…",
   "Buscar temporales": "Find temporary files",
   "Calidad de grabación": "Recording quality",
-  "CamSoda bloquea el acceso automático (Cloudflare): no se puede comprobar ni grabar": "CamSoda blocks automated access (Cloudflare): it can't be checked or recorded",
+  "CamSoda no devuelve la sala (posible bloqueo de Cloudflare o sala privada)": "CamSoda did not return the room (possible Cloudflare block or private room)",
   "Cargando tus vídeos…": "Loading your videos…",
   "Carpeta de grabaciones (vídeos finales)": "Recordings folder (final videos)",
   "Carpeta de temporales (segmentos mientras graba)": "Temporary folder (segments while recording)",

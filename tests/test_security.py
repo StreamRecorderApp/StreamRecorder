@@ -1893,14 +1893,32 @@ def test_camsoda_blocks_redirect_to_private(monkeypatch):
 
     _patch_public_safe(monkeypatch, camsoda_module)
     _patch_no_throttle_wait(monkeypatch, camsoda_module)
+
+    class _Browser:
+        def __init__(self):
+            self.calls = []
+
+        async def get(self, url, **kwargs):
+            self.calls.append(url)
+            if url == "https://www.camsoda.com/es/Modelo":
+                return SimpleNamespace(
+                    status_code=302,
+                    headers={"Location": "http://127.0.0.1/secret"},
+                    content=b"",
+                )
+            raise AssertionError(f"no debe pedir la URL privada: {url}")
+
     session = _FollowingSession(
-        {"https://www.camsoda.com/api/v1/video/rtmp/Modelo": "http://127.0.0.1/secret"},
+        {},
         lambda _url: _Resp(200, body=b'{"status":"public"}', content_type="application/json"),
     )
+    browser = _Browser()
     plat = CamSodaPlatform(session, {})
+    plat._browser_session = browser
     with pytest.raises(TransientPlatformError):
         asyncio.run(plat.get_stream_url("Modelo"))
-    assert session.calls == ["https://www.camsoda.com/api/v1/video/rtmp/Modelo"]
+    assert browser.calls == ["https://www.camsoda.com/es/Modelo"]
+    assert session.calls == []
 
 
 def test_stripchat_blocks_redirect_to_private(monkeypatch):
