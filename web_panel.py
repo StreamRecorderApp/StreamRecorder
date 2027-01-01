@@ -21,7 +21,8 @@ from core import models_store
 from core import i18n
 from core import system_utils, library, log_buffer, favorites, playlists, watched, tags, filenames
 from core.nvenc_worker import (
-    CODECS, MAX_RENDER_ATTEMPTS, output_candidates, read_render_attempts,
+    CODECS, MAX_PARTS_ATTEMPTS, MAX_RENDER_ATTEMPTS, output_candidates,
+    read_parts_attempts, read_render_attempts,
 )
 from core.fmp4_fix import init_resolution
 
@@ -1531,7 +1532,10 @@ async def recover_orphan_temp_sessions(
                                   name=sdir.name))
                     continue
 
-                if not parts_manifest:
+                if parts_manifest:
+                    attempts = await asyncio.to_thread(read_parts_attempts, sdir)
+                    max_attempts = MAX_PARTS_ATTEMPTS
+                else:
                     if not await asyncio.to_thread(_video_session_joinable, v_dir, segs):
                         shutil.rmtree(sdir, ignore_errors=True)
                         (root / ".thumbs" / f"{sdir.name}.jpg").unlink(missing_ok=True)
@@ -1539,12 +1543,13 @@ async def recover_orphan_temp_sessions(
                                       name=sdir.name))
                         continue
                     attempts = await asyncio.to_thread(read_render_attempts, sdir)
-                    if attempts >= MAX_RENDER_ATTEMPTS:
-                        shutil.rmtree(sdir, ignore_errors=True)
-                        (root / ".thumbs" / f"{sdir.name}.jpg").unlink(missing_ok=True)
-                        print(i18n.tr("[i] Descartada sesión temporal tras {n} intento(s) de render fallidos: {name}",
-                                      n=attempts, name=sdir.name))
-                        continue
+                    max_attempts = MAX_RENDER_ATTEMPTS
+                if attempts >= max_attempts:
+                    shutil.rmtree(sdir, ignore_errors=True)
+                    (root / ".thumbs" / f"{sdir.name}.jpg").unlink(missing_ok=True)
+                    print(i18n.tr("[i] Descartada sesión temporal tras {n} intento(s) de render fallidos: {name}",
+                                  n=attempts, name=sdir.name))
+                    continue
 
                 cleanup_partial_renders(sdir)
                 await render_queue.put((sdir, sdir.name))

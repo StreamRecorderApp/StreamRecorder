@@ -163,6 +163,30 @@ def test_load_parts_ignora_sesiones_normales(tmp_path):
     (video / "000000_init.mp4").write_bytes(INIT_A)
     assert NvencWorker._load_parts(video) is None
 
+
+def test_process_parts_cuenta_intento_sin_fragmentos_numerados(tmp_path):
+    session = tmp_path / "Modelo-AmateurTV-2026-12-14T12_45_15+01_00"
+    video = session / "video"
+    video.mkdir(parents=True)
+    (video / "000000_init.mp4").write_bytes(INIT_A)
+    (video / "000001_init.mp4").write_bytes(INIT_B)
+    (video / "parts.json").write_text(json.dumps({"parts": [
+        {"first": 1, "init": "000000_init.mp4"},
+        {"first": 2, "init": "000001_init.mp4"},
+    ]}), encoding="utf-8")
+
+    worker = NvencWorker({
+        "paths": {
+            "ffmpeg_path": "ffmpeg",
+            "output_dir": str(tmp_path / "out"),
+            "temp_dir": str(tmp_path / "tmp"),
+        },
+        "settings": {},
+    })
+
+    assert asyncio.run(worker.process_session(session, session.name)) is False
+    assert (video / ".parts_attempts").read_text(encoding="utf-8") == "1"
+
 def test_retry_delay_sube_si_no_llega_nada():
     from platforms.amateurtv import _retry_delay
     assert _retry_delay(0) == 2.0
