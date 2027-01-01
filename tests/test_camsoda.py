@@ -126,27 +126,84 @@ def test_camsoda_pagina_online_construye_master_y_no_usa_api_aiohttp():
 
 def test_camsoda_estado_tambien_admite_url_explicita_del_stream():
     room = _online_room()
-    room["stream"]["master_url"] = "https://cdn.example/live/master.m3u8?foo=1"
+    room["stream"]["master_url"] = (
+        "https://streaming-edge-front.livemediahost.com/live/master.m3u8?foo=1"
+    )
     p, session, _ = _plat([_state_page(room)])
     url = asyncio.run(p.get_stream_url("Modelo"))
-    assert url == "https://cdn.example/live/master.m3u8?foo=1&token=tok-123"
+    assert url == (
+        "https://streaming-edge-front.livemediahost.com/live/master.m3u8"
+        "?foo=1&token=tok-123"
+    )
     assert session.calls == []
 
 
 def test_camsoda_codifica_usuario_token_y_normaliza_edge_con_esquema():
     room = _online_room(
         stream_name="cam_obs/Ana María-flu",
-        edge_servers=["https://edge.example:8443/edge1/"],
+        edge_servers=["https://edge1.livemediahost.com/edge1/"],
         token="a+b/c=d",
     )
     p, session, browser = _plat([_state_page(room, user="ana maría")])
     url = asyncio.run(p.get_stream_url("Ana María"))
     assert url == (
-        "https://edge.example:8443/edge1/cam_obs/Ana%20Mar%C3%ADa-flu_v1/index.m3u8"
+        "https://edge1.livemediahost.com/edge1/cam_obs/Ana%20Mar%C3%ADa-flu_v1/index.m3u8"
         "?multitrack=true&filter=tracks:v4v3v2v1&token=a%2Bb%2Fc%3Dd"
     )
     assert browser.calls[0][0] == "https://www.camsoda.com/es/Ana%20Mar%C3%ADa"
     assert session.calls == []
+
+
+@pytest.mark.parametrize("stream", [
+    {"url": "https://attacker.example/colecta", "token": "tok-secreto"},
+    {"master_url": "https://attacker.example/live.m3u8", "token": "tok-secreto"},
+    {"url": "http://streaming-edge-front.livemediahost.com/edge/live.m3u8",
+     "token": "tok-secreto"},
+    {"url": "https://evil.livemediahost.com.attacker.example/live.m3u8",
+     "token": "tok-secreto"},
+    {"url": "https://attacker.example@streaming-edge-front.livemediahost.com/live.m3u8",
+     "token": "tok-secreto"},
+    {"url": "https://streaming-edge-front.livemediahost.com:8443/live.m3u8",
+     "token": "tok-secreto"},
+    {"stream_name": "s", "edge_servers": ["evil.example"], "token": "tok-secreto"},
+    {"stream_name": "s", "edge_servers": ["http://streaming-edge-front.livemediahost.com/edge"],
+     "token": "tok-secreto"},
+    {"stream_name": "s",
+     "edge_servers": ["streaming-edge-front.livemediahost.com@evil.example/edge"],
+     "token": "tok-secreto"},
+    {"stream_name": "s",
+     "edge_servers": ["streaming-edge-front.livemediahost.com:8443/edge"],
+     "token": "tok-secreto"},
+    {"stream_name": "s", "edge_servers": ["evil\\livemediahost.com/edge"],
+     "token": "tok-secreto"},
+    {"stream_name": "s", "edge_servers": ["evil.example/live.m3u8"],
+     "token": "tok-secreto"},
+])
+def test_camsoda_build_master_url_rechaza_host_o_esquema_no_permitido(stream):
+    assert camsoda._build_master_url(stream) is None
+
+
+@pytest.mark.parametrize("stream", [
+    {"url": "https://[bad", "token": "tok-secreto"},
+    {"stream_name": "s", "edge_servers": ["https://[bad"], "token": "tok-secreto"},
+    {"stream_name": "s", "edge_servers": ["https://[bad/live.m3u8"],
+     "token": "tok-secreto"},
+])
+def test_camsoda_build_master_url_datos_mal_formados_devuelve_none(stream):
+    assert camsoda._build_master_url(stream) is None
+
+
+@pytest.mark.parametrize("overrides", [
+    {"edge_servers": ["https://[bad"]},
+    {"url": "https://[bad"},
+    {"url": "https://attacker.example/colecta"},
+])
+def test_camsoda_estado_invalido_devuelve_none_sin_pedir_medios(overrides):
+    room = _online_room(**overrides)
+    p, session, browser = _plat([_state_page(room)])
+    assert asyncio.run(p.get_stream_url("Modelo")) is None
+    assert session.calls == []
+    assert len(browser.calls) == 1
 
 
 def test_camsoda_estado_privado_y_offline():

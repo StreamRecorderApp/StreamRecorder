@@ -1,6 +1,7 @@
 # platforms/camsoda.py
 from html.parser import HTMLParser
 import json
+import re
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 from core import i18n
@@ -22,13 +23,41 @@ _EXPLICIT_URL_FIELDS = (
     "master_url", "hls_url", "stream_url", "streamUrl", "hlsPlaylist",
     "playlist_url", "url",
 )
+# Dominios CDN de CamSoda a los que se permite enviar el token de la sala.
+_ALLOWED_CDN_DOMAINS = ("livemediahost.com",)
+_NETLOC_RE = re.compile(r"^[A-Za-z0-9.-]+$")
 
 
-def _with_token(url: str, token: object) -> str:
+def _allowed_cdn_url(url: str) -> str | None:
+    """Acepta solo https y hosts de la allowlist CDN (sin puerto, usuario ni ruta en el host)."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    if parts.scheme.lower() != "https":
+        return None
+    netloc = parts.netloc
+    if not netloc or not _NETLOC_RE.fullmatch(netloc):
+        return None
+    hostname = (parts.hostname or "").lower()
+    if not hostname or any(not label for label in hostname.split(".")):
+        return None
+    if not any(
+        hostname == domain or hostname.endswith("." + domain)
+        for domain in _ALLOWED_CDN_DOMAINS
+    ):
+        return None
+    return url
+
+
+def _with_token(url: str, token: object) -> str | None:
     """Añade el token conservando la query que ya traiga la URL (y sin duplicarlo)."""
     if not token:
         return url
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
     query = parse_qsl(parts.query, keep_blank_values=True)
     if not any(k == "token" for k, _ in query):
         query.append(("token", str(token)))
@@ -109,42 +138,43 @@ def _explicit_stream_url(stream: dict) -> str | None:
 
 
 def _build_master_url(stream: dict) -> str | None:
-    token = stream.get("token")
-    explicit = _explicit_stream_url(stream)
-    if explicit:
-        return _with_token(explicit, token)
+    try:
+        token = stream.get("token")
+        explicit = _explicit_stream_url(stream)
+        if explicit:
+            if not _allowed_cdn_url(explicit):
+                return None
+            return _with_token(explicit, token)
 
-    stream_name = str(stream.get("stream_name") or "").strip().strip("/")
-    edges = stream.get("edge_servers") or []
-    if not stream_name or not isinstance(edges, list):
-        return None
-    edge_raw = next(
-        (str(item).strip() for item in edges if isinstance(item, str) and item.strip()),
-        "",
-    )
-    if not edge_raw:
-        return None
-    if ".m3u8" in edge_raw.lower():
-        url = edge_raw if edge_raw.lower().startswith(("http://", "https://")) else f"https://{edge_raw}"
-        return _with_token(url, token)
+        stream_name = str(stream.get("stream_name") or "").strip().strip("/")
+        edges = stream.get("edge_servers") or []
+        if not stream_name or not isinstance(edges, list):
+            return None
+        edge_raw = next(
+            (str(item).strip() for item in edges if isinstance(item, str) and item.strip()),
+            "",
+        )
+        if not edge_raw:
+            return None
+        if ".m3u8" in edge_raw.lower():
+            url = edge_raw if edge_raw.lower().startswith(("http://", "https://")) else f"https://{edge_raw}"
+            if not _allowed_cdn_url(url):
+                return None
+            return _with_token(url, token)
 
-    if "://" in edge_raw:
-        parts = urlsplit(edge_raw)
-        host = parts.netloc
+        candidate = edge_raw if "://" in edge_raw else f"https://{edge_raw}"
+        if not _allowed_cdn_url(candidate):
+            return None
+        parts = urlsplit(candidate)
         path = parts.path.strip("/")
-    else:
-        host, _, tail = edge_raw.partition("/")
-        host = host.strip("/")
-        path = tail.strip("/")
-    if not host:
+        prefix = f"https://{parts.netloc}" + (f"/{path}" if path else "")
+        safe_name = quote(stream_name, safe="/-_.~")
+        url = f"{prefix}/{safe_name}_v1/index.m3u8?multitrack=true&filter=tracks:v4v3v2v1"
+        if token:
+            url += f"&token={quote(str(token), safe='')}"
+        return url
+    except ValueError:
         return None
-
-    prefix = f"https://{host}" + (f"/{path}" if path else "")
-    safe_name = quote(stream_name, safe="/-_.~")
-    url = f"{prefix}/{safe_name}_v1/index.m3u8?multitrack=true&filter=tracks:v4v3v2v1"
-    if token:
-        url += f"&token={quote(str(token), safe='')}"
-    return url
 
 
 def _looks_like_challenge(html_text: str) -> bool:
