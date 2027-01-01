@@ -138,6 +138,56 @@ def test_camsoda_estado_tambien_admite_url_explicita_del_stream():
     assert session.calls == []
 
 
+@pytest.mark.parametrize("status", ["online", "public", "1", "true"])
+def test_camsoda_estado_publico_acepta_estados_legacy(status):
+    room = _online_room(status=status)
+    p, session, _ = _plat([_state_page(room)])
+    assert asyncio.run(p.get_stream_url("Modelo")) == MASTER
+    assert session.calls == []
+    assert p.unrecordable == {}
+
+
+@pytest.mark.parametrize("where", ["room", "stream"])
+def test_camsoda_estado_guarda_espectadores(where):
+    room = _online_room()
+    if where == "room":
+        room["viewers"] = 42
+    else:
+        room["stream"]["viewers"] = 42
+    p, _, _ = _plat([_state_page(room)])
+    assert asyncio.run(p.get_stream_url("Modelo")) == MASTER
+    assert p.viewer_counts["modelo"] == 42
+
+
+def test_camsoda_estado_sin_espectadores_no_conserva_valor_anterior():
+    p, _, _ = _plat([_state_page(_online_room())])
+    p.viewer_counts["modelo"] = 99
+    assert asyncio.run(p.get_stream_url("Modelo")) == MASTER
+    assert "modelo" not in p.viewer_counts
+
+
+def test_camsoda_bloqueo_previo_se_limpia_con_404_posterior():
+    p, _, _ = _plat([
+        _BrowserResponse(403, "<html>forbidden</html>"),
+        _BrowserResponse(404, "<html>not found</html>"),
+    ])
+    assert asyncio.run(p.get_stream_url("Modelo")) is None
+    assert p.unrecordable["modelo"] == camsoda._BLOCKED_REASON
+    assert asyncio.run(p.get_stream_url("Modelo")) is None
+    assert "modelo" not in p.unrecordable
+
+
+@pytest.mark.parametrize("api_status", [403, 404])
+def test_camsoda_bloqueo_previo_se_limpia_en_fallback_legacy(api_status):
+    p, _, _ = _plat(
+        [_BrowserResponse(200, "<html><body>sin estado</body></html>")],
+        _ApiResp(api_status),
+    )
+    p.unrecordable["modelo"] = camsoda._BLOCKED_REASON
+    assert asyncio.run(p.get_stream_url("Modelo")) is None
+    assert "modelo" not in p.unrecordable
+
+
 def test_camsoda_codifica_usuario_token_y_normaliza_edge_con_esquema():
     room = _online_room(
         stream_name="cam_obs/Ana María-flu",

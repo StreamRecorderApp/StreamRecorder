@@ -19,6 +19,8 @@ _BLOCKED_REASON = (
 _CHALLENGE_MARKERS = (
     "just a moment", "__cf_chl", "cf-browser-verification", "challenge-platform",
 )
+# Estados que ambos caminos (estado de la página y API antigua) tratan como emisión pública.
+_PUBLIC_STATUSES = ("online", "public", "1", "true")
 _EXPLICIT_URL_FIELDS = (
     "master_url", "hls_url", "stream_url", "streamUrl", "hlsPlaylist",
     "playlist_url", "url",
@@ -137,6 +139,16 @@ def _explicit_stream_url(stream: dict) -> str | None:
     return None
 
 
+def _state_viewers(room: dict, stream: dict) -> dict:
+    """Combina room y stream para que `_remember_viewers` vea ambos (stream tiene prioridad)."""
+    data: dict = {}
+    if isinstance(room, dict):
+        data.update(room)
+    if isinstance(stream, dict):
+        data.update(stream)
+    return data
+
+
 def _build_master_url(stream: dict) -> str | None:
     try:
         token = stream.get("token")
@@ -222,17 +234,18 @@ class CamSodaPlatform(BasePlatform):
             self.viewer_counts.pop(key, None)
             self.unrecordable[key] = _PRIVATE_REASON
             return None
-        if status != "online":
+        if status not in _PUBLIC_STATUSES:
             self.viewer_counts.pop(key, None)
             self.unrecordable.pop(key, None)
             return None
+        self._remember_viewers(key, _state_viewers(room, stream))
         url = _build_master_url(stream)
-        self.viewer_counts.pop(key, None)
-        if url:
-            self.unrecordable.pop(key, None)
-            return url
         self.unrecordable.pop(key, None)
-        return None
+        return url
+
+    def _clear_blocked_reason(self, key: str) -> None:
+        if self.unrecordable.get(key) == _BLOCKED_REASON:
+            self.unrecordable.pop(key, None)
 
     async def get_stream_url(self, username: str) -> str | None:
         raw_user = username.strip()
@@ -289,6 +302,7 @@ class CamSodaPlatform(BasePlatform):
                 # La página no trae la sala: último recurso, la API antigua.
                 return await self._legacy_api_stream_url(host, quoted_user, key, raw_user)
             self.viewer_counts.pop(key, None)
+            self._clear_blocked_reason(key)
             return None
 
         # Sin curl_cffi no hay huella de navegador: probar la API antigua.
@@ -319,11 +333,13 @@ class CamSodaPlatform(BasePlatform):
                     # Un 403 de aiohttp en la API vieja ya no significa bloqueo total:
                     # no se marca la modelo como no grabable.
                     self.viewer_counts.pop(key, None)
+                    self._clear_blocked_reason(key)
                     return None
                 if status >= 500 or status in (408, 409, 425):
                     raise TransientPlatformError(f"CamSoda respondió HTTP {status}")
                 if status != 200:
                     self.viewer_counts.pop(key, None)
+                    self._clear_blocked_reason(key)
                     return None
                 data = await resp.json(content_type=None)
         except (RateLimited, TransientPlatformError):
@@ -334,12 +350,13 @@ class CamSodaPlatform(BasePlatform):
 
         if not isinstance(data, dict):
             self.viewer_counts.pop(key, None)
+            self._clear_blocked_reason(key)
             return None
         self.unrecordable.pop(key, None)
         self._remember_viewers(raw_user, data)
 
         status = str(data.get("status", "")).lower()
-        if status and status not in ("online", "public", "1", "true"):
+        if status and status not in _PUBLIC_STATUSES:
             self.viewer_counts.pop(key, None)
             self.unrecordable.pop(key, None)
             if status in _PRIVATE_MODES:
