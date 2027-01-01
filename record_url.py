@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 import aiohttp
 
 from core.config_manager import ConfigManager, proxy_url
-from core.names import valid_username
+from core.names import valid_username, url_path_username
 from core.nvenc_worker import NvencWorker
 from platforms import (
     AmateurTVPlatform,
@@ -36,14 +36,15 @@ def parse_stream_url(raw_url: str) -> tuple[str, str] | None:
         return ("Chaturbate", parts[0]) if valid_username(parts[0]) else None
     if "stripchat.com" in host:
         # En Stripchat a veces hay rutas tipo /es/usuario o /usuario
-        username = parts[1] if parts[0] in {"es", "en", "fr", "de"} and len(parts) > 1 else parts[0]
+        username = url_path_username(parts)
         return ("Stripchat", username) if valid_username(username) else None
     if "amateur.tv" in host:
         # Igual que el motor: /es/usuario, /en/usuario o /usuario
-        username = parts[1] if parts[0] in {"es", "en", "fr", "de"} and len(parts) > 1 else parts[0]
+        username = url_path_username(parts)
         return ("AmateurTV", username) if valid_username(username) else None
     if "camsoda.com" in host:
-        return ("CamSoda", parts[0]) if valid_username(parts[0]) else None
+        username = url_path_username(parts)
+        return ("CamSoda", username) if valid_username(username) else None
 
     # Fallback genérico si pasa algo parecido a dominio/usuario
     clean_domain = re.sub(r"\.[^.]+$", "", host)

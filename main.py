@@ -15,7 +15,7 @@ from core.session_manager import SessionManager
 from core.app_state import AppState, model_key
 from core import models_store
 from core import i18n
-from core.names import valid_username
+from core.names import valid_username, url_path_username
 from core import profiles
 from core.postprocess import PostProcessor, clean_model_key, parse_session_name
 from core.schedule import schedule_state
@@ -98,21 +98,14 @@ def parse_stream_url(raw_url: str) -> tuple[str, str] | None:
     if "chaturbate.com" in host:
         return ("Chaturbate", parts[0]) if valid_username(parts[0]) else None
     if "stripchat.com" in host:
-        username = (
-            parts[1]
-            if parts[0] in {"es", "en", "fr", "de"} and len(parts) > 1
-            else parts[0]
-        )
+        username = url_path_username(parts)
         return ("Stripchat", username) if valid_username(username) else None
     if "amateur.tv" in host or "es.amateur" in host:
-        username = (
-            parts[1]
-            if parts[0] in {"es", "en", "fr", "de"} and len(parts) > 1
-            else parts[0]
-        )
+        username = url_path_username(parts)
         return ("AmateurTV", username) if valid_username(username) else None
     if "camsoda.com" in host:
-        return ("CamSoda", parts[0]) if valid_username(parts[0]) else None
+        username = url_path_username(parts)
+        return ("CamSoda", username) if valid_username(username) else None
 
     clean_domain = re.sub(r"\.[^.]+$", "", host)
     return (clean_domain.capitalize(), parts[0]) if valid_username(parts[0]) else None

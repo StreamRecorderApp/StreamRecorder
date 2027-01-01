@@ -20,6 +20,7 @@ from core.session_manager import SessionManager
 from core import models_store
 from core import i18n
 from core import system_utils, library, log_buffer, favorites, playlists, watched, tags, filenames
+from core.names import url_path_username
 from core.nvenc_worker import (
     CODECS, MAX_PARTS_ATTEMPTS, MAX_RENDER_ATTEMPTS, output_candidates,
     read_parts_attempts, read_render_attempts,
@@ -1147,16 +1148,11 @@ def _fallback_parse_stream_url(raw_url: str) -> tuple[str, str] | None:
     if "chaturbate.com" in host:
         return "Chaturbate", parts[0]
     if "stripchat.com" in host:
-        username = (
-            parts[1]
-            if parts[0] in {"es", "en", "de", "fr"} and len(parts) > 1
-            else parts[0]
-        )
-        return "Stripchat", username
-    if "amateurtv.com" in host:
-        return "AmateurTV", parts[0]
+        return "Stripchat", url_path_username(parts)
+    if "amateur.tv" in host:
+        return "AmateurTV", url_path_username(parts)
     if "camsoda.com" in host:
-        return "CamSoda", parts[0]
+        return "CamSoda", url_path_username(parts)
     clean_domain = re.sub(r"\.[^.]+$", "", host)
     return clean_domain.capitalize() or "Otros", parts[0]
 

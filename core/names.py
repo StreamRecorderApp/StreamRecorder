@@ -12,10 +12,23 @@ import re
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
 PLATFORM_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,32}$")
 _COMPONENT_BAD = re.compile(r"[^A-Za-z0-9_.\-]+")
+LOCALE_PREFIXES = frozenset({"es", "en", "fr", "de", "it", "pt", "nl", "ru", "zh", "ja"})
 
 
 def valid_username(value: str | None) -> bool:
     return bool(USERNAME_RE.match((value or "").strip()))
+
+
+def url_path_username(parts: list[str]) -> str | None:
+    """Usuario de la ruta de una sala, saltando un prefijo de idioma (`/es/usuario`).
+
+    Un segmento suelto que coincida con un idioma (`/es`) se conserva como modelo.
+    """
+    if not parts:
+        return None
+    if len(parts) > 1 and parts[0].lower() in LOCALE_PREFIXES:
+        return parts[1]
+    return parts[0]
 
 
 def valid_platform(value: str | None) -> bool:
