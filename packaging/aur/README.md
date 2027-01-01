@@ -52,3 +52,26 @@ Then push to the AUR repository:
 The digest changes when a build is re-run, because every run produces fresh binaries. Always
 take the checksum from the release you are going to publish, never from an older run.
 
+## How the committed files relate to CI
+
+The `Paquete Arch` workflow patches the `PKGBUILD` checkout at packaging time: it sets `pkgver`
+from the release tag with hyphens replaced by dots, updates `_tag` to the real tag and refreshes
+`sha256sums_x86_64` to the checksum of the release `.deb`. The committed `PKGBUILD` and
+`.SRCINFO` in this repository can therefore lag behind the latest published release.
+
+When you bump the version locally (with `bump.ps1` or by hand), regenerate `.SRCINFO` so it stays
+in sync with the `PKGBUILD`:
+
+```bash
+makepkg --printsrcinfo > .SRCINFO
+```
+
+On Linux/WSL you can run that command inside `packaging/aur/streamrecorder-bin/` after editing the
+`PKGBUILD`. `bump.ps1` updates both files, but regenerating `.SRCINFO` with `makepkg` is the
+authoritative way to verify the edit. The static test `tests/test_arch_packaging.py` checks that
+both files agree on `pkgver`, the source tag and `sha256sums_x86_64`.
+
+As of this notice the committed `PKGBUILD` and `.SRCINFO` are synchronised at `pkgver`/`_tag`
+`0.14.8` with the corresponding `.deb` checksum. Newer releases (such as `0.15.0`) were packaged
+by CI with patched values and do not require bumping the committed files just for packaging.
+
