@@ -3,6 +3,39 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.15.0-beta.15 - 2027-01-01
+
+### Fixed
+- CamSoda: the room is now read from the page's `__PRELOADED_STATE__` using the
+  browser TLS fingerprint, and the master playlist is built from that web state
+  (the legacy API is only a fallback), so private, offline and real blocked
+  responses are distinguished honestly.
+- CamSoda: master playlist URLs are restricted to an HTTPS `livemediahost.com`
+  allowlist that validates explicit URLs and edge servers before appending the
+  token; viewer counts are restored from room and stream state (and cleared
+  when absent), legacy public statuses (`public`, `1`, `true`) are accepted,
+  and stale block reasons are cleared on 403/404 responses.
+- Stripchat: stream name, status and CDN host are now read only from the viewed
+  model's own data block, are unescaped (`\/`) and trimmed, and the CDN host is
+  validated against the allowed `doppiocdn.media` suffix; explicit playlist
+  URLs are only accepted when they are http(s) with an HLS path or a
+  playlist/master path.
+- Render recovery: temporary sessions with an unusable or empty `parts.json`
+  are bounded by a 3-attempt `.parts_attempts` counter so they are no longer
+  re-queued forever.
+- Render recovery: transient render I/O failures (such as `OSError` from a
+  disconnected drive or missing ffmpeg) no longer burn valid temporary
+  sessions, and sessions discarded at the retry cap are moved to `Descartados`
+  keeping their segments instead of being deleted.
+- Tests: HLS polling tests are deterministic without clock assertions or a
+  fixed grace period, with a simulated-latency harness and a configurable
+  drain timeout in `_poll_playlist`.
+- Review findings: the live viewer proxy only logs a failed renewal warning
+  when the session is still alive, render history deduplicates all rows before
+  trimming to 25, and session joinability scans top-level MP4 boxes so a
+  `moov` after a large `free` box is detected; legacy CamSoda fallback tests
+  are restored.
+
 ## 0.15.0-beta.14 - 2026-12-31
 
 ### Fixed
