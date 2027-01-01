@@ -3,6 +3,17 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.15.0-beta.16 - 2027-01-02
+
+### Fixed
+- Stream URLs: parsing no longer consumes a language prefix on CamSoda URLs
+  such as `/es/<model>` (shared locale-prefix helper in `core/names.py` used by
+  `main.py`, `record_url.py` and the web panel fallback), and the web panel
+  fallback now maps `amateurtv.com` to `amateur.tv`.
+- Stripchat: the connector now picks the `viewCamBase.model` block that carries
+  `streamName` when the page includes another `viewCam` block first, restoring
+  recordings that were left empty by the earlier block-selection regression.
+
 ## 0.15.0-beta.15 - 2027-01-01
 
 ### Fixed
