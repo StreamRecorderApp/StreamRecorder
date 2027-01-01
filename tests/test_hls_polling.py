@@ -71,8 +71,11 @@ class _PollPlatform(BasePlatform):
 
 def test_descarga_en_paralelo_identifica_secuencia_y_no_repite(tmp_path, capsys):
     gate = asyncio.Event()
+    stop = asyncio.Event()
+    done_segments = 0
 
     async def handler(url: str):
+        nonlocal done_segments
         if url.endswith(".m3u8"):
             return 200, "application/vnd.apple.mpegurl", _playlist([1, 2, 3, 4, 5, 6])
         if "init.mp4" in url:
@@ -87,13 +90,21 @@ def test_descarga_en_paralelo_identifica_secuencia_y_no_repite(tmp_path, capsys)
             pass
         plat.in_flight -= 1
         seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
+        done_segments += 1
+        if done_segments >= 6:
+            # Fin determinista: el bucle no debe depender de que la gracia no expire
+            # entre tandas (en un runner lento salía antes de programar los segmentos 5 y 6).
+            stop.set()
         return 200, "video/mp4", _fmp4(bytes([seq]))
 
     plat = _PollPlatform(handler)
     plat.gate = gate
     video = tmp_path / "Modelo-Stripchat-2026-12-24T10_00_00" / "video"
+    # La gracia (5 s) queda holgada respecto al timeout del gate (1 s) y a discos lentos;
+    # el bucle termina por stop_event cuando ya se descargaron los 6 segmentos.
     count = asyncio.run(plat._poll_playlist(
-        "https://cdn.example/live.m3u8", video, grace_period=0.12, poll_interval=0.01))
+        "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.01,
+        stop_event=stop))
 
     assert count == 6
     assert plat.max_in_flight >= 2  # no espera de una en una a que baje cada segmento
@@ -109,6 +120,8 @@ def test_descarga_en_paralelo_identifica_secuencia_y_no_repite(tmp_path, capsys)
 
 def test_reintenta_token_nuevo_de_la_misma_secuencia(tmp_path, capsys):
     playlist_calls = 0
+    stop = asyncio.Event()
+    finished: set[int] = set()
 
     async def handler(url: str):
         nonlocal playlist_calls
@@ -119,12 +132,17 @@ def test_reintenta_token_nuevo_de_la_misma_secuencia(tmp_path, capsys):
             return 200, "video/mp4", _init()
         if "seg21" in url and "tok=0" in url:
             return 503, "text/plain", b""
+        seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
+        finished.add(seq)
+        if finished >= {20, 21}:
+            stop.set()
         return 200, "video/mp4", _fmp4(b"ok")
 
     plat = _PollPlatform(handler)
     video = tmp_path / "Modelo-Stripchat-session" / "video"
     count = asyncio.run(plat._poll_playlist(
-        "https://cdn.example/live.m3u8", video, grace_period=0.15, poll_interval=0.08))
+        "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.08,
+        stop_event=stop))
 
     assert count == 2
     assert any("seg21.mp4?tok=0" in u for u in plat.calls)
@@ -137,9 +155,11 @@ def test_reintenta_token_nuevo_de_la_misma_secuencia(tmp_path, capsys):
 
 def test_secuencia_que_sale_de_la_lista_se_registra_como_hueco(tmp_path, capsys):
     playlist_calls = 0
+    stop = asyncio.Event()
+    ok_segments = 0
 
     async def handler(url: str):
-        nonlocal playlist_calls
+        nonlocal playlist_calls, ok_segments
         if url.endswith(".m3u8"):
             playlist_calls += 1
             start = 30 + min(playlist_calls - 1, 3)
@@ -150,12 +170,16 @@ def test_secuencia_que_sale_de_la_lista_se_registra_como_hueco(tmp_path, capsys)
         seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
         if seq == 31:
             return 503, "text/plain", b""
+        ok_segments += 1
+        if ok_segments >= 5:
+            stop.set()
         return 200, "video/mp4", _fmp4(str(seq).encode())
 
     plat = _PollPlatform(handler)
     video = tmp_path / "Modelo-Stripchat-session" / "video"
     count = asyncio.run(plat._poll_playlist(
-        "https://cdn.example/live.m3u8", video, grace_period=0.2, poll_interval=0.02))
+        "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.02,
+        stop_event=stop))
 
     assert count == 5
     assert not (video / "000002.mp4").exists()  # secuencia 31, hueco
@@ -170,6 +194,7 @@ def test_secuencia_que_sale_de_la_lista_se_registra_como_hueco(tmp_path, capsys)
 
 def test_fragmento_truncado_se_rechaza_y_se_reintenta(tmp_path, capsys):
     playlist_calls = 0
+    stop = asyncio.Event()
     valid = _fmp4(b"completo")
 
     async def handler(url: str):
@@ -182,12 +207,14 @@ def test_fragmento_truncado_se_rechaza_y_se_reintenta(tmp_path, capsys):
         if "tok=0" in url:
             # Cabecera de caja que declara más bytes de los recibidos
             return 200, "video/mp4", struct.pack(">I4s", 5000, b"moof") + b"x" * 120
+        stop.set()
         return 200, "video/mp4", valid
 
     plat = _PollPlatform(handler)
     video = tmp_path / "Modelo-Truncado" / "video"
     count = asyncio.run(plat._poll_playlist(
-        "https://cdn.example/live.m3u8", video, grace_period=0.15, poll_interval=0.08))
+        "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.08,
+        stop_event=stop))
 
     assert count == 1
     assert (video / "000001.mp4").read_bytes() == valid
@@ -199,9 +226,12 @@ def test_fragmento_truncado_se_rechaza_y_se_reintenta(tmp_path, capsys):
 
 def test_init_reintenta_con_el_token_nuevo_de_la_lista(tmp_path, capsys):
     playlist_calls = 0
+    stop = asyncio.Event()
+    init_ok = False
+    segs_done: set[int] = set()
 
     async def handler(url: str):
-        nonlocal playlist_calls
+        nonlocal playlist_calls, init_ok
         if url.endswith(".m3u8"):
             playlist_calls += 1
             tok = 0 if playlist_calls == 1 else 1
@@ -210,14 +240,21 @@ def test_init_reintenta_con_el_token_nuevo_de_la_lista(tmp_path, capsys):
         if "init.mp4" in url:
             if "tok=0" in url:
                 return 503, "text/plain", b""
+            init_ok = True
+            if segs_done >= {70, 71}:
+                stop.set()
             return 200, "video/mp4", _init()
         seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
+        segs_done.add(seq)
+        if init_ok and segs_done >= {70, 71}:
+            stop.set()
         return 200, "video/mp4", _fmp4(str(seq).encode())
 
     plat = _PollPlatform(handler)
     video = tmp_path / "Modelo-Init" / "video"
     count = asyncio.run(plat._poll_playlist(
-        "https://cdn.example/live.m3u8", video, grace_period=0.2, poll_interval=0.05))
+        "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.05,
+        stop_event=stop))
 
     assert count == 2
     assert any("init.mp4?tok=0" in u for u in plat.calls)
@@ -230,6 +267,8 @@ def test_init_reintenta_con_el_token_nuevo_de_la_lista(tmp_path, capsys):
 
 def test_playlist_que_retrocede_sigue_numerando_sin_pisar_archivos(tmp_path, capsys):
     playlist_calls = 0
+    stop = asyncio.Event()
+    done_seqs: set[int] = set()
 
     async def handler(url: str):
         nonlocal playlist_calls
@@ -240,12 +279,16 @@ def test_playlist_que_retrocede_sigue_numerando_sin_pisar_archivos(tmp_path, cap
         if "init.mp4" in url:
             return 200, "video/mp4", _init()
         seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
+        done_seqs.add(seq)
+        if len(done_seqs) >= 4 and playlist_calls >= 2:
+            stop.set()
         return 200, "video/mp4", _fmp4(f"seq{seq}".encode())
 
     plat = _PollPlatform(handler)
     video = tmp_path / "Modelo-Reinicio" / "video"
     count = asyncio.run(plat._poll_playlist(
-        "https://cdn.example/live.m3u8", video, grace_period=0.15, poll_interval=0.03))
+        "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.03,
+        stop_event=stop))
 
     assert count == 4
     assert [f.name for f in sorted(video.glob("*.mp4")) if "_init" not in f.name] == [
@@ -616,6 +659,8 @@ def test_init_resolution_se_ejecuta_fuera_del_bucle(tmp_path, monkeypatch):
 
 def test_salto_gigante_de_secuencia_no_bloquea_ni_crea_estados(tmp_path, capsys):
     calls = 0
+    stop = asyncio.Event()
+    done_seqs: set[int] = set()
 
     async def handler(url: str):
         nonlocal calls
@@ -627,13 +672,17 @@ def test_salto_gigante_de_secuencia_no_bloquea_ni_crea_estados(tmp_path, capsys)
         if "init.mp4" in url:
             return 200, "video/mp4", _init()
         seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
+        done_seqs.add(seq)
+        if done_seqs >= {1, 2, 1_000_000}:
+            stop.set()
         return 200, "video/mp4", _fmp4(str(seq).encode())
 
     plat = _PollPlatform(handler)
     video = tmp_path / "Modelo-Salto" / "video"
     t0 = time.monotonic()
     count = asyncio.run(plat._poll_playlist(
-        "https://cdn.example/live.m3u8", video, grace_period=0.2, poll_interval=0.02))
+        "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.02,
+        stop_event=stop))
     assert time.monotonic() - t0 < 1.5
     assert count == 3
     out = capsys.readouterr().out
@@ -778,6 +827,8 @@ def test_descarga_reutiliza_el_directorio_sin_recrearlo(tmp_path, monkeypatch):
 def test_refresco_atrasado_de_la_lista_se_ignora(tmp_path, capsys):
     playlist_calls = 0
     requested_segments = []
+    stop = asyncio.Event()
+    done_seqs: set[int] = set()
 
     async def handler(url: str):
         nonlocal playlist_calls
@@ -785,17 +836,23 @@ def test_refresco_atrasado_de_la_lista_se_ignora(tmp_path, capsys):
             playlist_calls += 1
             seqs = [100, 101] if playlist_calls == 1 else (
                 [99, 100] if playlist_calls == 2 else [102, 103])
+            if playlist_calls >= 3 and done_seqs >= {100, 101, 102, 103}:
+                stop.set()
             return 200, "application/vnd.apple.mpegurl", _playlist(seqs, token=playlist_calls)
         if "init.mp4" in url:
             return 200, "video/mp4", _init()
         seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
         requested_segments.append(seq)
+        done_seqs.add(seq)
+        if playlist_calls >= 3 and done_seqs >= {100, 101, 102, 103}:
+            stop.set()
         return 200, "video/mp4", _fmp4(f"seq{seq}".encode())
 
     plat = _PollPlatform(handler)
     video = tmp_path / "Modelo-Atrasada" / "video"
     count = asyncio.run(plat._poll_playlist(
-        "https://cdn.example/live.m3u8", video, grace_period=0.18, poll_interval=0.03))
+        "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.03,
+        stop_event=stop))
     assert count == 4
     assert 99 not in requested_segments
     assert sorted(f.name for f in video.glob("*.mp4") if "_init" not in f.name) == [
@@ -810,9 +867,11 @@ def test_refresco_atrasado_de_la_lista_se_ignora(tmp_path, capsys):
 def test_sin_media_sequence_token_rotatorio_no_duplica_segmentos(tmp_path):
     playlist_calls = 0
     segment_calls = []
+    stop = asyncio.Event()
+    segments_done = 0
 
     async def handler(url: str):
-        nonlocal playlist_calls
+        nonlocal playlist_calls, segments_done
         if url.endswith(".m3u8"):
             playlist_calls += 1
             tok = playlist_calls
@@ -822,17 +881,23 @@ def test_sin_media_sequence_token_rotatorio_no_duplica_segmentos(tmp_path):
                 "#EXTINF:2.0,", f"seg1.mp4?tok={tok}",
                 "#EXTINF:2.0,", f"seg2.mp4?tok={tok}",
             ]) + "\n"
+            if playlist_calls >= 2 and segments_done >= 2:
+                stop.set()
             return 200, "application/vnd.apple.mpegurl", body.encode()
         if "init.mp4" in url:
             return 200, "video/mp4", _init()
         segment_calls.append(url)
         seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
+        segments_done += 1
+        if playlist_calls >= 2 and segments_done >= 2:
+            stop.set()
         return 200, "video/mp4", _fmp4(f"seg{seq}".encode())
 
     plat = _PollPlatform(handler)
     video = tmp_path / "Modelo-Anon" / "video"
     count = asyncio.run(plat._poll_playlist(
-        "https://cdn.example/live.m3u8", video, grace_period=0.12, poll_interval=0.02))
+        "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.02,
+        stop_event=stop))
     assert count == 2
     assert playlist_calls >= 2
     assert len(segment_calls) == 2  # el token nuevo no se toma por otro segmento
