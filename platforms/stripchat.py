@@ -47,17 +47,35 @@ def _has_model_block(html_text: str) -> bool:
 
 
 def _model_json(html_text: str) -> str:
-    """Bloque `viewCamBase.model` de la pagina, para no leer datos de otra modelo."""
-    vc = _VIEWCAM_BLOCK_RE.search(html_text)
-    if not vc:
-        return ""
-    viewcam = _json_object_at(html_text, vc.end() - 1)
-    if not viewcam:
-        return ""
-    mm = re.search(r'"model"\s*:\s*\{', viewcam, re.IGNORECASE)
-    if not mm:
-        return ""
-    return _json_object_at(viewcam, mm.end() - 1)
+    """Bloque `model` de la modelo, para no leer datos de otra modelo.
+
+    La pagina puede traer varios bloques viewCam/viewCamBase (p. ej. primero el
+    visor, sin streamName, y despues viewCamBase.model). Se recorren todos y se
+    prefiere el que tenga streamName y sea viewCamBase.
+    """
+    best = ""
+    best_rank: tuple[bool, bool, bool, bool] | None = None
+    for vc in _VIEWCAM_BLOCK_RE.finditer(html_text):
+        viewcam = _json_object_at(html_text, vc.end() - 1)
+        if not viewcam:
+            continue
+        mm = re.search(r'"model"\s*:\s*\{', viewcam, re.IGNORECASE)
+        if not mm:
+            continue
+        model = _json_object_at(viewcam, mm.end() - 1)
+        if not model:
+            continue
+        has_stream = _stream_name(model) is not None
+        has_identity = bool(re.search(r'"(?:id|username)"\s*:', model, re.IGNORECASE))
+        is_base = "viewcambase" in vc.group(0).lower()
+        if not has_stream and not has_identity and not is_base:
+            continue
+        has_state = bool(re.search(r'"(?:status|isLive)"\s*:', model, re.IGNORECASE))
+        rank = (has_stream, is_base, has_state, has_identity)
+        if best_rank is None or rank > best_rank:
+            best = model
+            best_rank = rank
+    return best
 
 
 def _explicit_playlist_url(block: str) -> str | None:

@@ -180,3 +180,62 @@ def test_stripchat_ignora_streamurl_que_no_es_lista_hls(monkeypatch):
     plat = _platform(monkeypatch, html)
     url = asyncio.run(plat.get_stream_url("Modelo"))
     assert url == "https://edge-hls.doppiocdn.media/hls/88888888/master/88888888_auto.m3u8"
+
+
+def test_stripchat_usa_viewcambase_si_viewcam_va_primero_sin_streamname(monkeypatch):
+    # Forma real de la pagina: "viewCam" (visor, sin streamName) y despues
+    # "viewCamBase.model" (modelo, con streamName). El host esta fuera de ambos.
+    viewer = (
+        '{"playerStatus":"public","modelUsername":"Lust_One_",'
+        '"userStreamName":"","pad":"' + ("x" * 11000) + '"}'
+    )
+    model = (
+        '{"id":180412567,"status":"public","isLive":true,'
+        '"username":"Lust_One_","streamName":"180412567"}'
+    )
+    html = (
+        '<script>window.__DATA__={"cards":[{"streamName":"99999999",'
+        '"status":"private","isLive":false,"hlsStreamHost":"other.example"}],'
+        '"hlsStreamHost":"doppiocdn.media",'
+        '"viewCam":{"model":' + viewer + '},'
+        '"viewCamBase":{"model":' + model + '}}</script>'
+    )
+    plat = _platform(monkeypatch, html)
+    url = asyncio.run(plat.get_stream_url("Lust_One_"))
+    assert url == "https://edge-hls.doppiocdn.media/hls/180412567/master/180412567_auto.m3u8"
+    assert plat.unrecordable == {}
+
+
+def test_stripchat_bloque_viewcam_truncado_pasa_al_viewcambase(monkeypatch):
+    html = (
+        '{"viewCam":{"model":{"playerStatus":"public",'
+        '"pad":"' + ("x" * 25000) + '"}},'
+        '"viewCamBase":{"model":{"status":"public","isLive":true,'
+        '"streamName":"180412567"}}}'
+    )
+    plat = _platform(monkeypatch, html)
+    url = asyncio.run(plat.get_stream_url("Lust_One_"))
+    assert url == "https://edge-hls.doppiocdn.media/hls/180412567/master/180412567_auto.m3u8"
+
+
+def test_stripchat_prefiere_viewcambase_sobre_viewcam_si_ambos_tienen_modelo(monkeypatch):
+    html = (
+        '{"viewCam":{"model":{"status":"public","isLive":true,'
+        '"streamName":"11111111"}},'
+        '"viewCamBase":{"model":{"status":"public","isLive":true,'
+        '"streamName":"22222222"}}}'
+    )
+    plat = _platform(monkeypatch, html)
+    url = asyncio.run(plat.get_stream_url("Modelo"))
+    assert url == "https://edge-hls.doppiocdn.media/hls/22222222/master/22222222_auto.m3u8"
+
+
+def test_stripchat_viewcam_sin_streamname_y_viewcambase_null_no_marca_privado(monkeypatch):
+    html = (
+        '{"viewCam":{"model":{"playerStatus":"public","modelUsername":"Lust_One_",'
+        '"userStreamName":"","status":"private","isLive":true}},'
+        '"viewCamBase":{"model":null}}'
+    )
+    plat = _platform(monkeypatch, html)
+    assert asyncio.run(plat.get_stream_url("Lust_One_")) is None
+    assert plat.unrecordable == {}
