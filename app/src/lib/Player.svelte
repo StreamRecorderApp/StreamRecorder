@@ -35,21 +35,23 @@
   }
 
   async function toggleFav() {
-    if (!current) return;
-    const on = !current.fav;
-    const res = await post<{ ok: boolean; msg?: string }>("/library/favorite", { p: current.p, on }).catch(() => ({ ok: false }));
+    const item = current;
+    if (!item) return;
+    const on = !item.fav;
+    const res = await post<{ ok: boolean; msg?: string }>("/library/favorite", { p: item.p, on }).catch(() => ({ ok: false }));
     if (!res.ok) { toast(t("player.favError"), "warn"); return; }
-    current.fav = on;
+    item.fav = on;
     app.player?.onChange?.();
   }
 
   // ---------- etiquetas
   let tagInput = $state("");
   async function saveTags(next: string[]) {
-    if (!current) return;
-    const res = await post<{ ok: boolean; tags?: string[]; msg?: string }>("/library/tags", { p: current.p, tags: next }).catch(() => ({ ok: false, tags: undefined as string[] | undefined }));
+    const item = current;
+    if (!item) return;
+    const res = await post<{ ok: boolean; tags?: string[]; msg?: string }>("/library/tags", { p: item.p, tags: next }).catch(() => ({ ok: false, tags: undefined as string[] | undefined }));
     if (!res.ok) { toast(t("player.tagError"), "warn"); return; }
-    current.tags = res.tags ?? next;
+    item.tags = res.tags ?? next;
     app.player?.onChange?.();
   }
   function addTag(e: SubmitEvent) {
@@ -123,12 +125,17 @@
     setPaused(false);
   }
   async function saveTrim() {
-    if (!current || trimLen == null || tIn == null || tOut == null) return;
+    const item = current;
+    if (!item || trimLen == null || tIn == null || tOut == null) return;
     saving = true;
-    const res = await post("/library/trim", { p: current.p, start: tIn, end: tOut }).catch(() => ({ ok: false, msg: t("common.engineDown") }));
-    saving = false;
-    if (!res.ok) { toast(res.msg || t("player.trimError"), "warn"); return; }
-    toast(t("player.trimDone", { msg: res.msg, user: current.user ?? "" }), "ok", 6000);
+    let res: { ok: boolean; msg?: string };
+    try {
+      res = await post("/library/trim", { p: item.p, start: tIn, end: tOut }).catch(() => ({ ok: false, msg: t("common.engineDown") }));
+    } finally {
+      saving = false;
+    }
+    if (!res!.ok) { toast(res!.msg || t("player.trimError"), "warn"); return; }
+    toast(t("player.trimDone", { msg: res!.msg ?? "", user: item.user ?? "" }), "ok", 6000);
     trim = false; tIn = null; tOut = null;
     app.player?.onChange?.();
   }
@@ -224,6 +231,7 @@
     return () => {
       savePos();
       if (saveTimer) clearInterval(saveTimer);
+      if (thumbTimer) { clearTimeout(thumbTimer); thumbTimer = null; }
       if (full) getCurrentWindow().setFullscreen(false).catch(() => {});
       release();
     };
@@ -235,6 +243,7 @@
     const item = current;
     thumbBucket = -1;
     thumbUrl = null;
+    if (thumbTimer) { clearTimeout(thumbTimer); thumbTimer = null; }
     untrack(() => {
       error = false;
       resetTrim();
@@ -280,23 +289,31 @@
   }
 
   async function action(a: "play" | "folder") {
-    if (!current) return;
+    const item = current;
+    if (!item) return;
     if (a === "play") setPaused(true);
-    const res = await post("/library/action", { p: current.p, action: a });
+    const res = await post("/library/action", { p: item.p, action: a }).catch(() => ({ ok: false, msg: t("common.engineDown") }));
     if (!res.ok) toast(res.msg || t("common.couldNot"), "warn");
   }
 
   async function remove() {
-    if (!current || !app.player) return;
-    if (!(await confirmDialog(t("player.deleteConfirmTitle"), current.name, { ok: t("common.delete"), danger: true }))) return;
+    const item = current;
+    const player = app.player;
+    if (!item || !player) return;
+    if (!(await confirmDialog(t("player.deleteConfirmTitle"), item.name, { ok: t("common.delete"), danger: true }))) return;
+    if (app.player !== player) return;
     await release(); // soltar el archivo antes de borrarlo
-    const res = await post("/library/action", { p: current.p, action: "delete" });
+    const res = await post("/library/action", { p: item.p, action: "delete" }).catch(() => ({ ok: false, msg: t("common.engineDown") }));
     if (!res.ok) { toast(res.msg || t("player.deleteFailed"), "warn"); return; }
     toast(t("player.deleted"));
-    app.player.onChange?.();
-    app.player.list.splice(app.player.idx, 1);
-    if (!app.player.list.length) close();
-    else app.player.idx = Math.min(app.player.idx, app.player.list.length - 1);
+    player.onChange?.();
+    if (app.player !== player) return;
+    const idx = player.list.findIndex((x) => x.p === item.p);
+    if (idx < 0) return;
+    player.list.splice(idx, 1);
+    if (!player.list.length) { close(); return; }
+    if (idx < player.idx) player.idx -= 1;
+    else if (player.idx >= player.list.length) player.idx = player.list.length - 1;
   }
 
   function key(k: string) {
@@ -309,7 +326,9 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    if (!app.player || app.confirm || app.palette) return;
+    if (e.defaultPrevented) return;
+    if (!app.player || app.confirm || app.palette || e.isComposing) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target as HTMLElement;
     if (["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName)) return;
     const keys: Record<string, () => void> = {
@@ -501,8 +520,8 @@
   .done { position: absolute; inset: 0 auto 0 0; background: var(--live); border-radius: 9px; }
   .trange { position: absolute; top: -3px; bottom: -3px; background: rgba(242, 178, 69, .35); border-left: 2px solid var(--amber); border-right: 2px solid var(--amber); }
   .trange.open { border-right: 0; }
-  .ghostline { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: rgba(255,255,255,.7); }
-  .knob { position: absolute; top: 50%; width: 13px; height: 13px; margin: -6.5px 0 0 -6.5px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.5); opacity: 0; transition: opacity .1s; }
+  .ghostline { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--muted); }
+  .knob { position: absolute; top: 50%; width: 13px; height: 13px; margin: -6.5px 0 0 -6.5px; border-radius: 50%; background: var(--text); box-shadow: 0 1px 4px rgba(0,0,0,.5); opacity: 0; transition: opacity .1s; }
   .tl:hover .knob, .tl:active .knob { opacity: 1; }
   .thumb-pop { position: absolute; bottom: 26px; transform: translateX(-50%); pointer-events: none; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: #000; box-shadow: 0 6px 18px rgba(0,0,0,.55); z-index: 3; }
   .thumb-pop img { display: block; width: 160px; height: auto; }

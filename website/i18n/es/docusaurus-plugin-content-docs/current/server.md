@@ -52,7 +52,7 @@ configura **Ajustes → Grabación → Al abrir la aplicación, vigilar** en **S
 
 | Volumen | Contenido |
 | --- | --- |
-| `./data` | `config.yaml`, `models.yaml`, token del motor, segmentos temporales y registros. |
+| `./data` | `config.yaml`, `models.db`, token del motor, segmentos temporales y registros. |
 | `./recordings` | Vídeos finalizados (`/recordings/StreamRecorder`). |
 
 Haz copias de seguridad de `./data` para conservar tu lista de modelos y tus ajustes, y de

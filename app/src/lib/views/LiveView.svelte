@@ -3,7 +3,7 @@
   import { SvelteSet } from "svelte/reactivity";
   import { app, confirmDialog, modelKey, openSheet, parseSession, report, samePlatform, sameUser, toast, watchLive } from "../store.svelte";
   import { get, post, url, type ActiveRec, type Model, type StatsResponse } from "../api";
-  import { age, ageLevel, comparePlatforms, platformName, since } from "../format";
+  import { age, ageLevel, comparePlatforms, formatViewers, platformName, since } from "../format";
   import { i18n, stateLabel, t } from "../i18n.svelte";
   import { localeTag } from "../locales";
   import { modelMatchesLink, parseModelLink } from "../modelSearch";
@@ -23,6 +23,30 @@
     sessionStorage.setItem("sr_live_p", plat);
     sessionStorage.setItem("sr_live_o", order);
   });
+  type SortKey = "model" | "platform" | "state" | "quality" | "viewers" | "priority";
+  let sortKey = $state<SortKey>((() => {
+    try {
+      const raw = sessionStorage.getItem("sr_live_sk");
+      return raw === "platform" || raw === "state" || raw === "quality" || raw === "viewers" || raw === "priority" ? raw : "model";
+    } catch { return "model"; }
+  })());
+  let sortDir = $state<"asc" | "desc">((() => {
+    try { return sessionStorage.getItem("sr_live_sd") === "desc" ? "desc" : "asc"; } catch { return "asc"; }
+  })());
+  $effect(() => {
+    try {
+      sessionStorage.setItem("sr_live_sk", sortKey);
+      sessionStorage.setItem("sr_live_sd", sortDir);
+    } catch { /* sin almacenamiento */ }
+  });
+  function setSort(key: SortKey) {
+    if (sortKey === key) sortDir = sortDir === "asc" ? "desc" : "asc";
+    else {
+      sortKey = key;
+      sortDir = key === "viewers" || key === "quality" || key === "priority" ? "desc" : "asc";
+    }
+  }
+  const sortMark = (key: SortKey) => (sortKey === key ? (sortDir === "asc" ? "↑" : "↓") : "↕");
 
   const match = (m: { user: string; platform: string }) => {
     const link = parseModelLink(q);
@@ -61,12 +85,57 @@
   const recOf = (m: Model) => activeByModel.get(modelKey(m.platform, m.user)) ?? null;
   const isRec = (m: Model) => !!recOf(m) || m.state === "Grabando";
   const isOnline = (m: Model) => ONLINE.includes(m.state);
-  const stateCls = (s: string) => ({ Grabando: "live", "En espera (límite)": "wait", "No grabable": "blocked", Pausado: "paused" })[s] ?? "";
+  const stateCls = (s: string) => ({ Grabando: "live", "En espera (límite)": "online", "No grabable": "blocked", Pausado: "paused" })[s] ?? "";
+  const rowStatus = (m: Model, rec: ActiveRec | null) =>
+    rec ? { label: stateLabel("Grabando"), cls: "live" }
+      : isOnline(m) ? { label: t("models.online"), cls: "online" }
+      : { label: stateLabel(m.state), cls: stateCls(m.state) };
+  const priorityLabel = (m: Model) =>
+    (m.priority ?? 1) >= 2 ? t("common.high") : (m.priority ?? 1) <= 0 ? t("common.low") : t("common.normal");
+  const parseQuality = (res: string | null | undefined): number | null => {
+    const m = /^(\d+)p/i.exec(String(res ?? ""));
+    return m ? Number(m[1]) : null;
+  };
 
   type TableRow = { m: Model; rec: ActiveRec | null };
-  const tableRows = $derived.by(() =>
-    e.models.filter((m) => (isRec(m) || isOnline(m)) && match(m)).sort(byOrder).map((m) => ({ m, rec: recOf(m) })),
-  );
+  const tableRows = $derived.by(() => {
+    const loc = localeTag(i18n.lang);
+    const dir = sortDir === "asc" ? 1 : -1;
+    const rows: TableRow[] = e.models
+      .filter((m) => (isRec(m) || isOnline(m)) && match(m))
+      .map((m) => ({ m, rec: recOf(m) }));
+    rows.sort((a, b) => {
+      let cmp = 0;
+      if (sortKey === "model") {
+        cmp = a.m.user.localeCompare(b.m.user, loc, { sensitivity: "base" }) * dir;
+      } else if (sortKey === "platform") {
+        cmp = comparePlatforms(a.m.platform, b.m.platform) * dir;
+      } else if (sortKey === "state") {
+        cmp = rowStatus(a.m, a.rec).label.localeCompare(rowStatus(b.m, b.rec).label, loc, { sensitivity: "base" }) * dir;
+      } else {
+        let av: number | null = null;
+        let bv: number | null = null;
+        if (sortKey === "quality") {
+          av = parseQuality(a.rec?.resolution);
+          bv = parseQuality(b.rec?.resolution);
+        } else if (sortKey === "viewers") {
+          av = a.m.viewers ?? null;
+          bv = b.m.viewers ?? null;
+        } else {
+          av = a.m.priority ?? 1;
+          bv = b.m.priority ?? 1;
+        }
+        if (av === null && bv === null) cmp = 0;
+        else if (av === null) cmp = 1;
+        else if (bv === null) cmp = -1;
+        else cmp = (av - bv) * dir;
+      }
+      return cmp
+        || a.m.user.localeCompare(b.m.user, loc, { sensitivity: "base" })
+        || a.m.key.localeCompare(b.m.key);
+    });
+    return rows;
+  });
 
   // Con "Orden: plataforma" cada lista se parte en secciones con el nombre de la plataforma
   type Group<T> = { platform: string; items: T[] };
@@ -85,7 +154,6 @@
   };
   const recGroups = $derived(grouped(recList, (x) => platformName(x.s.platform || "—")));
   const onlineGroups = $derived(grouped(onlineList, (m) => platformName(m.platform)));
-  const tableGroups = $derived(grouped(tableRows, (x) => platformName(x.m.platform)));
 
   // ---------- fotos de perfil guardadas (se descargan al abrir la ficha de cada una)
   let avatars = $state(new Set<string>());
@@ -127,24 +195,31 @@
   }
   async function add(ev: SubmitEvent) {
     ev.preventDefault();
-    if (!raw.trim()) return;
+    if (!raw.trim() || adding) return;
     adding = true;
-    const res = await post("/api/models/add", { raw, platform });
-    adding = false;
-    report(res);
-    if (res.ok) { raw = ""; showAdd = false; }
+    try {
+      const res = await post<{ ok: boolean; msg: string }>("/api/models/add", { raw, platform })
+        .catch(() => ({ ok: false, msg: t("common.engineDown") }));
+      report(res);
+      if (res.ok) { raw = ""; showAdd = false; }
+    } finally {
+      adding = false;
+    }
   }
 
   // ---------- grabar una URL ahora (sin añadirla a la lista)
   let recordingUrl = $state(false);
   async function recordNow() {
-    if (!raw.trim()) return;
+    if (!raw.trim() || recordingUrl) return;
     recordingUrl = true;
-    const res = await post<{ ok: boolean; msg: string }>("/api/record-url", { url: raw })
-      .catch(() => ({ ok: false, msg: t("common.engineDown") }));
-    recordingUrl = false;
-    toast(res.msg, res.ok ? "ok" : "warn");
-    if (res.ok) { raw = ""; showAdd = false; }
+    try {
+      const res = await post<{ ok: boolean; msg: string }>("/api/record-url", { url: raw })
+        .catch(() => ({ ok: false, msg: t("common.engineDown") }));
+      toast(res.msg, res.ok ? "ok" : "warn");
+      if (res.ok) { raw = ""; showAdd = false; }
+    } finally {
+      recordingUrl = false;
+    }
   }
 
   // ---------- importar / exportar la lista
@@ -157,13 +232,43 @@
     transferText = d.yaml;
   }
   async function importModels() {
-    if (!transferText.trim()) return;
+    if (!transferText.trim() || importing) return;
     importing = true;
-    const res = await post<{ ok: boolean; msg?: string }>("/api/models/import", { yaml: transferText })
-      .catch(() => ({ ok: false, msg: t("common.engineDown") }));
-    importing = false;
-    report({ ok: res.ok, msg: res.msg ?? "" });
-    if (res.ok) { transferText = ""; showTransfer = false; }
+    try {
+      const res = await post<{ ok: boolean; msg?: string }>("/api/models/import", { yaml: transferText })
+        .catch(() => ({ ok: false, msg: t("common.engineDown") }));
+      report({ ok: res.ok, msg: res.msg ?? "" });
+      if (res.ok) { transferText = ""; showTransfer = false; }
+    } finally {
+      importing = false;
+    }
+  }
+
+  // ---------- pausa temporal de la vigilancia
+  let pausing = $state(false);
+  const clockTime = (ts: number) =>
+    new Date(ts * 1000).toLocaleTimeString(localeTag(i18n.lang), { hour: "2-digit", minute: "2-digit" });
+  async function pauseWatch() {
+    if (pausing) return;
+    pausing = true;
+    try {
+      const res = await post<{ ok: boolean; msg?: string }>("/api/recording", { action: "pause", minutes: 30 })
+        .catch(() => ({ ok: false, msg: t("common.engineDown") }));
+      if (res.msg) toast(res.msg, res.ok ? "ok" : "warn");
+    } finally {
+      pausing = false;
+    }
+  }
+  async function resumeWatch() {
+    if (pausing) return;
+    pausing = true;
+    try {
+      const res = await post<{ ok: boolean; msg?: string }>("/api/recording", { action: "resume" })
+        .catch(() => ({ ok: false, msg: t("common.engineDown") }));
+      if (res.msg) toast(res.msg, res.ok ? "ok" : "warn");
+    } finally {
+      pausing = false;
+    }
   }
 
   // ---------- selección múltiple
@@ -186,11 +291,17 @@
     else all.forEach((k) => picked.add(k));
   }
   async function bulk(action: string, extra: Record<string, unknown> = {}, only?: (m: Model) => boolean) {
-    for (const k of [...picked]) {
-      const m = modelByKey.get(k);
-      if (m && (!only || only(m))) await post("/api/model", { action, platform: m.platform, username: m.user, ...extra });
+    try {
+      for (const k of [...picked]) {
+        const m = modelByKey.get(k);
+        if (m && (!only || only(m))) {
+          await post("/api/model", { action, platform: m.platform, username: m.user, ...extra })
+            .catch(() => ({ ok: false, msg: t("common.engineDown") }));
+        }
+      }
+    } finally {
+      picked.clear();
     }
-    picked.clear();
   }
   async function bulkRemove() {
     const n = picked.size;
@@ -204,7 +315,8 @@
   const focusNames = $derived(focus.map((k) => e.models.find((m) => m.key === k)?.user ?? k.split("::")[1]).join(", "));
 
   async function setPriority(m: Model, value: number) {
-    report(await post("/api/model", { action: "priority", platform: m.platform, username: m.user, value }));
+    report(await post("/api/model", { action: "priority", platform: m.platform, username: m.user, value })
+      .catch(() => ({ ok: false, msg: t("common.engineDown") })));
   }
 
   onMount(async () => {
@@ -231,6 +343,7 @@
       <h1>{t("live.title")}</h1>
       <span class="sub">
         {#if !e.recording.enabled}{t("live.watchStopped")}
+        {:else if e.recording.paused_until}{t("live.watchPausedSub", { time: clockTime(e.recording.paused_until), n: e.recording.active_count })}
         {:else}{focus.length ? t("live.focusSub", { n: focus.length, total: e.recording.total_models }) : t("live.modelsSub", { n: e.recording.total_models })} · {e.recording.limit ? t("live.recordingCountLimit", { n: e.recording.active_count, limit: e.recording.limit }) : t("live.recordingCount", { n: e.recording.active_count })}{/if}
       </span>
       <div class="r">
@@ -239,6 +352,13 @@
           <button type="button" class:on={view === "cards"} aria-pressed={view === "cards"} title={t("live.viewCards")} onclick={() => setView("cards")}><Icon name="grid" size={14} /><span class="vlbl">{t("live.viewCards")}</span></button>
           <button type="button" class:on={view === "table"} aria-pressed={view === "table"} title={t("live.viewTable")} onclick={() => setView("table")}><Icon name="table" size={14} /><span class="vlbl">{t("live.viewTable")}</span></button>
         </div>
+        {#if e.recording.enabled}
+          {#if e.recording.paused_until}
+            <button class="sm" type="button" disabled={pausing} onclick={resumeWatch}><Icon name="play" size={14} />{t("live.resumeWatching")}</button>
+          {:else}
+            <button class="ghost" type="button" disabled={pausing} title={t("live.pauseWatchingHint")} aria-label={t("live.pauseWatchingHint")} onclick={pauseWatch}><Icon name="pause" size={16} /></button>
+          {/if}
+        {/if}
         <button class="ghost" title={t("live.importExport")} onclick={() => (showTransfer = !showTransfer)}><Icon name="download" size={16} /></button>
         <button class="ghost" class:on={selecting} title={t("live.select")} onclick={toggleSelecting}><Icon name="check" size={16} /></button>
         <button class="primary" onclick={openAdd}><Icon name="plus" size={16} />{t("live.addModel")}</button>
@@ -270,11 +390,18 @@
       </div>
     {/if}
 
+    {#if e.recording.enabled && e.recording.paused_until}
+      <div class="banner pause">
+        <Icon name="pause" size={16} />
+        <span class="grow">{t("live.watchPausedUntil", { time: clockTime(e.recording.paused_until) })}</span>
+        <button class="sm" type="button" disabled={pausing} onclick={resumeWatch}><Icon name="play" size={14} />{t("live.resumeWatching")}</button>
+      </div>
+    {/if}
     {#if focus.length}
       <div class="banner focus">
         <Icon name="target" size={16} />
         <span class="grow"><b>{t("shell.focusMode")}</b> · {t("live.focusOnly", { names: focusNames })}</span>
-        <button class="sm" onclick={async () => report(await post("/api/model", { action: "focus_clear" }))}>{t("live.backToAll")}</button>
+        <button class="sm" onclick={async () => report(await post("/api/model", { action: "focus_clear" }).catch(() => ({ ok: false, msg: t("common.engineDown") })))}>{t("live.backToAll")}</button>
       </div>
     {/if}
     {#if e.recording.disk_warning}
@@ -286,11 +413,13 @@
         <option value="">{t("live.allPlatforms")}</option>
         {#each ["chaturbate", "stripchat", "amateurtv", "camsoda"] as p}<option value={p}>{platformName(p)}</option>{/each}
       </select>
-      <select bind:value={order} aria-label={t("live.orderAria")}>
-        <option value="prio">{t("live.orderPriority")}</option>
-        <option value="name">{t("live.orderName")}</option>
-        <option value="platform">{t("live.orderPlatform")}</option>
-      </select>
+      {#if view === "cards"}
+        <select bind:value={order} aria-label={t("live.orderAria")}>
+          <option value="prio">{t("live.orderPriority")}</option>
+          <option value="name">{t("live.orderName")}</option>
+          <option value="platform">{t("live.orderPlatform")}</option>
+        </select>
+      {/if}
     </div>
 
     {#if selecting}
@@ -313,51 +442,54 @@
   <div class="body">
     <div class="list">
       {#if view === "table"}
-        {#each tableGroups as g (g.platform)}
-          {#if g.platform}<h3 class="sec plat-sec">{g.platform} <span class="c">{g.items.length}</span><span class="line"></span></h3>{/if}
-          <div class="tbox">
-            <table class="t">
-              <thead><tr>
-                <th>{t("live.tableModel")}</th>
-                <th>{t("live.tableState")}</th>
-                <th class="num">{t("live.tableQuality")}</th>
-                <th>{t("live.tableDetails")}</th>
-                <th>{t("live.tableLast")}</th>
-                <th class="n">{t("live.tableActions")}</th>
-              </tr></thead>
-              <tbody>
-                {#each g.items as { m, rec } (m.key)}
-                  <tr>
-                    <td>
-                      <div class="row">
-                        {#if selecting}<button class="pick" class:on={picked.has(m.key)} onclick={() => togglePick(m.key)} aria-label={t("live.select")}>{#if picked.has(m.key)}<Icon name="check" size={12} />{/if}</button>{/if}
-                        <button class="link nm ellipsis" onclick={() => openSheet(m.key)} title={t("player.profileTitle", { user: m.user })}>{m.user}</button>
-                        <span class="plat-tag {m.platform.toLowerCase()}">{platformName(m.platform)}</span>
-                        {#if m.priority === 2}<span class="prio-hi" title={t("live.highPriority")}><Icon name="prio-high" size={13} /></span>{/if}
-                        {#if m.notify}<span class="prio-hi" title={t("live.notifies")}><Icon name="bell" size={12} /></span>{/if}
-                      </div>
-                    </td>
-                    <td><span class="pill {rec ? 'live' : stateCls(m.state)}">{stateLabel(m.state)}</span></td>
-                    <td class="num small qual" title={rec?.resolution ? t("live.qualityHint") : ""}>
-                      {#if rec?.resolution}<span class="res">{rec.resolution}</span>{:else}<span class="muted">—</span>{/if}
-                    </td>
-                    <td class="muted small det ellipsis" title={rec ? `${rec.media} · ${mbStr(rec.mb)}` : ""}>
-                      {#if rec}<span class="age {ageLevel(rec.age)} num">{age(rec.age)}</span> · {rec.media} · {mbStr(rec.mb)}{:else if m.state === "No grabable"}{m.reason ?? t("live.cannotRecord")}{:else if m.state === "En espera (límite)"}{t("live.waitingLimit", { n: e.recording.limit })}{:else if m.paused && m.reason}{m.reason}{:else}{lastOf(m)}{/if}
-                    </td>
-                    <td class="num muted small">{lastOf(m)}</td>
-                    <td class="n">
-                      <div class="racts">
-                        {#if rec}<button class="sm primary" onclick={() => watchLive(rec.name)} title={t("live.watchLiveTitle")}><Icon name="eye" size={13} />{t("live.watch")}</button>{/if}
-                        <button class="ghost sm" onclick={() => openSheet(m.key)} title={t("player.profileTitle", { user: m.user })}><Icon name="user" size={14} /></button>
-                        <ModelMenu {m} />
-                      </div>
-                    </td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-          </div>
-        {/each}
+        <div class="tbox">
+          <table class="t">
+            <thead><tr>
+              <th><button type="button" class="thbtn" class:on={sortKey === "model"} onclick={() => setSort("model")} title={t("live.sortBy", { col: t("live.tableModel") })}>{t("live.tableModel")}<span class="arw">{sortMark("model")}</span></button></th>
+              <th><button type="button" class="thbtn" class:on={sortKey === "platform"} onclick={() => setSort("platform")} title={t("live.sortBy", { col: t("live.tablePlatform") })}>{t("live.tablePlatform")}<span class="arw">{sortMark("platform")}</span></button></th>
+              <th><button type="button" class="thbtn" class:on={sortKey === "state"} onclick={() => setSort("state")} title={t("live.sortBy", { col: t("live.tableState") })}>{t("live.tableState")}<span class="arw">{sortMark("state")}</span></button></th>
+              <th class="num"><button type="button" class="thbtn" class:on={sortKey === "quality"} onclick={() => setSort("quality")} title={t("live.sortBy", { col: t("live.tableQuality") })}>{t("live.tableQuality")}<span class="arw">{sortMark("quality")}</span></button></th>
+              <th class="num"><button type="button" class="thbtn" class:on={sortKey === "viewers"} onclick={() => setSort("viewers")} title={t("live.sortBy", { col: t("live.tableViewers") })}>{t("live.tableViewers")}<span class="arw">{sortMark("viewers")}</span></button></th>
+              <th><button type="button" class="thbtn" class:on={sortKey === "priority"} onclick={() => setSort("priority")} title={t("live.sortBy", { col: t("live.tablePriority") })}>{t("live.tablePriority")}<span class="arw">{sortMark("priority")}</span></button></th>
+              <th>{t("live.tableDetails")}</th>
+              <th>{t("live.tableLast")}</th>
+              <th class="n">{t("live.tableActions")}</th>
+            </tr></thead>
+            <tbody>
+              {#each tableRows as { m, rec } (m.key)}
+                <tr>
+                  <td>
+                    <div class="row">
+                      {#if selecting}<button class="pick" class:on={picked.has(m.key)} onclick={() => togglePick(m.key)} aria-label={t("live.select")}>{#if picked.has(m.key)}<Icon name="check" size={12} />{/if}</button>{/if}
+                      <button class="link nm ellipsis" onclick={() => openSheet(m.key)} title={t("player.profileTitle", { user: m.user })}>{m.user}</button>
+                      {#if m.notify}<span class="prio-hi" title={t("live.notifies")}><Icon name="bell" size={12} /></span>{/if}
+                    </div>
+                  </td>
+                  <td><span class="plat-tag {m.platform.toLowerCase()}">{platformName(m.platform)}</span></td>
+                  <td><span class="pill {rowStatus(m, rec).cls}">{rowStatus(m, rec).label}</span></td>
+                  <td class="num small qual" title={rec?.resolution ? t("live.qualityHint") : ""}>
+                    {#if rec?.resolution}<span class="res">{rec.resolution}</span>{:else}<span class="muted">—</span>{/if}
+                  </td>
+                  <td class="num small" title={t("live.viewersHint")}>
+                    {#if m.viewers != null}<span class="res">{formatViewers(m.viewers, !!e.viewers_exact)}</span>{:else}<span class="muted">—</span>{/if}
+                  </td>
+                  <td class="small">{priorityLabel(m)}</td>
+                  <td class="muted small det ellipsis" title={rec ? `${rec.media} · ${mbStr(rec.mb)}` : ""}>
+                    {#if rec}<span class="age {ageLevel(rec.age)} num">{age(rec.age)}</span> · {rec.media} · {mbStr(rec.mb)}{:else if m.state === "No grabable"}{m.reason ?? t("live.cannotRecord")}{:else if m.state === "En espera (límite)"}{t("live.waitingLimit", { n: e.recording.limit })}{:else if m.paused && m.reason}{m.reason}{:else}{lastOf(m)}{/if}
+                  </td>
+                  <td class="num muted small">{lastOf(m)}</td>
+                  <td class="n">
+                    <div class="racts">
+                      {#if rec}<button class="sm primary" onclick={() => watchLive(rec.name)} title={t("live.watchLiveTitle")}><Icon name="eye" size={13} />{t("live.watch")}</button>{/if}
+                      <button class="ghost sm" onclick={() => openSheet(m.key)} title={t("player.profileTitle", { user: m.user })}><Icon name="user" size={14} /></button>
+                      <ModelMenu {m} />
+                    </div>
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
         {#if !tableRows.length}
           <div class="none">{!e.active.length ? (e.recording.enabled ? t("live.noneNow") : t("live.watchStoppedHint")) : t("models.noMatch")}</div>
         {/if}
@@ -440,6 +572,8 @@
   .banner.focus { background: var(--info-bg); border: 1px solid var(--accent-line); color: var(--info-text); }
   .banner.focus :global(svg) { color: var(--accent); flex-shrink: 0; }
   .banner.warn { background: var(--warn-bg); border: 1px solid var(--warn-line); color: var(--warn-text); }
+  .banner.pause { background: var(--warn-bg); border: 1px solid var(--warn-line); color: var(--warn-text); }
+  .banner.pause :global(svg) { color: var(--amber); flex-shrink: 0; }
 
   .none { color: var(--muted); padding: 4px 2px 6px; font-size: 13.5px; }
   .plat-sec { margin: 14px 0 8px; font-size: 12.5px; text-transform: uppercase; letter-spacing: .04em; }
@@ -476,5 +610,9 @@
   .racts { display: inline-flex; align-items: center; gap: 2px; justify-content: flex-end; }
   .tbox { margin-bottom: 10px; }
   .tbox td { vertical-align: middle; }
+  .thbtn { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; color: var(--faint); font-size: 11px; font-weight: 600; }
+  .thbtn:hover, .thbtn.on { color: var(--text); }
+  .thbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+  .arw { font-size: 9px; opacity: .65; }
   @media (max-width: 1100px) { .vlbl { display: none; } }
 </style>

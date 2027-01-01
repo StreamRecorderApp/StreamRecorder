@@ -2,6 +2,8 @@
 import asyncio
 import json
 import struct
+
+import aiohttp
 from types import SimpleNamespace
 
 from platforms import amateurtv
@@ -62,10 +64,10 @@ class _FakeClient:
     def __init__(self, *args, **kwargs):
         self.closed = False
 
-    async def connect(self):
+    async def connect(self, timeout=20):
         return Access(access="public", reason="public", media="all")
 
-    async def prepare(self):
+    async def prepare(self, timeout=20):
         return INIT_A, KEY
 
     async def close(self):
@@ -106,8 +108,12 @@ def test_el_cambio_de_formato_sigue_en_otro_tramo(tmp_path, monkeypatch):
     assert (video / "000001_init.mp4").read_bytes() == INIT_B
     assert (video / "000000_key.bin").read_text() == KEY
     assert (video / "000001_key.bin").read_text() == KEY
+    # Los fragmentos de cada tramo se agrupan en un fichero (~2 s); el cambio de formato
+    # cierra el tramo anterior antes de abrir el nuevo.
     assert [f.name for f in sorted(video.glob("*.m4s"))] == [
-        "000001.m4s", "000002.m4s", "000003.m4s"]
+        "000001.m4s", "000002.m4s"]
+    assert (video / "000001.m4s").read_bytes() == b"uno"
+    assert (video / "000002.m4s").read_bytes() == b"dostres"
     parts = json.loads((video / "parts.json").read_text())["parts"]
     assert [p["first"] for p in parts] == [1, 2]
     assert [p["init"] for p in parts] == ["000000_init.mp4", "000001_init.mp4"]
@@ -157,6 +163,30 @@ def test_load_parts_ignora_sesiones_normales(tmp_path):
     (video / "000000_init.mp4").write_bytes(INIT_A)
     assert NvencWorker._load_parts(video) is None
 
+
+def test_process_parts_cuenta_intento_sin_fragmentos_numerados(tmp_path):
+    session = tmp_path / "Modelo-AmateurTV-2026-12-14T12_45_15+01_00"
+    video = session / "video"
+    video.mkdir(parents=True)
+    (video / "000000_init.mp4").write_bytes(INIT_A)
+    (video / "000001_init.mp4").write_bytes(INIT_B)
+    (video / "parts.json").write_text(json.dumps({"parts": [
+        {"first": 1, "init": "000000_init.mp4"},
+        {"first": 2, "init": "000001_init.mp4"},
+    ]}), encoding="utf-8")
+
+    worker = NvencWorker({
+        "paths": {
+            "ffmpeg_path": "ffmpeg",
+            "output_dir": str(tmp_path / "out"),
+            "temp_dir": str(tmp_path / "tmp"),
+        },
+        "settings": {},
+    })
+
+    assert asyncio.run(worker.process_session(session, session.name)) is False
+    assert (video / ".parts_attempts").read_text(encoding="utf-8") == "1"
+
 def test_retry_delay_sube_si_no_llega_nada():
     from platforms.amateurtv import _retry_delay
     assert _retry_delay(0) == 2.0
@@ -175,3 +205,222 @@ def test_el_rato_solo_de_audio_se_descarta(tmp_path, monkeypatch):
     assert [f.name for f in sorted(video.glob("*.m4s"))] == ["000001.m4s", "000002.m4s"]
     parts = json.loads((video / "parts.json").read_text())["parts"]
     assert [p["first"] for p in parts] == [1, 2]
+
+
+def test_muchos_fragmentos_se_agrupan_en_un_fichero(tmp_path, monkeypatch):
+    payloads = [bytes([65 + (i % 26)]) * 200 for i in range(30)]
+    video = _record(tmp_path, monkeypatch, payloads)
+    files = sorted(video.glob("*.m4s"))
+    assert [f.name for f in files] == ["000001.m4s"]
+    assert files[0].read_bytes() == b"".join(payloads)
+
+
+def test_presupuesto_de_tiempo_encaja_antes_del_vigilante():
+    from platforms.amateurtv import _easy_timeouts
+
+    for stall in (90, 60, 45, 20):
+        setup, media = _easy_timeouts(stall)
+        # Peor caso: un intento con datos que se queda parado + dos reintentos vacíos.
+        peor = media + 2 * (setup + media) + 4.0
+        assert peor < stall, (stall, setup, media, peor)
+    assert _easy_timeouts(0)[0] + _easy_timeouts(0)[1] <= 30.0
+
+
+def test_error_de_red_al_conectar_se_reintenta(tmp_path, monkeypatch):
+    attempts = {"n": 0}
+
+    class Flaky(_FakeClient):
+        def __init__(self, *args, **kwargs):
+            self.closed = False
+
+        async def connect(self, *args, **kwargs):
+            attempts["n"] += 1
+            if attempts["n"] == 1:
+                raise aiohttp.ClientConnectionError("reset")
+            return await super().connect()
+
+    Flaky.script = [b"uno"]
+    monkeypatch.setattr(amateurtv, "EasyStreamClient", Flaky)
+    monkeypatch.setattr(amateurtv, "_retry_delay", lambda n: 0.0)
+
+    async def fake_viewer(self, username):
+        return "wss://edge", "token"
+
+    monkeypatch.setattr(AmateurTVPlatform, "_viewer_ref", fake_viewer)
+    platform = AmateurTVPlatform(None, {"stall_seconds": 90})
+    session = tmp_path / "LauGarcia-AmateurTV-2026-12-14T12_45_15+01_00"
+    asyncio.run(platform._record_easy("sub", "LauGarcia", session, asyncio.Event()))
+
+    assert attempts["n"] == 2
+    files = sorted((session / "video").glob("*.m4s"))
+    assert [f.name for f in files] == ["000001.m4s"]
+    assert files[0].read_bytes() == b"uno"
+
+
+def test_viewer_ref_tolera_respuestas_mal_formadas():
+    from platforms.easystream import EasyStreamError
+
+    p = AmateurTVPlatform(None, {})
+
+    async def bad_json(url, headers):
+        return 200, {"body": ["no-es-un-dict"]}, None
+
+    p._get_json = bad_json
+    try:
+        asyncio.run(p._viewer_ref("Modelo"))
+    except EasyStreamError:
+        pass
+    else:
+        raise AssertionError("debe lanzar EasyStreamError, no AttributeError")
+
+    async def weights(url, headers):
+        return 200, {"body": {"token": "t", "edges": [
+            {"url": "wss://a", "weight": "no-numero"}, {"url": "wss://b", "weight": 2}
+        ]}}, None
+
+    p._get_json = weights
+    assert asyncio.run(p._viewer_ref("Modelo")) == ("wss://b", "t")
+
+
+def test_timeout_de_conexion_se_reintenta_y_cierra_limpio(tmp_path, monkeypatch):
+    monkeypatch.setattr(amateurtv, "_easy_timeouts", lambda stall: (0.05, 0.03))
+    monkeypatch.setattr(amateurtv, "_retry_delay", lambda n: 0.0)
+
+    async def colgada(self, username):
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(AmateurTVPlatform, "_viewer_ref", colgada)
+    platform = AmateurTVPlatform(None, {"stall_seconds": 90})
+    session = tmp_path / "Modelo-AmateurTV-2026-12-14T12_45_15+01_00"
+    asyncio.run(platform._record_easy("sub", "Modelo", session, asyncio.Event()))
+    assert "no ofrece la emisión" in platform.unrecordable["modelo"]
+
+
+def test_fallo_al_escribir_un_lote_se_reintenta_sin_perder_datos(tmp_path, monkeypatch):
+    # Un fallo transitorio de os.replace no debe perder el lote ni crear un hueco de numeración.
+    real_replace = amateurtv.os.replace
+    calls = {"n": 0}
+
+    def flaky_replace(src, dst):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise OSError("disco lleno")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(amateurtv.os, "replace", flaky_replace)
+    big = b"A" * (4 * 1024 * 1024)
+    video = _record(tmp_path, monkeypatch, [big, b"tail"])
+
+    files = sorted(video.glob("*.m4s"))
+    assert [f.name for f in files] == ["000001.m4s", "000002.m4s"]
+    assert files[0].read_bytes() == big
+    assert files[1].read_bytes() == b"tail"
+    assert not list(video.glob("*.part"))
+    assert calls["n"] >= 2
+
+
+def test_amateurtv_easystream_conserva_motivo_hasta_grabar(monkeypatch):
+    from tests.test_platforms_limits import _Resp, _UrlSession
+
+    async def no_wait(cls, host, min_interval, priority=0):
+        pass
+
+    monkeypatch.setattr(amateurtv._HostThrottle, "wait", classmethod(no_wait))
+    show_url = "https://www.amateur.tv/v3/readmodel/show/Modelo/es"
+    session = _UrlSession({
+        show_url: _Resp(200, {
+            "status": "online", "isPublic": True, "piece": "easystream",
+            "easystream": {"sub": "sub1"}, "viewers": {"totalNumber": 1},
+        }),
+    })
+    p = AmateurTVPlatform(session, {})
+    reason = "En directo, pero solo se puede ver audio: no se puede grabar"
+    p.unrecordable["modelo"] = reason
+    assert asyncio.run(p.get_stream_url("Modelo")) == "easystream://sub1/Modelo"
+    assert p.unrecordable["modelo"] == reason
+
+
+def test_record_easy_limpia_motivo_al_llegar_medios(tmp_path, monkeypatch):
+    monkeypatch.setattr(amateurtv, "EasyStreamClient", _FakeClient)
+    monkeypatch.setattr(_FakeClient, "script", [b"uno"], raising=False)
+
+    async def fake_viewer(self, username):
+        return "wss://edge", "token"
+
+    monkeypatch.setattr(AmateurTVPlatform, "_viewer_ref", fake_viewer)
+    platform = AmateurTVPlatform(None, {})
+    platform.unrecordable["laugarcia"] = "motivo viejo"
+    session = tmp_path / "LauGarcia-AmateurTV-2026-12-14T12_45_15+01_00"
+    asyncio.run(platform._record_easy("sub", "LauGarcia", session, asyncio.Event()))
+    assert "laugarcia" not in platform.unrecordable
+
+
+def test_record_easy_conserva_motivo_previo_si_no_llegan_datos(tmp_path, monkeypatch):
+    class Silent(_FakeClient):
+        async def frames(self, stop_event=None, on_init=None):
+            if False:
+                yield b""
+
+    monkeypatch.setattr(amateurtv, "EasyStreamClient", Silent)
+    monkeypatch.setattr(amateurtv, "_retry_delay", lambda n: 0.0)
+
+    async def fake_viewer(self, username):
+        return "wss://edge", "token"
+
+    monkeypatch.setattr(AmateurTVPlatform, "_viewer_ref", fake_viewer)
+    platform = AmateurTVPlatform(None, {"stall_seconds": 90})
+    reason = "En directo, pero solo se puede ver audio: no se puede grabar"
+    platform.unrecordable["laugarcia"] = reason
+    session = tmp_path / "LauGarcia-AmateurTV-2026-12-14T12_45_15+01_00"
+    asyncio.run(platform._record_easy("sub", "LauGarcia", session, asyncio.Event()))
+    assert platform.unrecordable["laugarcia"] == reason
+
+
+def test_init_and_key_respeta_key_null_explicita_en_parts_json(tmp_path):
+    import web_panel as wp
+    v = tmp_path / "video"
+    v.mkdir()
+    (v / "000000_init.mp4").write_bytes(INIT_A)
+    (v / "000000_key.bin").write_text(KEY)
+    (v / "000001_init.mp4").write_bytes(INIT_B)
+    (v / "parts.json").write_text(json.dumps({"parts": [
+        {"first": 1, "init": "000000_init.mp4", "key": "000000_key.bin"},
+        {"first": 5, "init": "000001_init.mp4", "key": None},
+    ]}))
+    init, key = wp._init_and_key_for_segment(v, v / "000006.m4s")
+    assert init.name == "000001_init.mp4"
+    assert key is None  # el tramo nuevo va sin cifrar: no hereda 000000_key.bin
+
+    init, key = wp._init_and_key_for_segment(v, v / "000002.m4s")
+    assert init.name == "000000_init.mp4"
+    assert key == v / "000000_key.bin"
+
+    # Manifiesto antiguo sin campo key: se mantiene el comportamiento clásico.
+    (v / "parts.json").write_text(json.dumps({"parts": [
+        {"first": 1, "init": "000001_init.mp4"},
+    ]}))
+    _init, key = wp._init_and_key_for_segment(v, v / "000006.m4s")
+    assert key == v / "000000_key.bin"
+
+
+def test_api_easy_part_key_file_respeta_key_null_explicita(tmp_path):
+    import api
+    v = tmp_path / "video"
+    v.mkdir()
+    (v / "000000_init.mp4").write_bytes(INIT_A)
+    (v / "000000_key.bin").write_text(KEY)
+    (v / "000001_init.mp4").write_bytes(INIT_B)
+    (v / "parts.json").write_text(json.dumps({"parts": [
+        {"first": 1, "init": "000000_init.mp4", "key": "000000_key.bin"},
+        {"first": 5, "init": "000001_init.mp4", "key": None},
+    ]}))
+    assert api._easy_part_key_file(v, 0) == v / "000000_key.bin"
+    assert api._easy_part_key_file(v, 1) is None
+    assert api._easy_part_key_file(v, 7) == v / "000000_key.bin"  # sin entrada: legado
+
+    # Un key con nombre explícito se usa tal cual, aunque exista el default anterior.
+    (v / "000001_key.bin").write_text("22" * 16)
+    (v / "parts.json").write_text(json.dumps({"parts": [
+        {"first": 1, "init": "000001_init.mp4", "key": "000001_key.bin"},
+    ]}))
+    assert api._easy_part_key_file(v, 1) == v / "000001_key.bin"

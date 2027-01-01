@@ -43,6 +43,8 @@
       return true;
     });
   });
+  const MAX_RENDERED = 1500;
+  const visible = $derived(shown.slice(0, MAX_RENDERED));
 
   const okRenders = $derived(e.render.history.filter((h) => h.ok).length);
   const badRenders = $derived(e.render.history.length - okRenders);
@@ -98,7 +100,10 @@
         {#if loading && !lines.length}
           <div class="empty">{t("set.loading")}</div>
         {:else}
-          {#each shown as l, i (i)}
+          {#if shown.length > MAX_RENDERED}
+            <div class="trunc">{t("activity.logTruncated", { n: MAX_RENDERED, total: shown.length })}</div>
+          {/if}
+          {#each visible as l, i (i)}
             <article class="ev {l.level}">
               <span class="evic"><Icon name={lvIcon[l.level]} size={13} /></span>
               <div class="evbody">
@@ -154,6 +159,7 @@
   .phead .search { width: 170px; }
   .phead .search input { width: 100%; padding: 4px 0; font-size: 11px; }
   .feed { max-height: calc(100vh - 300px); min-height: 260px; overflow: auto; padding: 4px 0; }
+  .trunc { padding: 8px 12px; font-size: 12px; color: var(--muted); }
   .ev { display: flex; gap: 9px; padding: 7px 12px; border-bottom: 1px solid var(--line); }
   .ev:last-child { border-bottom: 0; }
   .evic { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; flex-shrink: 0; background: var(--panel-2); color: var(--faint); margin-top: 1px; }

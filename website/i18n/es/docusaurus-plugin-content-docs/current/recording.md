@@ -13,7 +13,7 @@ las dos primeras. Consulta [Renderizado](/docs/rendering) para saber qué ocurre
 
 Cada `check_interval_seconds` (30 de forma predeterminada), el motor:
 
-1. carga `models.yaml` si ha cambiado;
+1. carga `models.db` si ha cambiado;
 2. omite los modelos pausados y los que quedan fuera del modo solo;
 3. pregunta a la plataforma si el modelo está en directo y es público;
 4. inicia una grabación si hay hueco y el modelo se puede grabar;

@@ -1,5 +1,6 @@
 """Historial de renders guardado entre reinicios del motor."""
 import asyncio
+import json
 
 from core.session_manager import SessionManager
 
@@ -48,6 +49,54 @@ def test_record_merge_updates_the_video_row_and_removes_pieces(tmp_path):
     assert items[0]["size_mb"] == 2.5
     saved = tmp_path / ".render_history.json"
     assert saved.exists() and '"parts": 2' in saved.read_text(encoding="utf-8")
+
+
+def test_add_render_entry_no_repite_misma_sesion_y_resultado():
+    mgr = _manager()
+    for minute in range(3):
+        mgr.add_render_entry({
+            "name": "sorpresa_x-Stripchat-2026-12-31T04_22_34+01_00",
+            "ok": False,
+            "finished": f"15:0{minute}",
+            "path": None,
+        })
+    assert len(mgr.render_history) == 1
+    assert mgr.render_history[0]["finished"] == "15:02"
+
+    mgr.add_render_entry({
+        "name": "sorpresa_x-Stripchat-2026-12-31T04_22_34+01_00",
+        "ok": True,
+        "finished": "15:05",
+        "path": "C:/videos/x.mp4",
+    })
+    assert len(mgr.render_history) == 2
+    assert mgr.render_history[0]["ok"] is True
+
+
+def test_load_deduplica_filas_identicas(tmp_path):
+    path = tmp_path / ".render_history.json"
+    path.write_text(json.dumps([
+        {"name": "sorpresa_x-Stripchat-2026-12-31T04_22_34+01_00", "ok": False, "finished": "15:33"},
+        {"name": "sorpresa_x-Stripchat-2026-12-31T04_22_34+01_00", "ok": False, "finished": "15:32"},
+        {"name": "otra-Stripchat-2026-12-31T04_22_34+01_00", "ok": False, "finished": "15:31"},
+    ]), encoding="utf-8")
+    mgr = _manager()
+    mgr.load_render_history(path)
+    assert [i["finished"] for i in mgr.render_history] == ["15:33", "15:31"]
+
+
+def test_load_deduplica_antes_de_recortar_y_conserva_fila_legitima(tmp_path):
+    path = tmp_path / ".render_history.json"
+    repeated = {"name": "sorpresa-Stripchat-2026-12-31T04_22_34+01_00", "ok": False}
+    good = {"name": "buena-Chaturbate-2026-12-31T04_22_34+01_00", "ok": True}
+    rows = [dict(repeated, finished=f"15:{i:02d}") for i in range(25)] + [
+        dict(good, finished="14:59")
+    ]
+    path.write_text(json.dumps(rows), encoding="utf-8")
+    mgr = _manager()
+    mgr.load_render_history(path)
+    assert [i["name"] for i in mgr.render_history] == [repeated["name"], good["name"]]
+    assert mgr.render_history[1]["ok"] is True
 
 
 def test_broken_history_is_ignored(tmp_path):

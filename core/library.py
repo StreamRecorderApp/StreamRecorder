@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
 import time
 
@@ -68,6 +69,22 @@ def _relative_to_output(output_dir: Path, file: Path) -> str | None:
         return file.resolve().relative_to(output_dir.resolve()).as_posix().lower()
     except (ValueError, OSError):
         return None
+
+
+def library_available(output_dir: Path) -> bool:
+    """True si la carpeta de la biblioteca existe y se puede leer.
+
+    False si falta (por ejemplo, unidad desconectada), no es una carpeta o falla su lectura.
+    """
+    try:
+        root = Path(output_dir)
+        if not root.is_dir():
+            return False
+        with os.scandir(root):
+            pass
+        return True
+    except OSError:
+        return False
 
 
 def list_videos(output_dir: Path) -> list[Video]:
@@ -199,6 +216,9 @@ import threading
 
 _DUR_CACHE: dict[str, float | None] = {}
 _DUR_LOCK = threading.Lock()
+_DUR_SAVE_LOCK = threading.Lock()
+_DUR_DIRTY = False
+_DUR_GEN = 0
 
 
 def _ffprobe_for(ffmpeg_path: str) -> str:
@@ -207,22 +227,90 @@ def _ffprobe_for(ffmpeg_path: str) -> str:
     return str(cand) if cand.exists() else "ffprobe"
 
 
+def _normalized_path(path: Path) -> str:
+    try:
+        resolved = Path(path).resolve()
+    except OSError:
+        resolved = Path(path)
+    return os.path.normcase(str(resolved))
+
+
+_CACHE_KEY_VERSION = "v2"
+
+
 def _cache_key(v: Video) -> str:
+    # Decision: keys are versioned and built from the normalized absolute path.
+    # On the first prune after updating from a build with legacy unversioned keys,
+    # _migrate_cache_key converts duration/junk entries and prune_caches renames the
+    # matching thumbnail/frame digests in place, so existing caches are kept instead
+    # of being silently regenerated. A future key format change must bump
+    # _CACHE_KEY_VERSION and provide the same one-time migration; the user-facing
+    # note lives in CHANGELOG.md.
     try:
         mtime = v.path.stat().st_mtime
     except OSError:
         mtime = 0
-    return f"{v.path}|{v.size}|{mtime:.0f}"
+    return f"{_CACHE_KEY_VERSION}:{_normalized_path(v.path)}|{v.size}|{mtime:.0f}"
+
+
+def _migrate_cache_key(key: str) -> str:
+    """Devuelve la clave actual para una clave legada sin versión (ruta sin normalizar)."""
+    if not isinstance(key, str) or key.startswith(f"{_CACHE_KEY_VERSION}:"):
+        return key
+    try:
+        old_path, size, mtime = key.rsplit("|", 2)
+        int(size)
+        int(mtime)
+    except (AttributeError, ValueError):
+        return key
+    return f"{_CACHE_KEY_VERSION}:{_normalized_path(Path(old_path))}|{size}|{mtime}"
+
+
+def _migrate_cache_dict(data: object) -> tuple[dict, bool]:
+    if not isinstance(data, dict):
+        return {}, False
+    migrated: dict = {}
+    changed = False
+    for key, value in data.items():
+        new_key = _migrate_cache_key(key)
+        if new_key != key:
+            changed = True
+            if new_key in data:
+                continue  # ya existe la entrada en el formato actual; se conserva esa
+        migrated[new_key] = value
+    return migrated, changed
+
+
+def _cache_file_keys(cache_file: Path) -> set[str]:
+    try:
+        raw = json.loads(cache_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    return {k for k in raw if isinstance(k, str)} if isinstance(raw, dict) else set()
+
+
+def _load_duration_cache_locked(cache_file: Path) -> bool:
+    """Carga la caché de duraciones y migra claves legadas; True si hubo migración."""
+    global _DUR_DIRTY, _DUR_GEN
+    if _DUR_CACHE or not cache_file.exists():
+        return False
+    try:
+        raw = json.loads(cache_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    migrated, changed = _migrate_cache_dict(raw)
+    _DUR_CACHE.update(migrated)
+    if changed:
+        _DUR_DIRTY = True
+        _DUR_GEN += 1
+    return changed
 
 
 def video_duration(v: Video, ffmpeg_path: str, cache_file: Path | None = None) -> float | None:
     key = _cache_key(v)
     with _DUR_LOCK:
-        if not _DUR_CACHE and cache_file and cache_file.exists():
-            try:
-                _DUR_CACHE.update(json.loads(cache_file.read_text(encoding="utf-8")))
-            except (OSError, ValueError):
-                pass
+        if cache_file:
+            _load_duration_cache_locked(cache_file)
         if key in _DUR_CACHE:
             return _DUR_CACHE[key]
     try:
@@ -233,19 +321,39 @@ def video_duration(v: Video, ffmpeg_path: str, cache_file: Path | None = None) -
         dur = float(res.stdout.strip()) if res.returncode == 0 and res.stdout.strip() else None
     except Exception:
         dur = None
+    global _DUR_DIRTY, _DUR_GEN
     with _DUR_LOCK:
         _DUR_CACHE[key] = dur
+        _DUR_DIRTY = True
+        _DUR_GEN += 1
     return dur
 
 
-def save_duration_cache(cache_file: Path) -> None:
+def duration_cache_dirty() -> bool:
     with _DUR_LOCK:
-        data = dict(_DUR_CACHE)
-    try:
-        cache_file.parent.mkdir(parents=True, exist_ok=True)
-        cache_file.write_text(json.dumps(data), encoding="utf-8")
-    except OSError:
-        pass
+        return _DUR_DIRTY
+
+
+def save_duration_cache(cache_file: Path) -> None:
+    global _DUR_DIRTY
+    with _DUR_SAVE_LOCK:
+        with _DUR_LOCK:
+            data = dict(_DUR_CACHE)
+            gen = _DUR_GEN
+        tmp = cache_file.with_name(f".{cache_file.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            cache_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps(data), encoding="utf-8")
+            os.replace(tmp, cache_file)
+        except OSError:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            return  # keep dirty so the write is retried later
+        with _DUR_LOCK:
+            if _DUR_GEN == gen:
+                _DUR_DIRTY = False
 
 
 def thumb_path(v: Video, thumbs_dir: Path) -> Path:
@@ -326,10 +434,14 @@ def make_frame(v: Video, ffmpeg_path: str, frames_dir: Path, at: float) -> Path 
     return out if out.exists() and out.stat().st_size > 0 else None
 
 
+def preview_path(v: Video, thumbs_dir: Path) -> Path:
+    digest = hashlib.sha1(_cache_key(v).encode("utf-8")).hexdigest()[:16]
+    return thumbs_dir / f"{digest}_strip.jpg"
+
+
 def make_preview(v: Video, ffmpeg_path: str, thumbs_dir: Path, duration: float | None, frames: int = 10) -> Path | None:
     """Tira de `frames` fotogramas repartidos por el vídeo (vista previa al pasar el ratón)."""
-    digest = hashlib.sha1(_cache_key(v).encode("utf-8")).hexdigest()[:16]
-    out = thumbs_dir / f"{digest}_strip.jpg"
+    out = preview_path(v, thumbs_dir)
     if out.exists() and out.stat().st_size > 0:
         return out
     if not duration or duration < 10:
@@ -392,13 +504,17 @@ _JUNK_LOCK = threading.Lock()
 JUNK_SHORT_SECONDS = 60
 
 
-def _junk_cache_load(cache_file: Path | None) -> None:
+def _junk_cache_load(cache_file: Path | None) -> bool:
+    """Carga la caché de basura y migra claves legadas; True si hubo migración."""
     if _JUNK_CACHE or not cache_file or not cache_file.exists():
-        return
+        return False
     try:
-        _JUNK_CACHE.update(json.loads(cache_file.read_text(encoding="utf-8")))
+        raw = json.loads(cache_file.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        pass
+        return False
+    migrated, changed = _migrate_cache_dict(raw)
+    _JUNK_CACHE.update(migrated)
+    return changed
 
 
 def save_junk_cache(cache_file: Path) -> None:
@@ -448,13 +564,23 @@ def _mostly_black(path: Path, ffmpeg_path: str, duration: float, samples: int = 
     return True
 
 
+def junk_cached(v: Video, cache_file: Path | None = None) -> list[str] | None:
+    """Motivos ya cacheados para un vídeo (None si aún hay que analizarlo)."""
+    key = _cache_key(v)
+    with _JUNK_LOCK:
+        migrated = _junk_cache_load(cache_file)
+        result = list(_JUNK_CACHE[key]) if key in _JUNK_CACHE else None
+    if migrated and cache_file:
+        save_junk_cache(cache_file)
+    return result
+
+
 def junk_reasons(v: Video, ffmpeg_path: str, duration: float | None, cache_file: Path | None = None) -> list[str]:
     """Motivos por los que un vídeo parece inservible (vacío = está bien). Se guarda en caché."""
     key = _cache_key(v)
-    with _JUNK_LOCK:
-        _junk_cache_load(cache_file)
-        if key in _JUNK_CACHE:
-            return list(_JUNK_CACHE[key])
+    cached_reasons = junk_cached(v, cache_file)
+    if cached_reasons is not None:
+        return cached_reasons
     reasons: list[str] = []
     if duration is None:
         reasons.append("No se puede leer (puede estar dañado)")
@@ -468,3 +594,117 @@ def junk_reasons(v: Video, ffmpeg_path: str, duration: float | None, cache_file:
     with _JUNK_LOCK:
         _JUNK_CACHE[key] = reasons
     return reasons
+
+
+_LAST_PRUNE: dict[str, float] = {}
+_LAST_PRUNE_LOCK = threading.Lock()
+PRUNE_INTERVAL_SECONDS = 3600.0
+
+
+def prune_caches(videos: list[Video], temp_dir: Path, *, force: bool = False,
+                 output_dir: Path | None = None) -> bool:
+    """Quita de las cachés de duración/basura/miniaturas/fotogramas lo que ya no corresponde
+    a ningún vídeo de la biblioteca (vídeos borrados, renombrados o modificados).
+
+    Si se indica `output_dir` y la biblioteca no está disponible (carpeta ausente,
+    unidad desconectada o sin permisos), no se poda nada y se devuelve False. Una
+    biblioteca accesible pero vacía sí poda sus cachés huérfanas.
+    """
+    if output_dir is not None and not library_available(output_dir):
+        return False
+    temp_root = Path(temp_dir)
+    cache_id = str(temp_root)
+    now = time.monotonic()
+    with _LAST_PRUNE_LOCK:
+        last_prune = _LAST_PRUNE.get(cache_id)
+        if not force and last_prune is not None and now - last_prune < PRUNE_INTERVAL_SECONDS:
+            return False
+        _LAST_PRUNE[cache_id] = now
+
+    valid_by_video = [(v, _cache_key(v)) for v in videos]
+    valid_keys = {key for _, key in valid_by_video}
+    durations_file = temp_root / ".library_durations.json"
+    junk_file = temp_root / ".library_junk.json"
+
+    # Legacy (unversioned) keys may still name existing videos: map their digests to
+    # the current keys before pruning so thumbnails/frames are renamed, not deleted.
+    legacy_keys = _cache_file_keys(durations_file) | _cache_file_keys(junk_file)
+    for v, _ in valid_by_video:
+        try:
+            mtime = v.path.stat().st_mtime
+        except OSError:
+            mtime = 0
+        legacy_keys.add(f"{v.path}|{v.size}|{mtime:.0f}")
+        try:
+            legacy_keys.add(f"{Path(v.path).resolve()}|{v.size}|{mtime:.0f}")
+        except OSError:
+            pass
+    digest_moves: dict[str, str] = {}
+    for old_key in legacy_keys:
+        new_key = _migrate_cache_key(old_key)
+        if new_key == old_key or new_key not in valid_keys:
+            continue
+        old_digest = hashlib.sha1(old_key.encode("utf-8")).hexdigest()[:16]
+        new_digest = hashlib.sha1(new_key.encode("utf-8")).hexdigest()[:16]
+        if old_digest != new_digest:
+            digest_moves[old_digest] = new_digest
+
+    global _DUR_DIRTY, _DUR_GEN
+    with _DUR_LOCK:
+        migrated_durations = _load_duration_cache_locked(durations_file)
+        removed = 0
+        for key in list(_DUR_CACHE):
+            if key not in valid_keys:
+                _DUR_CACHE.pop(key, None)
+                removed += 1
+        if removed:
+            _DUR_DIRTY = True
+            _DUR_GEN += 1
+    if migrated_durations or removed:
+        save_duration_cache(durations_file)
+
+    with _JUNK_LOCK:
+        migrated_junk = _junk_cache_load(junk_file)
+        removed_junk = 0
+        for key in list(_JUNK_CACHE):
+            if key not in valid_keys:
+                _JUNK_CACHE.pop(key, None)
+                removed_junk += 1
+    if migrated_junk or removed_junk:
+        save_junk_cache(junk_file)
+
+    valid_digests = {hashlib.sha1(key.encode("utf-8")).hexdigest()[:16] for key in valid_keys}
+    import re
+    for folder, pattern in (
+        (temp_root / ".libthumbs", re.compile(r"^([0-9a-f]{16})(?:_strip)?\.jpg$")),
+        (temp_root / ".libframes", re.compile(r"^([0-9a-f]{16})_\d+\.jpg$")),
+    ):
+        if not folder.is_dir():
+            continue
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    match = pattern.match(entry.name)
+                    if not match:
+                        continue
+                    digest = match.group(1)
+                    moved_digest = digest_moves.get(digest)
+                    if moved_digest:
+                        target = folder / (moved_digest + entry.name[len(digest):])
+                        if not target.exists():
+                            try:
+                                if entry.is_file():
+                                    os.replace(entry.path, target)
+                                    continue
+                            except OSError:
+                                pass
+                    if digest in valid_digests:
+                        continue
+                    try:
+                        if entry.is_file():
+                            Path(entry.path).unlink()
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return True

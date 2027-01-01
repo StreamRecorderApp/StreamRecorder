@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { app, confirmDialog, openPlayer, openSheet, toast, type PlayItem } from "../store.svelte";
   import { platformName } from "../format";
@@ -88,7 +88,22 @@
   async function loadLists() {
     try { lists = (await get<{ lists: PL[] }>("/library/playlists")).lists; } catch { lists = []; }
   }
+  let reqSeq = 0;
+  let junkSeq = 0;
+  let junkPoll: ReturnType<typeof setInterval> | null = null;
+  let destroyed = false;
+
+  function clearJunkPoll() {
+    if (junkPoll) { clearInterval(junkPoll); junkPoll = null; }
+  }
+  function stopJunkPoll() {
+    clearJunkPoll();
+    junkSeq++;
+  }
+
   async function openList(name: string) {
+    stopJunkPoll();
+    const seq = ++reqSeq;
     mode = "list";
     listName = name;
     showLists = false;
@@ -96,10 +111,13 @@
     loading = true;
     try {
       const d = await get<{ lists: (PL & { items?: LibItem[] })[] }>(`/library/playlists?name=${encodeURIComponent(name)}`);
+      if (seq !== reqSeq) return;
       lists = d.lists.map(({ name, count }) => ({ name, count }));
       items = d.lists.find((l) => l.name === name)?.items ?? [];
-    } catch { toast(t("lib.loadListError"), "warn"); }
-    loading = false;
+    } catch {
+      if (seq === reqSeq) toast(t("lib.loadListError"), "warn");
+    }
+    if (seq === reqSeq) loading = false;
   }
   async function listAction(body: Record<string, unknown>, reload = true) {
     const res = await post("/library/playlist", { name: listName, ...body }).catch(() => ({ ok: false, msg: t("common.engineDown") }));
@@ -125,6 +143,7 @@
     if (await listAction({ action: "delete" }, false)) backToAll();
   }
   function backToAll() {
+    stopJunkPoll();
     mode = "all";
     listName = "";
     selected.clear();
@@ -133,28 +152,36 @@
 
   // ---------- vídeos basura
   let junk = $state<{ running: boolean; done: number; total: number } | null>(null);
-  let junkPoll: ReturnType<typeof setInterval> | null = null;
   async function junkFetch(startScan = false) {
     type J = { running: boolean; done: number; total: number; found: LibItem[]; finished_at: number | null };
+    const seq = ++junkSeq;
     const d = startScan ? await post<J>("/library/junk", {}) : await get<J>("/library/junk");
+    if (destroyed || seq !== junkSeq || mode !== "junk") return;
     junk = { running: d.running, done: d.done, total: d.total };
     if (!d.running) {
-      if (junkPoll) clearInterval(junkPoll);
-      junkPoll = null;
+      clearJunkPoll();
       items = d.found;
       loading = false;
     }
   }
   async function openJunk() {
+    stopJunkPoll();
     mode = "junk";
     showLists = false;
     selected.clear();
     items = [];
     loading = true;
-    await junkFetch(true).catch(() => toast(t("lib.junkStartError"), "warn"));
-    if (junk?.running && !junkPoll) junkPoll = setInterval(() => junkFetch().catch(() => {}), 1000);
+    const pending = junkFetch(true);
+    const seq = junkSeq;
+    await pending.catch(() => {
+      if (!destroyed && mode === "junk" && seq === junkSeq) {
+        toast(t("lib.junkStartError"), "warn");
+        loading = false;
+      }
+    });
+    if (destroyed || seq !== junkSeq || mode !== "junk" || !junk?.running || junkPoll) return;
+    junkPoll = setInterval(() => junkFetch().catch(() => {}), 1000);
   }
-  $effect(() => () => { if (junkPoll) clearInterval(junkPoll); });
 
   let items = $state<LibItem[]>([]);
   let total = $state(0);
@@ -194,11 +221,13 @@
   async function load() {
     if (mode === "list") return openList(listName);
     if (mode === "junk") return junkFetch().catch(() => {});
+    const seq = ++reqSeq;
     loading = true;
     try {
       const d = await get<{ items: LibItem[]; total: number; total_size: string; matched: number; matched_size: string; tags?: string[] }>(
         `/library/list?${query()}`,
       );
+      if (seq !== reqSeq) return;
       items = d.items;
       tagOptions = d.tags ?? [];
       for (const p of [...selected]) if (!d.items.some((it) => it.p === p)) selected.delete(p);
@@ -207,10 +236,11 @@
       matched = d.matched;
       matchedSize = d.matched_size;
     } catch {
-      toast(t("lib.loadError"), "warn");
+      if (seq === reqSeq) toast(t("lib.loadError"), "warn");
+    } finally {
+      if (seq === reqSeq) loading = false;
     }
-    loading = false;
-    loadContinue();
+    if (seq === reqSeq) loadContinue();
   }
 
   // ---------- seguir viendo: vídeos que dejaste a medias (el reproductor guarda dónde te quedaste)
@@ -322,6 +352,20 @@
   };
   let comp = $state<CompState | null>(null);
   let compTimer: ReturnType<typeof setInterval> | null = null;
+  let compSeq = 0;
+
+  function clearCompPoll() {
+    if (compTimer) { clearInterval(compTimer); compTimer = null; }
+  }
+  function stopCompPoll() {
+    clearCompPoll();
+    compSeq++;
+  }
+  function startCompPoll(seq: number) {
+    if (destroyed || seq !== compSeq) return;
+    clearCompPoll();
+    compTimer = setInterval(() => { pollCompress(seq).catch(() => {}); }, 2500);
+  }
 
   async function compressSelected() {
     const list = selItems;
@@ -331,25 +375,28 @@
       t("lib.compressConfirm", { n: list.length, gb: fmtBytes(selBytes) }),
       { ok: t("lib.compressOk") },
     );
-    if (!ok) return;
+    if (!ok || destroyed) return;
     const res = await post<{ ok: boolean; msg: string }>("/library/compress", {
       ps: list.map((it) => it.p),
       codec: "hevc",
-    });
+    }).catch(() => ({ ok: false, msg: t("common.engineDown") }));
+    if (destroyed) return;
     toast(res.msg, res.ok ? "ok" : "warn");
     if (!res.ok) return;
     clearSel();
-    await pollCompress();
-    if (compTimer) clearInterval(compTimer);
-    compTimer = setInterval(pollCompress, 2500);
+    const seq = ++compSeq;
+    // Arranca el seguimiento aunque el primer poll falle: el intervalo lo reintenta.
+    startCompPoll(seq);
+    await pollCompress(seq);
   }
 
-  async function pollCompress() {
+  async function pollCompress(seq: number) {
     const st = await get<CompState>("/library/compress").catch(() => null);
+    if (destroyed || seq !== compSeq) return;
     if (!st) return;
     comp = st;
     if (st.running) return;
-    if (compTimer) { clearInterval(compTimer); compTimer = null; }
+    clearCompPoll();
     toast(t("lib.compressDone", { saved: st.saved }), st.errors.length ? "warn" : "ok");
     load();
   }
@@ -391,12 +438,19 @@
 
   async function action(it: LibItem, a: "play" | "folder" | "delete") {
     if (a === "delete" && !(await confirmDialog(t("lib.deleteVideoTitle"), it.name, { ok: t("lib.deleteOk"), danger: true }))) return;
-    const res = await post("/library/action", { p: it.p, action: a });
+    const res = await post("/library/action", { p: it.p, action: a }).catch(() => ({ ok: false, msg: t("common.engineDown") }));
     if (!res.ok) toast(res.msg || t("lib.cannotChange"), "warn");
     else if (a === "delete") { toast(t("lib.videoDeleted")); load(); }
   }
 
   onMount(() => { load(); loadLists(); migrateSeen(); loadModels(); });
+  onDestroy(() => {
+    destroyed = true;
+    stopJunkPoll();
+    stopCompPoll();
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (pvTimer) { clearTimeout(pvTimer); pvTimer = null; }
+  });
 
   // Los vídeos que ya se vieron antes de existir el filtro «Sin ver» se pasan al motor una vez
   function migrateSeen() {
@@ -414,10 +468,11 @@
   }
 
   async function markSeen(on: boolean) {
-    const ps = selItems.map((it) => it.p);
+    const done = selItems.map((it) => it);
+    const ps = done.map((it) => it.p);
     const res = await post("/library/watched", { ps, on }).catch(() => ({ ok: false }));
     if (!res.ok) { toast(t("lib.cannotChange"), "warn"); return; }
-    for (const it of selItems) it.seen = on;
+    for (const it of done) it.seen = on;
     toast(on ? t("lib.markedSeen", { n: ps.length }) : t("lib.markedUnseen", { n: ps.length }));
     if (f.seen) load();
   }
@@ -428,6 +483,7 @@
   }
 
   function onKey(e: KeyboardEvent) {
+    if (e.defaultPrevented) return;
     if (e.key === "Escape" && selecting && !app.player && !app.confirm) clearSel();
   }
 
@@ -447,6 +503,7 @@
       : f.fav && !f.seen ? "fav" : f.seen === "0" && !f.fav ? "unseen" : !f.fav && !f.seen ? "all" : null,
   );
   function setView(v: View) {
+    stopJunkPoll();
     selected.clear();
     if (v === "junk") { openJunk(); return; }
     if (v === "cont") { mode = "cont"; listName = ""; loadContinue(); return; }
@@ -457,7 +514,7 @@
     changed();
   }
   function pickModel(u: string) {
-    if (mode !== "all") { mode = "all"; listName = ""; }
+    if (mode !== "all") { stopJunkPoll(); mode = "all"; listName = ""; }
     f.q = f.q.trim().toLowerCase() === u.toLowerCase() ? "" : u;
     selected.clear();
     changed();
@@ -745,7 +802,7 @@
 
   .modebar { display: flex; align-items: center; gap: 10px; padding: 9px 14px; margin-bottom: 16px; border-radius: var(--radius); border: 1px solid var(--accent-line); background: var(--info-bg); }
   .modebar.junk { border-color: rgba(242, 178, 69, .4); background: var(--warn-bg); }
-  .prog { height: 4px; background: rgba(255,255,255,.1); border-radius: 3px; margin-top: 6px; overflow: hidden; }
+  .prog { height: 4px; background: var(--bar-bg); border-radius: 3px; margin-top: 6px; overflow: hidden; }
   .prog span { display: block; height: 100%; background: var(--amber); transition: width .3s; }
   .clear { color: var(--accent); }
   .selbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 8px; padding: 8px 12px; margin-bottom: 14px; border-radius: var(--radius); border: 1px solid var(--accent); background: var(--info-bg); box-shadow: 0 8px 24px rgba(0,0,0,.35); }

@@ -99,7 +99,7 @@
     const when = lastSeen[m.key.toLowerCase()];
     return when ? t("live.recordedAgo", { when: since(when) }) : t("live.noVideosYet");
   };
-  const stateCls = (s: string) => ({ Grabando: "live", "En espera (límite)": "wait", "No grabable": "blocked", Pausado: "paused" })[s] ?? "";
+  const stateCls = (s: string) => ({ Grabando: "live", "En espera (límite)": "online", "No grabable": "blocked", Pausado: "paused" })[s] ?? "";
   const initials = (u: string) => u.replace(/[^a-z0-9]/gi, "").slice(0, 2).toUpperCase() || "?";
   const hue = (u: string) => [...u].reduce((a, c) => a + c.charCodeAt(0) * 7, 0) % 360;
 
@@ -115,12 +115,16 @@
   }
   async function add(ev: SubmitEvent) {
     ev.preventDefault();
-    if (!raw.trim()) return;
+    if (!raw.trim() || adding) return;
     adding = true;
-    const res = await post("/api/models/add", { raw, platform });
-    adding = false;
-    report(res);
-    if (res.ok) { raw = ""; showAdd = false; }
+    try {
+      const res = await post<{ ok: boolean; msg: string }>("/api/models/add", { raw, platform })
+        .catch(() => ({ ok: false, msg: t("common.engineDown") }));
+      report(res);
+      if (res.ok) { raw = ""; showAdd = false; }
+    } finally {
+      adding = false;
+    }
   }
 
   // ---------- importar / exportar
@@ -133,13 +137,16 @@
     transferText = d.yaml;
   }
   async function importModels() {
-    if (!transferText.trim()) return;
+    if (!transferText.trim() || importing) return;
     importing = true;
-    const res = await post<{ ok: boolean; msg?: string }>("/api/models/import", { yaml: transferText })
-      .catch(() => ({ ok: false, msg: t("common.engineDown") }));
-    importing = false;
-    report({ ok: res.ok, msg: res.msg ?? "" });
-    if (res.ok) { transferText = ""; showTransfer = false; }
+    try {
+      const res = await post<{ ok: boolean; msg?: string }>("/api/models/import", { yaml: transferText })
+        .catch(() => ({ ok: false, msg: t("common.engineDown") }));
+      report({ ok: res.ok, msg: res.msg ?? "" });
+      if (res.ok) { transferText = ""; showTransfer = false; }
+    } finally {
+      importing = false;
+    }
   }
 </script>
 
@@ -185,7 +192,7 @@
   <div class="chips">
     <button class="chip" class:on={filter === "all"} onclick={() => (filter = "all")}>{t("live.all")} <span class="c">{counts.all}</span></button>
     <button class="chip" class:on={filter === "rec"} onclick={() => (filter = "rec")}><span class="sd" style:background="var(--live)"></span>{t("live.recording")} <span class="c">{counts.rec}</span></button>
-    <button class="chip" class:on={filter === "online"} onclick={() => (filter = "online")}><span class="sd" style:background="var(--amber)"></span>{t("live.onlineNotRecording")} <span class="c">{counts.online}</span></button>
+    <button class="chip" class:on={filter === "online"} onclick={() => (filter = "online")}><span class="sd" style:background="var(--green)"></span>{t("live.onlineNotRecording")} <span class="c">{counts.online}</span></button>
     <button class="chip" class:on={filter === "offline"} onclick={() => (filter = "offline")}><span class="sd" style:background="var(--faint)"></span>{t("live.offline")} <span class="c">{counts.offline}</span></button>
     <button class="chip" class:on={filter === "paused"} onclick={() => (filter = "paused")}>{t("live.paused")} <span class="c">{counts.paused}</span></button>
     <span class="vs"></span>

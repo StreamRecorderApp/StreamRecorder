@@ -1,9 +1,9 @@
 # core/telegram.py
 """Control por Telegram: un bot propio que responde a órdenes desde el móvil.
 
-Solo se atienden mensajes del chat configurado (`telegram_chat_id`); si está
-vacío, el bot responde a cualquier chat (útil al principio, para descubrir el
-id propio con /start). El token lo da @BotFather.
+Solo se atienden mensajes del chat configurado (`telegram_chat_id`). Si está vacío,
+cualquier mensaje recibe el id del chat para que el usuario lo pegue en Ajustes, pero
+no ejecuta órdenes. El token lo da @BotFather.
 """
 import asyncio
 
@@ -105,7 +105,7 @@ async def telegram_loop(config_mgr, session_mgr, http_session: aiohttp.ClientSes
             chat_id = str((message.get("chat") or {}).get("id") or "")
             if not text or not chat_id:
                 continue
-            if allowed and chat_id != allowed:
+            if not allowed or chat_id != allowed:
                 reply = tr("No autorizado en este chat (id: {chat_id}).", chat_id=chat_id)
             else:
                 reply = handle_command(text, session_mgr)

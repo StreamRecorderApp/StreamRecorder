@@ -128,7 +128,7 @@ uninstalling the app does not delete your setup.
 The data folder contains:
 
 - `config.yaml` — paths and settings.
-- `models.yaml` — the models you follow.
+- `models.db` — the models you follow.
 - `app_state.json` — watching state, focus mode and similar runtime state.
 - `urls.txt.bak` — a backup created when an old `urls.txt` is migrated.
 

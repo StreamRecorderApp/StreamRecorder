@@ -8,7 +8,7 @@ description: Current support matrix and last review date for Chaturbate, Stripch
 # Platform support status
 
 This table records what the StreamRecorderApp adapters are documented and tested to support,
-checked against the repository and public platform pages on **29 December 2026**. Platforms
+checked against the repository and public platform pages on **1 January 2027**. Platforms
 change their APIs without notice: this is a transparency record, not a guarantee that every room
 will record at every moment.
 
@@ -17,7 +17,7 @@ will record at every moment.
 | Chaturbate | Yes | Yes, with separate audio | Rate limits (HTTP 429), one-use stream links, strict TLS fingerprint checks | [Chaturbate guide](/docs/record-chaturbate) |
 | Stripchat | Yes | Yes | Localized URLs; some rooms use tokens that expire and reconnect | [Stripchat guide](/docs/record-stripchat) |
 | AmateurTV | Yes | Yes | Public SAMPLE-AES and EasyStream rooms; ffmpeg handles HLS capture and decryption | [AmateurTV guide](/docs/record-amateurtv) |
-| CamSoda | Yes | Yes | Stream API can return 403 for blocked or changed rooms | [CamSoda guide](/docs/record-camsoda) |
+| CamSoda | Yes | Yes | Strict TLS fingerprint checks; room page can answer 403 or challenge | [CamSoda guide](/docs/record-camsoda) |
 
 ## What is never supported
 

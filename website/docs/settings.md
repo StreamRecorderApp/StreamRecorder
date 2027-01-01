@@ -299,7 +299,7 @@ See [Library and stats](/docs/library#automatic-cleanup).
 
 New paths apply to the next recordings and renders. Existing files are not moved.
 
-The **Data folder** line shows where `config.yaml` and `models.yaml` live. It is not editable from
+The **Data folder** line shows where `config.yaml` and `models.db` live. It is not editable from
 the app; use `STREAMRECORDER_DATA` or portable mode to change it. See [Install](/docs/install#data-folders).
 
 ## Saving and discarding

@@ -6,8 +6,10 @@ description: Añade, pausa, prioriza y organiza los modelos que vigila StreamRec
 
 # Modelos y plataformas
 
-Un modelo es una sala en una plataforma. StreamRecorder guarda la lista en `models.yaml` y la recarga
-automáticamente cuando cambia el archivo, así que puedes editarlo a mano mientras el motor está en marcha.
+Un modelo es una sala en una plataforma. StreamRecorder guarda la lista en una base SQLite
+`models.db`, indexada para búsquedas rápidas y cambios por modelo, así que aguanta miles de modelos.
+Si existe un `models.yaml` antiguo, se migra automáticamente al arrancar y se conserva como
+`models.yaml.migrated`.
 
 ## Añadir un modelo
 
@@ -18,10 +20,9 @@ En la aplicación de escritorio:
 3. Pega la URL de la sala o escribe un nombre de usuario.
 4. Si solo has escrito un nombre de usuario, elige la plataforma en el selector.
 
-También puedes editar `models.yaml` directamente, o importar una copia de seguridad YAML/JSON desde el botón
-de importar/exportar junto a **Añadir modelo** en En directo.
-
-También puedes editar `models.yaml` directamente:
+También puedes importar una copia de seguridad YAML/JSON desde el botón de importar/exportar junto a
+**Añadir modelo** en En directo, guardar una copia YAML o editar el YAML exportado e importarlo otra vez.
+El formato YAML es:
 
 ```yaml
 models:
@@ -34,20 +35,20 @@ models:
     notes: ""
 ```
 
-La aplicación escribe el archivo con la misma estructura. Guárdalo y el motor recogerá el cambio en su
-siguiente comprobación.
+La aplicación exporta y acepta esta misma estructura. Los modelos importados se añaden a `models.db`
+inmediatamente.
 
 ## Importar y exportar la lista
 
 En **En directo**, pulsa el botón **Importar o exportar modelos** junto a **Añadir modelo**:
 
-- **Rellenar con la lista actual** pone todo `models.yaml` (con pausas, notificaciones, prioridades,
+- **Rellenar con la lista actual** pone toda la lista en YAML (con pausas, notificaciones, prioridades,
   etiquetas y notas) en el cuadro de texto. Cópialo como copia de seguridad o para otra máquina.
 - Pega YAML en el cuadro de texto y pulsa **Importar** para añadir modelos. Los modelos existentes nunca
   se modifican; las entradas que ya existen se omiten, así que una importación no puede deshacer tus pausas
   ni prioridades.
 
-La importación acepta la misma forma que `models.yaml` o una lista simple de entradas. También acepta JSON,
+La importación acepta la misma forma que una copia YAML o una lista simple de entradas. También acepta JSON,
 ya que YAML es un superconjunto de JSON.
 
 ## Campos
@@ -80,7 +81,7 @@ ajustes globales para un solo modelo:
 | `folder_per_model` | `true` o `false`. |
 | `filename_template` | Plantilla del nombre del vídeo final. |
 
-Vacío o ausente significa «usar el ajuste global». Se guardan en `models.yaml` dentro de `settings:` del
+Vacío o ausente significa «usar el ajuste global». Se guardan en `models.db` dentro de `settings:` del
 modelo. Las demás claves se ignoran.
 
 ## URL que entiende la aplicación
@@ -166,7 +167,7 @@ Un modelo puede estar:
 | **Sin conexión** | No está en directo ahora mismo. |
 | **En línea, sin grabar** | En directo, pero esperando un hueco o no grabable. |
 | **Grabando** | El motor está capturando el directo. |
-| **Pausado** | Desactivado en `models.yaml`. |
+| **Pausado** | Desactivado en `models.db`. |
 | **En espera** | En directo, pero el límite de grabaciones está lleno y no hay ninguna grabación de menor prioridad que desplazar. |
 | **No se puede grabar** | En directo pero privado, protegido con contraseña, bloqueado geográficamente o no disponible por otro motivo. |
 
@@ -175,16 +176,16 @@ Un modelo puede estar:
 - **Pausar** mantiene el modelo en la lista pero deja de comprobarlo. Si el modelo se está grabando en ese
   momento, la grabación se cierra limpiamente y se pone en cola para renderizarse, y el modelo pasa a
   **Pausado**. **Reanudar** hace que se vuelva a vigilar de inmediato.
-- **Eliminar** lo borra de `models.yaml`. Los vídeos existentes no se eliminan.
+- **Eliminar** lo borra de `models.db`. Los vídeos existentes no se eliminan.
 - Eliminar un vídeo de la biblioteca no elimina el modelo.
 
 ## Migración desde `urls.txt`
 
 Las versiones anteriores guardaban la lista en `urls.txt`. La primera vez que se inicia el motor nuevo,
-crea `models.yaml` a partir de `urls.txt`, `config.yaml` y `app_state.json`, y conserva el original como
+crea `models.db` a partir de `urls.txt`, `config.yaml` y `app_state.json`, y conserva el original como
 `urls.txt.bak`.
 
-La migración es unidireccional. Después de ella, `models.yaml` es la única fuente de verdad.
+La migración es unidireccional. Después de ella, `models.db` es la única fuente de verdad; el antiguo `models.yaml` se importa una vez y se conserva como `models.yaml.migrated`.
 
 ## Datos del perfil público
 

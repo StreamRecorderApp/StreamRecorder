@@ -6,6 +6,7 @@ from html import escape
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import time
 import uuid
@@ -19,7 +20,12 @@ from core.session_manager import SessionManager
 from core import models_store
 from core import i18n
 from core import system_utils, library, log_buffer, favorites, playlists, watched, tags, filenames
-from core.nvenc_worker import CODECS, output_candidates
+from core.names import url_path_username
+from core.nvenc_worker import (
+    CODECS, MAX_PARTS_ATTEMPTS, MAX_RENDER_ATTEMPTS, output_candidates,
+    read_parts_attempts, read_render_attempts,
+)
+from core.fmp4_fix import init_resolution
 
 
 HTML_TEMPLATE = """<!doctype html>
@@ -678,7 +684,7 @@ HTML_TEMPLATE = """<!doctype html>
             <button type="submit">Añadir</button>
           </form>
           <p class="muted" style="margin: 10px 0 0 0;">
-            Si pegas una URL completa, se detecta la plataforma automáticamente. Si ya está en <code>models.yaml</code>, te avisará.
+            Si pegas una URL completa, se detecta la plataforma automáticamente. Si ya está en <code>models.db</code>, te avisará.
           </p>
         </div>
 
@@ -1142,16 +1148,11 @@ def _fallback_parse_stream_url(raw_url: str) -> tuple[str, str] | None:
     if "chaturbate.com" in host:
         return "Chaturbate", parts[0]
     if "stripchat.com" in host:
-        username = (
-            parts[1]
-            if parts[0] in {"es", "en", "de", "fr"} and len(parts) > 1
-            else parts[0]
-        )
-        return "Stripchat", username
-    if "amateurtv.com" in host:
-        return "AmateurTV", parts[0]
+        return "Stripchat", url_path_username(parts)
+    if "amateur.tv" in host:
+        return "AmateurTV", url_path_username(parts)
     if "camsoda.com" in host:
-        return "CamSoda", parts[0]
+        return "CamSoda", url_path_username(parts)
     clean_domain = re.sub(r"\.[^.]+$", "", host)
     return clean_domain.capitalize() or "Otros", parts[0]
 
@@ -1199,6 +1200,14 @@ def _resolve_ffprobe_bin(ffmpeg_bin: str) -> str:
     if candidate.exists():
         return str(candidate)
     return shutil.which("ffprobe") or "ffprobe"
+
+
+def _cached_file_nonempty(path: Path | None) -> bool:
+    """True si la ruta existe y no está vacía (I/O para ejecutar con asyncio.to_thread)."""
+    try:
+        return path is not None and path.exists() and path.stat().st_size > 0
+    except OSError:
+        return False
 
 
 def _resolve_output_dir(config_mgr: ConfigManager, temp_root: Path) -> Path:
@@ -1320,9 +1329,13 @@ def _init_and_key_for_segment(
                     chosen = item
             if chosen:
                 init = v_dir / str(chosen.get("init") or "")
-                key = v_dir / str(chosen["key"]) if chosen.get("key") else default_key
+                if "key" in chosen:
+                    key_name = chosen.get("key")
+                    key = v_dir / str(key_name) if key_name else None
+                else:
+                    key = default_key
                 if init.is_file() and init.stat().st_size > 0:
-                    return init, key if key.is_file() else None
+                    return init, key if key is not None and key.is_file() else None
         except (OSError, ValueError, TypeError):
             pass
     return default_init, default_key if default_key.exists() else None
@@ -1378,6 +1391,79 @@ def _segment_files(seg_dir: Path, include_init: bool = False) -> list[Path]:
 def cleanup_partial_renders(session_dir: Path) -> None:
     for tmp_file in session_dir.glob("*.rendering.tmp.*"):
         tmp_file.unlink(missing_ok=True)
+
+
+def _has_moov_box(path: Path) -> bool:
+    """True si el MP4 tiene una caja de nivel superior `moov` (recorre cabeceras, sin leerlo entero)."""
+    try:
+        total = path.stat().st_size
+        with open(path, "rb") as fh:
+            pos = 0
+            while pos + 8 <= total:
+                fh.seek(pos)
+                header = fh.read(8)
+                if len(header) < 8:
+                    return False
+                size, typ = struct.unpack(">I4s", header)
+                header_len = 8
+                if size == 1:
+                    ext = fh.read(8)
+                    if len(ext) < 8:
+                        return False
+                    size = struct.unpack(">Q", ext)[0]
+                    header_len = 16
+                elif size == 0:
+                    size = total - pos
+                if size < header_len or pos + size > total:
+                    return False
+                if typ == b"moov":
+                    return True
+                pos += size
+    except OSError:
+        return False
+    return False
+
+
+def _video_session_joinable(v_dir: Path, segs: list[Path]) -> bool:
+    """True si los segmentos se pueden unir: .ts autocontenidos o un inicio fMP4 con `moov`."""
+    if any(f.suffix.lower() == ".ts" for f in segs):
+        return True
+    candidates: list[Path] = []
+    try:
+        for f in v_dir.iterdir():
+            if not f.is_file() or f.suffix.lower() not in _SEGMENT_SUFFIXES:
+                continue
+            if _is_init_segment(f) or (segs and f == segs[0]):
+                candidates.append(f)
+    except OSError:
+        return False
+    for f in candidates:
+        try:
+            if f.stat().st_size <= 0:
+                continue
+            if _has_moov_box(f):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _move_session_to_discarded(sdir: Path, root: Path) -> Path | None:
+    """Aparta una sesión temporal descartada a `Descartados` sin borrar sus segmentos."""
+    dest_dir = root / "Descartados"
+    try:
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest = dest_dir / sdir.name
+        n = 2
+        while dest.exists():
+            dest = dest_dir / f"{sdir.name}-{n}"
+            n += 1
+        shutil.move(str(sdir), str(dest))
+    except OSError as exc:
+        print(i18n.tr("[!] No se pudo apartar el descartado {name}: {exc}",
+                      name=sdir.name, exc=exc))
+        return None
+    return dest
 
 
 async def recover_orphan_temp_sessions(
@@ -1479,7 +1565,8 @@ async def recover_orphan_temp_sessions(
                 if now - latest_mtime < idle_seconds:
                     continue
 
-                if _session_has_final_output(sdir, output_dir) and not (v_dir / "parts.json").exists():
+                parts_manifest = (v_dir / "parts.json").exists()
+                if _session_has_final_output(sdir, output_dir) and not parts_manifest:
                     # Ya tiene vídeo final: la carpeta temporal solo quedó de un cierre a medias.
                     # Con tramos a medias sí se reintenta: los ya renderizados se saltan solos
                     # (con un máximo de intentos dentro del render).
@@ -1487,6 +1574,27 @@ async def recover_orphan_temp_sessions(
                     (root / ".thumbs" / f"{sdir.name}.jpg").unlink(missing_ok=True)
                     print(i18n.tr("[i] Eliminada carpeta temporal ya renderizada: {name}",
                                   name=sdir.name))
+                    continue
+
+                if parts_manifest:
+                    attempts = await asyncio.to_thread(read_parts_attempts, sdir)
+                    max_attempts = MAX_PARTS_ATTEMPTS
+                else:
+                    if not await asyncio.to_thread(_video_session_joinable, v_dir, segs):
+                        shutil.rmtree(sdir, ignore_errors=True)
+                        (root / ".thumbs" / f"{sdir.name}.jpg").unlink(missing_ok=True)
+                        print(i18n.tr("[i] Descartada sesión temporal sin inicio de vídeo unible: {name}",
+                                      name=sdir.name))
+                        continue
+                    attempts = await asyncio.to_thread(read_render_attempts, sdir)
+                    max_attempts = MAX_RENDER_ATTEMPTS
+                if attempts >= max_attempts:
+                    moved = await asyncio.to_thread(_move_session_to_discarded, sdir, root)
+                    if moved is None:
+                        continue
+                    (root / ".thumbs" / f"{sdir.name}.jpg").unlink(missing_ok=True)
+                    print(i18n.tr("[i] Descartada sesión temporal tras {n} intento(s) de render fallidos: {name}",
+                                  n=attempts, name=sdir.name))
                     continue
 
                 cleanup_partial_renders(sdir)
@@ -1610,14 +1718,18 @@ def _probe_segment_with_init(ffprobe_bin: str, init_seg: Path, seg: Path,
 _OUTPUT_DIR_FOR_HISTORY: list[Path] = []
 
 
-def _history_rel_path(path: str | None) -> str | None:
+def _history_rel_path(path: str | None, *, check_exists: bool = True) -> str | None:
     if not path or not _OUTPUT_DIR_FOR_HISTORY:
         return None
     try:
         p = Path(path)
-        if not p.exists():
-            return None
-        return p.resolve().relative_to(_OUTPUT_DIR_FOR_HISTORY[0].resolve()).as_posix()
+        base = Path(_OUTPUT_DIR_FOR_HISTORY[0])
+        if check_exists:
+            if not p.exists():
+                return None
+            p = p.resolve()
+            base = base.resolve()
+        return p.relative_to(base).as_posix()
     except (ValueError, OSError):
         return None
 
@@ -1825,6 +1937,11 @@ def session_thumb_path(temp_root: Path, session_name: str) -> Path | None:
         return None
 
 
+def order_thumb_candidates(rows: list[dict], mtimes: dict[str, float]) -> list[dict]:
+    """Ordena las sesiones para que las que no tienen miniatura o la tienen más vieja vayan primero."""
+    return sorted(rows, key=lambda r: (float(mtimes.get(r["name"], 0.0)), r["name"]))
+
+
 # Miniaturas en segundo plano: como mucho _THUMB_CONCURRENCY a la vez, un intento por sesión
 # cada _THUMB_RETRY_SECONDS, y nunca dos para la misma sesión.
 _THUMB_CONCURRENCY = 2
@@ -1890,7 +2007,23 @@ def _probe_video_resolution(ffprobe_bin: str, media_file: Path) -> str | None:
             # Altura + p, igual que la etiqueta de calidad de las plataformas:
             # 1920x1080 -> 1080p y un vertical 720x960 de Stripchat -> 960p.
             return f"{h}p"
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+_INIT_RESOLUTION_MAX_BYTES = 8 * 1024 * 1024
+
+
+def _resolution_from_init(media_file: Path) -> str | None:
+    """Resolución de un init fMP4 leyendo tkhd/SPS en Python (sin lanzar ffprobe)."""
+    try:
+        if media_file.stat().st_size > _INIT_RESOLUTION_MAX_BYTES:
+            return None
+        res = init_resolution(media_file.read_bytes())
+        if res and res[1] > 0:
+            return f"{res[1]}p"
+    except (OSError, ValueError, TypeError, IndexError, KeyError, struct.error):
         pass
     return None
 
@@ -1914,8 +2047,23 @@ def _session_resolution(ffprobe_bin: str | None, session_dir: Path) -> str | Non
             target = init_seg if init_seg is not None and init_seg.exists() else latest
         elif inits:
             target = inits[-1]
-        result = _probe_video_resolution(ffprobe_bin, target) if target else None
-    except OSError:
+    except (OSError, ValueError, TypeError):
+        return None
+    if target is None:
+        # Grabación recién abierta: aún no hay ni init ni segmentos. No se cachea el None,
+        # o el panel se queda sin resolución hasta que caduque el TTL aunque el primer
+        # segmento llegue un segundo después.
+        return None
+    try:
+        if _is_init_segment(target):
+            # El init fMP4 ya trae la resolución (tkhd/SPS). Evita el ffprobe de 8 s que
+            # bloqueaba la construcción del estado y, si agotaba el tiempo, repetía el error.
+            result = _resolution_from_init(target)
+            if result is None:
+                result = _probe_video_resolution(ffprobe_bin, target)
+        else:
+            result = _probe_video_resolution(ffprobe_bin, target)
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
         result = None
     if len(_RESOLUTION_CACHE) > 2000:
         _RESOLUTION_CACHE.clear()
@@ -2152,7 +2300,7 @@ async def _extract_nvenc_progress(
 
 
 def _find_existing_entry(platform: str, username: str) -> str | None:
-    return "models.yaml" if models_store.get_store().has(platform, username) else None
+    return "models.db" if models_store.get_store().has(platform, username) else None
 
 
 _ICON_BELL = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>'
@@ -2192,8 +2340,8 @@ def _model_state(session_mgr: SessionManager, key: str, active_sessions: list[st
 
 
 def _remove_model_everywhere(platform: str, username: str) -> list[str]:
-    """Quita el modelo de models.yaml. Devuelve de dónde se quitó."""
-    return ["models.yaml"] if models_store.get_store().remove(platform, username) else []
+    """Quita el modelo de models.db. Devuelve de dónde se quitó."""
+    return ["models.db"] if models_store.get_store().remove(platform, username) else []
 
 
 def _disk_pills_html(config_mgr: ConfigManager) -> str:
@@ -2370,6 +2518,9 @@ def _settings_form_html(config_mgr: ConfigManager) -> str:
           </label>
           <label class="check"><input type="checkbox" name="folder_per_model"{chk("folder_per_model", True)} /> Guardar cada modelo en su propia carpeta</label>
           <small class="muted">Los vídeos que ya tienes no se mueven.</small>
+          <label class="check"><input type="checkbox" name="download_posts"{chk("download_posts", False)} /> Descargar automáticamente los posts públicos de las modelos</label>
+          <small class="muted">Guarda fotos y vídeos en Grabaciones/modelo/Posts y la foto de perfil en Profile-Picture. Ignora modelos pausadas o fuera del modo solo.</small>
+          <label class="check"><input type="checkbox" name="posts_redownload_missing"{chk("posts_redownload_missing", False)} /> Volver a descargar posts borrados</label>
         </div>
 
         <div class="card">
@@ -2461,10 +2612,8 @@ def _merge_render_candidates(old_dir: Path, new_dir: Path) -> None:
             seen.add(key)
     if len(merged) == len(new):
         return
-    new_dir.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_suffix(".migrating.tmp")
-    tmp.write_text(json.dumps(merged, ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(dst)
+    from core.atomic_io import write_json_atomic
+    write_json_atomic(dst, merged, indent=1)
 
 
 def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bool = True) -> tuple[str, list[str]]:
@@ -2566,7 +2715,8 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
     st["recording_on_launch"] = launch if launch in ("off", "on", "last") else "off"
     channel = str(form.get("update_channel", st.get("update_channel", "stable")) or "stable").lower()
     st["update_channel"] = channel if channel in ("stable", "beta") else "stable"
-    for flag in ("notify_on_live", "notify_on_render", "close_to_tray", "focus_new_models"):
+    for flag in ("notify_on_live", "notify_on_render", "close_to_tray", "focus_new_models",
+             "download_posts", "posts_redownload_missing", "viewers_exact"):
         st[flag] = form.get(flag) is not None
     st["low_priority"] = form.get("low_priority") is not None
     st["record_schedule_enabled"] = form.get("record_schedule_enabled") is not None
@@ -2718,7 +2868,7 @@ def create_web_app(
         for m in models_store.get_store().all():
             key = m.key
             state = _model_state(session_mgr, key, active_sessions)
-            combined.append((m.platform, m.username, "models.yaml", state))
+            combined.append((m.platform, m.username, "models.db", state))
 
         combined.sort(
             key=lambda item: (
@@ -2892,7 +3042,7 @@ def create_web_app(
         except ValueError:
             raise web.HTTPFound("/?msg_type=warn&msg=" + quote(i18n.tr("Nombre de usuario o plataforma no válido")))
 
-        msg = i18n.tr("Añadido {username} ({platform}) a models.yaml.", username=username, platform=platform)
+        msg = i18n.tr("Añadido {username} ({platform}) a models.db.", username=username, platform=platform)
         raise web.HTTPFound(f"/?msg_type=ok&msg={quote(msg)}")
 
     async def recording_start(request: web.Request) -> web.Response:
@@ -3098,13 +3248,19 @@ def create_web_app(
             pending = await asyncio.to_thread(library.protected_paths, tmp)
             videos = [v for v in videos if str(v.path.resolve()).lower() not in favs | pending]
             junk_state.update(total=len(videos), done=0, found=[])
-            durations = await _durations_for(videos, ffmpeg, tmp)
+            durations: dict = {}
             sem = asyncio.Semaphore(2)  # el disco de grabaciones puede ser mecánico
             found = []
 
             async def one(v):
                 async with sem:
-                    r = await asyncio.to_thread(library.junk_reasons, v, ffmpeg, durations.get(v.path), cache_file)
+                    cached_reasons = await asyncio.to_thread(library.junk_cached, v, cache_file)
+                    if cached_reasons is not None:
+                        r = cached_reasons
+                    else:
+                        duration = await asyncio.to_thread(library.video_duration, v, ffmpeg, tmp / ".library_durations.json")
+                        durations[v.path] = duration
+                        r = await asyncio.to_thread(library.junk_reasons, v, ffmpeg, duration, cache_file)
                 junk_state["done"] += 1
                 if r:
                     found.append((v, r))
@@ -3112,6 +3268,9 @@ def create_web_app(
             await asyncio.gather(*(one(v) for v in videos))
             await asyncio.to_thread(library.save_junk_cache, cache_file)
             found.sort(key=lambda x: x[0].start, reverse=True)
+            missing_durations = [v for v, _ in found if v.path not in durations]
+            if missing_durations:
+                durations.update(await _durations_for(missing_durations, ffmpeg, tmp))
             junk_state["found"] = [
                 {**_lib_item(v, out, durations.get(v.path), set()), "reasons": r} for v, r in found
             ]
@@ -3175,6 +3334,7 @@ def create_web_app(
         tag_filter = qp.get("tag", "").strip().lower()
 
         videos = await asyncio.to_thread(library.list_videos, out)
+        await asyncio.to_thread(library.prune_caches, videos, tmp, output_dir=out)
         favs = await asyncio.to_thread(favorites.load)
         seen = await asyncio.to_thread(watched.load)
         tag_map = await asyncio.to_thread(tags.load)
@@ -3248,7 +3408,8 @@ def create_web_app(
         missing = [v for v in page if v.path not in durations]
         for v, d in zip(missing, await asyncio.gather(*(dur(v) for v in missing))):
             durations[v.path] = d
-        await asyncio.to_thread(library.save_duration_cache, cache_file)
+        if await asyncio.to_thread(library.duration_cache_dirty):
+            await asyncio.to_thread(library.save_duration_cache, cache_file)
 
         items = [_lib_item(v, out, durations.get(v.path), favs, seen, tag_map) for v in page]
         return web.json_response({
@@ -3262,11 +3423,15 @@ def create_web_app(
         v = library.resolve_library_video(out, request.query.get("p", ""))
         if v is None:
             raise web.HTTPNotFound()
-        d = await asyncio.to_thread(library.video_duration, v, ffmpeg, tmp / ".library_durations.json")
-        thumb = await asyncio.to_thread(library.make_thumb, v, ffmpeg, tmp / ".libthumbs", d)
-        if thumb is None:
+        thumbs_dir = tmp / ".libthumbs"
+        thumb = await asyncio.to_thread(library.thumb_path, v, thumbs_dir)
+        if not await asyncio.to_thread(_cached_file_nonempty, thumb):
+            # Solo se consulta la duración si hay que generar la miniatura (evita ffprobe innecesario).
+            d = await asyncio.to_thread(library.video_duration, v, ffmpeg, tmp / ".library_durations.json")
+            thumb = await asyncio.to_thread(library.make_thumb, v, ffmpeg, thumbs_dir, d)
+        if thumb is None or not await asyncio.to_thread(thumb.exists):
             raise web.HTTPNotFound()
-        return web.Response(body=thumb.read_bytes(), content_type="image/jpeg",
+        return web.Response(body=await asyncio.to_thread(thumb.read_bytes), content_type="image/jpeg",
                             headers={"Cache-Control": "max-age=86400"})
 
     async def library_frame(request: web.Request) -> web.Response:
@@ -3335,7 +3500,8 @@ def create_web_app(
                 return await asyncio.to_thread(library.video_duration, v, ffmpeg, cache_file)
 
         res = dict(zip((v.path for v in videos), await asyncio.gather(*(one(v) for v in videos))))
-        await asyncio.to_thread(library.save_duration_cache, cache_file)
+        if await asyncio.to_thread(library.duration_cache_dirty):
+            await asyncio.to_thread(library.save_duration_cache, cache_file)
         return res
 
     async def library_stats(request: web.Request) -> web.Response:
@@ -3350,16 +3516,26 @@ def create_web_app(
             videos = [v for v in videos if v.model == want]
         durations = await _durations_for(videos, ffmpeg, tmp)
         stats = library.model_stats(videos, durations)
+        # Metadatos por modelo en una sola pasada (antes se recorría toda la lista por cada modelo).
+        meta: dict[str, dict[str, str]] = {}
+        for v in videos:
+            info = meta.setdefault(v.model, {"shown": "", "name": ""})
+            if not info["shown"] and v.username:
+                info["shown"] = str(v.username)
+            if not info["name"]:
+                plat0, _, _ = v.model.partition("::")
+                tag0 = _PLAT_TAG.get(plat0, plat0.capitalize())
+                marker = f"-{tag0}-"
+                if marker in v.path.name:
+                    info["name"] = v.path.name.split(marker)[0]
         models = []
         for key, st in stats.items():
             plat, _, user = key.partition("::")
             tag = _PLAT_TAG.get(plat, plat.capitalize())
-            # nombre con mayúsculas tal como aparece en el archivo más reciente
-            names = [v.path.name.split(f"-{tag}-")[0] for v in videos if v.model == key and f"-{tag}-" in v.path.name]
-            shown = next((str(v.username) for v in videos if v.model == key and v.username), "")
+            info = meta.get(key, {})
             models.append({
                 "key": key,
-                "user": shown or (names[0] if names else user),
+                "user": info.get("shown") or info.get("name") or user,
                 "platform": tag,
                 "count": st["count"],
                 "bytes": st["bytes"],
@@ -3387,12 +3563,15 @@ def create_web_app(
         v = library.resolve_library_video(out, request.query.get("p", ""))
         if v is None:
             raise web.HTTPNotFound()
-        d = await asyncio.to_thread(library.video_duration, v, ffmpeg, tmp / ".library_durations.json")
-        async with _preview_sem:
-            strip = await asyncio.to_thread(library.make_preview, v, ffmpeg, tmp / ".libthumbs", d)
-        if strip is None:
+        thumbs_dir = tmp / ".libthumbs"
+        strip = await asyncio.to_thread(library.preview_path, v, thumbs_dir)
+        if not await asyncio.to_thread(_cached_file_nonempty, strip):
+            d = await asyncio.to_thread(library.video_duration, v, ffmpeg, tmp / ".library_durations.json")
+            async with _preview_sem:
+                strip = await asyncio.to_thread(library.make_preview, v, ffmpeg, thumbs_dir, d)
+        if strip is None or not await asyncio.to_thread(strip.exists):
             raise web.HTTPNotFound()
-        return web.Response(body=strip.read_bytes(), content_type="image/jpeg",
+        return web.Response(body=await asyncio.to_thread(strip.read_bytes), content_type="image/jpeg",
                             headers={"Cache-Control": "max-age=86400"})
 
     async def library_trim(request: web.Request) -> web.Response:
@@ -3602,6 +3781,7 @@ def pending_merge_candidates(
     busy_models: set[str],
     gap_minutes: float,
     now: float | None = None,
+    check_exists: bool = True,
 ) -> list[dict]:
     """Vídeos renderizados que aún esperan poder unirse con otro trozo.
 
@@ -3622,7 +3802,9 @@ def pending_merge_candidates(
         if not isinstance(c, dict):
             continue
         path = c.get("path")
-        if not path or not Path(path).exists():
+        if not path:
+            continue
+        if check_exists and not Path(path).exists():
             continue
         model = str(c.get("model") or "")
         end = float(c.get("start") or 0.0) + float(c.get("duration") or 0.0)
@@ -3646,10 +3828,12 @@ def count_pending_merge_candidates(
     busy_models: set[str],
     gap_minutes: float,
     now: float | None = None,
+    check_exists: bool = True,
 ) -> int:
     """Cuenta vídeos renderizados que aún esperan poder unirse con otro trozo."""
     return len(pending_merge_candidates(
-        candidates_file, busy_models=busy_models, gap_minutes=gap_minutes, now=now))
+        candidates_file, busy_models=busy_models, gap_minutes=gap_minutes, now=now,
+        check_exists=check_exists))
 
 
 def _merge_info_html(config_mgr: ConfigManager) -> str:

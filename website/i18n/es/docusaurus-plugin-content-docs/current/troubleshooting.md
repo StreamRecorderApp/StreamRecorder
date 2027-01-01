@@ -243,7 +243,7 @@ Haz primero una copia de seguridad de la carpeta de datos. Después:
 3. Inicia la aplicación. Crea una configuración predeterminada nueva.
 4. Vuelve a añadir tus rutas y ajustes.
 
-No elimines `models.yaml` salvo que quieras perder la lista de modelos. No elimines la carpeta de grabaciones
+No elimines `models.db` salvo que quieras perder la lista de modelos. No elimines la carpeta de grabaciones
 salvo que quieras perder los vídeos.
 
 ## Obtener ayuda

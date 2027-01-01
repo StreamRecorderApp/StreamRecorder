@@ -1,6 +1,6 @@
 """Etiquetas automáticas de los modelos, sacadas de su perfil público.
 
-Se guardan aparte de `models.yaml` y de las etiquetas de la Biblioteca, en
+Se guardan aparte de `models.db` y de las etiquetas de la Biblioteca, en
 `auto_tags.json` dentro de la carpeta de datos: {clave del modelo: [etiquetas]}.
 Nunca pisan las etiquetas que escribe el usuario; solo se muestran y se filtran
 junto a ellas cuando la interfaz lo pide.
@@ -13,6 +13,7 @@ from pathlib import Path
 
 FILE = Path("auto_tags.json")  # el motor trabaja con la carpeta de datos como directorio actual
 _lock = threading.Lock()
+_cache: dict = {"path": None, "sig": None, "data": {}}
 MAX_TAGS = 12
 MAX_LEN = 30
 
@@ -32,20 +33,36 @@ def _clean(items) -> list[str]:
     return out
 
 
+def _file_sig(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
 def load() -> dict[str, list[str]]:
+    path_str = str(FILE)
+    sig = _file_sig(FILE)
+    if sig is None:
+        return {}
     with _lock:
+        if _cache["path"] == path_str and _cache["sig"] == sig:
+            return {key: list(tags) for key, tags in _cache["data"].items()}
         try:
-            data = json.loads(FILE.read_text(encoding="utf-8"))
+            raw = json.loads(FILE.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
-    if not isinstance(data, dict):
+    if not isinstance(raw, dict):
         return {}
     out: dict[str, list[str]] = {}
-    for key, items in data.items():
+    for key, items in raw.items():
         clean = _clean(items)
         if clean:
             out[_key(str(key))] = clean
-    return out
+    with _lock:
+        _cache.update(path=path_str, sig=sig, data=out)
+    return {key: list(tags) for key, tags in out.items()}
 
 
 def _save(data: dict[str, list[str]]) -> None:
@@ -53,6 +70,7 @@ def _save(data: dict[str, list[str]]) -> None:
         tmp = FILE.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False, sort_keys=True), encoding="utf-8")
         tmp.replace(FILE)
+        _cache.update(path=str(FILE), sig=_file_sig(FILE), data={k: list(v) for k, v in data.items()})
 
 
 def get(key: str) -> list[str]:

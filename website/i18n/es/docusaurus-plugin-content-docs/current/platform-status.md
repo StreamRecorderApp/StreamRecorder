@@ -8,8 +8,8 @@ description: Matriz de soporte y fecha de revisión de Chaturbate, Stripchat, Am
 # Estado de soporte de plataformas
 
 Esta tabla recoge lo que los adaptadores de StreamRecorderApp documentan y prueban como soporte,
-revisado frente al repositorio y las páginas públicas de las plataformas el **29 de diciembre de
-2026**. Las plataformas cambian sus API sin avisar: esto es un registro de transparencia, no una
+revisado frente al repositorio y las páginas públicas de las plataformas el **1 de enero de
+2027**. Las plataformas cambian sus API sin avisar: esto es un registro de transparencia, no una
 garantía de que cada sala se grabe en todo momento.
 
 | Plataforma | Grabación pública | Visor en directo | Límites conocidos | Guía |
@@ -17,7 +17,7 @@ garantía de que cada sala se grabe en todo momento.
 | Chaturbate | Sí | Sí, con audio separado | Límites de peticiones (HTTP 429), enlaces de un solo uso, comprobación estricta de TLS | [Guía de Chaturbate](/docs/record-chaturbate) |
 | Stripchat | Sí | Sí | URL localizadas; algunas salas usan tokens que caducan y reconectan | [Guía de Stripchat](/docs/record-stripchat) |
 | AmateurTV | Sí | Sí | Salas públicas SAMPLE-AES y EasyStream; ffmpeg captura y descifra el HLS | [Guía de AmateurTV](/docs/record-amateurtv) |
-| CamSoda | Sí | Sí | La API puede devolver 403 en salas bloqueadas o cambiadas | [Guía de CamSoda](/docs/record-camsoda) |
+| CamSoda | Sí | Sí | Comprobación estricta de huella TLS; la página de la sala puede responder 403 o desafío | [Guía de CamSoda](/docs/record-camsoda) |
 
 ## Lo que nunca se admite
 

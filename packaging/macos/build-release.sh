@@ -3,18 +3,17 @@
 # como borrador en GitHub y deja el zip en dist-macos/<version>/.
 #
 # Uso, en el Mac y desde el clon del repo:
-#   bash packaging/macos/build-release.sh              # 0.10.13, 0.10.11 y 0.10.8
-#   bash packaging/macos/build-release.sh 0.10.13      # solo una
+#   bash packaging/macos/build-release.sh 0.15.0-beta.10
 #
 # Reutiliza el packaging/macos/build.sh del tag (o el de main si el tag es
-# anterior al script, como 0.10.11 y 0.10.8), con dos parches de compatibilidad:
+# anterior al script), con dos parches de compatibilidad:
 #   - si PyInstaller genera StreamRecorderEngine.app en vez del ejecutable suelto;
 #   - si el package-lock.json viejo no cuadra y `npm ci` falla (se usa npm install).
 #
 # Si exportas TAURI_SIGNING_PRIVATE_KEY (y su contraseña) y el tag tiene
 # tauri.ci.conf.json, la app se firma para el actualizador y se generan también
 # el .app.tar.gz y su .sig. En macOS la actualización automática necesita además
-# la entrada darwin en latest.json (ver RELEASES-PENDIENTES.md).
+# la entrada darwin en latest.json (workflow «Firmar macOS»).
 #
 # Los tags se compilan en un worktree aparte para no tocar tu copia de trabajo.
 set -uo pipefail
@@ -26,7 +25,10 @@ ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || {
 cd "$ROOT"
 
 TAGS=("$@")
-[ ${#TAGS[@]} -eq 0 ] && TAGS=(0.10.13 0.10.11 0.10.8)
+if [ ${#TAGS[@]} -eq 0 ]; then
+  echo "Uso: bash packaging/macos/build-release.sh <tag> [<tag> ...]" >&2
+  exit 1
+fi
 
 OUT="$ROOT/dist-macos"
 WT="${TMPDIR:-/tmp}/streamrecorder-mac-work"
@@ -91,6 +93,13 @@ for old, new in pairs:
 p.write_text(s)
 PY
 
+  [ -f "$WT/scripts/preflight_release.py" ] ||
+    { echo "[X] El tag $TAG no tiene scripts/preflight_release.py"; continue; }
+  python3 "$WT/scripts/preflight_release.py" "$TAG" --root "$WT" ||
+    { echo "[X] El preflight de $TAG falló"; continue; }
+  grep -q 'matriz de tests del Mac' "$BUILD" ||
+    { echo "[X] El build.sh de $TAG no incluye la matriz de tests; no se compila sin tests"; continue; }
+
   rm -rf "$WT/dist" "$WT/build"
   if [ -f "$WT/app/src-tauri/tauri.ci.conf.json" ]; then
     ( cd "$WT" && bash "$BUILD" )
@@ -127,4 +136,4 @@ for TAG in "${TAGS[@]}"; do
   done
 done
 echo
-echo "Después se publican con release-publish.ps1 -Tags <tags> (en el PC)."
+echo "Después se publica la release y se firma el updater con el workflow «Firmar macOS»."

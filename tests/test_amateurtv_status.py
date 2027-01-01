@@ -5,7 +5,16 @@ import json
 import pytest
 
 import platforms.base as base_module
+import platforms.amateurtv as amateurtv_module
 from platforms.amateurtv import AmateurTVPlatform
+
+
+@pytest.fixture(autouse=True)
+def _fake_public_dns(monkeypatch):
+    async def fake_safe(url: str) -> bool:
+        return "127.0.0.1" not in url and "localhost" not in url
+
+    monkeypatch.setattr(amateurtv_module, "safe_remote_url", fake_safe)
 
 
 class _Resp:
@@ -150,3 +159,15 @@ def test_playlist_403_retries_with_browser_tls(monkeypatch):
     monkeypatch.setattr(p, "_browser_fetch", fake_browser)
     assert asyncio.run(p._fetch_text("https://cdn.example/live.m3u8")).startswith("#EXTM3U")
     assert calls == ["https://cdn.example/live.m3u8"]
+
+
+def test_remember_viewers_nested_total_number():
+    from platforms.chaturbate import ChaturbatePlatform
+    p = ChaturbatePlatform.__new__(ChaturbatePlatform)
+    p.viewer_counts = {}
+    p._remember_viewers("Ana", {"viewers": {"totalNumber": 1130}})
+    assert p.viewer_counts["ana"] == 1130
+    p._remember_viewers("Ana", {"viewers": {"totalNumber": 900}})
+    assert p.viewer_counts["ana"] == 900
+    p._remember_viewers("Ana", {"status": "offline"})
+    assert "ana" not in p.viewer_counts

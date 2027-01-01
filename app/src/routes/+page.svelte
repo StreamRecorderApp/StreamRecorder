@@ -74,9 +74,11 @@
     const rec = st.recording.active_count ?? 0;
     const text = !st.recording.enabled
       ? t("shell.trayStopped")
-      : rec
-        ? t("shell.trayRecording", { n: rec })
-        : t("shell.trayWatching");
+      : st.recording.paused_until
+        ? t("shell.trayPaused")
+        : rec
+          ? t("shell.trayRecording", { n: rec })
+          : t("shell.trayWatching");
     invoke("set_tray_status", { text }).catch(() => {});
   });
 
@@ -110,12 +112,25 @@
 
   async function retryEngine() {
     app.engineError = null;
-    await invoke("restart_engine");
-    await waitEngine();
+    try {
+      await invoke("restart_engine");
+      await waitEngine();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err ?? "");
+      app.engineError = msg || t("common.engineDown");
+    }
   }
+
+  const pauseClock = (ts: number) =>
+    new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
   async function toggleRecording(ask = true) {
     if (!e) return;
+    if (e.recording.enabled && e.recording.paused_until) {
+      report(await post("/api/recording", { action: "resume" })
+        .catch(() => ({ ok: false, msg: t("common.engineDown") })));
+      return;
+    }
     if (e.recording.enabled && ask) {
       const n = e.recording.active_count;
       const ok = await confirmDialog(
@@ -125,11 +140,16 @@
       );
       if (!ok) return;
     }
-    report(await post("/api/recording", { action: e.recording.enabled ? "stop" : "start" }));
+    report(await post("/api/recording", { action: e.recording.enabled ? "stop" : "start" })
+      .catch(() => ({ ok: false, msg: t("common.engineDown") })));
   }
 
+  const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.platform);
+  const shortcut = isMac ? "⌘K" : "Ctrl K";
+
   function onKey(ev: KeyboardEvent) {
-    if (ev.ctrlKey && ev.key.toLowerCase() === "k") {
+    if (app.confirm || (updates.dialog && updates.available)) return;
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === "k") {
       ev.preventDefault();
       app.palette = !app.palette;
     }
@@ -188,17 +208,19 @@
       <span class="lbl">StreamRecorder</span>
     </div>
     <button class="gsearch" title={t("nav.searchTitle")} onclick={() => (app.palette = true)}>
-      <Icon name="search" size={14} /><span class="grow">{t("nav.search")}</span><kbd>Ctrl K</kbd>
+      <Icon name="search" size={14} /><span class="grow">{t("nav.search")}</span><kbd>{shortcut}</kbd>
     </button>
     <div class="grow"></div>
 
     {#if e}
-      <button class="watchpill" class:off={!e.recording.enabled} onclick={() => toggleRecording()}
-        title={e.recording.enabled ? t("nav.watchTitleOn") : t("nav.watchTitleOff")}
+      <button class="watchpill" class:off={!e.recording.enabled} class:paused={!!e.recording.paused_until} onclick={() => toggleRecording()}
+        title={e.recording.enabled
+          ? (e.recording.paused_until ? t("nav.watchTitlePaused", { time: pauseClock(e.recording.paused_until) }) : t("nav.watchTitleOn"))
+          : t("nav.watchTitleOff")}
         aria-pressed={e.recording.enabled}>
         <span class="wd"></span>
-        <span class="wl">{e.recording.enabled ? t("nav.watching") : t("nav.watchStopped")}</span>
-        {#if e.recording.enabled}<small>{e.recording.total_models}</small>{/if}
+        <span class="wl">{!e.recording.enabled ? t("nav.watchStopped") : e.recording.paused_until ? t("nav.watchPaused") : t("nav.watching")}</span>
+        {#if e.recording.enabled && !e.recording.paused_until}<small>{e.recording.total_models}</small>{/if}
         <span class="tg"></span>
       </button>
     {/if}
@@ -346,6 +368,7 @@
   .watchpill:hover { border-color: var(--border-strong); background: var(--panel); }
   .watchpill .wd { width: 6px; height: 6px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px rgba(61, 220, 151, .14); }
   .watchpill.off .wd { background: var(--faint); box-shadow: none; }
+  .watchpill.paused .wd { background: var(--amber); box-shadow: 0 0 0 3px rgba(245, 158, 11, .14); }
   .watchpill small { font-weight: 600; font-size: 10.5px; color: var(--faint); }
   .watchpill .tg { width: 24px; height: 14px; border-radius: 99px; background: rgba(61, 220, 151, .2); border: 1px solid rgba(61, 220, 151, .45); position: relative; }
   .watchpill .tg::after { content: ""; position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--green); }

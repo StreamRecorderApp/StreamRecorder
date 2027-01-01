@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { enable, disable, isEnabled } from "@tauri-apps/plugin-autostart";
   import { app, confirmDialog, report, toast } from "../store.svelte";
@@ -21,6 +21,7 @@
     { id: "lang", label: t("set.general") },
     { id: "rec", label: t("set.rec") },
     { id: "video", label: t("set.video") },
+    { id: "posts", label: t("set.posts") },
     { id: "notify", label: t("set.notify") },
     { id: "net", label: t("set.network") },
     { id: "clean", label: t("set.clean") },
@@ -73,11 +74,18 @@
     previewTimer = setTimeout(runPreview, 400);
   }
 
+  let previewSeq = 0;
   async function runPreview() {
     if (!s) return;
+    const seq = ++previewSeq;
     const d = Number(s.cleanup_max_age_days) || 0, g = Number(s.cleanup_max_gb_per_model) || 0;
     if (d <= 0 && g <= 0) { preview = null; return; }
-    try { preview = await get(`/cleanup/preview?days=${d}&gb=${g}`); } catch { preview = null; }
+    try {
+      const result = await get<{ count: number; gb: number; examples: string[] }>(`/cleanup/preview?days=${d}&gb=${g}`);
+      if (seq === previewSeq) preview = result;
+    } catch {
+      if (seq === previewSeq) preview = null;
+    }
   }
 
   const DEFAULT_FILENAME_TEMPLATE = "{model_username}-{platform}-{DateTime}";
@@ -110,26 +118,33 @@
       if (!ok) return;
     }
     saving = true;
-    const res = await post<{ ok: boolean; msg: string }>("/api/settings", s);
-    report(res);
     try {
-      if (autostart !== (await isEnabled())) {
-        if (autostart) await enable(); else await disable();
-        toast(autostart ? t("set.autostartOn") : t("set.autostartOff"));
+      const res = await post<{ ok: boolean; msg: string }>("/api/settings", s)
+        .catch(() => ({ ok: false, msg: t("common.engineDown") }));
+      report(res);
+      try {
+        if (autostart !== (await isEnabled())) {
+          if (autostart) await enable(); else await disable();
+          toast(autostart ? t("set.autostartOn") : t("set.autostartOff"));
+        }
+      } catch (e) {
+        toast(t("set.autostartError"), "warn");
       }
-    } catch (e) {
-      toast(t("set.autostartError"), "warn");
+      await invoke("set_close_to_tray", { enabled: !!s.close_to_tray }).catch(() => {});
+      if (res.ok) await load();
+    } finally {
+      saving = false;
     }
-    await invoke("set_close_to_tray", { enabled: !!s.close_to_tray });
-    saving = false;
-    await load();
   }
 
   async function testNotify() {
-    report(await post("/api/notify/test"));
+    report(await post("/api/notify/test").catch(() => ({ ok: false, msg: t("common.engineDown") })));
   }
 
   onMount(load);
+  onDestroy(() => {
+    if (previewTimer) { clearTimeout(previewTimer); previewTimer = null; }
+  });
 </script>
 
 <div class="page">
@@ -201,6 +216,10 @@
               <option value="stable">{t("set.channelStable")}</option>
               <option value="beta">{t("set.channelBeta")}</option>
             </select></div>
+          </div>
+          <div class="fld">
+            <div><b>{t("set.viewersExact")}</b><small>{t("set.viewersExactHint")}</small></div>
+            <div class="in"><button type="button" class="sw" class:on={s.viewers_exact} role="switch" aria-checked={!!s.viewers_exact} aria-label={t("set.viewersExact")} onclick={() => (s!.viewers_exact = !s!.viewers_exact)}></button></div>
           </div>
         </section>
 
@@ -313,6 +332,19 @@
           <div class="fld">
             <div><b>{t("set.minLength")}</b><small>{t("set.minLengthHint")}</small></div>
             <div class="in"><input type="number" min="0" max="3600" step="5" bind:value={s.min_recording_seconds} /><span class="u">s</span></div>
+          </div>
+        </section>
+
+        <section id="set-posts">
+          <h2>{t("set.posts")}</h2>
+          <p class="lead">{t("set.postsLead")}</p>
+          <div class="fld">
+            <div><b>{t("set.downloadPosts")}</b><small>{t("set.downloadPostsHint")}</small></div>
+            <div class="in"><button type="button" class="sw" class:on={s.download_posts} role="switch" aria-checked={!!s.download_posts} aria-label={t("set.downloadPosts")} onclick={() => (s!.download_posts = !s!.download_posts)}></button></div>
+          </div>
+          <div class="fld" class:disabled={!s.download_posts}>
+            <div><b>{t("set.redownloadMissing")}</b><small>{t("set.redownloadMissingHint")}</small></div>
+            <div class="in"><button type="button" class="sw" class:on={s.posts_redownload_missing} role="switch" aria-checked={!!s.posts_redownload_missing} aria-label={t("set.redownloadMissing")} onclick={() => (s!.posts_redownload_missing = !s!.posts_redownload_missing)}></button></div>
           </div>
         </section>
 

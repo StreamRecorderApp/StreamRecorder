@@ -2,6 +2,7 @@
 from pathlib import Path
 
 import main
+import web_panel as wp
 from core.nvenc_worker import _list_media_chunks, _numbered_video_chunks
 
 
@@ -35,3 +36,10 @@ def test_list_and_number_video_chunks(tmp_path):
     ]
     assert _list_media_chunks(tmp_path / "missing") == []
     assert _numbered_video_chunks(tmp_path / "missing") == []
+
+
+def test_order_thumb_candidates_missing_and_oldest_first():
+    rows = [{"name": "B"}, {"name": "A"}, {"name": "C"}, {"name": "D"}]
+    mtimes = {"B": 100.0, "A": 50.0, "D": 200.0}  # C no tiene miniatura (0)
+    ordered = wp.order_thumb_candidates(rows, mtimes)
+    assert [r["name"] for r in ordered] == ["C", "A", "B", "D"]

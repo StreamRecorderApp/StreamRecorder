@@ -25,6 +25,8 @@
   let volume = $state((() => { try { return Math.round(Number(localStorage.getItem("sr_volume") ?? 1) * 100); } catch { return 100; } })());
   let full = $state(false);
   let poll: ReturnType<typeof setInterval> | null = null;
+  let liveGen = 0;
+  let destroyed = false;
   const videos: Record<string, HTMLVideoElement | undefined> = $state({});
   const urls: Record<string, string> = $state({});
   const players: Record<string, Hls | undefined> = {};
@@ -256,11 +258,12 @@
   }
 
   async function openCell(c: Cell, name: string, depth = 0) {
-    if (isClosed(c)) return;
+    const gen = liveGen;
+    if (destroyed || gen !== liveGen || isClosed(c)) return;
     // Enlace nuevo cada vez: Chaturbate los da de un solo uso
     const q = c.quality ? `&quality=${encodeURIComponent(c.quality)}` : "";
     const res: Live = await get<Live>(`/api/live?name=${encodeURIComponent(name)}${q}`).catch(() => ({ ok: false, msg: t("viewer.engineDown") }));
-    if (isClosed(c)) return;
+    if (destroyed || gen !== liveGen || isClosed(c)) return;
     if (!res.ok || !res.url) {
       // La grabación pudo reiniciarse con otro nombre de sesión: si el modelo sigue en
       // directo, la casilla salta a la sesión nueva en vez de quedarse en error.
@@ -281,6 +284,7 @@
     c.variants = res.variants ?? [];
     c.status = "playing";
     await tick();
+    if (destroyed || gen !== liveGen || isClosed(c)) return;
     applyAudio(); // silencio antes de reproducir: los navegadores no dejan autoplay con sonido
     const v = videos[name];
     if (v) attach(c, v, res.url);
@@ -299,6 +303,19 @@
     delete urls[c.name];
     c.status = "loading";
     opening = opening.then(() => openCell(c, c.name));
+  }
+
+  function variantLabel(v: Variant | undefined): string {
+    if (!v) return "";
+    if (v.height) return `${v.height}p`;
+    const kbps = Math.round((v.bandwidth ?? 0) / 1000);
+    return kbps > 0 ? `${kbps} kbps` : "";
+  }
+
+  function singleVariantLabel(variants: Variant[] | undefined, resolution?: string | null): string {
+    const v = variants?.[0];
+    if (!v) return "";
+    return v.height ? variantLabel(v) : (resolution || variantLabel(v));
   }
 
   // Detección de emisiones que se cortan (privado, desconexión o red): la imagen se queda
@@ -371,18 +388,31 @@
     else applyAudio();
   }
 
+  function clearRetryTimers() {
+    for (const [name, timer] of Object.entries(retryTimers)) {
+      clearTimeout(timer);
+      delete retryTimers[name];
+    }
+  }
+
   export function closeAll() {
+    liveGen++;
     if (poll) clearInterval(poll);
     poll = null;
-    for (const c of cells) dropVideo(c.name);
+    for (const c of cells) { c.status = "closed"; dropVideo(c.name); }
+    clearRetryTimers();
     cells = [];
     order = [];
     cur = null;
     if (full) setFull(false);
   }
   onDestroy(() => {
+    destroyed = true;
+    liveGen++;
     if (poll) clearInterval(poll);
-    for (const c of cells) dropVideo(c.name);
+    poll = null;
+    for (const c of cells) { c.status = "closed"; dropVideo(c.name); }
+    clearRetryTimers();
     if (full) getCurrentWindow().setFullscreen(false).catch(() => {});
   });
 
@@ -397,7 +427,9 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    if (!visible.length || app.confirm || app.palette) return;
+    if (e.defaultPrevented) return;
+    if (!visible.length || app.confirm || app.palette || e.isComposing) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target as HTMLElement;
     if (["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName)) return;
     if (e.key === "Escape" && full) { e.preventDefault(); setFull(false); }
@@ -497,9 +529,17 @@
           <select class="qual" value={curCell.quality ?? ""} onchange={(ev) => setQuality(ev.currentTarget.value)} title={t("viewer.quality")} aria-label={t("viewer.quality")}>
             <option value="">{t("viewer.qualityAuto")}</option>
             {#each curCell.variants as v}
-              <option value={v.height ? String(v.height) : String(v.bandwidth)}>{v.height ? `${v.height}p` : `${Math.round((v.bandwidth ?? 0) / 1000)} kbps`}</option>
+              <option value={v.height ? String(v.height) : String(v.bandwidth)}>{variantLabel(v)}</option>
             {/each}
           </select>
+        {:else if (curCell.variants?.length ?? 0) === 1}
+          <span class="qual single" title={t("viewer.quality")}>
+            {t("viewer.quality")}: {singleVariantLabel(curCell.variants, rec?.resolution)}
+          </span>
+        {:else if rec?.resolution}
+          <span class="qual single" title={t("live.qualityHint")}>
+            {t("viewer.quality")}: {rec.resolution}
+          </span>
         {/if}
         <div class="vol">
           <button class="ghost" title={muted ? t("viewer.soundOn") : t("viewer.soundOff")} onclick={() => { muted = !muted; applyAudio(); }}><Icon name={muted ? "mute" : "volume"} size={17} /></button>
@@ -569,6 +609,7 @@
   .age.ok { color: var(--green); } .age.warn { color: var(--amber); } .age.bad { color: var(--danger-text); font-weight: 600; }
   .vol { display: flex; align-items: center; gap: 4px; margin-right: 4px; }
   .qual { padding: 4px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font-size: 12.5px; }
+  .qual.single { display: inline-flex; align-items: center; white-space: nowrap; font-weight: 550; }
   .vol input { width: 96px; accent-color: var(--text); }
   .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; align-items: center; }
   .tab { display: inline-flex; align-items: center; border-radius: 8px; background: var(--panel); border: 1px solid var(--border); overflow: hidden; }

@@ -113,6 +113,6 @@
   .bar { height: 7px; border-radius: 9px; background: var(--bar-bg); overflow: hidden; }
   .bar > i { display: block; height: 100%; background: var(--accent); border-radius: 9px; transition: width .35s ease; }
   .derr { padding: 0 20px 12px; color: var(--amber); font-size: 12.5px; overflow-wrap: anywhere; }
-  .dfoot { display: flex; align-items: center; gap: 10px; padding: 13px 18px; border-top: 1px solid var(--line); background: rgba(9, 10, 13, .35); }
+  .dfoot { display: flex; align-items: center; gap: 10px; padding: 13px 18px; border-top: 1px solid var(--line); background: var(--panel-2); }
   .dfoot .note { color: var(--faint); font-size: 12px; margin-right: auto; min-width: 0; }
 </style>

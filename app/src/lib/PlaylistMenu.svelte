@@ -69,7 +69,7 @@
   .menu.up { top: auto; bottom: calc(100% + 6px); }
   .hdr { padding: 4px 6px; }
   .item { display: flex; align-items: center; gap: 8px; background: transparent; border: 0; text-align: left; padding: 7px 8px; border-radius: 7px; min-width: 0; }
-  .item:hover { background: rgba(255,255,255,.06); }
+  .item:hover { background: var(--hover); }
   .empty { padding: 4px 8px 8px; }
   .small { font-size: .8rem; }
   .new { display: flex; gap: 6px; padding: 6px 2px 2px; border-top: 1px solid var(--border); margin-top: 4px; }

@@ -1,6 +1,19 @@
 from pathlib import Path
+from urllib.parse import urlsplit
 
+import pytest
+
+from core import profiles
 from core.profiles import _extras, _image_mime_bytes, _key, _links, _plain
+
+
+@pytest.fixture(autouse=True)
+def _fake_public_dns(monkeypatch):
+    async def fake_safe(url: str) -> bool:
+        host = (urlsplit(url).hostname or "").lower()
+        return host not in {"localhost", "127.0.0.1", "::1"} and not host.startswith("192.168.")
+
+    monkeypatch.setattr(profiles, "safe_remote_url", fake_safe)
 
 
 def test_plain_html_to_text():
@@ -444,3 +457,361 @@ def test_auth_routes_for_profile_files_exist():
     # la ruta de avatar/media valida plataforma, usuario e id antes de servir archivos
     assert "profiles.media_file(plat, user" in src
     assert "profiles.PLATFORM_LABELS" in src
+
+
+def test_download_video_no_bloquea_el_bucle_al_escribir(tmp_path, monkeypatch):
+    import asyncio
+    import builtins
+    import time
+    from core import profiles
+
+    class Content:
+        async def iter_chunked(self, size):
+            for part in (b"ftyp" + b"a" * (256 * 1024 - 4), b"b" * 256 * 1024, b"c" * 200):
+                yield part
+
+    class Resp:
+        status = 200
+        headers = {"Content-Type": "video/mp4"}
+        content = Content()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class Session:
+        def get(self, *args, **kwargs):
+            return Resp()
+
+    class Conn:
+        session = Session()
+        headers = {}
+
+    real_open = builtins.open
+
+    class SlowFile:
+        def __init__(self, fh):
+            self._fh = fh
+
+        def write(self, data):
+            time.sleep(0.08)
+            return self._fh.write(data)
+
+        def close(self):
+            return self._fh.close()
+
+    def slow_open(*args, **kwargs):
+        return SlowFile(real_open(*args, **kwargs))
+
+    monkeypatch.setattr(profiles, "open", slow_open, raising=False)
+    dest = tmp_path / "video.mp4"
+
+    async def run():
+        ticks = 0
+
+        async def heartbeat():
+            nonlocal ticks
+            while True:
+                await asyncio.sleep(0.01)
+                ticks += 1
+
+        hb = asyncio.create_task(heartbeat())
+        try:
+            ok = await profiles._download_video(Conn(), "https://cdn.example/v.mp4", dest)
+        finally:
+            hb.cancel()
+            try:
+                await hb
+            except asyncio.CancelledError:
+                pass
+        return ok, ticks
+
+    ok, ticks = asyncio.run(run())
+    assert ok is True
+    assert dest.stat().st_size > 500 * 1024
+    assert ticks >= 5  # el corazón del bucle siguió latiendo durante las escrituras lentas
+    assert not list(tmp_path.glob("*.part"))
+
+
+def test_download_avatar_corta_si_es_demasiado_grande(tmp_path):
+    import asyncio
+    from core import profiles
+
+    class Content:
+        async def iter_chunked(self, size):
+            for _ in range(4):
+                yield b"x" * (1024 * 1024)
+
+    class Resp:
+        status = 200
+        headers = {"Content-Type": "image/jpeg"}
+        content = Content()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class Session:
+        def get(self, *args, **kwargs):
+            return Resp()
+
+    class Conn:
+        session = Session()
+        headers = {}
+
+    dest = tmp_path / "avatar.jpg"
+    asyncio.run(profiles._download_avatar(Conn(), "https://cdn.example/a.jpg", dest))
+    assert not dest.exists()
+    assert not (tmp_path / "avatar.imgpart").exists()
+
+
+def test_download_video_limpia_part_al_cancelar(tmp_path):
+    import asyncio
+    from core import profiles
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class Content:
+        async def iter_chunked(self, size):
+            yield b"a" * 1024
+            started.set()
+            await release.wait()
+
+    class Resp:
+        status = 200
+        headers = {"Content-Type": "video/mp4"}
+        content = Content()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class Session:
+        def get(self, *args, **kwargs):
+            return Resp()
+
+    class Conn:
+        session = Session()
+        headers = {}
+
+    async def run():
+        dest = tmp_path / "v.mp4"
+        task = asyncio.create_task(profiles._download_video(Conn(), "https://cdn.example/v.mp4", dest))
+        await asyncio.wait_for(started.wait(), timeout=2)
+        await asyncio.sleep(0.02)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("se esperaba cancela")
+        return dest
+
+    dest = asyncio.run(run())
+    assert not dest.exists()
+    assert not (tmp_path / "v.part").exists()
+
+
+def test_expand_media_sources_no_marca_pendiente_por_tope_o_lista_vacia(monkeypatch):
+    import asyncio
+    from core import profiles as pr
+
+    calls = []
+
+    class Conn:
+        async def photo_video_links(self, set_id):
+            calls.append(set_id)
+            if set_id == 1:
+                return []  # lista vacía legítima, no fallo
+            return [f"https://cdn.example/{set_id}.jpg"]
+
+    items = [{"set_id": i, "kind": "photo", "url": f"https://cdn.example/c{i}.jpg"} for i in range(1, 12)]
+    real_sleep = pr.asyncio.sleep
+    monkeypatch.setattr(pr.asyncio, "sleep", lambda *_: real_sleep(0))
+    out, failed = asyncio.run(pr._expand_media_sources(Conn(), items))
+    assert len(calls) == pr.MAX_GALLERY_SETS
+    assert failed == 0
+    assert len(out) == 1 + (pr.MAX_GALLERY_SETS - 1) + (len(items) - pr.MAX_GALLERY_SETS)
+
+
+def test_expand_media_sources_si_cuenta_fallos_reales(monkeypatch):
+    import asyncio
+    from core import profiles as pr
+
+    class Conn:
+        async def photo_video_links(self, set_id):
+            if set_id == 2:
+                raise RuntimeError("red")
+            return [f"https://cdn.example/{set_id}.jpg"]
+
+    items = [{"set_id": i, "kind": "photo", "url": f"https://cdn.example/c{i}.jpg"} for i in (1, 2)]
+    real_sleep = pr.asyncio.sleep
+    monkeypatch.setattr(pr.asyncio, "sleep", lambda *_: real_sleep(0))
+    out, failed = asyncio.run(pr._expand_media_sources(Conn(), items))
+    assert failed == 1
+    assert len(out) == 2
+
+
+def test_store_media_registra_ids_fallidos(tmp_path, monkeypatch):
+    import asyncio
+    from core import profiles as pr
+
+    monkeypatch.setattr(pr, "CACHE_DIR", tmp_path / "profiles")
+    monkeypatch.setattr(pr, "MEDIA_DIR", tmp_path / "profiles" / "media")
+
+    async def fail_image(conn, url, dest, referer=""):
+        return False
+
+    monkeypatch.setattr(pr, "_download_media", fail_image)
+    failed: list[str] = []
+    items = [{"kind": "photo", "title": "Foto", "source": "https://site.example", "image": "https://cdn.example/a.jpg"}]
+    stored = asyncio.run(pr._store_media(object(), "chaturbate", "Modelo", items,
+                                         origin="platform", limit_per_kind=(6, 4), out_failed=failed))
+    assert stored == []
+    assert len(failed) == 1
+    mid = failed[0]
+    prof = {"ok": True, "schema": pr.PROFILE_SCHEMA, "media_pending": False,
+            "media_failed": [mid], "media": [{"id": mid, "kind": "photo"}]}
+    assert pr.media_wanted("chaturbate", "Modelo", prof) is True
+
+
+def test_get_profile_timeout_al_expandir_devuelve_error_sin_cuelgue(tmp_path, monkeypatch):
+    import asyncio
+    from core import profiles as pr
+
+    monkeypatch.setattr(pr, "CACHE_DIR", tmp_path / "profiles")
+    monkeypatch.setattr(pr, "MEDIA_DIR", tmp_path / "profiles" / "media")
+    monkeypatch.setattr(pr, "EXPAND_MEDIA_TIMEOUT", 0.05)
+
+    async def fake_fetch(conn, user):
+        return {"ok": True, "_media_sources": [{"set_id": 1, "kind": "photo", "url": "https://cdn.example/c.jpg"}]}
+
+    async def slow_expand(conn, items):
+        await asyncio.sleep(5)
+        return items, 0
+
+    monkeypatch.setitem(pr.FETCHERS, "chaturbate", fake_fetch)
+    monkeypatch.setattr(pr, "_expand_media_sources", slow_expand)
+    res = asyncio.run(pr.get_profile({"chaturbate": object()}, "chaturbate", "Modelo", refresh=True))
+    assert res.get("ok") is False
+    assert "tardó demasiado" in res.get("msg", "")
+
+
+def test_profile_locks_se_liberan_al_terminar():
+    import asyncio
+    from core import profiles
+
+    profiles._locks.clear()
+    profiles._LOCK_USERS.clear()
+
+    async def scenario():
+        order = []
+
+        async def task(name: str):
+            async with profiles._profile_lock("chaturbate__modelo"):
+                order.append(name)
+                await asyncio.sleep(0.01)
+                order.append(name + "-fin")
+
+        await asyncio.gather(task("a"), task("b"))
+        return order
+
+    order = asyncio.run(scenario())
+    assert order in (["a", "a-fin", "b", "b-fin"], ["b", "b-fin", "a", "a-fin"])
+    assert profiles._locks == {}
+    assert profiles._LOCK_USERS == {}
+
+
+def test_avatar_check_cache_se_capa(tmp_path, monkeypatch):
+    import hashlib
+    from core import profiles
+
+    monkeypatch.setattr(profiles, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(profiles, "AVATAR_CHECK_MAX", 2)
+    monkeypatch.setattr(profiles, "_GENERIC_AVATAR_SHA256",
+                        {hashlib.sha256(b"generic").hexdigest()})
+    profiles._AVATAR_CHECK.clear()
+    try:
+        for i in range(5):
+            p = tmp_path / f"chat__u{i}.img"
+            p.write_bytes(b"generic" if i == 0 else f"real{i}".encode())
+            profiles.avatar_is_generic("chat", f"u{i}")
+        assert len(profiles._AVATAR_CHECK) <= 2
+    finally:
+        profiles._AVATAR_CHECK.clear()
+
+
+def test_avatar_keys_ignora_entradas_rotas(tmp_path, monkeypatch):
+    from core import profiles
+
+    monkeypatch.setattr(profiles, "CACHE_DIR", tmp_path)
+    (tmp_path / "strip__b.img").write_bytes(b"ok")
+    (tmp_path / "chat__a.img").write_bytes(b"ok")
+    (tmp_path / "chat__vacio.img").write_bytes(b"")
+    (tmp_path / "chat__dir.img").mkdir()
+    (tmp_path / "sin_separador.img").write_bytes(b"ok")
+    (tmp_path / "chat__nota.txt").write_bytes(b"ok")
+    assert profiles.avatar_keys() == ["chat::a", "strip::b"]
+
+
+def test_avatar_keys_es_seguro_con_hilos(tmp_path, monkeypatch):
+    import threading
+    from core import profiles
+
+    monkeypatch.setattr(profiles, "CACHE_DIR", tmp_path)
+    errors = []
+
+    def writer(slot: int):
+        for i in range(80):
+            p = tmp_path / f"chat__u{slot}_{i}.img"
+            try:
+                p.write_bytes(b"x")
+                p.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def reader():
+        try:
+            for _ in range(150):
+                profiles.avatar_keys()
+        except Exception as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=writer, args=(k,)) for k in range(3)]
+    threads += [threading.Thread(target=reader) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+
+
+def test_cached_reutiliza_el_json_y_se_invalida_al_cambiar(tmp_path, monkeypatch):
+    from core import profiles as pr
+
+    monkeypatch.setattr(pr, "CACHE_DIR", tmp_path)
+    jp, _ = pr._paths("chaturbate", "Modelo")
+    jp.write_text('{"ok": true, "user": "Modelo"}', encoding="utf-8")
+    reads = []
+    real_read = Path.read_text
+
+    def counting_read(self, *args, **kwargs):
+        if self == jp:
+            reads.append(1)
+        return real_read(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", counting_read)
+    assert pr.cached("chaturbate", "Modelo")["user"] == "Modelo"
+    assert pr.cached("chaturbate", "Modelo")["user"] == "Modelo"
+    assert len(reads) == 1
+    jp.write_text('{"ok": true, "user": "Modelo2"}', encoding="utf-8")
+    assert pr.cached("chaturbate", "Modelo")["user"] == "Modelo2"
+    assert len(reads) == 2

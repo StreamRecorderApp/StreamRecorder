@@ -28,7 +28,7 @@ record, respect the platform terms and the law where you live, and read the
 
 ## What it does
 
-- Watches the models in `models.yaml` and records when they are live and public.
+- Watches the models in `models.db` and records when they are live and public.
 - Saves the stream in segments, so a stall, crash or power cut does not lose everything.
 - Merges the fragments into MP4, either remuxing without re-encoding or re-encoding with the GPU
   when available (NVENC, AMD AMF, Intel Quick Sync, VA-API or VideoToolbox) and CPU fallback

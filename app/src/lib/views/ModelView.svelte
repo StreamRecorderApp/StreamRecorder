@@ -100,10 +100,12 @@
   type ModelSettingsForm = {
     recording_quality: string; render_mode: string; video_codec: string;
     watermark_text: string; folder_per_model: string; filename_template: string;
+    download_posts: string;
   };
   const emptyModelSettings = (): ModelSettingsForm => ({
     recording_quality: "", render_mode: "", video_codec: "",
     watermark_text: "", folder_per_model: "", filename_template: "",
+    download_posts: "",
   });
   let modelSettings = $state<ModelSettingsForm>(emptyModelSettings());
   let settingsFor = "";
@@ -124,22 +126,28 @@
         watermark_text: String(raw.watermark_text ?? ""),
         folder_per_model: raw.folder_per_model === undefined ? "" : raw.folder_per_model ? "1" : "0",
         filename_template: String(raw.filename_template ?? ""),
+        download_posts: raw.download_posts === undefined ? "" : raw.download_posts ? "1" : "0",
       };
     });
   });
   async function saveModelSettings() {
     if (!m) return;
     savingSettings = true;
-    const settings: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(modelSettings)) {
-      if (v !== "") settings[k] = v;
+    try {
+      const settings: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(modelSettings)) {
+        if (k === "folder_per_model" || k === "download_posts") continue;
+        if (v !== "") settings[k] = v;
+      }
+      if (modelSettings.folder_per_model !== "") settings.folder_per_model = modelSettings.folder_per_model === "1";
+      if (modelSettings.download_posts !== "") settings.download_posts = modelSettings.download_posts === "1";
+      const res = await post<{ ok: boolean; msg: string }>("/api/model", {
+        action: "settings", platform: m.platform, username: m.user, settings,
+      }).catch(() => ({ ok: false, msg: t("common.engineDown") }));
+      report(res);
+    } finally {
+      savingSettings = false;
     }
-    if (modelSettings.folder_per_model !== "") settings.folder_per_model = modelSettings.folder_per_model === "1";
-    const res = await post<{ ok: boolean; msg: string }>("/api/model", {
-      action: "settings", platform: m.platform, username: m.user, settings,
-    }).catch(() => ({ ok: false, msg: t("common.engineDown") }));
-    savingSettings = false;
-    report(res);
   }
 
   const user = $derived(m?.user ?? data?.user ?? userKey ?? "");
@@ -163,7 +171,8 @@
   const hue = (u: string) => [...u].reduce((a, c) => a + c.charCodeAt(0) * 7, 0) % 360;
   async function act(action: string, extra: Record<string, unknown> = {}) {
     if (!m) return;
-    report(await post("/api/model", { action, platform: m.platform, username: m.user, ...extra }));
+    report(await post("/api/model", { action, platform: m.platform, username: m.user, ...extra })
+      .catch(() => ({ ok: false, msg: t("common.engineDown") })));
   }
   const backLabel = $derived(({
     overview: t("nav.overview"), live: t("nav.live"), viewer: t("nav.viewer"), models: t("nav.models"),
@@ -297,6 +306,13 @@
       <label class="wide"><span>{t("set.watermark")}</span>
         <input type="text" maxlength="64" bind:value={modelSettings.watermark_text} placeholder={t("model.useGlobal")} />
       </label>
+      <label><span>{t("set.downloadPosts")}</span>
+        <select bind:value={modelSettings.download_posts}>
+          <option value="">{t("model.useGlobal")}</option>
+          <option value="1">{t("common.yes")}</option>
+          <option value="0">{t("common.no")}</option>
+        </select>
+      </label>
       <label class="wide"><span>{t("set.filename")}</span>
         <input type="text" maxlength="200" bind:value={modelSettings.filename_template} placeholder={t("model.useGlobal")} />
       </label>
@@ -369,7 +385,8 @@
 </div>
 
 <svelte:window onkeydown={(ev) => {
-  if (!mediaOpen) return;
+  if (ev.defaultPrevented) return;
+  if (!mediaOpen || app.confirm || app.popup || app.palette || ev.isComposing) return;
   if (ev.key === "Escape") mediaOpen = null;
   else if (ev.key === "ArrowLeft") stepMedia(-1);
   else if (ev.key === "ArrowRight") stepMedia(1);
@@ -449,7 +466,7 @@
   .lightbox figcaption { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: 13px; }
   .ltitle { color: var(--text); font-weight: 550; }
   .chip { font-size: 11px; padding: 0 7px; border-radius: 99px; border: 1px solid var(--border); background: var(--panel-2); color: var(--faint); }
-  .lbnav { position: absolute; top: 50%; transform: translateY(-50%); z-index: 2; width: 46px; height: 64px; padding: 0; border-radius: 10px; border: 1px solid var(--border); background: rgba(15, 20, 32, .82); color: var(--text); font-size: 34px; line-height: 1; display: grid; place-items: center; cursor: pointer; }
+  .lbnav { position: absolute; top: 50%; transform: translateY(-50%); z-index: 2; width: 46px; height: 64px; padding: 0; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .18); background: rgba(15, 20, 32, .82); color: #fff; font-size: 34px; line-height: 1; display: grid; place-items: center; cursor: pointer; }
   .lbnav:hover { border-color: var(--accent); }
   .lbnav.prev { left: 18px; }
   .lbnav.next { right: 18px; }

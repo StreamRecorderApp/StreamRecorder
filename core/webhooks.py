@@ -19,6 +19,7 @@ import time
 import aiohttp
 
 from core import i18n
+from core.url_safety import redact_url, redact_webhook_tokens
 
 DEFAULT_TEMPLATE = '{"content": "{title}: {message}"}'
 
@@ -52,6 +53,7 @@ async def send(session: aiohttp.ClientSession, url: str, template: str,
                timeout: float = 15.0) -> bool:
     """Envía el aviso. Nunca lanza: un webhook caído no debe parar la grabación."""
     body = render_body(template, _values(title, message, target))
+    safe_url = redact_url(url)
     try:
         async with session.post(
             url,
@@ -61,10 +63,11 @@ async def send(session: aiohttp.ClientSession, url: str, template: str,
         ) as resp:
             if resp.status >= 300:
                 print(i18n.tr("[!] Webhook: HTTP {status} de {url}",
-                              status=resp.status, url=url))
+                              status=resp.status, url=safe_url))
                 return False
             return True
     except Exception as exc:  # noqa: BLE001
+        detail = redact_webhook_tokens(str(exc).replace(url, safe_url))
         print(i18n.tr("[!] Webhook: no se pudo enviar a {url}: {exc}",
-                      url=url, exc=exc))
+                      url=safe_url, exc=detail))
         return False

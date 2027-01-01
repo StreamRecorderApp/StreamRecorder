@@ -1,7 +1,8 @@
 name: Compilar
 
 # Compila el motor (Python) y la app (Tauri) para Windows y Linux.
-# - Con una etiqueta v*: crea un release en borrador con los instaladores y el latest.json
+# - Con una etiqueta de versión sin prefijo v (p. ej. 0.15.0 o 0.15.0-beta.1):
+#   crea un release en borrador con los instaladores y el latest.json
 #   que usa la actualización automática de la app.
 # - Manualmente: deja los instaladores como artefactos del workflow. Si se indica release_tag,
 #   rellena ese borrador.
@@ -10,7 +11,7 @@ name: Compilar
 # Los pushes normales no compilan (las comprobaciones normales las hace el workflow Checks).
 on:
   push:
-    tags: ["v*", "[0-9]*"]
+    tags: ["[0-9]*"]
   workflow_dispatch:
     inputs:
       release_tag:
@@ -29,8 +30,35 @@ permissions:
   contents: write
 
 jobs:
+  # Misma matriz obligatoria que Checks: si un test falla en cualquier OS o
+  # versión, no se compila ni se crea la release (tampoco las betas).
+  tests:
+    name: Matriz de tests
+    uses: ./.github/workflows/tests.yml
+    with:
+      build_ref: ${{ inputs.build_ref || github.ref }}
+
+  release_check:
+    name: Comprobar versión, changelog y notas
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.build_ref || github.ref }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Preflight de la etiqueta
+        if: github.ref_type == 'tag' || inputs.release_tag
+        env:
+          TAG: ${{ (github.ref_type == 'tag' && github.ref_name) || inputs.release_tag }}
+        run: python scripts/preflight_release.py "$TAG"
+
   build:
     name: ${{ matrix.name }}
+    needs: [tests, release_check]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -154,3 +182,65 @@ jobs:
           name: instaladores-${{ runner.os }}
           path: app/src-tauri/target/release/bundle/
           if-no-files-found: warn
+
+  docker:
+    name: Imagen Docker
+    needs: [tests, build, release_check]
+    if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ghcr.io/streamrecorderapp/streamrecorder
+          tags: |
+            type=ref,event=tag
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
+            type=raw,value=beta,enable=${{ contains(github.ref_name, '-') }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # tauri-action solo rellena `notes` en latest.json si le pasas releaseBody. Sin esto,
+  # el diálogo de actualización de la app decía «no trae notas del parche» aunque el
+  # CHANGELOG y el cuerpo de la release las tuvieran.
+  notas:
+    name: Notas de la release
+    needs: build
+    if: needs.build.result == 'success' && (github.ref_type == 'tag' || inputs.release_tag)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.build_ref || github.ref }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Rellenar notas de la release y de latest.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ (github.ref_type == 'tag' && github.ref_name) || inputs.release_tag }}
+        run: python3 scripts/release_notes.py --tag "$TAG" --token "$GH_TOKEN"

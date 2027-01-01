@@ -16,17 +16,22 @@ va por el mismo freno que el resto.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import html
 import json
+import os
 import re
 import shutil
+import threading
 import time
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlparse
 
 from core.i18n import tr
+from core.url_safety import UnsafeRemoteUrl, safe_aiohttp_get, safe_remote_url
+from platforms.base import RateLimited
 
 CACHE_DIR = Path("profiles")  # relativa a la carpeta de datos (el motor trabaja allí)
 MEDIA_DIR = CACHE_DIR / "media"
@@ -36,6 +41,33 @@ MAX_TAG_LEN = 30
 VALID_USER = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
 VALID_MEDIA_ID = re.compile(r"^[a-f0-9]{8,40}$")
 _locks: dict[str, asyncio.Lock] = {}
+_LOCK_USERS: dict[str, int] = {}
+LOCKS_MAX = 512
+
+
+@contextlib.asynccontextmanager
+async def _profile_lock(key: str):
+    """Lock por modelo con contador de usuarios; se borra en cuanto nadie lo espera."""
+    lock = _locks.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _locks[key] = lock
+    _LOCK_USERS[key] = _LOCK_USERS.get(key, 0) + 1
+    try:
+        async with lock:
+            yield
+    finally:
+        left = _LOCK_USERS.get(key, 1) - 1
+        if left <= 0:
+            _LOCK_USERS.pop(key, None)
+            if _locks.get(key) is lock:
+                _locks.pop(key, None)
+        else:
+            _LOCK_USERS[key] = left
+        if len(_locks) > LOCKS_MAX:
+            for old_key, old_lock in list(_locks.items()):
+                if not old_lock.locked() and _LOCK_USERS.get(old_key, 0) <= 0:
+                    _locks.pop(old_key, None)
 
 PLATFORM_LABELS = {"chaturbate": "Chaturbate", "stripchat": "Stripchat", "amateurtv": "AmateurTV"}
 PLATFORM_ALIASES = {"amateur": "amateurtv", "es.amateur": "amateurtv"}
@@ -82,12 +114,43 @@ def media_mime(path: Path) -> str:
     return "video/mp4" if Path(path).suffix.lower() == ".mp4" else image_mime(Path(path))
 
 
+_PROFILE_CACHE: dict[str, tuple[tuple[int, int], dict]] = {}
+_PROFILE_CACHE_LOCK = threading.Lock()
+_PROFILE_CACHE_MAX = 2048
+
+
+def _invalidate_profile_cache(path: Path) -> None:
+    with _PROFILE_CACHE_LOCK:
+        _PROFILE_CACHE.pop(str(path), None)
+
+
 def cached(platform: str, user: str) -> dict | None:
+    """Perfil guardado en disco. Se cachea por ruta y huella del archivo (mtime/tamaño)
+    porque media_loop recorre la lista entera de modelos en cada escaneo."""
     jp, _ = _paths(platform, user)
+    key = str(jp)
     try:
-        return json.loads(jp.read_text(encoding="utf-8"))
+        st = jp.stat()
+    except OSError:
+        with _PROFILE_CACHE_LOCK:
+            _PROFILE_CACHE.pop(key, None)
+        return None
+    sig = (st.st_mtime_ns, st.st_size)
+    with _PROFILE_CACHE_LOCK:
+        hit = _PROFILE_CACHE.get(key)
+        if hit and hit[0] == sig:
+            return dict(hit[1])
+    try:
+        data = json.loads(jp.read_text(encoding="utf-8"))
     except Exception:
         return None
+    if not isinstance(data, dict):
+        return None
+    with _PROFILE_CACHE_LOCK:
+        if key not in _PROFILE_CACHE and len(_PROFILE_CACHE) >= _PROFILE_CACHE_MAX:
+            _PROFILE_CACHE.pop(next(iter(_PROFILE_CACHE), None), None)
+        _PROFILE_CACHE[key] = (sig, data)
+    return dict(data)
 
 
 def avatar_file(platform: str, user: str) -> Path | None:
@@ -101,7 +164,9 @@ _GENERIC_AVATAR_SHA256 = {
     "bd1e7963d2d705590db5bb5a1b5842cc6d2154508229a70b8bcbb62daa0f17bf",
     "3f3140a6f9a28b03915d7d3d161c0c1103eba71a102ec443a2e09261699cc481",
 }
+AVATAR_CHECK_MAX = 1024
 _AVATAR_CHECK: dict[str, tuple[int, int, bool]] = {}
+_AVATAR_CHECK_LOCK = threading.Lock()
 
 
 def avatar_is_generic(platform: str, user: str) -> bool:
@@ -112,26 +177,60 @@ def avatar_is_generic(platform: str, user: str) -> bool:
     try:
         st = f.stat()
         key = str(f.resolve())
-        hit = _AVATAR_CHECK.get(key)
+        with _AVATAR_CHECK_LOCK:
+            hit = _AVATAR_CHECK.get(key)
         if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
             return hit[2]
         result = hashlib.sha256(f.read_bytes()).hexdigest() in _GENERIC_AVATAR_SHA256
-        _AVATAR_CHECK[key] = (st.st_mtime_ns, st.st_size, result)
+        with _AVATAR_CHECK_LOCK:
+            if key not in _AVATAR_CHECK and len(_AVATAR_CHECK) >= AVATAR_CHECK_MAX:
+                _AVATAR_CHECK.pop(next(iter(_AVATAR_CHECK), None), None)
+            _AVATAR_CHECK[key] = (st.st_mtime_ns, st.st_size, result)
         return result
     except OSError:
         return False
 
 
+_AVATAR_KEYS_CACHE: dict[str, tuple[float, list[str]]] = {}
+_AVATAR_KEYS_TTL = 5.0
+
+
 def avatar_keys() -> list[str]:
     """Modelos con foto guardada, como 'plataforma::usuario'."""
+    try:
+        dir_key = str(CACHE_DIR.resolve())
+    except OSError:
+        dir_key = str(CACHE_DIR)
+    now = time.monotonic()
+    with _AVATAR_CHECK_LOCK:
+        hit = _AVATAR_KEYS_CACHE.get(dir_key)
+        if hit and now - hit[0] < _AVATAR_KEYS_TTL:
+            return list(hit[1])
     if not CACHE_DIR.exists():
         return []
-    out = []
-    for p in CACHE_DIR.glob("*.img"):
-        if p.stat().st_size > 0 and "__" in p.stem:
-            plat, user = p.stem.split("__", 1)
-            out.append(f"{plat}::{user}")
-    return out
+    out: set[str] = set()
+    try:
+        with os.scandir(CACHE_DIR) as entries:
+            for entry in entries:
+                name = entry.name
+                if not name.endswith(".img") or "__" not in name:
+                    continue
+                try:
+                    if not entry.is_file() or entry.stat().st_size <= 0:
+                        continue
+                except OSError:
+                    continue
+                plat, user = name[:-4].split("__", 1)
+                if plat and user:
+                    out.add(f"{plat}::{user}")
+    except OSError:
+        return []
+    result = sorted(out)
+    with _AVATAR_CHECK_LOCK:
+        if len(_AVATAR_KEYS_CACHE) > 32:
+            _AVATAR_KEYS_CACHE.clear()
+        _AVATAR_KEYS_CACHE[dir_key] = (now, result)
+    return list(result)
 
 
 class _Text(HTMLParser):
@@ -420,7 +519,12 @@ async def _chaturbate(conn, user: str) -> dict:
             "Referer": "https://chaturbate.com/",
         }
         try:
-            async with conn.session.get(page_url, headers=headers, timeout=20) as resp:
+            # Esta página no pasaba por el freno del host y competía con la vigilancia.
+            from platforms.base import _HostThrottle
+            await _HostThrottle.wait("chaturbate.com/page", 4.0)
+            async with safe_aiohttp_get(
+                conn.session, page_url, validate=safe_remote_url, headers=headers, timeout=20,
+            ) as resp:
                 return await resp.text(errors="ignore") if resp.status == 200 else ""
         except Exception:
             return ""
@@ -544,7 +648,12 @@ async def _stripchat(conn, user: str) -> dict:
         "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
         "Referer": "https://es.stripchat.com/",
     }
-    async with conn.session.get(f"https://es.stripchat.com/{user}", headers=headers, timeout=20) as resp:
+    from platforms.base import _HostThrottle
+    await _HostThrottle.wait("es.stripchat.com", 0.4, priority=0)
+    async with safe_aiohttp_get(
+        conn.session, f"https://es.stripchat.com/{user}", validate=safe_remote_url,
+        headers=headers, timeout=20,
+    ) as resp:
         if resp.status == 404:
             return {"ok": False, "msg": "Stripchat no encuentra a esa modelo."}
         if resp.status != 200:
@@ -724,10 +833,15 @@ async def _amateur(conn, user: str) -> dict:
     async def fetch_page():
         status: int | None = None
         try:
-            async with conn.session.get(page_url, headers=page_headers, timeout=20) as resp:
+            async with safe_aiohttp_get(
+                conn.session, page_url, validate=safe_remote_url,
+                headers=page_headers, timeout=20,
+            ) as resp:
                 status = resp.status
                 if status == 200:
                     return status, await resp.text(errors="ignore")
+        except UnsafeRemoteUrl:
+            return None, ""
         except Exception:
             status = None
         if status is None or status in (403, 429, 503):
@@ -740,7 +854,10 @@ async def _amateur(conn, user: str) -> dict:
     async def fetch_json(url: str):
         status: int | None = None
         try:
-            async with conn.session.get(url, headers=api_headers, timeout=20) as resp:
+            async with safe_aiohttp_get(
+                conn.session, url, validate=safe_remote_url,
+                headers=api_headers, timeout=20,
+            ) as resp:
                 status = resp.status
                 if status == 200:
                     try:
@@ -748,6 +865,8 @@ async def _amateur(conn, user: str) -> dict:
                         return 200, d if isinstance(d, dict) else {}
                     except Exception:
                         pass
+        except UnsafeRemoteUrl:
+            return None, {}
         except Exception:
             status = None
         if status is None or status in (403, 429, 503) or status == 200:
@@ -861,7 +980,7 @@ def media_wanted(platform: str, user: str, prof: dict | None) -> bool:
         return True
     if int(prof.get("schema") or 0) < PROFILE_SCHEMA:
         return True
-    if prof.get("media_pending"):
+    if prof.get("media_pending") or prof.get("media_failed"):
         return True
     for m in prof.get("media") or []:
         if not isinstance(m, dict) or not m.get("id"):
@@ -885,22 +1004,67 @@ def image_mime(path: Path) -> str:
         return "image/jpeg"
 
 
-async def _download_avatar(conn, url: str, dest: Path) -> None:
+async def _write_atomic_async(dest: Path, data: bytes, tmp: Path | None = None) -> bool:
+    """Escribe en un hilo a temporal + rename, limpiando el temporal si falla o cancelan."""
+    tmp = tmp if tmp is not None else dest.with_name(dest.name + ".part")
+
+    def _write() -> None:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_bytes(data)
+        tmp.replace(dest)
+
+    loop = asyncio.get_running_loop()
+    fut = loop.run_in_executor(None, _write)
     try:
-        async with conn.session.get(url, headers={"User-Agent": conn.headers.get("User-Agent", "Mozilla/5.0")}, timeout=20) as resp:
+        await asyncio.shield(fut)
+        return True
+    except asyncio.CancelledError:
+        try:
+            await fut
+        except Exception:
+            pass
+        try:
+            await asyncio.to_thread(tmp.unlink, missing_ok=True)
+        except OSError:
+            pass
+        raise
+    except Exception:
+        try:
+            await asyncio.to_thread(tmp.unlink, missing_ok=True)
+        except OSError:
+            pass
+        return False
+
+
+async def _download_avatar(conn, url: str, dest: Path) -> None:
+    tmp = dest.with_name(dest.name + ".imgpart")
+    try:
+        async with safe_aiohttp_get(
+            conn.session, url, validate=safe_remote_url,
+            headers={"User-Agent": conn.headers.get("User-Agent", "Mozilla/5.0")}, timeout=20,
+        ) as resp:
             if resp.status != 200:
                 return
-            data = await resp.read()
+            data = bytearray()
+            async for chunk in resp.content.iter_chunked(64 * 1024):
+                data.extend(chunk)
+                if len(data) >= 3 * 1024 * 1024:
+                    return  # avatar razonable: no se descarga un cuerpo enorme
         # Algunos CDN sirven la imagen como application/octet-stream: manda la firma del archivo.
-        if 0 < len(data) < 3 * 1024 * 1024 and _image_complete(data):
-            tmp = dest.with_suffix(".imgpart")
-            tmp.write_bytes(data)
-            tmp.replace(dest)
+        if 0 < len(data) < 3 * 1024 * 1024 and _image_complete(bytes(data)):
+            await _write_atomic_async(dest, bytes(data), tmp)
+    except asyncio.CancelledError:
+        try:
+            await asyncio.to_thread(tmp.unlink, missing_ok=True)
+        except OSError:
+            pass
+        raise
     except Exception:
         pass
 
 
-MAX_VIDEO_BYTES = 800 * 1024 * 1024  # tope de un vídeo público de la galería
+# Tope compartido de vídeo (galería de perfiles y fallback de vídeo directo en posts).
+MAX_VIDEO_BYTES = 800 * 1024 * 1024
 
 
 async def _download_media(conn, url: str, dest: Path, referer: str = "") -> bool:
@@ -914,7 +1078,9 @@ async def _download_media(conn, url: str, dest: Path, referer: str = "") -> bool
     if _http_url(referer):
         headers["Referer"] = referer
     try:
-        async with conn.session.get(url, headers=headers, timeout=10) as resp:
+        async with safe_aiohttp_get(
+            conn.session, url, validate=safe_remote_url, headers=headers, timeout=10
+        ) as resp:
             if resp.status != 200:
                 return False
             ctype = (resp.headers.get("Content-Type") or "").lower()
@@ -928,13 +1094,24 @@ async def _download_media(conn, url: str, dest: Path, referer: str = "") -> bool
         data = bytes(buf)
         if not data or not _image_complete(data):
             return False
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_suffix(".part")
-        tmp.write_bytes(data)
-        tmp.replace(dest)
-        return True
+        return await _write_atomic_async(dest, data, dest.with_suffix(".part"))
+    except asyncio.CancelledError:
+        raise
     except Exception:
         return False
+
+
+async def _write_chunk(fh, chunk: bytes) -> None:
+    loop = asyncio.get_running_loop()
+    fut = loop.run_in_executor(None, fh.write, chunk)
+    try:
+        await asyncio.shield(fut)
+    except asyncio.CancelledError:
+        try:
+            await fut
+        except Exception:
+            pass
+        raise
 
 
 async def _download_video(conn, url: str, dest: Path, referer: str = "") -> bool:
@@ -945,43 +1122,68 @@ async def _download_video(conn, url: str, dest: Path, referer: str = "") -> bool
     if _http_url(referer):
         headers["Referer"] = referer
     tmp = dest.with_suffix(".part")
+    fh = None
+
+    async def _close_and_cleanup() -> None:
+        nonlocal fh
+        if fh is not None:
+            try:
+                await asyncio.to_thread(fh.close)
+            finally:
+                fh = None
+        try:
+            await asyncio.to_thread(tmp.unlink, missing_ok=True)
+        except OSError:
+            pass
+
     try:
-        async with conn.session.get(url, headers=headers, timeout=300) as resp:
+        async with safe_aiohttp_get(
+            conn.session, url, validate=safe_remote_url, headers=headers, timeout=300
+        ) as resp:
             if resp.status != 200:
                 return False
             ctype = (resp.headers.get("Content-Type") or "").lower()
             if ctype and not (ctype.startswith("video/") or "octet-stream" in ctype):
                 return False
-            dest.parent.mkdir(parents=True, exist_ok=True)
+            await asyncio.to_thread(dest.parent.mkdir, parents=True, exist_ok=True)
+            fh = await asyncio.to_thread(open, tmp, "wb")
             total = 0
             head = b""
-            with open(tmp, "wb") as fh:
-                async for chunk in resp.content.iter_chunked(256 * 1024):
-                    if not chunk:
-                        continue
-                    total += len(chunk)
-                    if total > MAX_VIDEO_BYTES:
-                        raise ValueError("vídeo demasiado grande")
-                    if len(head) < 32:
-                        head += chunk[:32 - len(head)]
-                    fh.write(chunk)
+            async for chunk in resp.content.iter_chunked(256 * 1024):
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > MAX_VIDEO_BYTES:
+                    raise ValueError("vídeo demasiado grande")
+                if len(head) < 32:
+                    head += chunk[:32 - len(head)]
+                await _write_chunk(fh, chunk)
+        if fh is not None:
+            await asyncio.to_thread(fh.close)
+            fh = None
         if total <= 0 or b"ftyp" not in head:
-            tmp.unlink(missing_ok=True)
+            await _close_and_cleanup()
             return False
-        tmp.replace(dest)
+        await asyncio.to_thread(tmp.replace, dest)
         return True
+    except asyncio.CancelledError:
+        await _close_and_cleanup()
+        raise
     except Exception:
-        try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
+        await _close_and_cleanup()
         return False
+
+
+MAX_GALLERY_SETS = 8
+EXPAND_MEDIA_TIMEOUT = 60.0
 
 
 async def _expand_media_sources(conn, items: list[dict]) -> tuple[list[dict], int]:
     """Cambia un conjunto de la galería por sus URLs públicas completas (fotos o vídeo).
 
-    Devuelve (elementos, conjuntos que no se pudieron resolver).
+    Devuelve (elementos, conjuntos que fallaron de verdad al resolverse). Los conjuntos que
+    se dejan sin expandir por el tope MAX_GALLERY_SETS o porque la plataforma devuelve una
+    lista vacía no cuentan como fallo pendiente (antes bloqueaban el perfil para siempre).
     """
     resolver = getattr(conn, "photo_video_links", None)
     out: list[dict] = []
@@ -992,20 +1194,24 @@ async def _expand_media_sources(conn, items: list[dict]) -> tuple[list[dict], in
             continue
         set_id = item.get("set_id")
         links: list[str] = []
-        if set_id and callable(resolver) and resolved < 8:
+        if set_id and callable(resolver) and resolved < MAX_GALLERY_SETS:
             resolved += 1
+            ok = False
             for attempt in range(2):
                 try:
                     links = await resolver(set_id)
+                    ok = True
                     break
-                except Exception as exc:
+                except RateLimited:
+                    raise
+                except Exception:
                     links = []
-                    if attempt == 0 and "429" in str(exc):
-                        await asyncio.sleep(20)
+                    if attempt == 0:
+                        await asyncio.sleep(1.0)
+            if not ok:
+                failed += 1
         if not links:
             out.append(item)
-            if set_id:
-                failed += 1
             continue
         cover = _http_url(item.get("url"))
         for i, link in enumerate(links[:30]):
@@ -1022,7 +1228,8 @@ async def _expand_media_sources(conn, items: list[dict]) -> tuple[list[dict], in
 
 
 async def _store_media(conn, platform: str, user: str, raw_items: list[dict], *,
-                       origin: str, limit_per_kind: tuple[int, int]) -> list[dict]:
+                       origin: str, limit_per_kind: tuple[int, int],
+                       out_failed: list[str] | None = None) -> list[dict]:
     """Descarga miniaturas/fotos públicas a la caché local y devuelve su manifiesto."""
     if not raw_items:
         return []
@@ -1074,6 +1281,8 @@ async def _store_media(conn, platform: str, user: str, raw_items: list[dict], *,
                 if not ok and item.get("fallback"):
                     ok = await _download_media(conn, item["fallback"], dest, item.get("referer", ""))
                 if not ok:
+                    if out_failed is not None:
+                        out_failed.append(str(item["id"]))
                     return None
         out = {
             "id": item["id"], "kind": item["kind"], "title": item["title"],
@@ -1087,6 +1296,8 @@ async def _store_media(conn, platform: str, user: str, raw_items: list[dict], *,
                     have = await _download_video(conn, item["video_url"], vdest, item.get("referer", ""))
             if have:
                 out["video"] = True
+            elif out_failed is not None:
+                out_failed.append(f"{item['id']}:video")
         return out
 
     results = await asyncio.gather(*(one(item) for item in selected))
@@ -1171,9 +1382,8 @@ async def _get_profile(connectors: dict, platform: str, user: str, refresh: bool
     conn = connectors.get(platform)
     if conn is None:
         return {**_without_online(old), "cached": True, "stale": True} if old else {"ok": False, "msg": "El motor aún está arrancando."}
-    lock = _locks.setdefault(_key(platform, user), asyncio.Lock())
     started = time.time()
-    async with lock:
+    async with _profile_lock(_key(platform, user)):
         again = cached(platform, user)
         # Solo se reutiliza si otra petición en paralelo acaba de escribir la caché mientras esperábamos
         # (con «Actualizar» se fuerza una descarga nueva aunque la caché tenga segundos).
@@ -1189,37 +1399,57 @@ async def _get_profile(connectors: dict, platform: str, user: str, refresh: bool
             return ({**_without_online(old), "cached": True, "stale": True, "msg": prof.get("msg")}
                     if old else prof)
         raw_platform_media = prof.pop("_media_sources", []) or []
-        raw_platform_media, failed_sets = await _expand_media_sources(conn, raw_platform_media)
+        try:
+            raw_platform_media, failed_sets = await asyncio.wait_for(
+                _expand_media_sources(conn, raw_platform_media),
+                timeout=EXPAND_MEDIA_TIMEOUT,
+            )
+        except RateLimited:
+            msg = "La plataforma está limitando las peticiones; se reintentará más tarde."
+            return ({**_without_online(old), "cached": True, "stale": True, "msg": msg}
+                    if old else {"ok": False, "msg": msg})
+        except asyncio.TimeoutError:
+            msg = "La galería pública tardó demasiado en responder; se reintentará más tarde."
+            return ({**_without_online(old), "cached": True, "stale": True, "msg": msg}
+                    if old else {"ok": False, "msg": msg})
         has_video = any(isinstance(m, dict) and m.get("video_url") for m in raw_platform_media)
+        failed_media: list[str] = []
+        store_failed = False
         try:
             media = await asyncio.wait_for(
-                _store_media(conn, platform, user, raw_platform_media, origin="platform", limit_per_kind=(30, 4)),
+                _store_media(conn, platform, user, raw_platform_media, origin="platform",
+                             limit_per_kind=(30, 4), out_failed=failed_media),
                 timeout=300 if has_video else 25,
             )
         except Exception:
             media = []
+            store_failed = True
         prof["media"] = media
-        prof["media_pending"] = bool(failed_sets)
+        prof["media_failed"] = sorted(set(failed_media))
+        prof["media_pending"] = bool(failed_sets or failed_media or store_failed)
         prof["schema"] = PROFILE_SCHEMA
         prof["fetched_at"] = time.time()
-        CACHE_DIR.mkdir(exist_ok=True)
+        await asyncio.to_thread(CACHE_DIR.mkdir, parents=True, exist_ok=True)
         jp, ip = _paths(platform, user)
         if prof.get("avatar_url"):
             await _download_avatar(conn, prof["avatar_url"], ip)
-        if not avatar_file(platform, user):
+        if await asyncio.to_thread(avatar_file, platform, user) is None:
             # Sin foto en esta plataforma: se usa la de otra donde la sigas con el mismo nombre
-            other = _other_avatar(platform, user)
+            other = await asyncio.to_thread(_other_avatar, platform, user)
             if other:
                 other_platform, other_file = other
                 try:
-                    shutil.copyfile(other_file, ip)
+                    await asyncio.to_thread(shutil.copyfile, other_file, ip)
                     prof["avatar_from"] = other_platform
                 except OSError:
                     pass
-        _cleanup_media(platform, user, {m["id"] for m in media if isinstance(m, dict) and m.get("id")})
+        await asyncio.to_thread(
+            _cleanup_media, platform, user,
+            {m["id"] for m in media if isinstance(m, dict) and m.get("id")})
         tmp = jp.with_suffix(".jsonpart")
-        tmp.write_text(json.dumps(prof, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(jp)
+        data = json.dumps(prof, ensure_ascii=False).encode("utf-8")
+        await _write_atomic_async(jp, data, tmp)
+        _invalidate_profile_cache(jp)
         return {**prof, "cached": False}
 
 

@@ -1,3 +1,4 @@
+import scripts.release_checksums as release_checksums
 from scripts.release_checksums import checksum_lines, is_checksum_asset
 
 
@@ -38,3 +39,18 @@ def test_checksum_lines_use_api_digests_sorted_by_name():
         f"{'a' * 64}  StreamRecorder-0.14.7-macos-arm64.zip",
         f"{'b' * 64}  StreamRecorder_0.14.7_x64-setup.exe",
     ]
+
+
+def test_get_release_falls_back_to_the_release_list_for_drafts(monkeypatch):
+    calls = []
+
+    def fake_request(url, token, method="GET", data=None, headers=None):
+        calls.append(url)
+        if "/releases/tags/" in url:
+            raise RuntimeError("GitHub API HTTP 404 for GET tags")
+        return b'[{"id": 9, "tag_name": "1.2.3-beta.1", "draft": true, "assets": []}]'
+
+    monkeypatch.setattr(release_checksums, "_request", fake_request)
+    release = release_checksums._get_release("owner/repo", "1.2.3-beta.1", "token")
+    assert release["id"] == 9
+    assert any("/releases?per_page=100&page=1" in url for url in calls)

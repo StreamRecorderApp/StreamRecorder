@@ -7,6 +7,7 @@ export type Model = {
   paused: boolean; notify: boolean; focus: boolean; priority: number; reason: string | null; thumb: string | null;
   auto_tags?: string[];
   settings?: Record<string, string | boolean>;
+  viewers?: number | null;
 };
 export type RenderItem = {
   name: string; pct: number | null; label: string; elapsed_str: string; duration_str: string; is_working: boolean;
@@ -20,7 +21,7 @@ export type PendingMergeItem = {
 };
 export type Disk = { drive: string; label: string; free_gb: number | null; level: "ok" | "warn" | "low" };
 export type EngineState = {
-  recording: { enabled: boolean; active_count: number; total_models: number; disk_warning: string | null; focus: string[]; limit: number; waiting: number };
+  recording: { enabled: boolean; paused_until?: number | null; schedule_paused?: string | null; active_count: number; total_models: number; disk_warning: string | null; focus: string[]; limit: number; waiting: number };
   active: ActiveRec[];
   models: Model[];
   render: {
@@ -30,6 +31,7 @@ export type EngineState = {
   };
   disks: Disk[];
   log_errors: number;
+  viewers_exact?: boolean;
 };
 export type ModelStats = {
   key: string; user: string; platform: string; count: number; bytes: number; size: string;

@@ -1,14 +1,19 @@
-"""Lista de modelos en models.yaml: el único sitio donde se guardan.
+"""Lista de modelos en una base SQLite (`models.db`), indexada por clave.
 
-Cada modelo tiene plataforma, usuario y sus ajustes (vigilado, aviso, prioridad,
-etiquetas y notas). Se puede editar a mano mientras el programa corre: el motor
-recarga el archivo cuando cambia. Al escribir se citan los valores que YAML
-podría confundir con booleanos o números (un usuario llamado "no", por ejemplo).
+Cada modelo guarda plataforma, usuario y sus ajustes (vigilado, aviso, prioridad,
+etiquetas y notas). Las escrituras tocan solo la fila del modelo cambiado, así que
+la lista puede crecer a miles de entradas sin reescribir ni reinterpretar un archivo
+YAML completo en cada cambio.
+
+Se mantiene compatibilidad con el antiguo `models.yaml`: si se encuentra al abrir la
+base, se importa una sola vez y se guarda como `models.yaml.migrated`. La exportación
+e importación siguen usando el mismo formato YAML/JSON de siempre.
 """
 from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,11 +31,11 @@ PRIORITY_VALUES = {
     "low": 0,
     "high": 2,
 }
-DEFAULT_PATH = Path("models.yaml")
+DEFAULT_PATH = Path("models.db")
 
 # Ajustes que se pueden pisar por modelo (el resto son globales).
 OVERRIDABLE = ("recording_quality", "render_mode", "video_codec", "watermark_text",
-               "folder_per_model", "filename_template")
+               "folder_per_model", "filename_template", "download_posts")
 
 
 def clean_settings(raw) -> dict:
@@ -42,7 +47,7 @@ def clean_settings(raw) -> dict:
         if key not in raw or raw[key] is None:
             continue
         val = raw[key]
-        if key == "folder_per_model":
+        if key in ("folder_per_model", "download_posts"):
             if isinstance(val, bool):
                 out[key] = val
             else:
@@ -107,39 +112,215 @@ class Model:
             data["settings"] = dict(self.settings)
         return data
 
+    def copy(self) -> "Model":
+        return Model(
+            platform=self.platform,
+            username=self.username,
+            enabled=self.enabled,
+            notify=self.notify,
+            priority=self.priority,
+            tags=list(self.tags),
+            notes=self.notes,
+            settings=dict(self.settings),
+        )
+
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS models (
+    key TEXT PRIMARY KEY,
+    platform TEXT NOT NULL,
+    username TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    notify INTEGER NOT NULL DEFAULT 0,
+    priority INTEGER NOT NULL DEFAULT 1,
+    tags TEXT NOT NULL DEFAULT '[]',
+    notes TEXT NOT NULL DEFAULT '',
+    settings TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
+
+_COLUMNS = "platform, username, enabled, notify, priority, tags, notes, settings"
+_INSERT = f"INSERT INTO models (key, {_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+_UPDATE = ("UPDATE models SET platform=?, username=?, enabled=?, notify=?, priority=?, "
+           "tags=?, notes=?, settings=? WHERE key=?")
+
 
 class ModelsStore:
     def __init__(self, path: Path | str = DEFAULT_PATH):
-        self.path = Path(path)
+        raw = Path(path)
+        legacy: Path | None = None
+        if raw.suffix.lower() in (".yaml", ".yml"):
+            legacy = raw
+            db_path = raw.with_suffix(".db")
+        else:
+            db_path = raw
+            if raw.suffix.lower() in (".db", ".sqlite", ".sqlite3") and not db_path.exists():
+                candidate = raw.with_suffix(".yaml")
+                if candidate.exists():
+                    legacy = candidate
+        if legacy is not None and not legacy.exists():
+            legacy = None
+        self.path = db_path
+        self.legacy_before = legacy
         self._lock = threading.RLock()
         self._models: list[Model] = []
-        self._mtime: int | None = None
-        self.reload()
+        self._by_key: dict[str, Model] = {}
+        self._data_version = 0
+        self._revision = 0
+        self._closed = False
+
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(str(db_path), check_same_thread=False, timeout=10.0)
+        try:
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA synchronous=NORMAL")
+            self._conn.execute("PRAGMA busy_timeout=5000")
+            self._conn.executescript(_SCHEMA)
+            self._conn.commit()
+            if (legacy is not None and self._get_meta("seeded") != "1"
+                    and self._model_count() == 0):
+                self._import_legacy_yaml(legacy)
+            self.reload()
+            self._data_version = self._current_data_version()
+        except Exception:
+            self._conn.close()
+            raise
+
+    # ---------------------------------------------------------------- internos
+    def _current_data_version(self) -> int:
+        try:
+            row = self._conn.execute("PRAGMA data_version").fetchone()
+            return int(row[0]) if row else 0
+        except sqlite3.Error:
+            return 0
+
+    def _model_count(self) -> int:
+        try:
+            row = self._conn.execute("SELECT COUNT(*) FROM models").fetchone()
+            return int(row[0]) if row else 0
+        except sqlite3.Error:
+            return 0
+
+    def _get_meta(self, key: str) -> str | None:
+        row = self._conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return str(row[0]) if row else None
+
+    def _mark_seeded(self) -> None:
+        self._conn.execute(
+            "INSERT INTO meta (key, value) VALUES ('seeded', '1') "
+            "ON CONFLICT(key) DO UPDATE SET value='1'"
+        )
+
+    @staticmethod
+    def _row_values(model: Model) -> tuple:
+        return (
+            model.key,
+            model.platform,
+            model.username,
+            int(bool(model.enabled)),
+            int(bool(model.notify)),
+            int(model.priority),
+            json.dumps(list(model.tags), ensure_ascii=False),
+            model.notes,
+            json.dumps(dict(model.settings), ensure_ascii=False),
+        )
+
+    @staticmethod
+    def _row_to_model(row: tuple) -> Model | None:
+        platform = str(row[0] or "").strip()
+        username = str(row[1] or "").strip()
+        if not platform or not username:
+            return None
+        if not valid_platform(platform) or not valid_username(username):
+            return None
+        try:
+            tags_raw = json.loads(row[5] or "[]")
+            tags = [str(tag) for tag in tags_raw] if isinstance(tags_raw, list) else []
+        except (TypeError, ValueError):
+            tags = []
+        try:
+            settings_raw = json.loads(row[7] or "{}")
+            settings = clean_settings(settings_raw)
+        except (TypeError, ValueError):
+            settings = {}
+        try:
+            priority = max(0, min(2, int(row[4])))
+        except (TypeError, ValueError):
+            priority = 1
+        return Model(
+            platform=platform,
+            username=username,
+            enabled=bool(row[2]),
+            notify=bool(row[3]),
+            priority=priority,
+            tags=tags,
+            notes=str(row[6] or ""),
+            settings=settings,
+        )
+
+    def _import_legacy_yaml(self, legacy: Path) -> bool:
+        """Pasa una sola vez el antiguo models.yaml a SQLite y lo deja como .migrated."""
+        try:
+            data = yaml.safe_load(legacy.read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError):
+            return False
+        models = self._parse(data)
+        try:
+            with self._conn:
+                self._conn.executemany(_INSERT, [self._row_values(m) for m in models])
+                self._mark_seeded()
+        except sqlite3.Error:
+            return False
+        try:
+            backup = legacy.with_name(legacy.name + ".migrated")
+            os.replace(legacy, backup)
+        except OSError:
+            pass
+        self.legacy_before = None
+        return True
+
+    def _replace_all_rows(self, models: list[Model]) -> None:
+        with self._conn:
+            self._conn.execute("DELETE FROM models")
+            if models:
+                self._conn.executemany(_INSERT, [self._row_values(m) for m in models])
+            self._mark_seeded()
+        self._models = list(models)
+        self._by_key = {m.key: m for m in self._models}
+        self._revision += 1
 
     # ---------------------------------------------------------------- lectura
     def reload(self) -> None:
         with self._lock:
             try:
-                self._mtime = self.path.stat().st_mtime_ns
-            except OSError:
-                self._mtime = None
-            if not self.path.exists():
-                self._models = []
+                rows = self._conn.execute(
+                    f"SELECT {_COLUMNS} FROM models ORDER BY rowid"
+                ).fetchall()
+            except sqlite3.Error:
                 return
-            try:
-                data = yaml.safe_load(self.path.read_text(encoding="utf-8")) or {}
-            except (OSError, yaml.YAMLError):
-                return  # un archivo a medio editar no borra la lista en memoria
-            self._models = self._parse(data)
+            out: list[Model] = []
+            by_key: dict[str, Model] = {}
+            for row in rows:
+                model = self._row_to_model(row)
+                if model is None or model.key in by_key:
+                    continue
+                out.append(model)
+                by_key[model.key] = model
+            self._models = out
+            self._by_key = by_key
+            self._data_version = self._current_data_version()
+            self._revision += 1
 
     def reload_if_changed(self) -> None:
-        """Recarga si alguien editó el archivo a mano (el motor lo llama en cada vuelta)."""
-        try:
-            mtime = self.path.stat().st_mtime_ns
-        except OSError:
-            mtime = None
-        if mtime != self._mtime:
-            self.reload()
+        """Recarga si otra conexión/proceso modificó la base (o si el archivo cambió)."""
+        with self._lock:
+            version = self._current_data_version()
+            if version != self._data_version:
+                self.reload()
 
     @staticmethod
     def _parse(data) -> list[Model]:
@@ -181,20 +362,25 @@ class ModelsStore:
 
     # ---------------------------------------------------------------- escritura
     def save(self) -> None:
+        """Vuelca toda la lista actual a la base (para migraciones/importaciones)."""
         with self._lock:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            text = tr(HEADER) + yaml.safe_dump(
-                {"models": [m.to_yaml() for m in self._models]},
-                sort_keys=False,
-                allow_unicode=True,
-                default_flow_style=False,
-            )
-            tmp = self.path.with_name(self.path.name + ".tmp")
-            tmp.write_text(text, encoding="utf-8")
-            os.replace(tmp, self.path)
-            self._mtime = self.path.stat().st_mtime_ns
+            self._replace_all_rows(list(self._models))
+
+    def close(self) -> None:
+        with self._lock:
+            if not self._closed:
+                self._closed = True
+                try:
+                    self._conn.close()
+                except sqlite3.Error:
+                    pass
 
     # ---------------------------------------------------------------- consulta
+    @property
+    def revision(self) -> int:
+        """Cambia con cualquier alta, baja o modificación de la lista (caché del sondeo)."""
+        return self._revision
+
     def all(self) -> list[Model]:
         return list(self._models)
 
@@ -202,8 +388,7 @@ class ModelsStore:
         return [m for m in self._models if m.enabled]
 
     def find(self, platform: str, username: str) -> Model | None:
-        key = model_key(platform, username)
-        return next((m for m in self._models if m.key == key), None)
+        return self._by_key.get(model_key(platform, username))
 
     def has(self, platform: str, username: str) -> bool:
         return self.find(platform, username) is not None
@@ -211,6 +396,9 @@ class ModelsStore:
     def get(self, key: str) -> Model | None:
         platform, username = split_key(key)
         return self.find(platform, username)
+
+    def count(self) -> int:
+        return len(self._models)
 
     # ---------------------------------------------------------------- cambios
     def add(self, platform: str, username: str) -> Model:
@@ -221,19 +409,27 @@ class ModelsStore:
             existing = self.find(platform, username)
             if existing is not None:
                 return existing
-            model = Model(platform=platform.strip(), username=username.strip())
+            model = Model(platform=platform, username=username)
+            with self._conn:
+                self._conn.execute(_INSERT, self._row_values(model))
+                self._mark_seeded()
             self._models.append(model)
-            self.save()
+            self._by_key[model.key] = model
+            self._revision += 1
             return model
 
     def remove(self, platform: str, username: str) -> bool:
         with self._lock:
             key = model_key(platform, username)
-            kept = [m for m in self._models if m.key != key]
-            if len(kept) == len(self._models):
+            model = self._by_key.get(key)
+            if model is None:
                 return False
-            self._models = kept
-            self.save()
+            with self._conn:
+                self._conn.execute("DELETE FROM models WHERE key=?", (key,))
+                self._mark_seeded()
+            self._models = [m for m in self._models if m is not model]
+            self._by_key.pop(key, None)
+            self._revision += 1
             return True
 
     def export_yaml(self) -> str:
@@ -253,16 +449,23 @@ class ModelsStore:
         incoming = self._parse(data)
         added = skipped = 0
         with self._lock:
-            have = {m.key for m in self._models}
+            nuevos: list[Model] = []
+            new_keys: set[str] = set()
             for m in incoming:
-                if m.key in have:
+                if m.key in self._by_key or m.key in new_keys:
                     skipped += 1
                     continue
-                self._models.append(m)
-                have.add(m.key)
+                nuevos.append(m)
+                new_keys.add(m.key)
                 added += 1
-            if added:
-                self.save()
+            if nuevos:
+                with self._conn:
+                    self._conn.executemany(_INSERT, [self._row_values(m) for m in nuevos])
+                    self._mark_seeded()
+                for m in nuevos:
+                    self._models.append(m)
+                    self._by_key[m.key] = m
+                self._revision += 1
         return added, skipped
 
     def _change(self, key: str, change) -> Model | None:
@@ -270,9 +473,20 @@ class ModelsStore:
             model = self.get(key)
             if model is None:
                 return None
-            change(model)
-            self.save()
-            return model
+            candidate = model.copy()
+            change(candidate)
+            values = self._row_values(candidate)
+            try:
+                with self._conn:
+                    self._conn.execute(_UPDATE, (*values[1:], candidate.key))
+                    self._mark_seeded()
+            except sqlite3.Error:
+                raise
+            idx = next(i for i, m in enumerate(self._models) if m is model)
+            self._models[idx] = candidate
+            self._by_key[candidate.key] = candidate
+            self._revision += 1
+            return candidate
 
     def is_enabled(self, key: str) -> bool:
         model = self.get(key)
@@ -316,57 +530,57 @@ class ModelsStore:
     # ---------------------------------------------------------------- migración
     def migrate(self, parse_url, urls_path: Path, app_state_path: Path,
                 config_models: list[dict] | None = None) -> bool:
-        """Crea models.yaml a partir de urls.txt, config.yaml y app_state.json, una sola vez.
+        """Crea la lista a partir de urls.txt, config.yaml y app_state.json, una sola vez.
 
         `parse_url` convierte una línea de urls.txt en (plataforma, usuario). Deja
         urls.txt como urls.txt.bak para no perder nada.
         """
-        if self.path.exists():
-            return False
-        entries: dict[str, Model] = {}
+        with self._lock:
+            if self._get_meta("seeded") == "1" or self._models or self._model_count():
+                return False
+            entries: dict[str, Model] = {}
 
-        def add(platform: str, username: str) -> None:
-            platform, username = str(platform or "").strip(), str(username or "").strip()
-            if platform and username:
-                entries.setdefault(model_key(platform, username), Model(platform, username))
+            def add(platform: str, username: str) -> None:
+                platform, username = str(platform or "").strip(), str(username or "").strip()
+                if platform and username:
+                    entries.setdefault(model_key(platform, username), Model(platform, username))
 
-        if urls_path.exists():
-            for line in urls_path.read_text(encoding="utf-8").splitlines():
-                parsed = parse_url(line)
-                if parsed:
-                    add(parsed[0], parsed[1])
-        for item in config_models or []:
-            if isinstance(item, dict):
-                add(str(item.get("platform") or ""), str(item.get("username") or ""))
+            if urls_path.exists():
+                for line in urls_path.read_text(encoding="utf-8").splitlines():
+                    parsed = parse_url(line)
+                    if parsed:
+                        add(parsed[0], parsed[1])
+            for item in config_models or []:
+                if isinstance(item, dict):
+                    add(str(item.get("platform") or ""), str(item.get("username") or ""))
 
-        state: dict = {}
-        if app_state_path.exists():
-            try:
-                state = json.loads(app_state_path.read_text(encoding="utf-8")) or {}
-            except ValueError:
-                state = {}
-        for key in state.get("paused_models") or []:
-            if key in entries:
-                entries[key].enabled = False
-        for key in state.get("notify_models") or []:
-            if key in entries:
-                entries[key].notify = True
-        for key, value in (state.get("priority") or {}).items():
-            if key in entries:
+            state: dict = {}
+            if app_state_path.exists():
                 try:
-                    entries[key].priority = max(0, min(2, int(value)))
-                except (TypeError, ValueError):
-                    pass
+                    state = json.loads(app_state_path.read_text(encoding="utf-8")) or {}
+                except ValueError:
+                    state = {}
+            for key in state.get("paused_models") or []:
+                if key in entries:
+                    entries[key].enabled = False
+            for key in state.get("notify_models") or []:
+                if key in entries:
+                    entries[key].notify = True
+            for key, value in (state.get("priority") or {}).items():
+                if key in entries:
+                    try:
+                        entries[key].priority = max(0, min(2, int(value)))
+                    except (TypeError, ValueError):
+                        pass
 
-        self._models = list(entries.values())
-        self.save()
-        if urls_path.exists():
-            backup = urls_path.with_name(urls_path.name + ".bak")
-            try:
-                os.replace(urls_path, backup)
-            except OSError:
-                pass
-        return True
+            self._replace_all_rows(list(entries.values()))
+            if urls_path.exists():
+                backup = urls_path.with_name(urls_path.name + ".bak")
+                try:
+                    os.replace(urls_path, backup)
+                except OSError:
+                    pass
+            return True
 
 
 _store: ModelsStore | None = None

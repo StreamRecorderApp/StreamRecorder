@@ -21,6 +21,9 @@
     if (app.palette) {
       q = ""; sel = 0; vids = [];
       tick().then(() => input?.focus());
+    } else if (timer) {
+      clearTimeout(timer);
+      timer = null;
     }
   });
 
@@ -68,12 +71,17 @@
     const cmds: Entry[] = [];
     if (e) {
       cmds.push(e.recording.enabled
-        ? { group: t("palette.commands"), icon: "stop", label: t("palette.stopWatching"), run: async () => report(await post("/api/recording", { action: "stop" })) }
-        : { group: t("palette.commands"), icon: "rec", label: t("palette.startWatching"), run: async () => report(await post("/api/recording", { action: "start" })) });
-      if (e.recording.focus?.length) cmds.push({ group: t("palette.commands"), icon: "target", label: t("palette.exitFocus"), run: async () => report(await post("/api/model", { action: "focus_clear" })) });
+        ? { group: t("palette.commands"), icon: "stop", label: t("palette.stopWatching"), run: async () => report(await post("/api/recording", { action: "stop" }).catch(() => ({ ok: false, msg: t("common.engineDown") }))) }
+        : { group: t("palette.commands"), icon: "rec", label: t("palette.startWatching"), run: async () => report(await post("/api/recording", { action: "start" }).catch(() => ({ ok: false, msg: t("common.engineDown") }))) });
+      if (e.recording.enabled) {
+        cmds.push(e.recording.paused_until
+          ? { group: t("palette.commands"), icon: "play", label: t("palette.resumeWatching"), run: async () => report(await post("/api/recording", { action: "resume" }).catch(() => ({ ok: false, msg: t("common.engineDown") }))) }
+          : { group: t("palette.commands"), icon: "pause", label: t("palette.pauseWatching"), run: async () => report(await post("/api/recording", { action: "pause", minutes: 30 }).catch(() => ({ ok: false, msg: t("common.engineDown") }))) });
+      }
+      if (e.recording.focus?.length) cmds.push({ group: t("palette.commands"), icon: "target", label: t("palette.exitFocus"), run: async () => report(await post("/api/model", { action: "focus_clear" }).catch(() => ({ ok: false, msg: t("common.engineDown") }))) });
     }
     cmds.push({ group: t("palette.commands"), icon: "plus", label: t("palette.addModel"), run: () => { app.addRequest = true; go("live"); } });
-    cmds.push({ group: t("palette.commands"), icon: "refresh", label: t("palette.recoverTemp"), run: async () => report(await post("/api/recover-temp")) });
+    cmds.push({ group: t("palette.commands"), icon: "refresh", label: t("palette.recoverTemp"), run: async () => report(await post("/api/recover-temp").catch(() => ({ ok: false, msg: t("common.engineDown") }))) });
     out.push(...cmds.filter((c) => has(c.label)));
     out.push(...sections.filter((x) => has(x.label)).map((x) => ({ group: t("palette.goTo"), icon: x.icon, label: x.label, run: () => go(x.id) })));
     return out;
@@ -108,8 +116,9 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    if (!app.palette) return;
+    if (!app.palette || e.isComposing) return;
     if (e.key === "Escape") { e.preventDefault(); close(); }
+    else if (e.ctrlKey || e.metaKey || e.altKey) return;
     else if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(entries.length - 1, sel + 1); }
     else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(0, sel - 1); }
     else if (e.key === "Enter") { e.preventDefault(); run(sel); }

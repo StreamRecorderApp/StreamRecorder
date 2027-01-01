@@ -23,6 +23,93 @@ def _platform() -> BasePlatform:
     return _Fake()
 
 
+def test_master_404_se_marca_como_master_not_found(tmp_path):
+    import asyncio
+    from platforms.base import BasePlatform
+
+    class Plat(BasePlatform):
+        def __init__(self):
+            self.headers = {}
+            self.settings = {"grace_period_seconds": 0.1, "segment_poll_seconds": 0.01}
+            self.media_urls = {}
+            self.media_variants = {}
+            self.media_secrets = {}
+            self.record_outcomes = {}
+            self.last_resolve_ok = True
+            self.last_master_variants = []
+
+        async def get_stream_url(self, username):
+            return None
+
+        async def _media_fetch(self, url, headers=None, timeout=20):
+            return 404, "text/plain", b""
+
+    plat = Plat()
+    session = tmp_path / "Modelo-Stripchat-2026-12-29T00_14_59+01_00"
+    asyncio.run(plat.record_stream("https://edge.example/master.m3u8", session))
+
+    assert plat.record_outcomes[session.name] == "master_not_found"
+    assert plat.media_variants == {}
+
+
+def test_master_404_no_escribe_error_ruidoso(tmp_path, capsys):
+    import asyncio
+    from platforms.base import BasePlatform
+
+    class Plat(BasePlatform):
+        def __init__(self):
+            self.headers = {}
+            self.settings = {"grace_period_seconds": 0.1, "segment_poll_seconds": 0.01}
+            self.media_urls = {}
+            self.media_variants = {}
+            self.media_secrets = {}
+            self.record_outcomes = {}
+            self.last_resolve_ok = True
+            self.last_master_variants = []
+
+        async def get_stream_url(self, username):
+            return None
+
+        async def _media_fetch(self, url, headers=None, timeout=20):
+            return 404, "text/plain", b""
+
+    plat = Plat()
+    session = tmp_path / "Modelo-Stripchat-2026-12-31T18_54_00+01_00"
+    asyncio.run(plat.record_stream("https://edge.example/master.m3u8", session))
+    out = capsys.readouterr().out
+    assert plat.record_outcomes[session.name] == "master_not_found"
+    assert "Error HTTP 404 al solicitar master playlist" not in out
+    assert "[!]" not in out
+
+
+def test_master_403_sigue_siendo_link_expired(tmp_path):
+    import asyncio
+    from platforms.base import BasePlatform
+
+    class Plat(BasePlatform):
+        def __init__(self):
+            self.headers = {}
+            self.settings = {"grace_period_seconds": 0.1, "segment_poll_seconds": 0.01}
+            self.media_urls = {}
+            self.media_variants = {}
+            self.media_secrets = {}
+            self.record_outcomes = {}
+            self.last_resolve_ok = True
+            self.last_master_variants = []
+
+        async def get_stream_url(self, username):
+            return None
+
+        async def _media_fetch(self, url, headers=None, timeout=20):
+            return 403, "text/plain", b""
+
+    plat = Plat()
+    session = tmp_path / "Modelo-Chaturbate-2026-12-29T00_14_59+01_00"
+    asyncio.run(plat.record_stream("https://edge.example/master.m3u8", session))
+
+    assert plat.record_outcomes[session.name] == "link_expired"
+
+
 def test_variants_sorted_and_resolved():
     variants, audio = _platform()._parse_stream_variants("https://cdn.example/master.m3u8", MASTER)
     assert [v["height"] for v in variants] == [720, 720, 360]
@@ -117,6 +204,11 @@ def test_lista_que_no_responde_se_abandona_pronto(tmp_path):
         def __init__(self) -> None:
             self.session = _Session(403)
             self.headers = {}
+            self.calls = 0
+
+        async def _media_fetch(self, url: str, headers=None, timeout=20):
+            self.calls += 1
+            return 403, "text/plain", b""
 
         async def get_stream_url(self, username: str) -> str | None:
             return None
@@ -125,4 +217,143 @@ def test_lista_que_no_responde_se_abandona_pronto(tmp_path):
     got = asyncio.run(plat._poll_playlist("https://cdn.example/x.m3u8", tmp_path,
                                          grace_period=40, poll_interval=0.01))
     assert got == 0
-    assert plat.session.calls == 5  # no espera los 40 s de gracia
+    assert plat.calls == 2  # un 403 de enlace caducado se corta aún antes
+
+
+def _mouflon_token(token: str, secret: str) -> str:
+    import base64
+    import hashlib
+    key = hashlib.sha256(secret.encode("utf-8")).digest()
+    raw = bytes(b ^ key[i % len(key)] for i, b in enumerate(token.encode("utf-8")))
+    return base64.b64encode(raw).decode("ascii")[::-1]
+
+
+def test_mouflon_conserva_query_y_fragmento():
+    secret = "secreto"
+    obf = _mouflon_token("tokenplano", secret)
+    url = f"https://cdn.example/seg_{obf}_123_part2.mp4?token=abc&exp=9#frag"
+    out = BasePlatform._decrypt_mouflon_v2_url(url, secret)
+    assert out == "https://cdn.example/seg_tokenplano_123_part2.mp4?token=abc&exp=9#frag"
+    assert BasePlatform._decrypt_mouflon_v2_url(
+        "https://cdn.example/no-coincide.mp4?token=abc", secret) == (
+        "https://cdn.example/no-coincide.mp4?token=abc")
+
+
+def test_live_rewrite_mouflon_conserva_token_en_segmento():
+    plat = _platform()
+    secret = "secreto"
+    plat._mouflon_secret = secret
+    obf = _mouflon_token("real", secret)
+    text = ("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\n"
+            f"#EXT-X-MOUFLON:URI:https://cdn.example/seg_{obf}_7.mp4?tok=zz\n"
+            "media.mp4\n")
+    out = plat.live_rewrite(text, "https://cdn.example/live.m3u8")
+    assert out is not None
+    assert "https://cdn.example/seg_real_7.mp4?tok=zz" in out
+
+
+def test_record_stream_usa_el_audio_de_la_variante_que_funciona(tmp_path):
+    import asyncio
+    import platforms.base as base_module
+    from platforms.base import BasePlatform
+
+    calls = []
+
+    class Plat(BasePlatform):
+        def __init__(self):
+            self.headers = {}
+            self.settings = {"grace_period_seconds": 0.1, "segment_poll_seconds": 0.01}
+            self.media_urls = {}
+            self.media_variants = {}
+            self.media_secrets = {}
+            self.record_outcomes = {}
+            self.last_resolve_ok = True
+            self.last_master_variants = []
+
+        async def get_stream_url(self, username):
+            return None
+
+        async def _resolve_playlists(self, stream_url, **kwargs):
+            variants = [
+                {"url": "https://cdn/bad", "audio_url": "https://cdn/audio-bad",
+                 "width": 1280, "height": 720, "bandwidth": 1},
+                {"url": "https://cdn/good", "audio_url": "https://cdn/audio-good",
+                 "width": 640, "height": 360, "bandwidth": 1},
+            ]
+            return base_module.PlaylistResolution(
+                "https://cdn/bad", "https://cdn/audio-bad", variants, True)
+
+        async def _poll_playlist(self, playlist_url, target_dir, **kwargs):
+            calls.append(playlist_url)
+            target_dir.mkdir(parents=True, exist_ok=True)
+            if playlist_url == "https://cdn/audio-bad":
+                (target_dir / "bad.mp4").write_bytes(b"bad")
+                await asyncio.sleep(5)
+                return 1
+            if playlist_url == "https://cdn/bad":
+                await asyncio.sleep(0.02)
+                return 0
+            if playlist_url == "https://cdn/good":
+                (target_dir / "good.mp4").write_bytes(b"g")
+                return 2
+            if playlist_url == "https://cdn/audio-good":
+                (target_dir / "agood.mp4").write_bytes(b"a")
+                return 2
+            return 0
+
+    plat = Plat()
+    session = tmp_path / "Modelo-Chaturbate-2026-12-28T21_00_00+01_00"
+    asyncio.run(plat.record_stream("https://stream.example", session))
+    assert (session / "video" / "good.mp4").exists()
+    assert (session / "audio" / "agood.mp4").exists()
+    assert not (session / "audio" / "bad.mp4").exists()
+    assert plat.media_urls[session.name] == ("https://cdn/good", "https://cdn/audio-good")
+
+
+def test_record_stream_corta_si_falla_el_audio_y_conserva_video(tmp_path):
+    import asyncio
+    import time
+    import platforms.base as base_module
+    from platforms.base import BasePlatform
+
+    started_audio = asyncio.Event()
+
+    class Plat(BasePlatform):
+        def __init__(self):
+            self.headers = {}
+            self.settings = {"grace_period_seconds": 1.0, "segment_poll_seconds": 0.01}
+            self.media_urls = {}
+            self.media_variants = {}
+            self.media_secrets = {}
+            self.record_outcomes = {}
+            self.last_resolve_ok = True
+            self.last_master_variants = []
+
+        async def get_stream_url(self, username):
+            return None
+
+        async def _resolve_playlists(self, stream_url, **kwargs):
+            v = {"url": "https://cdn/v", "audio_url": "https://cdn/a",
+                 "width": 640, "height": 360, "bandwidth": 1}
+            return base_module.PlaylistResolution("https://cdn/v", "https://cdn/a", [v], True)
+
+        async def _poll_playlist(self, playlist_url, target_dir, **kwargs):
+            target_dir.mkdir(parents=True, exist_ok=True)
+            if playlist_url == "https://cdn/a":
+                started_audio.set()
+                return 0
+            (target_dir / "v.mp4").write_bytes(b"v")
+            await asyncio.sleep(5)  # el vídeo seguiría; debe cortarse al fallar el audio
+            return 1
+
+    async def run():
+        plat = Plat()
+        session = tmp_path / "Modelo-Chaturbate-2026-12-28T21_00_00+01_00"
+        t0 = time.monotonic()
+        await plat.record_stream("https://stream.example", session)
+        return time.monotonic() - t0, session, plat
+
+    elapsed, session, plat = asyncio.run(run())
+    assert elapsed < 0.6
+    assert (session / "video" / "v.mp4").exists()
+    assert plat.media_urls[session.name] == ("https://cdn/v", None)

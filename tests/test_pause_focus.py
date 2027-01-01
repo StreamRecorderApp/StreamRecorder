@@ -89,3 +89,188 @@ def test_focus_new_models_setting(data_dir):
     assert cm.data["settings"]["focus_new_models"] is True
     apply_settings_mapping(cm, {}, manage_autostart=False)
     assert cm.data["settings"]["focus_new_models"] is False
+
+
+def test_record_worker_reintenta_pronto_si_el_enlace_caduco(data_dir):
+    import time
+    from pathlib import Path
+
+    async def scenario():
+        render_queue = asyncio.Queue()
+        mgr = SessionManager(render_queue)
+        cm = ConfigManager(data_dir / "config.yaml")
+        cm.data["paths"]["temp_dir"] = str(data_dir / "temp")
+
+        class FakeConnector:
+            headers = {}
+            media_urls = {}
+            media_variants = {}
+            record_outcomes = {}
+
+            async def record_stream(self, stream_url, session_dir, stop_event=None):
+                self.record_outcomes[Path(session_dir).name] = "link_expired"
+                return session_dir
+
+        connector = FakeConnector()
+        t0 = time.time()
+        await record_worker(
+            connector, {"username": "Modelo", "platform": "Chaturbate"},
+            "http://live", cm, mgr, mgr.record_stop_event,
+        )
+        assert render_queue.empty()
+        backoff = mgr.check_backoff["chaturbate::modelo"]
+        assert t0 + 3.0 <= backoff <= time.time() + 8.0
+        assert connector.record_outcomes == {}
+        assert not any((Path(cm.data["paths"]["temp_dir"])).glob("Modelo-Chaturbate-*"))
+
+    asyncio.run(scenario())
+
+
+def test_record_worker_link_expired_repite_backoff_creciente(data_dir):
+    import time
+    from pathlib import Path
+
+    async def scenario():
+        mgr = SessionManager(asyncio.Queue())
+        cm = ConfigManager(data_dir / "config.yaml")
+        cm.data["paths"]["temp_dir"] = str(data_dir / "temp")
+
+        class FakeConnector:
+            headers = {}
+            media_urls = {}
+            media_variants = {}
+            media_secrets = {}
+            record_outcomes = {}
+
+            async def record_stream(self, stream_url, session_dir, stop_event=None):
+                self.record_outcomes[Path(session_dir).name] = "link_expired"
+                return session_dir
+
+        connector = FakeConnector()
+        key = "stripchat::modelo"
+        expected = [5.0, 30.0, 60.0]
+        for want in expected:
+            t0 = time.time()
+            await record_worker(
+                connector, {"username": "Modelo", "platform": "Stripchat"},
+                "http://live", cm, mgr, mgr.record_stop_event,
+            )
+            delay = mgr.check_backoff[key] - t0
+            assert want - 2.0 <= delay <= want + 5.0
+        assert mgr.master_failures[key] == 3
+
+    asyncio.run(scenario())
+
+
+def test_record_worker_master_404_aplica_backoff_creciente(data_dir):
+    import time
+    from pathlib import Path
+
+    async def scenario():
+        render_queue = asyncio.Queue()
+        mgr = SessionManager(render_queue)
+        cm = ConfigManager(data_dir / "config.yaml")
+        cm.data["paths"]["temp_dir"] = str(data_dir / "temp")
+
+        class FakeConnector:
+            headers = {}
+            media_urls = {}
+            media_variants = {}
+            media_secrets = {}
+            record_outcomes = {}
+
+            async def record_stream(self, stream_url, session_dir, stop_event=None):
+                self.record_outcomes[Path(session_dir).name] = "master_not_found"
+                return session_dir
+
+        connector = FakeConnector()
+        key = "stripchat::modelo"
+        delays = []
+        for expected in (30.0, 60.0):
+            t0 = time.time()
+            await record_worker(
+                connector, {"username": "Modelo", "platform": "Stripchat"},
+                "http://live", cm, mgr, mgr.record_stop_event,
+            )
+            backoff = mgr.check_backoff[key]
+            delays.append(backoff - t0)
+            assert expected - 5.0 <= delays[-1] <= expected + 8.0
+            assert mgr.wake_event.is_set()
+            assert connector.record_outcomes == {}
+            assert not any(Path(cm.data["paths"]["temp_dir"]).glob("Modelo-Stripchat-*"))
+        assert delays[1] > delays[0] + 20.0
+        assert mgr.master_failures[key] == 2
+
+    asyncio.run(scenario())
+
+
+def test_record_worker_descarta_captura_si_aparece_calidad_superior(data_dir):
+    import time
+    from pathlib import Path
+
+    async def scenario():
+        render_queue = asyncio.Queue()
+        mgr = SessionManager(render_queue)
+        cm = ConfigManager(data_dir / "config.yaml")
+        cm.data["paths"]["temp_dir"] = str(data_dir / "temp")
+
+        class FakeConnector:
+            headers = {}
+            media_urls = {}
+            media_variants = {}
+            media_secrets = {}
+            record_outcomes = {}
+
+            async def record_stream(self, stream_url, session_dir, stop_event=None):
+                video = Path(session_dir) / "video"
+                video.mkdir(parents=True, exist_ok=True)
+                (video / "000001.mp4").write_bytes(b"low")
+                self.record_outcomes[Path(session_dir).name] = "variant_upgraded"
+                return session_dir
+
+        connector = FakeConnector()
+        t0 = time.time()
+        await record_worker(
+            connector, {"username": "Modelo", "platform": "Stripchat"},
+            "http://live", cm, mgr, mgr.record_stop_event,
+        )
+        assert render_queue.empty()
+        backoff = mgr.check_backoff["stripchat::modelo"]
+        assert t0 + 0.5 <= backoff <= time.time() + 3.0
+        assert connector.record_outcomes == {}
+        assert mgr.wake_event.is_set()
+        assert not any(Path(cm.data["paths"]["temp_dir"]).glob("Modelo-Stripchat-*"))
+
+    asyncio.run(scenario())
+
+
+def test_record_worker_no_renderiza_sesion_solo_audio(data_dir):
+    import asyncio
+    from pathlib import Path
+
+    async def scenario():
+        render_queue = asyncio.Queue()
+        mgr = SessionManager(render_queue)
+        cm = ConfigManager(data_dir / "config.yaml")
+        cm.data["paths"]["temp_dir"] = str(data_dir / "temp")
+
+        class FakeConnector:
+            headers = {}
+            media_urls = {}
+            media_variants = {}
+            record_outcomes = {}
+
+            async def record_stream(self, stream_url, session_dir, stop_event=None):
+                (session_dir / "audio").mkdir(parents=True, exist_ok=True)
+                (session_dir / "audio" / "000001.mp4").write_bytes(b"audio")
+                return session_dir
+
+        await record_worker(
+            FakeConnector(), {"username": "Modelo", "platform": "Chaturbate"},
+            "http://live", cm, mgr, mgr.record_stop_event,
+        )
+        assert render_queue.empty()
+        assert "chaturbate::modelo" in mgr.check_backoff
+        assert not any(Path(cm.data["paths"]["temp_dir"]).glob("Modelo-Chaturbate-*"))
+
+    asyncio.run(scenario())

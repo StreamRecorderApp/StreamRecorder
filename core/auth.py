@@ -41,8 +41,12 @@ def load_or_create(config_mgr) -> str:
         return _TOKEN
     env = os.environ.get("SR_ENGINE_TOKEN", "").strip()
     if env:
-        _TOKEN = env
-        return _TOKEN
+        if len(env) >= _MIN_LEN:
+            _TOKEN = env
+            return _TOKEN
+        from core import i18n
+        print(i18n.tr("[!] SR_ENGINE_TOKEN es demasiado corto (mínimo {n} caracteres); se usa el token guardado.",
+                      n=_MIN_LEN))
     path = token_file(config_mgr)
     try:
         tok = path.read_text(encoding="utf-8").strip()
@@ -52,9 +56,18 @@ def load_or_create(config_mgr) -> str:
         tok = secrets.token_urlsafe(32)
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(tok, encoding="utf-8")
-            if os.name != "nt":
-                os.chmod(path, 0o600)
+            if os.name == "nt":
+                path.write_text(tok, encoding="utf-8")
+            else:
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                try:
+                    os.fchmod(fd, 0o600)
+                    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                        fd = -1
+                        handle.write(tok)
+                finally:
+                    if fd >= 0:
+                        os.close(fd)
         except OSError as exc:
             from core import i18n
             print(i18n.tr("[!] No se pudo guardar el token del motor en {path}: {exc}",

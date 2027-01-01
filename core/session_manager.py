@@ -17,6 +17,7 @@ class SessionManager:
         self._lock = asyncio.Lock()
         # Control de vigilancia/grabación (el render funciona siempre)
         self.recording_enabled = False
+        self.watch_paused_until: float | None = None  # pausa temporal de la vigilancia (epoch)
         self.record_stop_event = asyncio.Event()
         self.wake_event = asyncio.Event()
         self.state = AppState("app_state.json")
@@ -33,6 +34,8 @@ class SessionManager:
         self.unrecordable: dict[str, str] = {}        # clave -> motivo (en directo pero no grabable)
         self.check_backoff: dict[str, float] = {}     # clave -> no comprobar antes de esta hora
         self.check_failures: dict[str, int] = {}      # comprobaciones seguidas sin directo
+        self.master_failures: dict[str, int] = {}     # clave -> 404/410 seguidos de la lista maestra
+        self.transient_warned: dict[str, float] = {}   # modelo -> última vez que se avisó de un fallo pasajero
         self.platform_cooldown: dict[str, float] = {}  # plataforma -> no consultar antes de esta hora
         self.waiting_limit: set[str] = set()          # en directo pero sin hueco (límite de grabaciones)
         self.schedule_paused: str | None = None       # motivo si el horario de grabación está en pausa
@@ -50,10 +53,36 @@ class SessionManager:
             return
         if not isinstance(items, list):
             return
+        seen = set()
+        unique = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            key = (item.get("name"), bool(item.get("ok")))
+            if key in seen:
+                continue
+            seen.add(key)
+            unique.append(item)
+        maxlen = self.render_history.maxlen or 25
         self.render_history.clear()
-        for item in items[: self.render_history.maxlen or 25]:
-            if isinstance(item, dict):
-                self.render_history.append(item)
+        self.render_history.extend(unique[:maxlen])
+
+    def add_render_entry(self, entry: dict) -> None:
+        """Añade una fila al historial sin repetir sesión y resultado (reemplaza la anterior)."""
+        name = entry.get("name")
+        ok = bool(entry.get("ok"))
+        if name is None:
+            self.render_history.appendleft(entry)
+            return
+        kept = [
+            item for item in self.render_history
+            if not (isinstance(item, dict) and item.get("name") == name
+                    and bool(item.get("ok")) == ok)
+        ]
+        maxlen = self.render_history.maxlen or 25
+        self.render_history.clear()
+        self.render_history.append(entry)
+        self.render_history.extend(kept[: maxlen - 1])
 
     def save_render_history(self, path: Path = HISTORY_FILE) -> None:
         """Guarda el historial para el siguiente arranque (best effort: nunca corta un render)."""
@@ -132,6 +161,7 @@ class SessionManager:
         if self.recording_enabled:
             return
         self.recording_enabled = True
+        self.watch_paused_until = None
         self.disk_warning = None
         self.state.set_recording_was_on(True)
         self.record_stop_event = asyncio.Event()  # evento nuevo para las grabaciones de esta tanda
@@ -140,10 +170,37 @@ class SessionManager:
     def stop_recording(self, remember: bool = True) -> None:
         """Pausa la vigilancia y corta las grabaciones activas (se encolan para render)."""
         self.recording_enabled = False
+        self.watch_paused_until = None
         if remember:
             self.state.set_recording_was_on(False)
         self.record_stop_event.set()
         self.wake_event.set()
+
+    def pause_watching(self, seconds: float) -> float:
+        """Deja de comprobar canales (sin cortar las grabaciones en curso) durante `seconds`."""
+        until = time.time() + max(1.0, float(seconds))
+        self.watch_paused_until = until
+        self.wake_event.set()
+        return until
+
+    def resume_watching(self) -> None:
+        self.watch_paused_until = None
+        self.wake_event.set()
+
+    def is_watch_paused(self) -> bool:
+        until = self.watch_paused_until
+        if until is None:
+            return False
+        if time.time() >= until:
+            self.watch_paused_until = None
+            return False
+        return True
+
+    def watch_pause_remaining(self) -> float:
+        until = self.watch_paused_until
+        if until is None:
+            return 0.0
+        return max(0.0, until - time.time())
 
     def active_count(self) -> int:
         return sum(1 for t in self.active_sessions.values() if not t.done())

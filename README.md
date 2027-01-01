@@ -240,11 +240,11 @@ Requirements: Python 3.12 or later and `ffmpeg`/`ffprobe` in `PATH` (or configur
 ```bash
 pip install -r requirements.txt
 cp config.example.yaml config.yaml     # adjust the paths to your machine
-cp models.example.yaml models.yaml     # model list (also editable from the app)
+cp models.example.yaml models.yaml     # optional on first start: imported into models.db
 python engine.py --data-dir . --port 8085
 ```
 
-`models.yaml` is the only place where models and their settings live (paused, notifications, priority, tags and notes). If you come from an older version with `urls.txt`, it is migrated automatically the first time and the original is kept as `urls.txt.bak`.
+`models.db` is the SQLite database where models and their settings live (paused, notifications, priority, tags and notes); it scales to thousands of models with indexed lookups and per-model writes. An existing `models.yaml` is migrated automatically the first time and kept as `models.yaml.migrated`; you can still import or export the list as YAML from the app. If you come from an older version with `urls.txt`, it is migrated automatically and the original is kept as `urls.txt.bak`.
 
 For the desktop interface you also need Node 20 or later and stable Rust:
 
@@ -293,6 +293,19 @@ Tests run with:
 pip install -r requirements-dev.txt
 python -m pytest
 ```
+
+Every push and every release (including betas) runs the cross-platform test matrix on Linux and
+Windows with every supported Python (3.12–3.15) and Node (20–26) version, plus Rust checks; a
+single failing test blocks the release. macOS tests run on the Mac itself (not on GitHub's
+scarce Mac runners): `packaging/macos/build.sh` runs the full local matrix first and only
+compiles the app if every test passes:
+
+```bash
+bash packaging/macos/build.sh
+bash packaging/macos/build.sh --dry-run   # simula tests y compilación sin ejecutar nada
+```
+
+The macOS build script also verifies the app and updater signatures afterwards.
 
 </details>
 

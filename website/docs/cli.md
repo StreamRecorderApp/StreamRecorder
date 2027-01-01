@@ -23,7 +23,7 @@ python engine.py --data-dir . --port 8085
 
 | Argument | Default | Meaning |
 | --- | --- | --- |
-| `--data-dir` | Required | Folder containing `config.yaml`, `models.yaml` and state files. |
+| `--data-dir` | Required | Folder containing `config.yaml`, `models.db` and state files. |
 | `--port` | `8085` | HTTP port. |
 | `--host` | `127.0.0.1` | Address to listen on. Use `0.0.0.0` to reach the panel from other machines. |
 | `--start-recording` | Off | Start watching immediately instead of waiting for the saved state. |

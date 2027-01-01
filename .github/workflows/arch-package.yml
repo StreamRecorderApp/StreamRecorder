@@ -18,10 +18,18 @@ permissions:
   contents: write
 
 jobs:
+  tests:
+    name: Matriz de tests
+    uses: ./.github/workflows/tests.yml
+
   package:
     name: Empaquetar
+    needs: tests
     runs-on: ubuntu-latest
     container: archlinux:latest
+    concurrency:
+      group: checksums-${{ github.event.release.tag_name || inputs.tag }}
+      cancel-in-progress: false
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:

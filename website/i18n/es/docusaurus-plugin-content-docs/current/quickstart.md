@@ -89,7 +89,7 @@ Si prefieres la línea de comandos:
 ```bash
 pip install -r requirements.txt
 cp config.example.yaml config.yaml
-cp models.example.yaml models.yaml
+cp models.example.yaml models.yaml  # optional legacy import on first start
 python engine.py --data-dir . --port 8085
 ```
 

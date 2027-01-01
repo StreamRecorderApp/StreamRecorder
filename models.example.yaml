@@ -1,4 +1,5 @@
-# Copy this file to models.yaml. It is the list of models the program watches and it can be
+# Optional: copy this file to models.yaml before first start (it is imported into models.db)
+# or paste it in the app's Import dialog. It is the list of models the program watches and it can be
 # edited by hand while it runs (it reloads itself) or from the app.
 #
 # enabled: false = paused (not watched)

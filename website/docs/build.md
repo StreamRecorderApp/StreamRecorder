@@ -36,11 +36,11 @@ python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 cp config.example.yaml config.yaml
-cp models.example.yaml models.yaml
+cp models.example.yaml models.yaml  # optional legacy import on first start
 python engine.py --data-dir . --port 8085
 ```
 
-`config.yaml` and `models.yaml` are ignored by git, so your local setup stays out of the
+`config.yaml` and `models.db` are ignored by git, so your local setup stays out of the
 repository.
 
 ## Run the desktop app

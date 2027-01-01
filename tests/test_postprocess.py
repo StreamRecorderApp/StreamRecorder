@@ -31,11 +31,12 @@ def test_clean_model_key():
     assert clean_model_key("chaturbate::user") == "chaturbate::user"
 
 
-def _post(tmp_path):
+def _post(tmp_path, max_renders=1):
     cfg = SimpleNamespace(data={
         "paths": {"temp_dir": str(tmp_path), "output_dir": str(tmp_path),
                   "ffmpeg_path": "ffmpeg"},
-        "settings": {"merge_gap_minutes": 10, "min_recording_seconds": 0},
+        "settings": {"merge_gap_minutes": 10, "min_recording_seconds": 0,
+                     "max_concurrent_renders": max_renders},
     })
     return PostProcessor(cfg)
 
@@ -140,6 +141,42 @@ def test_finalize_tracks_active_and_queued_merges(tmp_path):
     assert sorted(snapshots[1].values()) == ["merging"]
     assert post.active_jobs() == []
     assert not json.loads((tmp_path / ".render_candidates.json").read_text(encoding="utf-8"))
+
+
+def test_finalize_une_varias_cadenas_a_la_vez_segun_ajuste(tmp_path):
+    import threading
+
+    post = _post(tmp_path, max_renders=4)
+    pieces = []
+    for idx in range(4):
+        for minute in (0, 1):
+            name = f"User{idx}-Stripchat-2026-12-22T10_0{minute}_00+01_00"
+            (tmp_path / f"{name}.mp4").write_bytes(b"x")
+            pieces.append({
+                "path": str(tmp_path / f"{name}.mp4"), "model": f"stripchat::user{idx}",
+                "start": 1000 + idx * 100 + minute * 10, "duration": 10.0,
+                "w": 1280, "h": 720, "codec": "h264", "session": name,
+            })
+    (tmp_path / ".render_candidates.json").write_text(
+        json.dumps(pieces), encoding="utf-8")
+
+    barrier = threading.Barrier(4, timeout=3)
+    concurrent = []
+    lock = threading.Lock()
+
+    def fake_close(chain, min_secs, job=None):
+        jobs = post.active_jobs()
+        with lock:
+            concurrent.append(sum(1 for j in jobs if j["stage"] == "merging"))
+        barrier.wait()
+        return f"merged {len(chain)}"
+
+    post._close_chain = fake_close
+    messages = post.finalize(set(), force=True)
+
+    assert len(messages) == 4
+    assert max(concurrent) >= 4
+    assert post.active_jobs() == []
 
 
 def test_extract_nvenc_progress_includes_background_merges(tmp_path):

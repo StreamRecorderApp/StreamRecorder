@@ -128,7 +128,7 @@ desinstalar la aplicación no elimina tu configuración.
 La carpeta de datos contiene:
 
 - `config.yaml` — rutas y ajustes.
-- `models.yaml` — los modelos que sigues.
+- `models.db` — los modelos que sigues.
 - `app_state.json` — estado de vigilancia, modo solo y otros datos de ejecución similares.
 - `urls.txt.bak` — una copia de seguridad creada al migrar un antiguo `urls.txt`.
 

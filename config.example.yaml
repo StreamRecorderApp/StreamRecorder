@@ -23,4 +23,4 @@ settings:
   # Windows does not allow are replaced. ".mp4" is added automatically.
   filename_template: "{model_username}-{platform}-{DateTime}"
 
-# The model list no longer lives here: it is in models.yaml (see models.example.yaml).
+# The model list no longer lives here: it is stored in models.db (legacy models.yaml is imported once).

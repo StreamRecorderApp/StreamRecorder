@@ -14,8 +14,8 @@ keywords:
 # How to record a CamSoda stream
 
 StreamRecorder watches CamSoda rooms and records them automatically while they are **live and
-public**. Recording uses CamSoda's own stream API, so the same room works for the recorder and for
-the **Live viewer** at the same time.
+public**. Recording reads the public room page and its embedded state with a browser TLS
+fingerprint, so the same room works for the recorder and for the **Live viewer** at the same time.
 
 The output is **one MP4 per session**, with video and audio.
 
@@ -36,18 +36,21 @@ The output is **one MP4 per session**, with video and audio.
 
 ## How recording works on CamSoda
 
-The engine asks CamSoda's video API for the room state. If the room is public, the API returns the
-edge server, the stream name and a **token**. The recorder builds the stream URL from those three
-parts and writes the segments to a temporary folder.
+The engine reads the public room page and its embedded `__PRELOADED_STATE__` JSON for the room
+state. If the room is public, the state provides the edge server, the stream name and a **token**.
+The recorder builds the stream URL from those parts and writes the segments to a temporary folder.
+Media requests use a browser TLS fingerprint because CamSoda's CDN rejects script clients with
+HTTP 403.
 
 When the token expires or the connection drops, the engine asks for a new one and continues the
 same session, so you get one file per show.
 
 ## When CamSoda blocks the request
 
-CamSoda sits behind Cloudflare and sometimes answers an automated request with **HTTP 403**. In
-that case the app marks the room as *not recordable* and explains it on the card, instead of
-pretending it is offline or writing a broken file.
+CamSoda sits behind Cloudflare and sometimes answers even a browser-like request with **HTTP 403**
+or a challenge page. In that case the app marks the room as *not recordable* and explains it on
+the card, instead of pretending it is offline or writing a broken file. Private shows are reported
+separately, and an offline room is not marked as blocked.
 
 If a room starts working again later, the app clears the warning by itself on the next check.
 
@@ -74,8 +77,8 @@ of days.
 **Can it record several rooms at once?** Yes, up to the limit in **Settings → Recording**, with a
 priority per model.
 
-**Why does a room show "not recordable"?** Almost always the Cloudflare 403 described above. The
-app retries on its own.
+**Why does a room show "not recordable"?** Almost always the Cloudflare 403 or challenge described
+above. The app retries on its own.
 
 **Does the live viewer work?** Yes, with sound, and it does not interrupt a running recording.
 

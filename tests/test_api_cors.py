@@ -102,3 +102,138 @@ def test_las_miniaturas_no_bloquean_el_estado(tmp_path, monkeypatch):
     asyncio.run(run())
     assert len(calls) == 1
     assert wp.session_thumb_path(tmp_path, name) is None
+
+
+def test_feed_easy_arranca_cerca_del_final_y_salta_huecos(tmp_path):
+    import asyncio
+    import api
+
+    class FakeStdin:
+        def __init__(self):
+            self.writes = []
+
+        def write(self, data):
+            self.writes.append(bytes(data))
+
+        async def drain(self):
+            return None
+
+        def close(self):
+            return None
+
+    class FakeProc:
+        def __init__(self):
+            self.returncode = None
+            self.stdin = FakeStdin()
+
+        async def wait(self):
+            return 0
+
+    video = tmp_path / "video"
+    video.mkdir()
+    (video / "000000_init.mp4").write_bytes(b"INIT")
+    for i in range(1, 101):
+        (video / f"{i:06d}.m4s").write_bytes(f"|F{i}|".encode())
+
+    async def run_tail():
+        proc = FakeProc()
+        task = asyncio.create_task(api._feed_easy(proc, video))
+        for _ in range(300):
+            if b"|F100|" in b"".join(proc.stdin.writes):
+                break
+            await asyncio.sleep(0.01)
+        proc.returncode = 0
+        await asyncio.wait_for(task, timeout=2.0)
+        joined = b"".join(proc.stdin.writes).decode()
+        return [joined.count(f"|F{i}|") for i in range(1, 101)]
+
+    seen = asyncio.run(run_tail())
+    assert seen[0] == 0  # no empieza por el fragmento 1
+    assert seen[-1] == 1  # sí llega al último
+    assert sum(seen) <= 35  # solo la cola reciente
+
+    # Hueco en la numeración: 1,2,4,5 -> debe saltar de 2 a 4 sin quedarse colgado.
+    gap_dir = tmp_path / "gap"
+    gap_dir.mkdir()
+    (gap_dir / "000000_init.mp4").write_bytes(b"INIT")
+    for i in (1, 2, 4, 5):
+        (gap_dir / f"{i:06d}.m4s").write_bytes(f"|G{i}|".encode())
+
+    async def run_gap():
+        proc = FakeProc()
+        task = asyncio.create_task(api._feed_easy(proc, gap_dir))
+        for _ in range(100):
+            if len(proc.stdin.writes) >= 6:
+                break
+            await asyncio.sleep(0.01)
+        proc.returncode = 0
+        await asyncio.wait_for(task, timeout=2.0)
+        return b"".join(proc.stdin.writes).decode()
+
+    data = asyncio.run(run_gap())
+    for tag in ("|G1|", "|G2|", "|G4|", "|G5|"):
+        assert tag in data
+
+
+def test_proxy_solo_vive_para_su_sesion_actual():
+    import api
+    live_urls = {"chaturbate::modelo": ("url", {}, object())}
+    dirs = {"chaturbate::modelo": "C:/tmp/Modelo-Chaturbate-2026-12-28T21_00_00+01_00"}
+    old = {"key": "chaturbate::modelo", "session": "Modelo-Chaturbate-2026-12-28T21_00_00+01_00"}
+    new = {"key": "chaturbate::modelo", "session": "Modelo-Chaturbate-2026-12-28T21_10_00+01_00"}
+    assert api._proxy_matches_session(old, live_urls, dirs) is True
+    assert api._proxy_matches_session(new, live_urls, dirs) is False
+    assert api._proxy_matches_session(old, {}, dirs) is False
+    dirs.clear()
+    assert api._proxy_matches_session(old, live_urls, dirs) is False
+
+
+def test_stop_remux_espera_al_proceso_y_borra_directorio(tmp_path):
+    import asyncio
+    import api
+
+    waited = asyncio.Event()
+    terminated = {"done": False}
+
+    class FakeProc:
+        returncode = None
+
+        def terminate(self):
+            terminated["done"] = True
+
+        async def wait(self):
+            waited.set()
+            return 0
+
+    class FakeStdin:
+        def close(self):
+            pass
+
+    class FakeFeed:
+        def __init__(self):
+            self.cancelled = False
+
+        def done(self):
+            return False
+
+        def cancel(self):
+            self.cancelled = True
+
+        def __await__(self):
+            async def _wait():
+                raise asyncio.CancelledError
+            return _wait().__await__()
+
+    out = tmp_path / "remux"
+    out.mkdir()
+    (out / "index.m3u8").write_text("x")
+    feed = FakeFeed()
+    r = {"proc": FakeProc(), "feed": feed, "dir": out, "log": None}
+
+    async def run():
+        await asyncio.wait_for(api._stop_remux_entry(r), timeout=2.0)
+
+    asyncio.run(run())
+    assert terminated["done"] is True
+    assert feed.cancelled is True
+    assert not out.exists()

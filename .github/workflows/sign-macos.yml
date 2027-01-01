@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag de la release (p. ej. 0.10.13)"
+        description: "Tag de la release (p. ej. 0.15.0-beta.10)"
         required: true
         type: string
 
@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: sign-macos-${{ inputs.tag }}
+  group: checksums-${{ github.event.release.tag_name || inputs.tag }}
   cancel-in-progress: false
 
 jobs:
@@ -24,13 +24,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
 
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
 
-      - name: Instalar Tauri CLI
-        run: npm install --global @tauri-apps/cli@^2
+      - name: Instalar Tauri CLI del proyecto
+        run: npm ci --prefix app --no-audit --no-fund
 
       - name: Descargar el zip macOS del release
         env:
@@ -41,9 +45,23 @@ jobs:
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*macos*.zip' --dir work
           ls -l work
 
-      - name: Crear el .app.tar.gz del updater
+      - name: Comprobar el zip y crear el .app.tar.gz del updater
         run: |
           ZIP=$(ls work/*macos*.zip | head -n 1)
+          python3 - "$ZIP" <<'PY'
+          import stat, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as zf:
+              bad = [n for n in zf.namelist() if n.startswith("__MACOSX/") or n.rsplit("/", 1)[-1].startswith("._")]
+              if bad:
+                  raise SystemExit(f"[X] El zip macOS contiene AppleDouble y rompería la firma: {bad[:5]}")
+              for info in zf.infolist():
+                  if "/Contents/MacOS/" in info.filename and not info.filename.endswith("/"):
+                      if not stat.S_IMODE(info.external_attr >> 16) & 0o111:
+                          raise SystemExit(f"[X] El binario {info.filename} no tiene permiso de ejecución")
+              corrupt = zf.testzip()
+              if corrupt:
+                  raise SystemExit(f"[X] Entrada corrupta en el zip macOS: {corrupt}")
+          PY
           python3 packaging/macos/make_updater_archive.py "$ZIP" work/StreamRecorder_aarch64.app.tar.gz
           tar -tzf work/StreamRecorder_aarch64.app.tar.gz
 
@@ -51,8 +69,14 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAG: ${{ inputs.tag }}
         run: |
-          tauri signer sign work/StreamRecorder_aarch64.app.tar.gz
+          # --app-version es obligatorio para que el updater con requireSignedVersion
+          # acepte la firma y para que no se pueda emparejar con otra versión.
+          app/node_modules/.bin/tauri signer sign --app-version "$TAG" \
+            work/StreamRecorder_aarch64.app.tar.gz
+          python3 scripts/verify_tauri_signature.py \
+            --signature work/StreamRecorder_aarch64.app.tar.gz.sig --version "$TAG"
           ls -l work
 
       - name: Subir el .app.tar.gz y su firma
@@ -72,6 +96,9 @@ jobs:
         run: |
           cd work
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --clobber
+          python3 ../scripts/verify_tauri_signature.py \
+            --config ../app/src-tauri/tauri.conf.json \
+            --signature StreamRecorder_aarch64.app.tar.gz.sig --version "$TAG"
           python3 ../packaging/macos/patch_latest_json.py latest.json \
             StreamRecorder_aarch64.app.tar.gz.sig \
             "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/StreamRecorder_aarch64.app.tar.gz"

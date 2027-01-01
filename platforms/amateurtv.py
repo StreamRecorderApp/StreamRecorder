@@ -12,28 +12,70 @@ por WebSocket (ver platforms/easystream.py); su dirección se representa con el 
 """
 import asyncio
 import json
+import os
 from pathlib import Path
 import re
 import time
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
-from platforms.base import BasePlatform
+import aiohttp
+
+from platforms.base import BasePlatform, RateLimited, _HostThrottle
 from platforms.easystream import (
     EasyStreamClient, EasyStreamError, format_signature, kid_from_init,
 )
 from core import i18n
 from core.config_manager import ffmpeg_proxy_args
 from core.fmp4_fix import has_video
+from core.url_safety import (
+    MAX_MANIFEST_BYTES, FetchedText, UnsafeRemoteUrl, is_hls_playlist,
+    local_validated_playlist_url, loopback_bypass_proxy_env,
+    read_limited_response, resolve_validated_hls_playlist, response_final_url,
+    safe_aiohttp_get, safe_remote_url,
+)
 
 API_URL = "https://www.amateur.tv/v3/readmodel/show/{user}/es"
+CACHE_URL = "https://www.amateur.tv/v3/readmodel/cache/show/{user}/es"
 VIEWER_TOKEN_URL = "https://www.amateur.tv/v3/readmodel/easystream/viewer-token"
 ORIGIN = "https://www.amateur.tv"
 EASY_SCHEME = "easystream://"
-
-
+ENCRYPTION_CACHE_TTL = 60.0
+VIEWER_CACHE_TTL = 60.0
+VIEWER_FIELDS = ("num_viewers", "viewers", "viewersCount", "viewerCount", "viewer_count")
 def _retry_delay(idle_rounds: int) -> float:
     """Espera entre intentos de reconexión: 2 s si acaba de llegar algo, y sube si no llega nada."""
     return 2.0 if idle_rounds <= 0 else min(8.0, 2.0 ** idle_rounds)
+
+
+def _easy_timeouts(stall_seconds: float) -> tuple[float, float]:
+    """(setup_timeout, media_timeout) para que dos intentos sin medios no superen el vigilante.
+
+    El vigilante de atascos cuenta desde el último fragmento escrito; con el presupuesto
+    repartido entre conexión/preparación y espera de medios, incluso dos reintentos
+    completos terminan antes de `stall_seconds` (con margen para los sleeps).
+    """
+    try:
+        stall = float(stall_seconds or 0)
+    except (TypeError, ValueError):
+        stall = 90.0
+    if stall > 0:
+        budget = max(5.0, min(30.0, (stall - 8.0) / 2.8))
+    else:
+        budget = 30.0
+    setup = max(2.0, budget * 0.35)
+    media = max(3.0, budget - setup)
+    return setup, media
+
+
+def _audio_only_grace(stall_seconds: float) -> float:
+    """Cuánto esperar a que vuelva el vídeo antes de reconectar (siempre bajo el vigilante)."""
+    try:
+        stall = float(stall_seconds or 0)
+    except (TypeError, ValueError):
+        stall = 90.0
+    if stall <= 0:
+        return 15.0
+    return max(1.0, min(15.0, stall / 4.0))
 
 
 def _write_parts_manifest(video: Path, parts: list[dict]) -> None:
@@ -51,19 +93,47 @@ def _write_parts_manifest(video: Path, parts: list[dict]) -> None:
 
 class AmateurTVPlatform(BasePlatform):
     name = "AmateurTV"
+    api_min_interval = 0.4
 
-    async def _get_json(self, url: str, headers: dict) -> tuple[int | None, dict | None, Exception | None]:
-        """GET JSON con aiohttp; ante 403/429/503 o error de red reintenta con huella de navegador.
+    async def _get_json(self, url: str, headers: dict, browser_fallback: bool = True,
+                        priority: int = 10) -> tuple[int | None, dict | None, Exception | None]:
+        """GET JSON con aiohttp; ante 403/503 o error de red reintenta con huella de navegador.
 
-        Algunas redes/Cloudflare rechazan clientes de script con 403 aunque las cabeceras sean
-        las de Chrome; la sesión curl_cffi (la misma que se usa para Chaturbate) sí pasa.
+        Respeta el espaciado por host y el enfriamiento compartido ante 429. Algunas redes
+        rechazan clientes de script con 403; la sesión curl_cffi (la misma que se usa para
+        Chaturbate) sí pasa.
         """
+        host = urlsplit(url).netloc
+        remaining = _HostThrottle.cooldown_remaining(host)
+        if remaining > 0:
+            raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
+                                      platform=self.name), retry_after=remaining)
+        if self.api_min_interval > 0:
+            await _HostThrottle.wait(host, self.api_min_interval, priority=priority)
+        remaining = _HostThrottle.cooldown_remaining(host)
+        if remaining > 0:
+            raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
+                                      platform=self.name), retry_after=remaining)
         status: int | None = None
         data: dict | None = None
         error: Exception | None = None
         try:
-            async with self.session.get(url, headers=headers, timeout=15) as resp:
+            async with safe_aiohttp_get(
+                self.session, url, validate=safe_remote_url, headers=headers, timeout=15,
+            ) as resp:
                 status = resp.status
+                if status == 429:
+                    headers_obj = getattr(resp, "headers", None) or {}
+                    retry_after = 90.0
+                    try:
+                        raw = headers_obj.get("Retry-After") or headers_obj.get("retry-after")
+                        if raw is not None:
+                            retry_after = max(5.0, min(600.0, float(raw)))
+                    except (TypeError, ValueError):
+                        pass
+                    _HostThrottle.set_cooldown(host, retry_after)
+                    raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
+                                              platform=self.name), retry_after=retry_after)
                 if status == 200:
                     try:
                         parsed = await resp.json(content_type=None)
@@ -71,11 +141,15 @@ class AmateurTVPlatform(BasePlatform):
                             data = parsed
                     except Exception as exc:
                         error = exc
+        except RateLimited:
+            raise
+        except UnsafeRemoteUrl as exc:
+            return None, None, exc
         except Exception as exc:
             error = exc
         if data is not None:
             return status, data, None
-        if status is None or status in (403, 429, 503) or (status == 200 and error is not None):
+        if browser_fallback and (status is None or status in (403, 503) or (status == 200 and error is not None)):
             fallback = await self._browser_fetch(url, headers=headers, timeout=15)
             if fallback is not None:
                 b_status, _, raw = fallback
@@ -96,6 +170,12 @@ class AmateurTVPlatform(BasePlatform):
         text = str(error).strip()
         return f"{type(error).__name__}: {text}" if text else type(error).__name__
 
+    def _forget_viewers(self, key: str) -> None:
+        self.viewer_counts.pop(key, None)
+        cache = getattr(self, "_viewer_cache_at", None)
+        if isinstance(cache, dict):
+            cache.pop(key, None)
+
     async def get_stream_url(self, username: str) -> str | None:
         clean_user = username.strip().strip("/")
         headers = {
@@ -105,6 +185,7 @@ class AmateurTVPlatform(BasePlatform):
         }
         status, data, error = await self._get_json(API_URL.format(user=clean_user), headers)
         if status != 200 or not isinstance(data, dict):
+            self._forget_viewers(clean_user.lower())
             self.unrecordable.pop(clean_user.lower(), None)
             if status is not None and status != 200 and status != 0:
                 self._diag(clean_user, i18n.tr(
@@ -117,21 +198,42 @@ class AmateurTVPlatform(BasePlatform):
             return None
 
         if not isinstance(data, dict) or str(data.get("status", "")).lower() != "online":
+            self._forget_viewers(clean_user.lower())
             self.unrecordable.pop(clean_user.lower(), None)
             self._diag(clean_user, "")
             return None
         key = clean_user.lower()
         if data.get("isPublic") is False:
             # En privado no hay emisión pública: se explica en la ficha en vez de parecer desconectada
+            self._forget_viewers(key)
             self.unrecordable[key] = "En directo, pero está en privado: no hay emisión pública que grabar"
             self._diag(clean_user, "")
             return None
 
+        # La ficha de la emisión a veces ya trae espectadores: si no, se pide a la API de
+        # caché como mucho una vez por minuto (no en cada sondeo de cada modelo).
+        if any(field in data for field in VIEWER_FIELDS):
+            self._remember_viewers(clean_user, data)
+        else:
+            vcache = getattr(self, "_viewer_cache_at", None)
+            if not isinstance(vcache, dict):
+                vcache = {}
+                self._viewer_cache_at = vcache
+            now = time.monotonic()
+            last_check = vcache.get(key)
+            if last_check is None or now - float(last_check) >= VIEWER_CACHE_TTL:
+                vcache[key] = now
+                cache_status, cache_data, _cache_error = await self._get_json(
+                    CACHE_URL.format(user=clean_user), headers,
+                    browser_fallback=False, priority=0)
+                if cache_status == 200 and isinstance(cache_data, dict):
+                    self._remember_viewers(clean_user, cache_data)
+                else:
+                    self.viewer_counts.pop(key, None)
         sub = str((data.get("easystream") or {}).get("sub") or "").strip()
         if str(data.get("piece") or "").lower() == "easystream":
             if sub:
                 # Su HLS no es grabable: la emisión real va por WebSocket
-                self.unrecordable.pop(key, None)
                 self._diag(clean_user, "")
                 return f"{EASY_SCHEME}{sub}/{clean_user}"
             self.unrecordable[key] = "En directo por EasyStream, pero la API no da el identificador de la emisión"
@@ -166,6 +268,7 @@ class AmateurTVPlatform(BasePlatform):
             self.unrecordable.pop(key, None)
             self._diag(clean_user, "")
             return url
+        self._forget_viewers(key)
         if encrypted:
             # Todas las variantes llevan cifrado sin clave pública: no se graba
             self.unrecordable[key] = "En directo, pero AmateurTV cifra la emisión sin clave pública: no se puede grabar"
@@ -205,36 +308,81 @@ class AmateurTVPlatform(BasePlatform):
         La lista de AmateurTV apunta a un único fMP4 en directo que no termina nunca, así que
         descargar segmentos no sirve. ffmpeg lee la lista, descarga la clave SAMPLE-AES y
         descifra sobre la marcha; -f segment parte la salida para poder unirla después.
+
+        Antes de arrancar ffmpeg se lee la lista y se validan sus URLs embebidas (segmentos,
+        clave, mapa). ffmpeg recibe solo la lista local con URI `/media/...` de loopback y
+        Python descarga cada medio validando cada salto de redirección (W-02): la whitelist
+        y `-max_redirects 0` son defensa en profundidad, no la única barrera.
         """
+        try:
+            text = await self._fetch_text(stream_url)
+        except RateLimited:
+            return
+        if text is None:
+            print(i18n.tr("[!] {name}: no se pudo leer la lista HLS para validarla; no se graba",
+                          name=self.name))
+            return
+        if not is_hls_playlist(text):
+            print(i18n.tr("[!] {name}: la lista no es HLS válida o es un manifiesto DASH; no se graba",
+                          name=self.name))
+            return
+        base_url = getattr(text, "final_url", None) or stream_url
+        try:
+            playlists = await resolve_validated_hls_playlist(
+                text, base_url,
+                fetch_text=self._fetch_text,
+                validate=safe_remote_url,
+            )
+        except ValueError:
+            # `rewrite_hls_playlist_urls` puede rechazar atributos HLS inválidos con
+            # ValueError: se trata como la lista rechazada, sin excepción sin capturar.
+            playlists = None
+        if playlists is None:
+            print(i18n.tr("[!] {name}: lista HLS con destino no permitido; no se graba",
+                          name=self.name))
+            return
         video = session_dir / "video"
         video.mkdir(parents=True, exist_ok=True)
         headers = "".join(f"{k}: {v}\r\n" for k, v in self.headers.items())
         ffmpeg = str(self.settings.get("ffmpeg_path") or "ffmpeg")
-        cmd = [
-            ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error",
-            "-rw_timeout", "30000000", "-user_agent", self.headers.get("User-Agent", ""),
-            "-headers", headers, *ffmpeg_proxy_args(self.settings), "-i", stream_url,
-            "-map", "0:v?", "-map", "0:a?", "-dn", "-c", "copy",
-            "-f", "segment", "-segment_time", "2", "-segment_format", "mpegts",
-            "-reset_timestamps", "1", "-segment_start_number", "1",
-            str(video / "%06d.ts"),
-        ]
-        proc = await asyncio.create_subprocess_exec(
-            *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
-        )
-        try:
-            while proc.returncode is None:
-                if stop_event is not None and stop_event.is_set():
-                    break
-                await asyncio.sleep(0.5)
-        finally:
-            if proc.returncode is None:
-                proc.terminate()
-                try:
-                    await asyncio.wait_for(proc.wait(), timeout=10)
-                except asyncio.TimeoutError:
-                    proc.kill()
-                    await proc.wait()
+        # ffmpeg lee una copia local (loopback) de la lista ya validada y todas sus URI
+        # (segmentos, claves, mapas) son rutas `/media/<id>` de ese mismo servidor: Python
+        # descarga cada medio validando cada salto de redirección (W-02), así ffmpeg no
+        # vuelve a pedir la URL remota ni puede seguir un 302 hacia una IP privada.
+        proxy = str((self.settings or {}).get("proxy_url") or "").strip() or None
+        with local_validated_playlist_url(
+            playlists, validate=safe_remote_url, headers=dict(self.headers), proxy=proxy,
+        ) as local_url:
+            cmd = [
+                ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error",
+                # La lista y los medios se sirven en loopback; -max_redirects 0 y la
+                # whitelist quedan como defensa en profundidad.
+                "-protocol_whitelist", "http,https,tcp,tls,crypto",
+                "-max_redirects", "0",
+                "-rw_timeout", "30000000", "-user_agent", self.headers.get("User-Agent", ""),
+                "-headers", headers, *ffmpeg_proxy_args(self.settings), "-i", local_url,
+                "-map", "0:v?", "-map", "0:a?", "-dn", "-c", "copy",
+                "-f", "segment", "-segment_time", "2", "-segment_format", "mpegts",
+                "-reset_timestamps", "1", "-segment_start_number", "1",
+                str(video / "%06d.ts"),
+            ]
+            proc = await asyncio.create_subprocess_exec(
+                *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+                env=loopback_bypass_proxy_env(),
+            )
+            try:
+                while proc.returncode is None:
+                    if stop_event is not None and stop_event.is_set():
+                        break
+                    await asyncio.sleep(0.5)
+            finally:
+                if proc.returncode is None:
+                    proc.terminate()
+                    try:
+                        await asyncio.wait_for(proc.wait(), timeout=10)
+                    except asyncio.TimeoutError:
+                        proc.kill()
+                        await proc.wait()
 
     async def _viewer_ref(self, username: str) -> tuple[str, str]:
         """(url del borde, token de espectador) para abrir el WebSocket de una sala."""
@@ -248,12 +396,22 @@ class AmateurTVPlatform(BasePlatform):
         if status != 200 or not isinstance(data, dict):
             detail = f"HTTP {status}" if status not in (None, 0, 200) else self._error_text(error)
             raise EasyStreamError(i18n.tr("viewer-token devolvió {detail}", detail=detail))
-        body = (data or {}).get("body") or {}
-        token = str(body.get("token") or "")
-        edges = [e for e in body.get("edges") or [] if isinstance(e, dict) and e.get("url")]
+        body = data.get("body") if isinstance(data.get("body"), dict) else {}
+        token = str(body.get("token") or "").strip()
+        raw_edges = body.get("edges")
+        if not isinstance(raw_edges, list):
+            raw_edges = []
+        edges = [e for e in raw_edges if isinstance(e, dict) and str(e.get("url") or "").strip()]
         if not token or not edges:
             raise EasyStreamError(i18n.tr("viewer-token sin token o sin servidores"))
-        edge = max(edges, key=lambda e: float(e.get("weight") or 0))
+
+        def _weight(edge: dict) -> float:
+            try:
+                return float(edge.get("weight") or 0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        edge = max(edges, key=_weight)
         return str(edge["url"]), token
 
     async def _record_easy(self, sub: str, username: str, session_dir: Path,
@@ -266,16 +424,26 @@ class AmateurTVPlatform(BasePlatform):
         propio inicio en la misma carpeta y el posprocesado los une (mismo formato) o los
         guarda por separado. Antes se cerraba la sesión y un cambio de resolución dejaba
         vídeos de pocos segundos.
+
+        Los fragmentos se agrupan en ficheros de ~2 s: EasyStream manda ~30 fragmentos por
+        segundo y escribir uno por fragmento (miles de ficheros por sesión) hacía muy lento
+        el render y el arranque tras un cierre inesperado.
         """
         video = session_dir / "video"
         video.mkdir(parents=True, exist_ok=True)
         grace = float(self.settings.get("grace_period_seconds", 40))
+        setup_timeout, media_timeout = _easy_timeouts(
+            float(self.settings.get("stall_seconds", 90) or 0))
         headers = {
             **self.headers,
             "Referer": f"https://www.amateur.tv/{username}",
             "Origin": ORIGIN,
         }
-        n = 0
+        batch_seconds = 2.0
+        batch_max_bytes = 4 * 1024 * 1024
+        written_files = 0
+        batch = bytearray()
+        batch_started = 0.0
         part = 0
         current_sig: tuple | None = None
         current_key: str | None = None
@@ -286,6 +454,51 @@ class AmateurTVPlatform(BasePlatform):
         parts: list[dict] = []
         idle_rounds = 0
         discard = False  # el servidor manda solo audio: se tira hasta que vuelva el vídeo
+        discard_since = 0.0
+        audio_only_seen = False
+        audio_only_limit = _audio_only_grace(
+            float(self.settings.get("stall_seconds", 90) or 0))
+
+        async def flush_batch() -> None:
+            """Vuelca los fragmentos acumulados en el siguiente .m4s (2 s o 4 MB).
+
+            Escribe a temporal y renombra de forma atómica; solo avanza el número de fichero
+            cuando el disco confirma la escritura, para no dejar huecos ni ficheros a medias.
+            """
+            nonlocal written_files, batch_started
+            if not batch:
+                return
+            data = bytes(batch)
+            dest = video / f"{written_files + 1:06d}.m4s"
+            tmp = dest.with_name(dest.name + ".part")
+
+            def _write() -> None:
+                tmp.write_bytes(data)
+                os.replace(tmp, dest)
+
+            loop = asyncio.get_running_loop()
+            write_future = loop.run_in_executor(None, _write)
+            try:
+                await asyncio.shield(write_future)
+            except asyncio.CancelledError:
+                try:
+                    await write_future
+                except Exception:
+                    pass
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
+            except BaseException:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
+            batch.clear()
+            written_files += 1
+            batch_started = 0.0
 
         def stage(init: bytes, key: str | None) -> None:
             """Deja un inicio pendiente hasta que llegue el primer fragmento que le toca."""
@@ -302,22 +515,37 @@ class AmateurTVPlatform(BasePlatform):
             Devuelve False si el fragmento no se puede guardar (inicio solo de audio).
             """
             nonlocal part, current_sig, current_key, current_init, pending_init, pending_key, discard
+            nonlocal discard_since, audio_only_seen
             if pending_init is None:
                 return not discard
             init, key = pending_init, pending_key
             sig = format_signature(init)
-            pending_init = pending_key = None
             if part and sig == current_sig and key == current_key:
-                return not discard
+                # El servidor reenvía el mismo formato (p. ej. tras un rato solo de audio):
+                # ya vuelve el vídeo, se sigue en el tramo actual en vez de descartar todo.
+                pending_init = pending_key = None
+                if discard:
+                    discard = False
+                    discard_since = 0.0
+                    audio_only_seen = False
+                return True
+            # Un formato nuevo (o un rato solo de audio) empieza después de guardar lo que
+            # quedaba del tramo anterior, para que ningún fragmento caiga en el tramo erróneo.
+            await flush_batch()
+            pending_init = pending_key = None
             if not has_video(init):
                 # Sin pista de vídeo no se puede unir con lo anterior (ffmpeg no encuentra
                 # el stream). Se descarta ese rato de audio y se sigue con el siguiente tramo.
                 if not discard:
                     print(i18n.tr("[i] {user}: la emisión manda solo audio; se descarta hasta que vuelva el vídeo",
                                   user=username))
+                    discard_since = time.monotonic()
                 discard = True
+                audio_only_seen = True
                 return False
             discard = False
+            discard_since = 0.0
+            audio_only_seen = False
             index = part
             part += 1
             await asyncio.to_thread((video / f"{index:06d}_init.mp4").write_bytes, init)
@@ -328,7 +556,7 @@ class AmateurTVPlatform(BasePlatform):
             parts.append({
                 "init": f"{index:06d}_init.mp4",
                 "key": key_name,
-                "first": n + 1,
+                "first": written_files + 1,
                 "started": pending_started or time.time(),
             })
             current_sig, current_key, current_init = sig, key, init
@@ -339,9 +567,19 @@ class AmateurTVPlatform(BasePlatform):
             client: EasyStreamClient | None = None
             got = 0
             try:
-                edge_url, token = await self._viewer_ref(username)
-                client = EasyStreamClient(self.session, edge_url, token, sub, headers, media_timeout=grace)
-                access = await client.connect()
+                async def _setup():
+                    nonlocal client
+                    edge_url, token = await self._viewer_ref(username)
+                    client = EasyStreamClient(self.session, edge_url, token, sub, headers,
+                                              media_timeout=media_timeout)
+                    access = await client.connect(timeout=setup_timeout)
+                    if not access.recordable:
+                        return access
+                    init, key = await client.prepare(timeout=setup_timeout)
+                    stage(init, key)
+                    return access
+
+                access = await asyncio.wait_for(_setup(), timeout=setup_timeout)
                 if not access.recordable:
                     why = access.reason or access.media or i18n.tr("sin acceso")
                     if str(access.media or "").lower() in ("", "none"):
@@ -353,8 +591,6 @@ class AmateurTVPlatform(BasePlatform):
                             f"En directo, pero solo se puede ver {access.media}: no se puede grabar"
                         )
                     return
-                init, key = await client.prepare()
-                stage(init, key)
 
                 async def on_init(new_init: bytes, easy: EasyStreamClient = client) -> None:
                     base_init = pending_init if pending_init is not None else current_init
@@ -367,10 +603,32 @@ class AmateurTVPlatform(BasePlatform):
 
                 async for data in client.frames(stop_event, on_init=on_init):
                     if not await start_pending_part():
-                        continue  # tramo solo de audio: no se guarda
-                    n += 1
+                        # Tramo solo de audio: no se guarda. Si dura más que la gracia,
+                        # se reconecta para no dejar la sesión colgada hasta el vigilante.
+                        if discard and discard_since and time.monotonic() - discard_since >= audio_only_limit:
+                            print(i18n.tr("[i] {user}: la emisión sigue solo con audio; se reintenta la conexión",
+                                          user=username))
+                            break
+                        continue
                     got += 1
-                    await asyncio.to_thread((video / f"{n:06d}.m4s").write_bytes, data)
+                    # Ya hay medios reales: el motivo de "no grabable" anterior ya no aplica.
+                    self.unrecordable.pop(username.lower(), None)
+                    if not batch:
+                        batch_started = time.monotonic()
+                    batch.extend(data)
+                    if len(batch) >= batch_max_bytes or time.monotonic() - batch_started >= batch_seconds:
+                        try:
+                            await flush_batch()
+                        except OSError as exc:
+                            print(i18n.tr("[!] {user}: error guardando un fragmento de AmateurTV ({exc}); se reintenta",
+                                          user=username, exc=exc))
+                            await asyncio.sleep(0.5)
+                            try:
+                                await flush_batch()
+                            except OSError as exc2:
+                                print(i18n.tr("[!] {user}: no se pudo guardar la grabación de AmateurTV ({exc}); se cierra",
+                                              user=username, exc=exc2))
+                                return
             except EasyStreamError as exc:
                 text = str(exc)
                 if any(w in text for w in (
@@ -384,42 +642,129 @@ class AmateurTVPlatform(BasePlatform):
                 else:
                     print(i18n.tr("[!] {user}: conexión de AmateurTV interrumpida ({text}); se reintenta",
                                   user=username, text=text))
+            except asyncio.CancelledError:
+                raise
+            except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                raw = str(exc).strip()
+                if isinstance(exc, asyncio.TimeoutError):
+                    text = i18n.tr("tiempo de espera agotado")
+                else:
+                    text = f"{type(exc).__name__}: {raw}" if raw else type(exc).__name__
+                print(i18n.tr("[!] {user}: conexión de AmateurTV interrumpida ({text}); se reintenta",
+                              user=username, text=text))
+            except OSError as exc:
+                print(i18n.tr("[!] {user}: no se pudo guardar la grabación de AmateurTV ({exc}); se cierra",
+                              user=username, exc=exc))
+                return
             finally:
-                if client is not None:
-                    await client.close()
+                try:
+                    await flush_batch()
+                except OSError as exc:
+                    print(i18n.tr("[!] {user}: no se pudo guardar el último fragmento de AmateurTV ({exc})",
+                                  user=username, exc=exc))
+                finally:
+                    if client is not None:
+                        try:
+                            await client.close()
+                        except Exception:
+                            pass
             if stop_event is not None and stop_event.is_set():
                 return
             idle_rounds = 0 if got else idle_rounds + 1
-            if idle_rounds >= 3:
-                self.unrecordable[username.lower()] = (
-                    "En directo, pero AmateurTV no ofrece la emisión (el show puede haber terminado o estar en privado)"
-                )
-                print(i18n.tr("[i] {user}: sin datos tras varios intentos; se cierra la grabación",
+            if idle_rounds >= 2:
+                if audio_only_seen:
+                    self.unrecordable.setdefault(
+                        username.lower(),
+                        "En directo, pero AmateurTV solo env\u00eda audio ahora mismo: no se puede grabar",
+                    )
+                else:
+                    self.unrecordable.setdefault(username.lower(), (
+                        "En directo, pero AmateurTV no ofrece la emisi\u00f3n (el show puede haber terminado o estar en privado)"
+                    ))
+                print(i18n.tr("[i] {user}: sin datos tras varios intentos; se cierra la grabaci\u00f3n",
                               user=username))
                 return
             await asyncio.sleep(_retry_delay(idle_rounds))
 
     async def _fetch_text(self, url: str) -> str | None:
+        if not await safe_remote_url(url):
+            return None
+        host = urlsplit(url).netloc
+        remaining = _HostThrottle.cooldown_remaining(host)
+        if remaining > 0:
+            raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
+                                      platform=self.name), retry_after=remaining)
+        if self.api_min_interval > 0:
+            await _HostThrottle.wait(host, self.api_min_interval, priority=10)
         status: int | None = None
         try:
-            async with self.session.get(url, headers=self.headers, timeout=15) as resp:
+            async with safe_aiohttp_get(
+                self.session, url, validate=safe_remote_url,
+                headers=self.headers, timeout=15,
+            ) as resp:
                 status = resp.status
+                if status == 429:
+                    _HostThrottle.set_cooldown(host, 90.0)
+                    raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
+                                              platform=self.name), retry_after=90.0)
                 if status == 200:
-                    return await resp.text()
+                    # Tope de manifiesto (W-03): leer por bloques y rechazar si se supera.
+                    raw = await read_limited_response(resp, MAX_MANIFEST_BYTES)
+                    if raw is not None:
+                        return FetchedText(
+                            raw.decode("utf-8", "replace"),
+                            response_final_url(resp, url),
+                        )
+        except RateLimited:
+            raise
+        except UnsafeRemoteUrl:
+            return None
         except Exception:
             status = None
-        if status is None or status in (403, 429, 503):
+        if status is None or status in (403, 503):
             fetched = await self._browser_fetch(url, headers=self.headers, timeout=15)
             if fetched is not None and fetched[0] == 200:
-                return fetched[2].decode("utf-8", "replace")
+                final_url = getattr(fetched, "final_url", None) or url
+                return FetchedText(
+                    fetched[2].decode("utf-8", "replace"), final_url,
+                )
         return None
+
+    @staticmethod
+    def _playlist_cache_key(playlist_url: str) -> str:
+        """Clave sin query: el servidor rota tokens en la URL de la misma lista."""
+        try:
+            parts = urlsplit(playlist_url)
+            return f"{parts.scheme}://{parts.netloc}{parts.path}"
+        except ValueError:
+            return playlist_url.split("?", 1)[0]
 
     async def _is_encrypted(self, playlist_url: str) -> bool | None:
         """True si la emisión lleva cifrado. Si es una playlist maestra, la clave suele ir en la
         variante, así que se mira también la primera. None si no se pudo leer la lista (red o
         bloqueo); False solo si se leyó y se puede descargar sin cifrado."""
+        key = self._playlist_cache_key(playlist_url)
+        cache = getattr(self, "_encryption_cache", None)
+        if not isinstance(cache, dict):
+            cache = {}
+            self._encryption_cache = cache
+        now = time.monotonic()
+        hit = cache.get(key)
+        if isinstance(hit, tuple) and hit[1] > now:
+            return bool(hit[0])
+
+        result = await self._probe_encrypted(playlist_url)
+        if result is not None:
+            if len(cache) > 512:
+                cache.clear()
+            cache[key] = (result, now + ENCRYPTION_CACHE_TTL)
+        return result
+
+    async def _probe_encrypted(self, playlist_url: str) -> bool | None:
         text = await self._fetch_text(playlist_url)
         if text is None:
+            return None
+        if not is_hls_playlist(text):
             return None
 
         def has_key(t: str) -> bool:
@@ -445,8 +790,9 @@ class AmateurTVPlatform(BasePlatform):
                 None,
             )
             if variant:
-                sub = await self._fetch_text(urljoin(playlist_url, variant))
-                if sub is None:
+                base_url = getattr(text, "final_url", None) or playlist_url
+                sub = await self._fetch_text(urljoin(base_url, variant))
+                if sub is None or not is_hls_playlist(sub):
                     return None
                 return has_key(sub)
         return False

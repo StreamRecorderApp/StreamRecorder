@@ -31,6 +31,64 @@ def output_candidates(output_dir: Path, formatted_name: str) -> list[Path]:
 
 _MEDIA_CHUNK_SUFFIXES = (".ts", ".mp4", ".m4s")
 
+RENDER_ATTEMPTS_FILE = ".render_attempts"
+MAX_RENDER_ATTEMPTS = 3
+PARTS_ATTEMPTS_FILE = ".parts_attempts"
+MAX_PARTS_ATTEMPTS = 3
+
+
+def read_render_attempts(session_dir: Path) -> int:
+    """Intentos de render fallidos del camino normal para una sesión temporal."""
+    try:
+        return max(0, int(
+            (Path(session_dir) / RENDER_ATTEMPTS_FILE).read_text(encoding="utf-8").strip() or 0
+        ))
+    except (OSError, ValueError):
+        return 0
+
+
+def read_parts_attempts(session_dir: Path) -> int:
+    """Intentos de render de una sesión partida (`video/parts.json`)."""
+    try:
+        return max(0, int(
+            (Path(session_dir) / "video" / PARTS_ATTEMPTS_FILE)
+            .read_text(encoding="utf-8").strip() or 0
+        ))
+    except (OSError, ValueError):
+        return 0
+
+
+def record_failed_parts_attempt(session_dir: Path) -> int:
+    """Incrementa el contador de intentos de una sesión partida."""
+    session_dir = Path(session_dir)
+    attempts = read_parts_attempts(session_dir) + 1
+    try:
+        (session_dir / "video" / PARTS_ATTEMPTS_FILE).write_text(str(attempts), encoding="utf-8")
+    except OSError:
+        pass
+    return attempts
+
+
+def record_failed_render_attempt(session_dir: Path) -> int:
+    """Incrementa el contador tras un render fallido.
+
+    Las sesiones con un `video/parts.json` válido cuentan en `_process_parts`
+    (`.parts_attempts`); un manifiesto inservible cae al camino normal y cuenta aquí
+    contra ese mismo tope para no reencolarse en bucle.
+    """
+    session_dir = Path(session_dir)
+    video_dir = session_dir / "video"
+    if (video_dir / "parts.json").exists():
+        if NvencWorker._load_parts(video_dir) is not None:
+            return 0
+        return record_failed_parts_attempt(session_dir)
+    attempts = read_render_attempts(session_dir) + 1
+    try:
+        (session_dir / RENDER_ATTEMPTS_FILE).write_text(str(attempts), encoding="utf-8")
+    except OSError:
+        pass
+    return attempts
+
 
 def _list_media_chunks(seg_dir: Path) -> list[Path]:
     """Lista ordenada de fragmentos de una carpeta (se ejecuta en un hilo: puede haber miles)."""
@@ -86,7 +144,7 @@ class NvencWorker:
     def apply_settings(self, config: dict, overrides: dict | None = None) -> None:
         """Relee ajustes (se llama antes de cada render para aplicar cambios del panel).
 
-        `overrides` son los ajustes propios de una modelo (models.yaml) y pisan a los globales.
+        `overrides` son los ajustes propios de una modelo (models.db) y pisan a los globales.
         """
         st = config["settings"]
         ov = overrides if isinstance(overrides, dict) else {}
@@ -214,13 +272,13 @@ class NvencWorker:
         closed = [g for g in gaps if g.get("closed")]
         opened = [g for g in gaps if not g.get("closed")]
         for g in opened[:8]:
-            print(i18n.tr("[!] {label}{suffix}: hueco de tiempo de {secs}s en la pista "
+            print(i18n.tr("[aviso] {label}{suffix}: hueco de tiempo de {secs}s en la pista "
                           "{track} en t={at}s sin cerrar (puede verse una pausa; no se "
                           "toca para no desincronizar el audio y el vídeo)",
                           label=label, suffix=suffix, secs=f"{g['seconds']:.2f}",
                           track=g['track'], at=f"{g['at']:.2f}"))
         if len(opened) > 8:
-            print(i18n.tr("[!] {label}{suffix}: y {n} hueco(s) de tiempo más sin cerrar",
+            print(i18n.tr("[aviso] {label}{suffix}: y {n} hueco(s) de tiempo más sin cerrar",
                           label=label, suffix=suffix, n=len(opened) - 8))
         if closed:
             tracks = ", ".join(str(t) for t in sorted({int(g["track"]) for g in closed}))
@@ -716,23 +774,16 @@ class NvencWorker:
         normal cambia de resolución a mitad.
         """
         video_dir = session_dir / "video"
-        numbered = await asyncio.to_thread(_numbered_video_chunks, video_dir)
-        if not numbered:
-            return False
-
-        parsed = parse_session_name(formatted_name)
-        base = float(parsed[1]) if parsed else 0.0
-        if not base:
-            base = parts[0]["started"] or time.time()
         # Reintentos acotados: una sesión a medias se vuelve a intentar (los tramos ya
-        # renderizados se saltan solos), pero no para siempre.
-        attempts_file = video_dir / ".parts_attempts"
+        # renderizados se saltan solos), pero no para siempre. Todo intento cuenta,
+        # aunque todavía no haya fragmentos numerados.
+        attempts_file = video_dir / PARTS_ATTEMPTS_FILE
         try:
             attempts = int((await asyncio.to_thread(
                 attempts_file.read_text, encoding="utf-8")).strip() or 0)
         except (OSError, ValueError):
             attempts = 0
-        if attempts >= 3:
+        if attempts >= MAX_PARTS_ATTEMPTS:
             print(i18n.tr("[!] {name}: los tramos no se pudieron unir tras varios intentos; se descarta el temporal",
                           name=formatted_name))
             await asyncio.to_thread(self._cleanup_session, session_dir, formatted_name)
@@ -741,6 +792,15 @@ class NvencWorker:
             await asyncio.to_thread(attempts_file.write_text, str(attempts + 1), encoding="utf-8")
         except OSError:
             pass
+
+        numbered = await asyncio.to_thread(_numbered_video_chunks, video_dir)
+        if not numbered:
+            return False
+
+        parsed = parse_session_name(formatted_name)
+        base = float(parsed[1]) if parsed else 0.0
+        if not base:
+            base = parts[0]["started"] or time.time()
         work = self.temp_dir / f"partes_{uuid.uuid4().hex}"
         extras: list[tuple[Path, str]] = []
         last_offset = 0.0

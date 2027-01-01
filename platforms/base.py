@@ -1,14 +1,19 @@
 from abc import ABC, abstractmethod
 import asyncio
 import base64
+from concurrent.futures import Future
 from contextlib import contextmanager
+from dataclasses import dataclass
 import os
 from contextvars import ContextVar
 import hashlib
 from pathlib import Path
+import queue
 import re
 import struct
+import threading
 import time
+import weakref
 from urllib.parse import parse_qs, urlencode, urljoin, urlparse, urlunparse
 import zlib
 
@@ -18,17 +23,199 @@ try:
     # Cliente con la huella TLS/HTTP2 de Chrome. Algunos CDN (Chaturbate) responden
     # «403 w3: Forbidden» a cualquier cliente "de script", aunque las cabeceras sean las mismas.
     from curl_cffi.requests import AsyncSession as BrowserSession
+    from curl_cffi.requests import Session as SyncBrowserSession
 except ImportError:  # sin el paquete se sigue usando aiohttp (con los CDN que no filtran)
     BrowserSession = None
+    SyncBrowserSession = None
 
 from core import i18n
 from core.fmp4_fix import init_resolution
+from core.url_safety import (
+    hls_embedded_urls, hls_playlist_urls_allowed, redact_url, response_final_url,
+    safe_aiohttp_get, safe_browser_get, safe_remote_url, url_literal_allowed,
+)
 
 # Claves conocidas de Mouflon (extraídas de bundle de producción de Stripchat)
 KNOWN_MOUFLON_KEYS: dict[str, str] = {
     "NTK9aqcLmNFMWrpQ": "tOcYOap4Ty1l9Jzb",
     "test": "secret",
 }
+
+EXPIRED_PLAYLIST_STATUSES = frozenset({401, 403, 404, 410, 424})
+
+
+class _DaemonExecutor:
+    """Hilos daemon para sacar las descargas de medios del bucle de asyncio.
+
+    curl_cffi y el descifrado TLS de aiohttp corrían en el hilo del bucle: con muchas
+    grabaciones a la vez lo bloqueaban varios segundos y todas las listas HLS se quedaban
+    atrás (huecos de continuidad masivos en casi todas las sesiones). Con la red en hilos
+    propios el bucle sigue atendiendo listas, temporizadores y la API aunque haya
+    descargas pesadas, y al cerrar la app no espera a peticiones colgadas.
+    """
+
+    def __init__(self, workers: int, name: str) -> None:
+        self._q: queue.SimpleQueue = queue.SimpleQueue()
+        for i in range(workers):
+            threading.Thread(target=self._worker, name=f"{name}-{i}", daemon=True).start()
+
+    def submit(self, fn, /, *args, **kwargs) -> Future:
+        fut: Future = Future()
+        self._q.put((fut, fn, args, kwargs))
+        return fut
+
+    def _worker(self) -> None:
+        while True:
+            fut, fn, args, kwargs = self._q.get()
+            if not fut.set_running_or_notify_cancel():
+                continue
+            try:
+                result = fn(*args, **kwargs)
+            except BaseException as exc:
+                fut.set_exception(exc)
+            else:
+                fut.set_result(result)
+
+
+# Las listas van en un pool aparte: así una descarga de segmento lenta o atascada no
+# retrasa el refresco de la lista de ninguna emisión.
+MEDIA_PLAYLIST_WORKERS = 24
+MEDIA_SEGMENT_WORKERS = 32
+MEDIA_VIEWER_SEGMENT_WORKERS = 8
+MEDIA_REQUEST_GRACE = 0.5  # margen sobre el timeout de curl para esperas en cola
+MAX_PLAYLIST_BYTES = 1 << 20
+MAX_SEGMENT_BYTES = 64 * 1024 * 1024
+MAX_GAP_STATES = 500
+REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+_MEDIA_PLAYLIST_POOL = _DaemonExecutor(MEDIA_PLAYLIST_WORKERS, "media-playlist")
+_MEDIA_SEGMENT_POOL = _DaemonExecutor(MEDIA_SEGMENT_WORKERS, "media-segment")
+# Los segmentos del visor no deben quitar hilos de descarga a las grabaciones.
+_MEDIA_VIEWER_SEGMENT_POOL = _DaemonExecutor(MEDIA_VIEWER_SEGMENT_WORKERS, "media-viewer-seg")
+_THREAD_MEDIA_SESSION = threading.local()
+
+
+class MediaFetchResult(tuple):
+    """(status, content_type, body) con la URL final efectiva tras redirecciones."""
+
+    final_url: str
+
+    def __new__(cls, status, content_type, body, final_url: str):
+        obj = super().__new__(cls, (status, content_type, body))
+        obj.final_url = str(final_url)
+        return obj
+
+
+def _url_path_lower(url: str) -> str:
+    try:
+        return urlparse(url).path.lower()
+    except ValueError:
+        return url.split("?", 1)[0].lower()
+
+
+def _is_fmp4_url(url: str, has_map: bool = False) -> bool:
+    if has_map:
+        return True
+    path = _url_path_lower(url)
+    return ".mp4" in path or ".m4s" in path or "fmp4" in path
+
+
+def _init_extension(url: str) -> str:
+    path = _url_path_lower(url)
+    if ".ts" in path and not any(x in path for x in (".mp4", ".m4s", "fmp4")):
+        return ".ts"
+    return ".mp4"
+
+
+def _is_media_playlist(url: str) -> bool:
+    path = urlparse(url).path.lower()
+    return path.endswith((".m3u8", ".m3u")) or "playlist" in path
+
+
+def _sync_media_session(proxy: str, dns: tuple[str, ...]):
+    """Sesión síncrona de curl_cffi propia de cada hilo (una conexión reutilizable)."""
+    key = (SyncBrowserSession, proxy, dns)
+    state = getattr(_THREAD_MEDIA_SESSION, "value", None)
+    if state is not None and state[0] == key:
+        return state[1]
+    if state is not None:
+        try:
+            state[1].close()
+        except Exception:
+            pass
+    options: dict = {"impersonate": "chrome"}
+    if proxy:
+        options["proxy"] = proxy
+    if dns:
+        options["dns"] = list(dns)
+    session = SyncBrowserSession(**options)
+    _THREAD_MEDIA_SESSION.value = (key, session)
+    return session
+
+
+def _sync_media_fetch(url: str, headers: dict, timeout: float, proxy: str,
+                      dns: tuple[str, ...], max_bytes: int | None = None
+                      ) -> tuple[int, str, bytes, str]:
+    session = _sync_media_session(proxy, dns)
+    resp = session.get(url, headers=headers, timeout=timeout,
+                       allow_redirects=False, stream=True)
+    try:
+        status = int(resp.status_code)
+        ctype = str(resp.headers.get("content-type") or "")
+        location = str(resp.headers.get("location") or "")
+        if status in REDIRECT_STATUSES:
+            return status, ctype, b"", location
+        if hasattr(resp, "iter_content"):
+            out = bytearray()
+            for chunk in resp.iter_content():
+                if not chunk:
+                    continue
+                out.extend(chunk)
+                if max_bytes is not None and len(out) > max_bytes:
+                    raise ValueError(f"respuesta demasiado grande (> {max_bytes} bytes)")
+            return status, ctype, bytes(out), ""
+        body = bytes(getattr(resp, "content", b""))
+        if max_bytes is not None and len(body) > max_bytes:
+            raise ValueError(f"respuesta demasiado grande (> {max_bytes} bytes)")
+        return status, ctype, body, ""
+    finally:
+        try:
+            resp.close()
+        except Exception:
+            pass
+
+
+async def _await_media_future(fut: Future, timeout: float):
+    """Espera un Future de hilo con límite total (incluye el tiempo en cola)."""
+    loop = asyncio.get_running_loop()
+    waiter = loop.create_future()
+
+    def _deliver(_done) -> None:
+        def _set() -> None:
+            if waiter.done():
+                return
+            if fut.cancelled():
+                waiter.cancel()
+                return
+            exc = fut.exception()
+            if exc is not None:
+                waiter.set_exception(exc)
+            else:
+                waiter.set_result(fut.result())
+        try:
+            loop.call_soon_threadsafe(_set)
+        except RuntimeError:
+            pass
+
+    fut.add_done_callback(_deliver)
+    deadline = max(0.05, float(timeout) + max(0.0, MEDIA_REQUEST_GRACE))
+    try:
+        return await asyncio.wait_for(waiter, timeout=deadline)
+    except asyncio.CancelledError:
+        fut.cancel()
+        raise
+    except asyncio.TimeoutError:
+        fut.cancel()
+        raise
 
 
 def _ts_validation_error(data: bytes) -> str | None:
@@ -104,30 +291,143 @@ def recording_quality(settings: dict) -> str:
 
 
 class _HostThrottle:
-    """Espaciado mínimo entre peticiones a un mismo host (compartido por toda la app)."""
+    """Espaciado mínimo entre peticiones a un mismo host (compartido por toda la app).
 
-    _state: dict[str, tuple[asyncio.Lock, list[float]]] = {}
+    Las consultas de vigilancia (prioridad alta) pasan antes que las tareas de fondo
+    (fotos, perfiles, posts). Una petición de fondo que lleva mucho esperando recibe un
+    turno igualmente para que ninguna tarea quede parada del todo. También guarda un
+    enfriamiento compartido cuando la plataforma responde 429.
+    """
+
+    _state: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+    FAIR_WAIT = 30.0
 
     @classmethod
-    async def wait(cls, host: str, min_interval: float) -> None:
-        lock, last = cls._state.setdefault(host, (asyncio.Lock(), [0.0]))
-        async with lock:
+    def _host_state(cls, host: str) -> tuple[asyncio.AbstractEventLoop, dict]:
+        loop = asyncio.get_running_loop()
+        hosts = cls._state.get(loop)
+        if hosts is None:
+            hosts = {}
+            cls._state[loop] = hosts
+        state = hosts.get(host)
+        if state is None:
+            state = {"waiters": [], "last": 0.0, "seq": 0, "blocked_until": 0.0}
+            hosts[host] = state
+        return loop, state
+
+    @classmethod
+    def cooldown_remaining(cls, host: str) -> float:
+        try:
             loop = asyncio.get_running_loop()
-            delay = last[0] + min_interval - loop.time()
-            if delay > 0:
-                await asyncio.sleep(delay)
-            last[0] = loop.time()
+        except RuntimeError:
+            return 0.0
+        hosts = cls._state.get(loop)
+        state = hosts.get(host) if hosts else None
+        if not state:
+            return 0.0
+        return max(0.0, float(state.get("blocked_until", 0.0)) - loop.time())
+
+    @classmethod
+    def set_cooldown(cls, host: str, seconds: float) -> None:
+        loop, state = cls._host_state(host)
+        until = loop.time() + max(0.0, float(seconds))
+        state["blocked_until"] = max(float(state.get("blocked_until", 0.0)), until)
+
+    @classmethod
+    async def wait(cls, host: str, min_interval: float, priority: int = 0) -> None:
+        if min_interval <= 0:
+            return
+        loop, state = cls._host_state(host)
+        state["seq"] += 1
+        entry = (int(priority), state["seq"], loop.time())
+        state["waiters"].append(entry)
+        try:
+            while True:
+                now = loop.time()
+                blocked = float(state.get("blocked_until", 0.0))
+                if blocked > now:
+                    await asyncio.sleep(min(0.2, max(0.01, blocked - now)))
+                    continue
+                waiters = state["waiters"]
+                overdue = [w for w in waiters if now - w[2] >= cls.FAIR_WAIT]
+                if overdue:
+                    # Entre peticiones ya pasadas de FAIR_WAIT manda el orden de llegada
+                    # (no la prioridad): en relojes de poca resolución dos entradas pueden
+                    # compartir marca de tiempo y la de fondo no debe quedar detrás.
+                    best = min(overdue, key=lambda w: (w[2], w[1]))
+                else:
+                    best = min(waiters, key=lambda w: (-w[0], w[1]))
+                if best == entry:
+                    delay = state["last"] + min_interval - now
+                    if delay <= 0:
+                        state["last"] = now
+                        waiters.remove(entry)
+                        return
+                    # Dormir en tramos cortos: si llega una petición de más prioridad
+                    # o pasa el tiempo de justicia, se recalcula sin quedarse colgado.
+                    await asyncio.sleep(max(0.01, min(delay, 0.1)))
+                else:
+                    if entry[0] < best[0]:
+                        # Las de fondo despiertan al cumplir FAIR_WAIT para poder pasar.
+                        until_fair = entry[2] + cls.FAIR_WAIT - now
+                        pause = min(0.1, max(0.01, until_fair))
+                    else:
+                        pause = 0.1
+                    await asyncio.sleep(pause)
+        finally:
+            try:
+                state["waiters"].remove(entry)
+            except ValueError:
+                pass
 
 
 class RateLimited(Exception):
-    """La plataforma sigue bloqueando por exceso de peticiones tras varios reintentos."""
+    """La plataforma bloquea por exceso de peticiones; incluye el tiempo de espera."""
+
+    def __init__(self, message: str = "", retry_after: float = 90.0):
+        super().__init__(message)
+        self.retry_after = float(retry_after)
+
+
+class TransientPlatformError(Exception):
+    """Fallo pasajero al comprobar una sala (5xx, WAF, red, respuesta inválida).
+
+    No significa que la modelo esté desconectada: no debe hacer crecer el backoff de
+    offline ni borrar el último estado conocido.
+    """
+
+
+@dataclass
+class PlaylistResolution:
+    """Resultado de resolver una lista maestra, propio de cada llamada (sin estado compartido)."""
+    video_url: str
+    audio_url: str | None
+    variants: list[dict]
+    ok: bool
+    expired: bool = False
+    mouflon_secret: str | None = None
+    http_status: int = 0
+
+    def __iter__(self):
+        # Compatibilidad con `url, audio = await _resolve_playlists(...)`.
+        yield self.video_url
+        yield self.audio_url
 
 
 class BasePlatform(ABC):
     name: str = "Base"
+    api_host: str = ""
     api_min_interval: float = 0.0  # segundos mínimos entre consultas a la API de la plataforma
     # ¿Las listas y segmentos solo se pueden pedir con la huella TLS de un navegador?
     media_needs_browser_tls: bool = False
+    # Stripchat puede devolver una lista maestra reducida al inicio y añadir la fuente
+    # después (o variar entre edges). Si está activo, se refresca el master y, si aparece
+    # una calidad mejor dentro de la ventana inicial, se reinicia la captura.
+    refresh_master_variants: bool = False
+    master_refresh_first_delay: float = 3.0
+    master_refresh_fast_interval: float = 10.0
+    master_refresh_slow_interval: float = 120.0
+    master_upgrade_window: float = 25.0
 
     def __init__(self, session: aiohttp.ClientSession, settings: dict):
         self.session = session
@@ -150,46 +450,128 @@ class BasePlatform(ABC):
         self.last_master_variants: list[dict] = []
         # usuario (minúsculas) -> motivo por el que no se puede grabar aunque esté en directo
         self.unrecordable: dict[str, str] = {}
+        # Espectadores actuales por usuario (cuando la plataforma los publica)
+        self.viewer_counts: dict[str, int] = {}
         # la última resolución de lista maestra salió bien (para no reintentar un enlace muerto)
         self.last_resolve_ok: bool = True
+        self.record_outcomes: dict[str, str] = {}
+        self.media_secrets: dict[str, str] = {}
+        # master_url -> (marca monotónica, resolución) para que la sesión nueva herede la
+        # variante superior recién descubierta sin volver a depender del edge anterior.
+        self.master_upgrade_hints: dict[str, tuple[float, PlaylistResolution]] = {}
+        # Espaciado adaptativo ante 429: se alarga al recibir bloqueos y se relaja poco a
+        # poco cuando la API vuelve a responder. Es por conector (un host de plataforma).
+        self._api_slowdown = 1.0
+        self._api_ok_streak = 0
 
-    async def _api_get_json(self, url: str, headers: dict | None = None, retries: int = 3):
-        """GET de una API con espaciado por host y reintentos ante 429 (demasiadas peticiones).
-        Devuelve (status, json|None). Lanza RateLimited si sigue bloqueando o si la respuesta
-        llega corrupta (el WAF de la plataforma a veces devuelve una página mal comprimida)."""
+    def _remember_viewers(self, username: str, data: object) -> None:
+        """Guarda los espectadores si la respuesta de la plataforma los incluye."""
+        key = str(username or "").strip().lower()
+        if not key:
+            return
+        if not isinstance(data, dict):
+            self.viewer_counts.pop(key, None)
+            return
+        for field in ("num_viewers", "viewers", "viewersCount", "viewerCount", "viewer_count"):
+            value = data.get(field)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                self.viewer_counts[key] = max(0, int(value))
+                return
+            if isinstance(value, dict):
+                for nested in ("totalNumber", "total", "count"):
+                    num = value.get(nested)
+                    if isinstance(num, (int, float)) and not isinstance(num, bool):
+                        self.viewer_counts[key] = max(0, int(num))
+                        return
+        self.viewer_counts.pop(key, None)
+
+    def _api_effective_interval(self) -> float:
+        """Espaciado actual: el base multiplicado por la penalización adaptativa por 429."""
+        base = float(self.api_min_interval or 0.0)
+        if base <= 0:
+            return 0.0
+        scale = float(getattr(self, "_api_slowdown", 1.0) or 1.0)
+        return base * max(1.0, scale)
+
+    def _api_note_rate_limited(self) -> None:
+        """Un 429 real alarga el espaciado (hasta 3x) para no volver a chocar enseguida."""
+        if float(self.api_min_interval or 0.0) <= 0:
+            return
+        scale = float(getattr(self, "_api_slowdown", 1.0) or 1.0)
+        self._api_slowdown = min(3.0, scale * 1.5)
+        self._api_ok_streak = 0
+
+    def _api_note_ok(self) -> None:
+        """Tras 25 respuestas seguidas sin 429 relaja un poco el espaciado."""
+        scale = float(getattr(self, "_api_slowdown", 1.0) or 1.0)
+        if scale <= 1.0:
+            self._api_ok_streak = 0
+            return
+        streak = int(getattr(self, "_api_ok_streak", 0) or 0) + 1
+        if streak >= 25:
+            self._api_slowdown = max(1.0, scale - 0.25)
+            streak = 0
+        self._api_ok_streak = streak
+
+    async def _api_get_json(self, url: str, headers: dict | None = None, retries: int = 3,
+                            priority: int = 0):
+        """GET de una API con espaciado por host y enfriamiento compartido ante 429.
+
+        Devuelve (status, json|None). Lanza RateLimited si la plataforma bloquea por
+        exceso de peticiones o si la respuesta llega corrupta; el enfriamiento es
+        compartido por todos los que usan el mismo host (sondeo, posts, perfiles, visor).
+        """
         host = urlparse(url).netloc
-        backoff = 3.0
-        for attempt in range(retries + 1):
-            if self.api_min_interval > 0:
-                await _HostThrottle.wait(host, self.api_min_interval)
-            try:
-                async with self.session.get(url, headers=headers or self.headers, timeout=15) as resp:
-                    if resp.status == 429:
-                        if attempt < retries:
-                            await asyncio.sleep(backoff)
-                            backoff *= 2
-                            continue
-                        raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
-                                                  platform=self.name))
-                    if resp.status != 200:
-                        # El cuerpo del error suele traer el motivo («sala baneada»...)
-                        try:
-                            return resp.status, await resp.json(content_type=None)
-                        except zlib.error:
-                            raise
-                        except Exception:
-                            return resp.status, None
+        remaining = _HostThrottle.cooldown_remaining(host)
+        if remaining > 0:
+            raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
+                                      platform=self.name), retry_after=remaining)
+        interval = self._api_effective_interval()
+        if interval > 0:
+            await _HostThrottle.wait(host, interval, priority)
+        remaining = _HostThrottle.cooldown_remaining(host)
+        if remaining > 0:
+            raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
+                                      platform=self.name), retry_after=remaining)
+        try:
+            async with safe_aiohttp_get(
+                self.session, url, validate=safe_remote_url,
+                headers=headers or self.headers, timeout=15,
+            ) as resp:
+                if resp.status == 429:
+                    headers_obj = getattr(resp, "headers", None) or {}
+                    retry_after = 90.0
                     try:
-                        return 200, await resp.json(content_type=None)
+                        raw = headers_obj.get("Retry-After") or headers_obj.get("retry-after")
+                        if raw is not None:
+                            retry_after = max(5.0, min(600.0, float(raw)))
+                    except (TypeError, ValueError):
+                        pass
+                    self._api_note_rate_limited()
+                    _HostThrottle.set_cooldown(host, retry_after)
+                    raise RateLimited(i18n.tr("{platform} bloquea por exceso de peticiones (429)",
+                                              platform=self.name), retry_after=retry_after)
+                self._api_note_ok()
+                if resp.status != 200:
+                    # El cuerpo del error suele traer el motivo («sala baneada»...)
+                    try:
+                        return resp.status, await resp.json(content_type=None)
                     except zlib.error:
                         raise
                     except Exception:
-                        return 200, None
-            except zlib.error as exc:
-                # Respuesta con la codificación mal puesta: se trata como bloqueo y se descansa
-                raise RateLimited(i18n.tr("{platform} devolvió una respuesta ilegible ({exc})",
-                                          platform=self.name, exc=exc)) from exc
-        return 429, None
+                        return resp.status, None
+                try:
+                    return 200, await resp.json(content_type=None)
+                except zlib.error:
+                    raise
+                except Exception:
+                    return 200, None
+        except RateLimited:
+            raise
+        except zlib.error as exc:
+            # Respuesta con la codificación mal puesta: se trata como bloqueo y se descansa
+            raise RateLimited(i18n.tr("{platform} devolvió una respuesta ilegible ({exc})",
+                                      platform=self.name, exc=exc)) from exc
 
     def _browser(self, required: bool = False):
         """Sesión con huella de Chrome, creada solo si la plataforma la necesita.
@@ -228,37 +610,107 @@ class BasePlatform(ABC):
         if browser is None:
             return None
         try:
-            resp = await browser.get(url, headers=headers or self.headers, timeout=timeout)
-            return (
+            resp = await safe_browser_get(
+                browser, url, validate=safe_remote_url,
+                headers=headers or self.headers, timeout=timeout,
+            )
+            return MediaFetchResult(
                 int(resp.status_code),
                 str(resp.headers.get("content-type") or ""),
                 bytes(resp.content),
+                response_final_url(resp, url),
             )
         except Exception:
             return None
 
-    async def _media_fetch(self, url: str, headers: dict | None = None, timeout: int = 20):
-        """GET de una lista o un segmento. Devuelve (status, content_type, bytes).
+    def _media_network(self) -> tuple[str, tuple[str, ...]]:
+        settings = getattr(self, "settings", None) or {}
+        proxy = str(settings.get("proxy_url") or "").strip()
+        dns = tuple(str(settings.get("dns_servers") or "").replace(",", " ").split())
+        return proxy, dns
 
-        Con `media_needs_browser_tls` se hace con la huella de un navegador; si no, con la
-        sesión aiohttp compartida. Los errores de red se devuelven como status 0.
+    async def _media_fetch_async(self, url: str, headers: dict, timeout: float):
+        """Respaldo con aiohttp si no está instalado curl_cffi (para pruebas o entornos mínimos).
+
+        Valida la URL y cada salto de redirección en ambos clientes (navegador y aiohttp).
         """
-        headers = headers or self.headers
         browser = self._browser()
         if browser is not None:
             try:
-                resp = await browser.get(url, headers=headers, timeout=timeout)
+                resp = await safe_browser_get(
+                    browser, url, validate=safe_remote_url, headers=headers, timeout=timeout
+                )
             except Exception as exc:
                 self._warn_media_error(exc)
                 return 0, "", b""
             content_type = str(resp.headers.get("content-type") or "")
-            return resp.status_code, content_type, bytes(resp.content)
+            return MediaFetchResult(
+                resp.status_code, content_type, bytes(resp.content),
+                response_final_url(resp, url),
+            )
         try:
-            async with self.session.get(url, headers=headers, timeout=timeout) as resp:
-                return resp.status, str(resp.content_type or ""), await resp.read()
+            async with safe_aiohttp_get(
+                self.session, url, validate=safe_remote_url, headers=headers, timeout=timeout
+            ) as resp:
+                return MediaFetchResult(
+                    resp.status, str(resp.content_type or ""), await resp.read(),
+                    response_final_url(resp, url),
+                )
         except Exception as exc:
             self._warn_media_error(exc)
             return 0, "", b""
+
+    async def _media_fetch(self, url: str, headers: dict | None = None, timeout: int = 20,
+                           lane: str = "recording"):
+        """GET de una lista o un segmento. Devuelve (status, content_type, bytes).
+
+        La petición se hace en un hilo con una sesión síncrona de curl_cffi (huella TLS de
+        navegador), nunca en el bucle de asyncio: así una descarga pesada o un TLS lento no
+        bloquea el refresco de las listas HLS del resto de grabaciones. El timeout cubre
+        también la espera en cola. Los errores de red se devuelven como status 0.
+
+        Cada salto de redirección se pide sin seguirla y se valida con `safe_remote_url`.
+        Límite conocida: `safe_remote_url` resuelve DNS antes de que curl_cffi conecte; no
+        se fija la IP en el socket (pinning DNS/TOCTOU pendiente).
+        """
+        headers = dict(headers or self.headers)
+        if not await safe_remote_url(url):
+            self._warn_media_error(ValueError("destino no permitido"))
+            return 0, "", b""
+        if SyncBrowserSession is None:
+            return await self._media_fetch_async(url, headers, timeout)
+        proxy, dns = self._media_network()
+        is_playlist = _is_media_playlist(url)
+        if is_playlist:
+            pool = _MEDIA_PLAYLIST_POOL
+        elif lane == "viewer":
+            pool = _MEDIA_VIEWER_SEGMENT_POOL
+        else:
+            pool = _MEDIA_SEGMENT_POOL
+        max_bytes = MAX_PLAYLIST_BYTES if is_playlist else MAX_SEGMENT_BYTES
+        current_url = url
+        for hop in range(6):
+            fut = pool.submit(_sync_media_fetch, current_url, headers, timeout, proxy, dns, max_bytes)
+            try:
+                status, ctype, body, location = await _await_media_future(fut, timeout)
+            except asyncio.CancelledError:
+                raise
+            except asyncio.TimeoutError:
+                self._warn_media_error(TimeoutError("media request timed out waiting for a worker"))
+                return 0, "", b""
+            except Exception as exc:
+                self._warn_media_error(exc)
+                return 0, "", b""
+            if status in REDIRECT_STATUSES and location:
+                next_url = urljoin(current_url, location)
+                if not await safe_remote_url(next_url):
+                    self._warn_media_error(ValueError("destino no permitido tras redirección"))
+                    return 0, "", b""
+                current_url = next_url
+                continue
+            return MediaFetchResult(status, ctype, body, current_url)
+        self._warn_media_error(ValueError("demasiadas redirecciones"))
+        return 0, "", b""
 
     def _warn_media_error(self, exc: Exception) -> None:
         """Explica un «HTTP 0» una vez cada minuto por plataforma (antes se perdía el motivo)."""
@@ -284,12 +736,11 @@ class BasePlatform(ABC):
     @staticmethod
     def _decrypt_mouflon_v2_url(url: str, secret: str) -> str:
         """Descifra los tokens ofuscados de Mouflon V2 en segmentos fMP4."""
-        pattern = re.compile(r'_([^_]+)_(\d+(?:_part\d+)?)\.mp4(?:[?#].*)?$')
+        pattern = re.compile(r'_([^_]+)_(\d+(?:_part\d+)?)\.mp4(?P<suffix>[?#].*)?$')
         m = pattern.search(url)
         if not m:
             return url
         obf_token = m.group(1)
-        timestamp_or_part = m.group(2)
 
         rev = obf_token[::-1]
         missing_padding = len(rev) % 4
@@ -301,8 +752,11 @@ class BasePlatform(ABC):
             key_hash = hashlib.sha256(secret.encode("utf-8")).digest()
             dec_bytes = bytes([b ^ key_hash[i % len(key_hash)] for i, b in enumerate(raw_bytes)])
             decrypted_token = dec_bytes.decode("utf-8")
-            new_tail = f"_{decrypted_token}_{timestamp_or_part}.mp4"
-            return pattern.sub(new_tail, url)
+            return pattern.sub(
+                lambda match: (f"_{decrypted_token}_{match.group(2)}.mp4"
+                               f"{match.group('suffix') or ''}"),
+                url,
+            )
         except Exception:
             return url
 
@@ -350,6 +804,25 @@ class BasePlatform(ABC):
         return variants, audio_groups
 
     @staticmethod
+    def _variant_quality_key(variant: dict, quality: str) -> tuple:
+        h = variant.get("height") or 0
+        w = variant.get("width") or 0
+        bw = variant.get("bandwidth") or 0
+        if str(quality or "").strip().lower() == "bitrate":
+            return (bw, h, w)
+        return (h, w, bw)
+
+    def _variant_is_better(self, new: dict | None, current: dict | None, quality: str) -> bool:
+        if not new:
+            return False
+        if not current:
+            return True
+        try:
+            return self._variant_quality_key(new, quality) > self._variant_quality_key(current, quality)
+        except (TypeError, ValueError):
+            return False
+
+    @staticmethod
     def _quality_order(variants: list[dict], quality: str) -> list[dict]:
         """Variantes en el orden que pide el ajuste `recording_quality`.
 
@@ -372,19 +845,33 @@ class BasePlatform(ABC):
         return list(variants)
 
     async def _resolve_playlists(
-        self, master_url: str, text: str | None = None, out_variants: list | None = None
-    ) -> tuple[str, str | None]:
-        """Resuelve la variante de vídeo de mayor resolución (el bitrate desempata) y, si existe,
-        su playlist de audio.
+        self, master_url: str, text: str | None = None, out_variants: list | None = None,
+        out_result: dict | None = None,
+    ) -> PlaylistResolution:
+        """Resuelve la variante de vídeo de mayor resolución y su playlist de audio.
 
-        Valida que sea una lista HLS válida (#EXTM3U) y gestiona esquemas anti-adblock como Mouflon.
-        Si ya se descargó la lista (`text`), no se vuelve a pedir: hay plataformas (Chaturbate)
-        que dan enlaces de un solo uso y la segunda petición devolvería 403.
-
-        Las variantes se devuelven en `out_variants` cuando se pasa una lista: el conector es
-        compartido por todas las grabaciones de la plataforma, así que `last_master_variants`
-        puede haberlo cambiado otra sesión mientras esta esperaba a la red.
+        El resultado es por llamada (no depende de atributos compartidos del conector), para
+        que dos grabaciones o el visor resolviendo a la vez no se pisen `ok`, variantes ni
+        la clave Mouflon. `last_master_variants` y `out_variants`/`out_result` se mantienen
+        como compatibilidad/diagnóstico.
         """
+        variants_found: list[dict] = []
+        expired = False
+        secret: str | None = None
+        http_status = 0
+
+        def _result(video_url: str, audio_url: str | None = None, ok: bool = True) -> PlaylistResolution:
+            res = PlaylistResolution(
+                video_url, audio_url, list(variants_found), ok, expired, secret, http_status
+            )
+            if out_variants is not None and ok:
+                out_variants.extend(res.variants)
+            if out_result is not None:
+                out_result["ok"] = ok
+                out_result["expired"] = expired
+                out_result["http_status"] = http_status
+            return res
+
         self.last_master_variants = []
         self.last_resolve_ok = False
         if not text:
@@ -397,23 +884,32 @@ class BasePlatform(ABC):
 
             try:
                 status, _, body = await self._media_fetch(master_url, headers, timeout=15)
+                http_status = status
                 if status != 200:
-                    print(i18n.tr("[!] Error HTTP {status} al solicitar master playlist: {url}",
-                                  status=status, url=master_url))
-                    return (master_url, None)
+                    expired = status in EXPIRED_PLAYLIST_STATUSES
+                    if status not in (404, 410):
+                        # 404/410 en la lista maestra suele ser una emisión terminada o una
+                        # página que aún no refleja el fin del directo: no es un error ruidoso.
+                        print(i18n.tr("[!] Error HTTP {status} al solicitar master playlist: {url}",
+                                      status=status, url=redact_url(master_url)))
+                    return _result(master_url, ok=False)
                 text = body.decode("utf-8", "replace")
             except Exception as exc:
                 print(i18n.tr("[!] Excepción de red al resolver master playlist: {exc}",
                               exc=exc))
-                return (master_url, None)
+                return _result(master_url, ok=False)
 
         if not text or "#EXTM3U" not in text:
             print(i18n.tr("[!] Respuesta no válida como HLS (#EXTM3U ausente): {url}",
-                          url=master_url))
-            return (master_url, None)
+                          url=redact_url(master_url)))
+            return _result(master_url, ok=False)
+        if not await hls_playlist_urls_allowed(text, master_url, validate=safe_remote_url):
+            print(i18n.tr("[!] Lista HLS con destino no permitido: {url}",
+                          url=redact_url(master_url)))
+            return _result(master_url, ok=False)
         self.last_resolve_ok = True
 
-        # Detectar tokens Mouflon PSCH en master playlist
+        # Detectar tokens Mouflon PSCH en master playlist (secreto local de esta llamada)
         mouflon_schemes = re.findall(r"^#EXT-X-MOUFLON:PSCH:([^:\r\n]+):([^\r\n]+)", text, re.MULTILINE)
         matched_scheme = None
         matched_key = None
@@ -421,14 +917,16 @@ class BasePlatform(ABC):
             if key_id in KNOWN_MOUFLON_KEYS:
                 matched_scheme = scheme_ver
                 matched_key = key_id
-                self._mouflon_secret = KNOWN_MOUFLON_KEYS[key_id]
+                secret = KNOWN_MOUFLON_KEYS[key_id]
                 break
 
         if not matched_key and mouflon_schemes:
             # Fallback a la primera clave conocida si ninguna coincidió exactamente
             matched_scheme = mouflon_schemes[0][0]
             matched_key = "NTK9aqcLmNFMWrpQ"
-            self._mouflon_secret = KNOWN_MOUFLON_KEYS.get(matched_key)
+            secret = KNOWN_MOUFLON_KEYS.get(matched_key)
+        if secret:
+            self._mouflon_secret = secret
 
         if "#EXT-X-STREAM-INF" not in text:
             # No es multivariante, devolver la URL original con tokens si aplica
@@ -439,7 +937,7 @@ class BasePlatform(ABC):
                 qs["psch"] = [matched_scheme]
                 qs["pkey"] = [matched_key]
                 final_url = urlunparse(p._replace(query=urlencode(qs, doseq=True)))
-            return (final_url, None)
+            return _result(final_url)
 
         variants, audio_groups = self._parse_stream_variants(master_url, text)
 
@@ -456,23 +954,25 @@ class BasePlatform(ABC):
                     qs["preferredVideoCodec"] = ["h264"]
                 v["url"] = urlunparse(p._replace(query=urlencode(qs, doseq=True)))
 
+        audio_for_group: dict[str, str] = {}
+        for group_id, candidates in audio_groups.items():
+            default_matches = [url for is_def, url in candidates if is_def]
+            audio_for_group[group_id] = default_matches[0] if default_matches else candidates[0][1]
+        for v in variants:
+            v["audio_url"] = audio_for_group.get(str(v.get("audio_group") or ""))
+
+        variants_found = list(variants)
         self.last_master_variants = variants
-        if out_variants is not None:
-            out_variants.extend(variants)
         ordered = self._quality_order(variants, recording_quality(self.settings))
         best = ordered[0] if ordered else {"url": master_url, "audio_group": None}
         best_video_url = best["url"]
         best_audio_group = best.get("audio_group")
+        audio_url = audio_for_group.get(best_audio_group) if best_audio_group else None
 
-        audio_url: str | None = None
-        if best_audio_group and best_audio_group in audio_groups:
-            candidates = audio_groups[best_audio_group]
-            default_matches = [url for is_def, url in candidates if is_def]
-            audio_url = default_matches[0] if default_matches else candidates[0][1]
+        return _result(best_video_url, audio_url)
 
-        return (best_video_url, audio_url)
-
-    def live_rewrite(self, text: str, playlist_url: str) -> str | None:
+    def live_rewrite(self, text: str, playlist_url: str,
+                     mouflon_secret: str | None = None) -> str | None:
         """Convierte una media playlist en una que un reproductor externo (mpv) puede seguir:
         segmentos con su dirección real (Mouflon descifrado) y rutas absolutas. None si es el
         anuncio previo o no es una lista válida."""
@@ -481,6 +981,7 @@ class BasePlatform(ABC):
         skip = ("#EXT-X-MOUFLON", "#EXT-X-PART", "#EXT-X-PRELOAD-HINT", "#EXT-X-SERVER-CONTROL",
                 "#EXT-X-RENDITION-REPORT", "#EXT-X-SKIP", "#EXT-X-PART-INF")
         out: list[str] = []
+        secret = mouflon_secret if mouflon_secret is not None else getattr(self, "_mouflon_secret", None)
         pending: str | None = None
         segments = 0
         for raw in text.splitlines():
@@ -503,11 +1004,22 @@ class BasePlatform(ABC):
                 continue
             uri = pending or line
             pending = None
-            if self._mouflon_secret and ".mp4" in uri:
-                uri = self._decrypt_mouflon_v2_url(uri, self._mouflon_secret)
+            if secret and ".mp4" in uri:
+                uri = self._decrypt_mouflon_v2_url(uri, secret)
             out.append(urljoin(playlist_url, uri))
             segments += 1
-        return "\n".join(out) + "\n" if segments else None
+        if not segments:
+            return None
+        rewritten = "\n".join(out) + "\n"
+        # Comprobación síncrona de hosts/IP literales antes de servirla a otro proceso.
+        # hls_embedded_urls falla cerrado (ValueError) ante líneas mal formadas.
+        try:
+            embedded = hls_embedded_urls(rewritten, playlist_url)
+        except ValueError:
+            return None
+        if any(not url_literal_allowed(u) for u in embedded):
+            return None
+        return rewritten
 
     async def live_playlist_url(self, stream_url: str) -> str | None:
         """Variante concreta (con los parámetros anti-anuncios) para verla en directo, o None si
@@ -532,21 +1044,30 @@ class BasePlatform(ABC):
             status, content_type, data = await self._media_fetch(url, headers, timeout=20)
             if status != 200:
                 return False, (f"HTTP {status}" if status else i18n.tr("sin respuesta (red o tiempo de espera)"))
-            content_type = (content_type or "").lower()
-            if "html" in content_type or "text" in content_type:
-                return False, i18n.tr("tipo de contenido no multimedia ({content_type})", content_type=content_type)
-            if not data or len(data) < 100:
-                return False, i18n.tr("fragmento vacío o demasiado corto ({size} bytes)", size=len(data) if data else 0)
+            content_type = (content_type or "").strip().lower()
+            if not isinstance(data, (bytes, bytearray)):
+                return False, i18n.tr("la respuesta no es binaria")
+            size = len(data)
+            if any(bad in content_type for bad in
+                   ("html", "text/", "json", "xml", "javascript")):
+                return False, i18n.tr("tipo de contenido no multimedia ({content_type})",
+                                      content_type=content_type)
+            if size > MAX_SEGMENT_BYTES:
+                return False, i18n.tr("fragmento demasiado grande ({size} bytes)", size=size)
+            if size < 100:
+                return False, i18n.tr("fragmento vac\u00edo o demasiado corto ({size} bytes)", size=size)
 
-            # Descartar respuestas de error HTML disfrazadas
-            head_sample = data[:64].lower()
-            if b"<!doctype" in head_sample or b"<html" in head_sample or b"<error" in head_sample:
-                return False, i18n.tr("la respuesta es HTML, no vídeo")
-            # Una playlist (p. ej. el anuncio previo de Stripchat) no es vídeo
-            if data.lstrip()[:7] == b"#EXTM3U":
+            # Descartar respuestas de error HTML/JSON disfrazadas de v\u00eddeo
+            head_sample = bytes(data[:512]).lstrip().lower()
+            if (b"<!doctype" in head_sample or b"<html" in head_sample
+                    or b"<error" in head_sample or b"<body" in head_sample
+                    or head_sample.startswith(b"{")):
+                return False, i18n.tr("la respuesta es HTML, no v\u00eddeo")
+            # Una playlist (p. ej. el anuncio previo de Stripchat) no es v\u00eddeo
+            if head_sample[:7] == b"#EXTM3U":
                 return False, i18n.tr("la respuesta es una lista HLS, no un fragmento")
 
-            # Verificación de integridad elemental para contenedores multimedia
+            # Verificaci\u00f3n de integridad elemental para contenedores multimedia
             dest_suffix = dest_file.suffix.lower()
             if dest_suffix == ".ts":
                 why = _ts_validation_error(data)
@@ -557,10 +1078,30 @@ class BasePlatform(ABC):
                 if why:
                     return False, why
 
-            # En otro hilo: con muchas grabaciones a la vez, escribir aquí paraba el motor segundos
-            await asyncio.to_thread(dest_file.parent.mkdir, parents=True, exist_ok=True)
-            await asyncio.to_thread(tmp_file.write_bytes, data)
-            await asyncio.to_thread(os.replace, tmp_file, dest_file)
+            # En otro hilo: con muchas grabaciones a la vez, escribir aquí paraba el motor segundos.
+            # Todo el par escribir+rename va junto; si cancelan la tarea se espera a que el hilo
+            # termine para no dejar un .part huérfano ni una escritura viva al renderizar.
+            def _write_atomic() -> None:
+                parent = dest_file.parent
+                if not parent.is_dir():
+                    parent.mkdir(parents=True, exist_ok=True)
+                tmp_file.write_bytes(data)
+                os.replace(tmp_file, dest_file)
+
+            loop = asyncio.get_running_loop()
+            write_future = loop.run_in_executor(None, _write_atomic)
+            try:
+                await asyncio.shield(write_future)
+            except asyncio.CancelledError:
+                try:
+                    await write_future
+                except Exception:
+                    pass
+                try:
+                    tmp_file.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
             return True, ""
         except Exception as exc:
             try:
@@ -584,6 +1125,9 @@ class BasePlatform(ABC):
         poll_interval: float,
         stop_event: asyncio.Event | None = None,
         expected_resolution: tuple[int, int] | None = None,
+        outcome: dict | None = None,
+        mouflon_secret: str | None = None,
+        drain_timeout: float = 3.0,
     ) -> int:
         """Descarga los segmentos de una lista. Devuelve cuántos segmentos reales bajó.
 
@@ -609,6 +1153,7 @@ class BasePlatform(ABC):
             "Origin": f"{parsed_pl.scheme}://{parsed_pl.netloc}",
         }
 
+        secret = mouflon_secret if mouflon_secret is not None else getattr(self, "_mouflon_secret", None)
         states: dict[int, dict] = {}
         active: dict[int, asyncio.Task] = {}
         next_expected_seq: int | None = None
@@ -618,14 +1163,16 @@ class BasePlatform(ABC):
         next_anon = 0
         last_raw_seq: int | None = None
         seq_offset = 0
+        stale_refresh_logged = False
         real_segments_count = 0
         missing_count = 0
         recovered_count = 0
         retry_logged = 0
         hidden_gaps = 0
         hidden_retries = 0
+        expired_errors = 0
         last_new_segment_time = loop.time()
-        max_parallel = 4
+        max_parallel = 2
 
         def ensure_state(seq: int, url: str, dur: float | None, fmp4: bool) -> dict:
             nonlocal next_file_index, max_seq_seen
@@ -654,14 +1201,14 @@ class BasePlatform(ABC):
                 return
             dur = f", ~{st['dur']:.1f}s" if st.get("dur") else ""
             why = i18n.tr(reason or st.get("last_error") or "no disponible")
-            print(i18n.tr("[!] {session}: hueco de continuidad en {track}: "
+            print(i18n.tr("[aviso] {session}: hueco de continuidad en {track}: "
                           "falta el segmento {seq}{dur} ({why})",
                           session=session_name, track=track_label, seq=seq, dur=dur, why=why))
 
         def schedule_segment(seq: int) -> None:
             nonlocal last_new_segment_time, real_segments_count, recovered_count
             st = states[seq]
-            fmp4 = bool(st.get("fmp4")) or ".mp4" in st["url"].lower() or ".m4s" in st["url"].lower()
+            fmp4 = bool(st.get("fmp4")) or _is_fmp4_url(st["url"])
             ext = ".mp4" if fmp4 else ".ts"
             dest = target_dir / f"{st['file']:06d}{ext}"
             url = st["url"]
@@ -717,6 +1264,7 @@ class BasePlatform(ABC):
         init_dest: Path | None = None
         init_done = False
         init_task: asyncio.Task | None = None
+        init_generation = 0
         init_attempts = 0
         init_next_try = 0.0
         init_last_error = ""
@@ -725,9 +1273,9 @@ class BasePlatform(ABC):
 
         def schedule_init(url: str) -> None:
             nonlocal init_task, init_done, init_attempts, init_next_try, init_last_error, init_logged, resolution_checked
-            low = url.lower()
-            ext = ".ts" if (".ts" in low and not any(x in low for x in (".mp4", ".m4s", "fmp4"))) else ".mp4"
+            ext = _init_extension(url)
             dest = target_dir / f"000000_init{ext}"
+            generation = init_generation
 
             async def run() -> tuple[bool, str]:
                 return await self._download_bytes_result(url, dest)
@@ -739,6 +1287,8 @@ class BasePlatform(ABC):
                 nonlocal init_task, init_done, init_attempts, init_next_try, init_last_error, init_logged, resolution_checked
                 if init_task is t:
                     init_task = None
+                if generation != init_generation:
+                    return  # inicio obsoleto: otra URL lo sustituyó
                 try:
                     ok, reason = t.result()
                 except asyncio.CancelledError:
@@ -752,15 +1302,20 @@ class BasePlatform(ABC):
                                       session=session_name, track=track_label))
                     if expected_resolution and not resolution_checked:
                         resolution_checked = True
-                        try:
-                            real = init_resolution(dest.read_bytes())
-                        except OSError:
-                            real = None
-                        if real and tuple(real) != tuple(expected_resolution):
-                            print(i18n.tr("[!] {session}: la lista anuncia {ew}x{eh} pero la emisión "
-                                          "real es {rw}x{rh}: se graba la calidad real",
-                                          session=session_name, ew=expected_resolution[0],
-                                          eh=expected_resolution[1], rw=real[0], rh=real[1]))
+
+                        async def _check_resolution() -> None:
+                            try:
+                                raw = await asyncio.to_thread(dest.read_bytes)
+                                real = await asyncio.to_thread(init_resolution, raw)
+                            except OSError:
+                                real = None
+                            if real and tuple(real) != tuple(expected_resolution):
+                                print(i18n.tr("[!] {session}: la lista anuncia {ew}x{eh} pero la emisión "
+                                              "real es {rw}x{rh}: se graba la calidad real",
+                                              session=session_name, ew=expected_resolution[0],
+                                              eh=expected_resolution[1], rw=real[0], rh=real[1]))
+
+                        asyncio.create_task(_check_resolution())
                 else:
                     init_attempts += 1
                     init_last_error = reason
@@ -776,209 +1331,18 @@ class BasePlatform(ABC):
 
         http_errors = 0
         playlist_fail_logged = False
-        while True:
-            if stop_event and stop_event.is_set():
-                break
-            now = loop.time()
-            if (now - last_new_segment_time) > grace_period:
-                break
+        cancelled = False
+        if outcome is not None:
+            outcome["expired"] = False
 
-            try:
-                status, _, body = await self._media_fetch(playlist_url, headers, timeout=15)
-            except Exception:
-                status, body = 0, b""
-            if status != 200:
-                http_errors += 1
-                if not playlist_fail_logged:
-                    playlist_fail_logged = True
-                    why = f"HTTP {status}" if status else i18n.tr("sin respuesta (red o tiempo de espera)")
-                    print(i18n.tr("[aviso] {session}: la lista de {track} devolvió {why}; se reintenta",
-                                  session=session_name, track=track_label, why=why))
-                if http_errors >= 5 and real_segments_count == 0 and not active:
-                    print(i18n.tr("[!] La lista de {track} responde HTTP {status}: se deja de intentar ({url})",
-                                  track=track_label, status=status, url=playlist_url[:90]))
-                    break
-                if stop_event is not None:
-                    try:
-                        await asyncio.wait_for(stop_event.wait(), timeout=poll_interval)
-                    except asyncio.TimeoutError:
-                        pass
-                else:
-                    await asyncio.sleep(poll_interval)
-                continue
-            http_errors = 0
-            if playlist_fail_logged:
-                playlist_fail_logged = False
-                print(i18n.tr("[i] {session}: la lista de {track} vuelve a responder",
-                              session=session_name, track=track_label))
+        def _remove_parts() -> None:
+            for part in target_dir.glob("*.part"):
+                try:
+                    part.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
-            playlist_text = body.decode("utf-8", "replace")
-            if not playlist_text or "#EXTM3U" not in playlist_text:
-                if stop_event is not None:
-                    try:
-                        await asyncio.wait_for(stop_event.wait(), timeout=poll_interval)
-                    except asyncio.TimeoutError:
-                        pass
-                else:
-                    await asyncio.sleep(poll_interval)
-                continue
-
-            # Si nos dan una master playlist (lista de calidades), pasar a la mejor variante
-            if "#EXT-X-STREAM-INF" in playlist_text:
-                resolved, _ = await self._resolve_playlists(playlist_url, playlist_text)
-                if resolved and resolved != playlist_url:
-                    playlist_url = resolved
-                    parsed_pl = urlparse(playlist_url)
-                    headers = {
-                        **self.headers,
-                        "Referer": f"{parsed_pl.scheme}://{parsed_pl.netloc}/",
-                        "Origin": f"{parsed_pl.scheme}://{parsed_pl.netloc}",
-                    }
-                await asyncio.sleep(poll_interval)
-                continue
-
-            # Si devuelve anuncio pre-roll (#EXT-X-MOUFLON-ADVERT), esperar a que pase al directo real
-            if "#EXT-X-MOUFLON-ADVERT" in playlist_text:
-                await asyncio.sleep(poll_interval)
-                continue
-
-            lines = [line.strip() for line in playlist_text.splitlines() if line.strip()]
-            media_seq: int | None = None
-            has_map = False
-            new_init: str | None = None
-            for line in lines:
-                if line.startswith("#EXT-X-MEDIA-SEQUENCE:"):
-                    try:
-                        media_seq = int(line.split(":", 1)[1].strip())
-                    except ValueError:
-                        media_seq = None
-                elif line.startswith("#EXT-X-MAP:"):
-                    has_map = True
-                    init_uri = self._extract_attr(line, "URI")
-                    if init_uri:
-                        new_init = urljoin(playlist_url, init_uri)
-            if new_init and not init_done and new_init != init_url:
-                if init_url:
-                    print(i18n.tr("[i] {session}: cambia la dirección del segmento de inicio de "
-                                  "{track}; se reintenta con la nueva",
-                                  session=session_name, track=track_label))
-                init_url = new_init
-                init_attempts = 0
-                init_next_try = 0.0
-
-            raw_entries: list[tuple[str, float | None]] = []
-            has_mouflon_uris = any(l.startswith("#EXT-X-MOUFLON:URI:") for l in lines)
-            pending_dur: float | None = None
-            if has_mouflon_uris:
-                for line in lines:
-                    if line.startswith("#EXTINF:"):
-                        try:
-                            pending_dur = float(line.split(":", 1)[1].split(",", 1)[0])
-                        except ValueError:
-                            pending_dur = None
-                    if line.startswith("#EXT-X-MOUFLON:URI:"):
-                        cand = line.replace("#EXT-X-MOUFLON:URI:", "", 1).strip()
-                        if cand and not cand.endswith("media.mp4"):
-                            processed = cand
-                            if self._mouflon_secret and ".mp4" in cand:
-                                processed = self._decrypt_mouflon_v2_url(cand, self._mouflon_secret)
-                            raw_entries.append((urljoin(playlist_url, processed), pending_dur))
-                            pending_dur = None
-            else:
-                for line in lines:
-                    if line.startswith("#EXTINF:"):
-                        try:
-                            pending_dur = float(line.split(":", 1)[1].split(",", 1)[0])
-                        except ValueError:
-                            pending_dur = None
-                    elif not line.startswith("#"):
-                        cand = line.strip()
-                        # ignorar sub-playlists (.m3u8) y el placeholder media.mp4
-                        if cand and not cand.endswith("media.mp4") and ".m3u8" not in cand.lower():
-                            processed = cand
-                            if self._mouflon_secret and ".mp4" in cand:
-                                processed = self._decrypt_mouflon_v2_url(cand, self._mouflon_secret)
-                            raw_entries.append((urljoin(playlist_url, processed), pending_dur))
-                            pending_dur = None
-
-            entries: list[tuple[int, str, float | None]] = []
-            if media_seq is not None:
-                if last_raw_seq is not None and media_seq < last_raw_seq and max_seq_seen is not None:
-                    # La lista retrocede (el directo se reinició o el CDN reempezó a contar):
-                    # se sigue numerando por encima de lo ya visto para no pisar archivos.
-                    seq_offset = (max_seq_seen + 1) - media_seq
-                    print(i18n.tr("[aviso] {session}: la lista de {track} retrocede a la secuencia "
-                                  "{seq} (posible reinicio de la emisión); se continúa la numeración",
-                                  session=session_name, track=track_label, seq=media_seq))
-                last_raw_seq = media_seq
-                for i, (url, dur) in enumerate(raw_entries):
-                    entries.append((media_seq + i + seq_offset, url, dur))
-            else:
-                for url, dur in raw_entries:
-                    seq = anon_seq.get(url)
-                    if seq is None:
-                        seq = next_anon
-                        next_anon += 1
-                        anon_seq[url] = seq
-                    entries.append((seq, url, dur))
-
-            if not entries:
-                if stop_event is not None:
-                    try:
-                        await asyncio.wait_for(stop_event.wait(), timeout=poll_interval)
-                    except asyncio.TimeoutError:
-                        pass
-                else:
-                    await asyncio.sleep(poll_interval)
-                continue
-
-            min_seq = min(e[0] for e in entries)
-            if next_expected_seq is None:
-                next_expected_seq = min_seq
-            # La ventana de la lista ya pasó por secuencias sin descargar: huecos reales.
-            elif min_seq > next_expected_seq:
-                for skipped in range(next_expected_seq, min_seq):
-                    st = states.get(skipped)
-                    if st is None:
-                        declare_missing(skipped, "la secuencia nunca llegó a estar disponible")
-                    elif st["state"] == "pending" and skipped not in active:
-                        declare_missing(skipped, "la lista ya no lo incluye")
-                next_expected_seq = min_seq
-
-            for seq, url, dur in entries:
-                had = seq in states
-                st = ensure_state(
-                    seq, url, dur,
-                    has_map or ".mp4" in url.lower() or ".m4s" in url.lower(),
-                )
-                if had and st["state"] == "pending":
-                    if url != st["url"]:
-                        # Token nuevo para la misma secuencia: se puede reintentar ya.
-                        st["url"] = url
-                        st["next_try"] = 0.0
-                    if dur:
-                        st["dur"] = dur
-                    if has_map:
-                        st["fmp4"] = True
-
-            # Secuencias antiguas que siguen pendientes cuando la ventana ya avanzó.
-            for seq, st in list(states.items()):
-                if seq < min_seq and st["state"] == "pending" and seq not in active:
-                    declare_missing(seq, "la lista ya no lo incluye")
-
-            now = loop.time()
-            if init_url and not init_done and init_task is None and now >= init_next_try:
-                schedule_init(init_url)
-
-            ready = sorted(
-                seq for seq, st in states.items()
-                if st["state"] == "pending" and seq not in active and loop.time() >= st["next_try"]
-            )
-            for seq in ready:
-                if len(active) >= max_parallel:
-                    break
-                schedule_segment(seq)
-
+        async def _pause_poll() -> None:
             if stop_event is not None:
                 try:
                     await asyncio.wait_for(stop_event.wait(), timeout=poll_interval)
@@ -987,46 +1351,363 @@ class BasePlatform(ABC):
             else:
                 await asyncio.sleep(poll_interval)
 
-        # Dejar terminar las descargas ya en marcha antes de cerrar la sesión: no se tira un
-        # segmento que estaba a punto de completarse (unos segundos como máximo).
-        if active:
-            await asyncio.wait(list(active.values()), timeout=3.0)
-        for task in list(active.values()):
-            if not task.done():
-                task.cancel()
-        if active:
-            await asyncio.gather(*active.values(), return_exceptions=True)
-        if init_task is not None:
-            await asyncio.wait([init_task], timeout=2.0)
-            if not init_task.done():
-                init_task.cancel()
-                await asyncio.gather(init_task, return_exceptions=True)
+        try:
+            while True:
+                if stop_event and stop_event.is_set():
+                    break
+                now = loop.time()
+                if (now - last_new_segment_time) > grace_period:
+                    break
 
-        if not (stop_event and stop_event.is_set()):
-            for seq, st in list(states.items()):
-                if st["state"] == "pending":
-                    why = st.get("last_error") or i18n.tr(
-                        "no se llegó a intentar" if not st.get("attempts") else "desconocido"
+                try:
+                    status, _, body = await self._media_fetch(playlist_url, headers, timeout=15)
+                except Exception:
+                    status, body = 0, b""
+                if status != 200:
+                    http_errors += 1
+                    expired_status = status in EXPIRED_PLAYLIST_STATUSES
+                    quiet_expiry = real_segments_count > 0 and expired_status
+                    if expired_status:
+                        expired_errors += 1
+                    if not playlist_fail_logged and not quiet_expiry:
+                        playlist_fail_logged = True
+                        why = f"HTTP {status}" if status else i18n.tr("sin respuesta (red o tiempo de espera)")
+                        print(i18n.tr("[aviso] {session}: la lista de {track} devolvió {why}; se reintenta",
+                                      session=session_name, track=track_label, why=why))
+                    # El CDN caduca o agota el enlace de la lista (403/404): no insistir con la
+                    # misma URL ni esperar la gracia entera. Se pide otro enlace al momento.
+                    if expired_status and (
+                        (real_segments_count > 0 and expired_errors >= 2)
+                        or (real_segments_count == 0 and http_errors >= 2)
+                    ):
+                        if outcome is not None:
+                            outcome["expired"] = True
+                        if real_segments_count > 0 or max_seq_seen is not None:
+                            print(i18n.tr("[i] {session}: la lista de {track} devolvió HTTP {status}; "
+                                          "se renueva el enlace de la emisión",
+                                          session=session_name, track=track_label, status=status))
+                        else:
+                            print(i18n.tr("[i] {session}: la lista de {track} devolvió HTTP {status}; "
+                                          "se pide un enlace nuevo",
+                                          session=session_name, track=track_label, status=status))
+                        break
+                    if http_errors >= 5 and real_segments_count == 0 and not active:
+                        print(i18n.tr("[!] La lista de {track} responde HTTP {status}: se deja de intentar ({url})",
+                                      track=track_label, status=status, url=redact_url(playlist_url)[:90]))
+                        break
+                    if stop_event is not None:
+                        try:
+                            await asyncio.wait_for(stop_event.wait(), timeout=poll_interval)
+                        except asyncio.TimeoutError:
+                            pass
+                    else:
+                        await _pause_poll()
+                    continue
+                playlist_text = body.decode("utf-8", "replace")
+                if not playlist_text or "#EXTM3U" not in playlist_text:
+                    # Un 200 con HTML/WAF no es una lista válida: no resetea los contadores
+                    # de caducidad y cuenta como fallo para no quemar toda la gracia.
+                    http_errors += 1
+                    if not playlist_fail_logged:
+                        playlist_fail_logged = True
+                        why = i18n.tr("respuesta no válida como HLS (#EXTM3U ausente)")
+                        print(i18n.tr("[aviso] {session}: la lista de {track} devolvió {why}; se reintenta",
+                                      session=session_name, track=track_label, why=why))
+                    if http_errors >= 5 and real_segments_count == 0 and not active:
+                        print(i18n.tr("[!] La lista de {track} responde HTTP {status}: se deja de intentar ({url})",
+                                      track=track_label, status=status, url=redact_url(playlist_url)[:90]))
+                        break
+                    await _pause_poll()
+                    continue
+
+                http_errors = 0
+                expired_errors = 0
+                if playlist_fail_logged:
+                    playlist_fail_logged = False
+                    print(i18n.tr("[i] {session}: la lista de {track} vuelve a responder",
+                                  session=session_name, track=track_label))
+
+                if not await hls_playlist_urls_allowed(
+                    playlist_text, playlist_url, validate=safe_remote_url
+                ):
+                    print(i18n.tr("[!] {session}: la lista de {track} contiene una URL no permitida; "
+                                  "se corta la captura",
+                                  session=session_name, track=track_label))
+                    break
+
+                # Si nos dan una master playlist (lista de calidades), pasar a la mejor variante
+                if "#EXT-X-STREAM-INF" in playlist_text:
+                    resolution = await self._resolve_playlists(playlist_url, playlist_text)
+                    if resolution.mouflon_secret:
+                        secret = resolution.mouflon_secret
+                    if resolution.video_url and resolution.video_url != playlist_url:
+                        playlist_url = resolution.video_url
+                        parsed_pl = urlparse(playlist_url)
+                        headers = {
+                            **self.headers,
+                            "Referer": f"{parsed_pl.scheme}://{parsed_pl.netloc}/",
+                            "Origin": f"{parsed_pl.scheme}://{parsed_pl.netloc}",
+                        }
+                    await _pause_poll()
+                    continue
+
+                # Si devuelve anuncio pre-roll (#EXT-X-MOUFLON-ADVERT), esperar a que pase al directo real
+                if "#EXT-X-MOUFLON-ADVERT" in playlist_text:
+                    await _pause_poll()
+                    continue
+
+                lines = [line.strip() for line in playlist_text.splitlines() if line.strip()]
+                media_seq: int | None = None
+                has_map = False
+                new_init: str | None = None
+                for line in lines:
+                    if line.startswith("#EXT-X-MEDIA-SEQUENCE:"):
+                        try:
+                            media_seq = int(line.split(":", 1)[1].strip())
+                        except ValueError:
+                            media_seq = None
+                    elif line.startswith("#EXT-X-MAP:"):
+                        has_map = True
+                        init_uri = self._extract_attr(line, "URI")
+                        if init_uri:
+                            new_init = urljoin(playlist_url, init_uri)
+                if new_init and not init_done and new_init != init_url:
+                    if init_url:
+                        print(i18n.tr("[i] {session}: cambia la dirección del segmento de inicio de "
+                                      "{track}; se reintenta con la nueva",
+                                      session=session_name, track=track_label))
+                    old_init_task = init_task
+                    init_task = None
+                    init_generation += 1
+                    if old_init_task is not None:
+                        if not old_init_task.done():
+                            old_init_task.cancel()
+                        await asyncio.gather(old_init_task, return_exceptions=True)
+                    init_url = new_init
+                    init_attempts = 0
+                    init_next_try = 0.0
+
+                raw_entries: list[tuple[str, float | None]] = []
+                has_mouflon_uris = any(l.startswith("#EXT-X-MOUFLON:URI:") for l in lines)
+                pending_dur: float | None = None
+                if has_mouflon_uris:
+                    for line in lines:
+                        if line.startswith("#EXTINF:"):
+                            try:
+                                pending_dur = float(line.split(":", 1)[1].split(",", 1)[0])
+                            except ValueError:
+                                pending_dur = None
+                        if line.startswith("#EXT-X-MOUFLON:URI:"):
+                            cand = line.replace("#EXT-X-MOUFLON:URI:", "", 1).strip()
+                            cand_path = _url_path_lower(urljoin(playlist_url, cand)) if cand else ""
+                            if cand and not cand_path.endswith("media.mp4") and ".m3u8" not in cand_path:
+                                processed = cand
+                                if secret and ".mp4" in _url_path_lower(cand):
+                                    processed = self._decrypt_mouflon_v2_url(cand, secret)
+                                raw_entries.append((urljoin(playlist_url, processed), pending_dur))
+                                pending_dur = None
+                else:
+                    for line in lines:
+                        if line.startswith("#EXTINF:"):
+                            try:
+                                pending_dur = float(line.split(":", 1)[1].split(",", 1)[0])
+                            except ValueError:
+                                pending_dur = None
+                        elif not line.startswith("#"):
+                            cand = line.strip()
+                            # ignorar sub-playlists (.m3u8) y el placeholder media.mp4 (solo la ruta)
+                            cand_path = _url_path_lower(urljoin(playlist_url, cand)) if cand else ""
+                            if cand and not cand_path.endswith("media.mp4") and ".m3u8" not in cand_path:
+                                processed = cand
+                                if secret and ".mp4" in _url_path_lower(cand):
+                                    processed = self._decrypt_mouflon_v2_url(cand, secret)
+                                raw_entries.append((urljoin(playlist_url, processed), pending_dur))
+                                pending_dur = None
+
+                entries: list[tuple[int, str, float | None]] = []
+                if media_seq is not None:
+                    regressed = (
+                        last_raw_seq is not None and media_seq < last_raw_seq
+                        and max_seq_seen is not None
                     )
-                    declare_missing(seq, i18n.tr("sin descargar al cerrar la sesión: {why}", why=why))
-            if init_url and not init_done:
-                print(i18n.tr("[!] {session}: no se pudo descargar el segmento de inicio de "
-                              "{track} ({reason}): el vídeo no se podrá unir",
-                              session=session_name, track=track_label,
-                              reason=i18n.tr(init_last_error or "sin respuesta")))
-        if recovered_count or missing_count:
-            print(i18n.tr("[i] {session} ({track}): {real} segmento(s) descargado(s), "
-                          "{recovered} recuperado(s) tras fallo, {missing} perdido(s)",
-                          session=session_name, track=track_label, real=real_segments_count,
-                          recovered=recovered_count, missing=missing_count))
-        if hidden_gaps or hidden_retries:
-            if hidden_gaps:
-                print(i18n.tr("[i] {session} ({track}): {hidden} aviso(s) de hueco de continuidad resumidos en el total de {missing} perdido(s)",
-                              session=session_name, track=track_label, hidden=hidden_gaps,
-                              missing=missing_count))
-            if hidden_retries:
-                print(i18n.tr("[i] {session} ({track}): {hidden} aviso(s) repetidos de descarga se resumen en el total",
-                              session=session_name, track=track_label, hidden=hidden_retries))
+                    stale = regressed and media_seq >= last_raw_seq - max(1, len(raw_entries))
+                    if stale:
+                        # Un nodo del CDN sirve una copia anterior de la lista: si el retroceso
+                        # es de una ventana cercana, se ignora en vez de renumerar y duplicar.
+                        if not stale_refresh_logged:
+                            stale_refresh_logged = True
+                            print(i18n.tr("[aviso] {session}: la lista de {track} llega atrasada "
+                                          "(secuencia {seq}); se ignora este refresco",
+                                          session=session_name, track=track_label, seq=media_seq))
+                    else:
+                        stale_refresh_logged = False
+                        if regressed:
+                            # La lista retrocede de verdad (reinicio del directo): se sigue
+                            # numerando por encima de lo ya visto para no pisar archivos.
+                            seq_offset = (max_seq_seen + 1) - media_seq
+                            print(i18n.tr("[aviso] {session}: la lista de {track} retrocede a la secuencia "
+                                          "{seq} (posible reinicio de la emisión); se continúa la numeración",
+                                          session=session_name, track=track_label, seq=media_seq))
+                        if last_raw_seq is None or media_seq > last_raw_seq or regressed:
+                            last_raw_seq = media_seq
+                        for i, (url, dur) in enumerate(raw_entries):
+                            entries.append((media_seq + i + seq_offset, url, dur))
+                else:
+                    stale_refresh_logged = False
+                    current_keys: set[str] = set()
+                    for url, dur in raw_entries:
+                        pu = urlparse(url)
+                        key = f"{pu.scheme}://{pu.netloc}{pu.path}"
+                        current_keys.add(key)
+                        seq = anon_seq.get(key)
+                        if seq is None:
+                            seq = next_anon
+                            next_anon += 1
+                            anon_seq[key] = seq
+                        entries.append((seq, url, dur))
+                    # La lista sin MEDIA-SEQUENCE manda solo su ventana actual: no guardar
+                    # URLs antiguas indefinidamente.
+                    for old_key in list(anon_seq):
+                        if old_key not in current_keys:
+                            anon_seq.pop(old_key, None)
+
+                if not entries:
+                    if stop_event is not None:
+                        try:
+                            await asyncio.wait_for(stop_event.wait(), timeout=poll_interval)
+                        except asyncio.TimeoutError:
+                            pass
+                    else:
+                        await _pause_poll()
+                    continue
+
+                min_seq = min(e[0] for e in entries)
+                if next_expected_seq is None:
+                    next_expected_seq = min_seq
+                # La ventana de la lista ya pasó por secuencias sin descargar: huecos reales.
+                elif min_seq > next_expected_seq:
+                    gap = min_seq - next_expected_seq
+                    if gap > MAX_GAP_STATES:
+                        existing = [s for s in list(states) if next_expected_seq <= s < min_seq]
+                        for skipped in existing:
+                            st = states[skipped]
+                            if st["state"] == "pending" and skipped not in active:
+                                declare_missing(skipped, "la lista ya no lo incluye")
+                        unaccounted = gap - len(existing)
+                        if unaccounted > 0:
+                            missing_count += unaccounted
+                            hidden_gaps += unaccounted
+                            print(i18n.tr("[aviso] {session}: salto grande en {track}: se perdieron "
+                                          "{n} segmento(s) (secuencias {a}-{b})",
+                                          session=session_name, track=track_label, n=unaccounted,
+                                          a=next_expected_seq, b=min_seq - 1))
+                        next_expected_seq = min_seq
+                    else:
+                        for skipped in range(next_expected_seq, min_seq):
+                            st = states.get(skipped)
+                            if st is None:
+                                declare_missing(skipped, "la secuencia nunca llegó a estar disponible")
+                            elif st["state"] == "pending" and skipped not in active:
+                                declare_missing(skipped, "la lista ya no lo incluye")
+                        next_expected_seq = min_seq
+
+                for seq, url, dur in entries:
+                    had = seq in states
+                    st = ensure_state(
+                        seq, url, dur,
+                        _is_fmp4_url(url, has_map),
+                    )
+                    if had and st["state"] == "pending":
+                        if url != st["url"]:
+                            # Token nuevo para la misma secuencia: se puede reintentar ya.
+                            st["url"] = url
+                            st["next_try"] = 0.0
+                        if dur:
+                            st["dur"] = dur
+                        if has_map:
+                            st["fmp4"] = True
+
+                # Secuencias antiguas que siguen pendientes cuando la ventana ya avanzó.
+                for seq, st in list(states.items()):
+                    if seq < min_seq and st["state"] == "pending" and seq not in active:
+                        declare_missing(seq, "la lista ya no lo incluye")
+
+                now = loop.time()
+                if init_url and not init_done and init_task is None and now >= init_next_try:
+                    schedule_init(init_url)
+
+                ready = sorted(
+                    seq for seq, st in states.items()
+                    if st["state"] == "pending" and seq not in active and loop.time() >= st["next_try"]
+                )
+                for seq in ready:
+                    if len(active) >= max_parallel:
+                        break
+                    schedule_segment(seq)
+
+                # Podar estados ya cerrados que quedaron fuera de la ventana actual.
+                for old_seq in [seq for seq, st in states.items()
+                                if seq < min_seq and seq not in active
+                                and st["state"] in ("done", "missing")]:
+                    states.pop(old_seq, None)
+
+                if stop_event is not None:
+                    try:
+                        await asyncio.wait_for(stop_event.wait(), timeout=poll_interval)
+                    except asyncio.TimeoutError:
+                        pass
+                else:
+                    await _pause_poll()
+
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+        finally:
+            pending_tasks = list(active.values())
+            if pending_tasks:
+                if not cancelled:
+                    await asyncio.wait(pending_tasks, timeout=drain_timeout)
+                for child in pending_tasks:
+                    if not child.done():
+                        child.cancel()
+                await asyncio.gather(*pending_tasks, return_exceptions=True)
+            current_init = init_task
+            init_generation += 1
+            if current_init is not None:
+                if not cancelled and not current_init.done():
+                    await asyncio.wait([current_init], timeout=2.0)
+                if not current_init.done():
+                    current_init.cancel()
+                await asyncio.gather(current_init, return_exceptions=True)
+            try:
+                await asyncio.to_thread(_remove_parts)
+            except Exception:
+                pass
+            if not cancelled and not (stop_event and stop_event.is_set()):
+                for seq, st in list(states.items()):
+                    if st["state"] == "pending":
+                        why = st.get("last_error") or i18n.tr(
+                            "no se llegó a intentar" if not st.get("attempts") else "desconocido"
+                        )
+                        declare_missing(seq, i18n.tr("sin descargar al cerrar la sesión: {why}", why=why))
+                if init_url and not init_done:
+                    print(i18n.tr("[!] {session}: no se pudo descargar el segmento de inicio de "
+                                  "{track} ({reason}): el vídeo no se podrá unir",
+                                  session=session_name, track=track_label,
+                                  reason=i18n.tr(init_last_error or "sin respuesta")))
+            if recovered_count or missing_count:
+                print(i18n.tr("[i] {session} ({track}): {real} segmento(s) descargado(s), "
+                              "{recovered} recuperado(s) tras fallo, {missing} perdido(s)",
+                              session=session_name, track=track_label, real=real_segments_count,
+                              recovered=recovered_count, missing=missing_count))
+            if hidden_gaps or hidden_retries:
+                if hidden_gaps:
+                    print(i18n.tr("[i] {session} ({track}): {hidden} aviso(s) de hueco de continuidad resumidos en el total de {missing} perdido(s)",
+                                  session=session_name, track=track_label, hidden=hidden_gaps,
+                                  missing=missing_count))
+                if hidden_retries:
+                    print(i18n.tr("[i] {session} ({track}): {hidden} aviso(s) repetidos de descarga se resumen en el total",
+                                  session=session_name, track=track_label, hidden=hidden_retries))
         return real_segments_count
 
     async def record_stream(
@@ -1039,17 +1720,54 @@ class BasePlatform(ABC):
         audio_dir = session_dir / "audio"
         video_dir.mkdir(parents=True, exist_ok=True)
 
-        variants: list[dict] = []
-        video_playlist_url, audio_playlist_url = await self._resolve_playlists(
-            stream_url, out_variants=variants
-        )
+        resolution: PlaylistResolution | None = None
+        if self.refresh_master_variants:
+            hints = getattr(self, "master_upgrade_hints", None)
+            if hints is None:
+                hints = {}
+                self.master_upgrade_hints = hints
+            hint = hints.pop(stream_url, None)
+            if hint is not None and time.monotonic() - hint[0] <= 30.0:
+                resolution = hint[1]
+        if resolution is None:
+            resolution = await self._resolve_playlists(stream_url)
+        variants: list[dict] = list(resolution.variants)
+        video_playlist_url = resolution.video_url
+        audio_playlist_url = resolution.audio_url
+        playlist_secret = resolution.mouflon_secret
         session_name = Path(session_dir).name
+        outcomes = getattr(self, "record_outcomes", None)
+        if outcomes is None:
+            outcomes = {}
+            self.record_outcomes = outcomes
+        outcomes.pop(session_name, None)
         self.media_urls[session_name] = (video_playlist_url, audio_playlist_url)
-        if not self.last_resolve_ok and not variants:
-            # El enlace ya no vale (token de un solo uso o caducado): no insistir con la misma
-            # URL. El motor dará un respiro al modelo y lo reintentará más tarde.
-            print(i18n.tr("[!] {session}: no se pudo leer la lista de emisión; se reintentará más tarde",
-                          session=session_name))
+        secrets = getattr(self, "media_secrets", None)
+        if secrets is None:
+            secrets = {}
+            self.media_secrets = secrets
+        if playlist_secret:
+            secrets[session_name] = playlist_secret
+        else:
+            secrets.pop(session_name, None)
+        resolved_ok = resolution.ok
+        if not resolved_ok and not variants:
+            master_missing = resolution.http_status in (404, 410)
+            if master_missing:
+                # Un 404/410 de la lista maestra no es un enlace de un solo uso caducado:
+                # suele ser una emisión terminada/privada o un CDN que ya no la sirve.
+                # El motor aplica un backoff creciente para no crear una sesión cada 5 s.
+                outcomes[session_name] = "master_not_found"
+                print(i18n.tr("[i] {session}: la lista de emisión no está disponible "
+                              "(HTTP {status}); se reintentará más tarde",
+                              session=session_name, status=resolution.http_status))
+            else:
+                if resolution.expired:
+                    outcomes[session_name] = "link_expired"
+                # El enlace ya no vale (token de un solo uso o caducado): no insistir con la
+                # misma URL. El motor dará un respiro al modelo y lo reintentará más tarde.
+                print(i18n.tr("[!] {session}: no se pudo leer la lista de emisión; se reintentará más tarde",
+                              session=session_name))
             return session_dir
         quality_setting = recording_quality(self.settings)
         if variants:
@@ -1072,23 +1790,108 @@ class BasePlatform(ABC):
                 attempts.append(v)
         attempts = attempts[:3]
 
-        audio_task: asyncio.Task | None = None
-        if audio_playlist_url:
-            audio_task = asyncio.create_task(
-                self._poll_playlist(
-                    playlist_url=audio_playlist_url,
-                    target_dir=audio_dir,
-                    grace_period=grace_period,
-                    poll_interval=poll_interval,
-                    stop_event=stop_event,
-                )
-            )
-
         video_task: asyncio.Task | None = None
+        audio_task: asyncio.Task | None = None
+        link_expired = False
+        selected_variant: dict | None = None
+        selected_audio_url: str | None = None
+
+        def _has_media_files(directory: Path) -> bool:
+            try:
+                for entry in directory.iterdir():
+                    if not entry.is_file() or "_init." in entry.name:
+                        continue
+                    if entry.suffix.lower() in (".ts", ".mp4", ".m4s"):
+                        return True
+            except OSError:
+                pass
+            return False
+
+        async def _clean_audio() -> None:
+            if audio_dir.exists():
+                for p in list(audio_dir.iterdir()):
+                    if p.is_file():
+                        try:
+                            await asyncio.to_thread(p.unlink, missing_ok=True)
+                        except OSError:
+                            pass
+
+        def _clear_audio() -> None:
+            if audio_dir.exists():
+                for p in list(audio_dir.iterdir()):
+                    if p.is_file():
+                        try:
+                            p.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+
+        upgrade_event = asyncio.Event()
+        upgrade_result: dict = {}
+        active_variant: dict = {"v": attempts[0] if attempts else None}
+        refresh_stop = asyncio.Event()
+        refresh_task: asyncio.Task | None = None
+
+        async def _master_refresh_loop() -> None:
+            loop = asyncio.get_running_loop()
+            started = loop.time()
+            delay = max(0.01, float(getattr(self, "master_refresh_first_delay", 3.0)))
+            fast = max(0.01, float(getattr(self, "master_refresh_fast_interval", 10.0)))
+            slow = max(fast, float(getattr(self, "master_refresh_slow_interval", 120.0)))
+            window = max(0.0, float(getattr(self, "master_upgrade_window", 25.0)))
+            while not refresh_stop.is_set():
+                try:
+                    await asyncio.wait_for(refresh_stop.wait(), timeout=delay)
+                    return
+                except asyncio.TimeoutError:
+                    pass
+                res = await self._resolve_playlists(stream_url)
+                if refresh_stop.is_set():
+                    return
+                if not res.ok or not res.variants:
+                    delay = fast if (loop.time() - started) < window else slow
+                    continue
+                self.media_variants[session_name] = list(res.variants)
+                ordered = self._quality_order(res.variants, quality_setting)
+                best = ordered[0] if ordered else None
+                current = active_variant.get("v") or {}
+                if self._variant_is_better(best, current, quality_setting):
+                    cur_audio = (current.get("audio_url")
+                                 if "audio_url" in current else audio_playlist_url)
+                    new_audio = best.get("audio_url") if best else None
+                    if (new_audio or None) == (cur_audio or None):
+                        self.media_urls[session_name] = (best["url"], new_audio)
+                        if (loop.time() - started) <= window:
+                            upgrade_result["resolution"] = res
+                            upgrade_result["variant"] = best
+                            upgrade_event.set()
+                            return
+                        delay = slow
+                        continue
+                self.media_urls[session_name] = (res.video_url, res.audio_url)
+                delay = fast if (loop.time() - started) < window else slow
+
+        initial_best = self._quality_order(variants, quality_setting)
+        initial_height = initial_best[0].get("height") if initial_best else None
+        # Solo merece la pena refrescar si el arranque no ha encontrado ya una calidad alta;
+        # así no se multiplican peticiones al master en grabaciones que ya van en 960p+.
+        should_refresh = (
+            self.refresh_master_variants
+            and bool(attempts)
+            and (not variants or not initial_height or initial_height <= 720)
+        )
+        upgraded_session = False
         try:
+            if should_refresh:
+                refresh_task = asyncio.create_task(_master_refresh_loop())
             for i, variant in enumerate(attempts):
+                active_variant["v"] = variant
                 expected = ((variant["width"], variant["height"])
                             if variant.get("width") and variant.get("height") else None)
+                variant_audio_url = (
+                    variant.get("audio_url") if "audio_url" in variant else audio_playlist_url
+                )
+                poll_outcome: dict = {}
+                audio_outcome: dict = {}
                 video_task = asyncio.create_task(
                     self._poll_playlist(
                         playlist_url=variant["url"],
@@ -1097,12 +1900,113 @@ class BasePlatform(ABC):
                         poll_interval=poll_interval,
                         stop_event=stop_event,
                         expected_resolution=expected,
+                        outcome=poll_outcome,
+                        mouflon_secret=playlist_secret,
                     )
                 )
-                segs = await video_task
-                if segs or (stop_event is not None and stop_event.is_set()):
+                audio_task = None
+                if variant_audio_url:
+                    audio_task = asyncio.create_task(
+                        self._poll_playlist(
+                            playlist_url=variant_audio_url,
+                            target_dir=audio_dir,
+                            grace_period=grace_period,
+                            poll_interval=poll_interval,
+                            stop_event=stop_event,
+                            outcome=audio_outcome,
+                            mouflon_secret=playlist_secret,
+                        )
+                    )
+
+                segs = 0
+                audio_ended_early = False
+                upgraded = False
+                upgrade_wait = asyncio.create_task(upgrade_event.wait()) if refresh_task else None
+                try:
+                    while True:
+                        wait_for_tasks = {video_task}
+                        if audio_task is not None:
+                            wait_for_tasks.add(audio_task)
+                        if upgrade_wait is not None:
+                            wait_for_tasks.add(upgrade_wait)
+                        done, _ = await asyncio.wait(wait_for_tasks, return_when=asyncio.FIRST_COMPLETED)
+                        if upgrade_wait is not None and upgrade_wait in done:
+                            upgraded = True
+                            break
+                        if video_task in done:
+                            segs = video_task.result()
+                            break
+                        if audio_task is not None and audio_task in done:
+                            audio_task.result()  # consume resultado/errores
+                            if stop_event is not None and stop_event.is_set():
+                                video_task.cancel()
+                                await asyncio.gather(video_task, return_exceptions=True)
+                                video_task = None
+                                break
+                            audio_ended_early = True
+                            video_task.cancel()
+                            await asyncio.gather(video_task, return_exceptions=True)
+                            video_task = None
+                            break
+                finally:
+                    if upgrade_wait is not None and not upgrade_wait.done():
+                        upgrade_wait.cancel()
+                        await asyncio.gather(upgrade_wait, return_exceptions=True)
+
+                if upgraded:
+                    upgraded_session = True
+                    for t in (video_task, audio_task):
+                        if t is not None and not t.done():
+                            t.cancel()
+                    pending = [t for t in (video_task, audio_task) if t is not None]
+                    if pending:
+                        await asyncio.gather(*pending, return_exceptions=True)
+                    video_task = None
+                    audio_task = None
                     break
-                # Nada grabado: se quita el inicio de este intento antes de probar otra variante
+
+                if audio_ended_early:
+                    # El audio terminó antes que el vídeo: se corta la sesión para renovar
+                    # ambos enlaces; se conserva solo si ya había vídeo real.
+                    if _has_media_files(video_dir):
+                        selected_variant = variant
+                        selected_audio_url = None
+                        if audio_outcome.get("expired"):
+                            link_expired = False
+                        break
+                    _clear_audio()
+                    audio_task = None
+                    if audio_outcome.get("expired") or poll_outcome.get("expired"):
+                        link_expired = True
+                        break
+                    for f in video_dir.glob("000000_init*"):
+                        f.unlink(missing_ok=True)
+                    if i + 1 < len(attempts):
+                        nxt = attempts[i + 1]
+                        nxt_q = (f'{nxt["width"]}x{nxt["height"]}' if nxt.get("height")
+                                 else f'{nxt.get("bandwidth", 0) // 1000} kbps')
+                        print(i18n.tr("[!] {session}: esa variante no dio segmentos; se prueba {quality}",
+                                      session=session_name, quality=nxt_q))
+                    continue
+
+                if segs or (stop_event is not None and stop_event.is_set()):
+                    if segs:
+                        selected_variant = variant
+                        selected_audio_url = variant_audio_url
+                    if audio_task is not None and audio_task.done():
+                        audio_task.result()
+                    break
+
+                # Nada grabado: se para el audio de esta variante y se limpia antes de probar otra
+                if audio_task is not None:
+                    if not audio_task.done():
+                        audio_task.cancel()
+                    await asyncio.gather(audio_task, return_exceptions=True)
+                    audio_task = None
+                await _clean_audio()
+                if poll_outcome.get("expired") or audio_outcome.get("expired"):
+                    link_expired = True
+                    break
                 for f in video_dir.glob("000000_init*"):
                     f.unlink(missing_ok=True)
                 if i + 1 < len(attempts):
@@ -1111,13 +2015,40 @@ class BasePlatform(ABC):
                              else f'{nxt.get("bandwidth", 0) // 1000} kbps')
                     print(i18n.tr("[!] {session}: esa variante no dio segmentos; se prueba {quality}",
                                   session=session_name, quality=nxt_q))
-            if audio_task:
+
+            if upgraded_session:
+                selected_variant = None
+                if "resolution" in upgrade_result:
+                    hints = getattr(self, "master_upgrade_hints", None)
+                    if hints is None:
+                        hints = {}
+                        self.master_upgrade_hints = hints
+                    hints[stream_url] = (time.monotonic(), upgrade_result["resolution"])
+                outcomes[session_name] = "variant_upgraded"
+                print(i18n.tr("[i] {session}: hay una calidad mejor disponible; se reinicia la captura para grabarla",
+                              session=session_name))
+            if selected_variant is not None:
+                self.media_urls[session_name] = (selected_variant["url"], selected_audio_url)
+            if audio_task is not None and not audio_task.done():
+                # La lista de vídeo se cerró antes que la de audio (token caducado, fin de
+                # emisión): no esperar el periodo de gracia entero del audio.
+                done, _pending = await asyncio.wait({audio_task}, timeout=5.0)
+                if not done:
+                    audio_task.cancel()
                 await asyncio.gather(audio_task, return_exceptions=True)
         finally:
-            for t in (video_task, audio_task):
-                if t and not t.done():
+            refresh_stop.set()
+            if refresh_task is not None and not refresh_task.done():
+                refresh_task.cancel()
+            children = [t for t in (video_task, audio_task, refresh_task) if t is not None]
+            for t in children:
+                if not t.done():
                     t.cancel()
+            if children:
+                await asyncio.gather(*children, return_exceptions=True)
 
+        if link_expired:
+            outcomes[session_name] = "link_expired"
         # Si no se descargó ningún fragmento en audio/, elimina la carpeta vacía
         if audio_dir.exists() and not any(audio_dir.iterdir()):
             audio_dir.rmdir()

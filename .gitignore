@@ -20,6 +20,10 @@ dist-macos/
 urls.txt
 urls.txt.bak
 models.yaml
+models.yaml.migrated
+models.db
+models.db-wal
+models.db-shm
 app_state.json
 config.yaml
 logs/

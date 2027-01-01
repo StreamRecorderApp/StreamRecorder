@@ -8,6 +8,10 @@ permissions:
   issues: write
   pull-requests: write
 
+concurrency:
+  group: moderate-comment-${{ github.event.comment.id }}
+  cancel-in-progress: false
+
 jobs:
   moderate:
     name: Detect and remove malicious comments
@@ -20,8 +24,14 @@ jobs:
           script: |
             const body = context.payload.comment?.body || '';
             const author = context.payload.comment?.user?.login || '';
+            const association = context.payload.comment?.author_association || '';
             const nodeId = context.payload.comment?.node_id;
             const commentId = context.payload.comment?.id;
+
+            if (['OWNER', 'MEMBER', 'COLLABORATOR'].includes(association)) {
+              core.info(`Comment by trusted ${association} @${author}; skipping moderation.`);
+              return;
+            }
 
             // Strong indicators of PowerShell/download-cradle malware spam
             const patterns = [

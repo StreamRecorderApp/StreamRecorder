@@ -266,7 +266,7 @@ h2 { font-size: 15px; margin: 0 0 10px; font-weight: 600; }
 .sw:hover { background: var(--border-strong); } .sw.on:hover { background: var(--accent-hover); }
 
 /* tabla en tarjeta */
-.tbox { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.tbox { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); overflow-x: auto; }
 table.t { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 table.t th { text-align: left; font-size: 11px; font-weight: 600; color: var(--faint); padding: 8px 11px; border-bottom: 1px solid var(--border); white-space: nowrap; }
 table.t td { padding: 8px 11px; border-bottom: 1px solid var(--line); }
@@ -282,6 +282,7 @@ table.t .n { text-align: right; font-variant-numeric: tabular-nums; white-space:
 .pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .pill.live { color: var(--danger-text); background: var(--danger-bg); }
 .pill.wait { color: var(--warn-text); background: var(--warn-bg); }
+.pill.online { color: var(--green); background: rgba(61, 220, 151, .14); }
 .pill.blocked { color: var(--violet); background: var(--panel-2); }
 .pill.paused { color: var(--faint); background: var(--panel-2); }
 
@@ -291,6 +292,11 @@ table.t .n { text-align: right; font-variant-numeric: tabular-nums; white-space:
 .plat-tag.stripchat { color: #fca5a5; border-color: rgba(239, 68, 68, .45); }
 .plat-tag.amateurtv { color: #d8b4fe; border-color: rgba(168, 85, 247, .45); }
 .plat-tag.camsoda { color: #93c5fd; border-color: rgba(59, 130, 246, .45); }
+html[data-theme="light"] .plat-tag.chaturbate { color: #9a3412; border-color: rgba(154, 52, 18, .35); }
+html[data-theme="light"] .plat-tag.stripchat { color: #b91c1c; border-color: rgba(185, 28, 28, .35); }
+html[data-theme="light"] .plat-tag.amateurtv { color: #6b21a8; border-color: rgba(107, 33, 168, .35); }
+html[data-theme="light"] .plat-tag.camsoda { color: #1d4ed8; border-color: rgba(29, 78, 216, .35); }
+html[data-theme="light"] .pill.online { color: #0b704d; background: rgba(14, 138, 95, .12); }
 
 /* texto que se comporta como enlace */
 button.link { display: block; background: none; border: 0; padding: 0; border-radius: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; min-width: 0; max-width: 100%; }
