@@ -1397,6 +1397,37 @@ def cleanup_partial_renders(session_dir: Path) -> None:
         tmp_file.unlink(missing_ok=True)
 
 
+def _has_moov_box(path: Path) -> bool:
+    """True si el MP4 tiene una caja de nivel superior `moov` (recorre cabeceras, sin leerlo entero)."""
+    try:
+        total = path.stat().st_size
+        with open(path, "rb") as fh:
+            pos = 0
+            while pos + 8 <= total:
+                fh.seek(pos)
+                header = fh.read(8)
+                if len(header) < 8:
+                    return False
+                size, typ = struct.unpack(">I4s", header)
+                header_len = 8
+                if size == 1:
+                    ext = fh.read(8)
+                    if len(ext) < 8:
+                        return False
+                    size = struct.unpack(">Q", ext)[0]
+                    header_len = 16
+                elif size == 0:
+                    size = total - pos
+                if size < header_len or pos + size > total:
+                    return False
+                if typ == b"moov":
+                    return True
+                pos += size
+    except OSError:
+        return False
+    return False
+
+
 def _video_session_joinable(v_dir: Path, segs: list[Path]) -> bool:
     """True si los segmentos se pueden unir: .ts autocontenidos o un inicio fMP4 con `moov`."""
     if any(f.suffix.lower() == ".ts" for f in segs):
@@ -1414,9 +1445,8 @@ def _video_session_joinable(v_dir: Path, segs: list[Path]) -> bool:
         try:
             if f.stat().st_size <= 0:
                 continue
-            with open(f, "rb") as fh:
-                if b"moov" in fh.read(4096):
-                    return True
+            if _has_moov_box(f):
+                return True
         except OSError:
             continue
     return False

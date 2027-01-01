@@ -330,6 +330,59 @@ def test_camsoda_fallback_api_vieja_conserva_y_no_duplica_token(edge, token, exp
     assert len(session.calls) == 1
 
 
+def test_camsoda_fallback_legacy_codifica_usuario_en_api_y_referer():
+    p, session, browser = _plat(
+        [_BrowserResponse(200, "<html><body>sin estado</body></html>")],
+        _ApiResp(404),
+    )
+    assert asyncio.run(p.get_stream_url("Ana María")) is None
+    url, headers = session.calls[0]
+    assert url == "https://www.camsoda.com/api/v1/video/rtmp/Ana%20Mar%C3%ADa"
+    assert headers["Referer"] == "https://www.camsoda.com/Ana%20Mar%C3%ADa"
+    assert browser.calls[0][0] == "https://www.camsoda.com/es/Ana%20Mar%C3%ADa"
+
+
+def test_camsoda_fallback_legacy_429_activa_enfriamiento_compartido():
+    p, session, browser = _plat(
+        [_BrowserResponse(200, "<html><body>sin estado</body></html>")],
+        _ApiResp(429, headers={"Retry-After": "20"}),
+    )
+
+    async def run():
+        try:
+            await p.get_stream_url("Modelo")
+        except RateLimited as exc:
+            assert exc.retry_after == 20
+        else:
+            raise AssertionError("429 debe lanzar RateLimited")
+        try:
+            await p.get_stream_url("Modelo")
+        except RateLimited:
+            pass
+        else:
+            raise AssertionError("el enfriamiento evita la segunda petición")
+        assert len(session.calls) == 1
+        assert len(browser.calls) == 1
+
+    asyncio.run(run())
+
+
+def test_camsoda_fallback_legacy_5xx_es_transitorio_y_conserva_motivo():
+    p, session, _ = _plat(
+        [_BrowserResponse(200, "<html><body>sin estado</body></html>")],
+        _ApiResp(503),
+    )
+    p.unrecordable["modelo"] = "motivo previo"
+    try:
+        asyncio.run(p.get_stream_url("Modelo"))
+    except TransientPlatformError:
+        pass
+    else:
+        raise AssertionError("5xx debe ser un fallo pasajero")
+    assert p.unrecordable["modelo"] == "motivo previo"
+    assert len(session.calls) == 1
+
+
 def test_camsoda_espacia_peticiones_con_prioridad(monkeypatch):
     waits = []
 

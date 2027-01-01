@@ -1921,6 +1921,46 @@ def test_camsoda_blocks_redirect_to_private(monkeypatch):
     assert session.calls == []
 
 
+class _NoStateBrowser:
+    """Navegador que devuelve una página de CamSoda sin __PRELOADED_STATE__ (fallback legacy)."""
+
+    def __init__(self):
+        self.calls = []
+
+    async def get(self, url, **kwargs):
+        self.calls.append(url)
+        return SimpleNamespace(
+            status_code=200,
+            headers={},
+            content=b"<html><body>sin estado</body></html>",
+        )
+
+
+@pytest.mark.parametrize("target", [
+    "http://127.0.0.1/secret",
+    "http://169.254.169.254/latest/meta-data/",
+])
+def test_camsoda_fallback_legacy_blocks_redirect_to_private(monkeypatch, target):
+    import platforms.camsoda as camsoda_module
+    from platforms.base import TransientPlatformError
+    from platforms.camsoda import CamSodaPlatform
+
+    _patch_public_safe(monkeypatch, camsoda_module)
+    _patch_no_throttle_wait(monkeypatch, camsoda_module)
+    api = "https://www.camsoda.com/api/v1/video/rtmp/Modelo"
+    session = _FollowingSession(
+        {api: target},
+        lambda _url: _Resp(200, body=b'{"status":"public"}', content_type="application/json"),
+    )
+    plat = CamSodaPlatform(session, {})
+    browser = _NoStateBrowser()
+    plat._browser_session = browser
+    with pytest.raises(TransientPlatformError):
+        asyncio.run(plat.get_stream_url("Modelo"))
+    assert session.calls == [api]
+    assert browser.calls == ["https://www.camsoda.com/es/Modelo"]
+
+
 def test_stripchat_blocks_redirect_to_private(monkeypatch):
     import platforms.stripchat as stripchat_module
     from platforms.base import TransientPlatformError

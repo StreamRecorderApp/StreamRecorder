@@ -85,6 +85,20 @@ def test_load_deduplica_filas_identicas(tmp_path):
     assert [i["finished"] for i in mgr.render_history] == ["15:33", "15:31"]
 
 
+def test_load_deduplica_antes_de_recortar_y_conserva_fila_legitima(tmp_path):
+    path = tmp_path / ".render_history.json"
+    repeated = {"name": "sorpresa-Stripchat-2026-12-31T04_22_34+01_00", "ok": False}
+    good = {"name": "buena-Chaturbate-2026-12-31T04_22_34+01_00", "ok": True}
+    rows = [dict(repeated, finished=f"15:{i:02d}") for i in range(25)] + [
+        dict(good, finished="14:59")
+    ]
+    path.write_text(json.dumps(rows), encoding="utf-8")
+    mgr = _manager()
+    mgr.load_render_history(path)
+    assert [i["name"] for i in mgr.render_history] == [repeated["name"], good["name"]]
+    assert mgr.render_history[1]["ok"] is True
+
+
 def test_broken_history_is_ignored(tmp_path):
     path = tmp_path / ".render_history.json"
     path.write_text("{esto no es json", encoding="utf-8")

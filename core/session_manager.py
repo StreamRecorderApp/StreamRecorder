@@ -53,16 +53,19 @@ class SessionManager:
             return
         if not isinstance(items, list):
             return
-        self.render_history.clear()
         seen = set()
-        for item in items[: self.render_history.maxlen or 25]:
+        unique = []
+        for item in items:
             if not isinstance(item, dict):
                 continue
             key = (item.get("name"), bool(item.get("ok")))
             if key in seen:
                 continue
             seen.add(key)
-            self.render_history.append(item)
+            unique.append(item)
+        maxlen = self.render_history.maxlen or 25
+        self.render_history.clear()
+        self.render_history.extend(unique[:maxlen])
 
     def add_render_entry(self, entry: dict) -> None:
         """Añade una fila al historial sin repetir sesión y resultado (reemplaza la anterior)."""

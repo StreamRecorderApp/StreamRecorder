@@ -31,7 +31,7 @@ def _old_fmp4_session(root, name, *, init=True):
     v.mkdir(parents=True)
     if init:
         (v / "000000_init.mp4").write_bytes(
-            b"\x00\x00\x00\x10ftypiso6" + b"\x00\x00\x00\x10moov" + b"x" * 100
+            b"\x00\x00\x00\x0cftypiso6" + b"\x00\x00\x00\x14moov" + b"\x00" * 12
         )
     seg = v / "000001.mp4"
     seg.write_bytes(b"\x00\x00\x00\x10sidx" + b"\x00" * 2048)
@@ -113,6 +113,30 @@ def test_temporal_fmp4_con_init_y_segmentos_sigue_recuperandose(tmp_path):
     items = _drain(queue)
     assert len(items) == 1
     assert items[0][0] == sdir and items[0][1] == name
+
+
+def test_temporal_con_moov_tras_free_grande_se_recupera(tmp_path):
+    cm, cur = _config(tmp_path)
+    name = "Modelo-Stripchat-2026-12-31T05_40_00+01_00"
+    sdir = _old_fmp4_session(cur, name)
+    v = sdir / "video"
+    # init fMP4 válido: ftyp (16) + free de 8 KB (0x2010) + moov en el offset 8224
+    ftyp = b"\x00\x00\x00\x10ftypiso6" + b"\x00\x00\x00\x00"
+    free = b"\x00\x00\x20\x10free" + b"\x00" * 0x2008
+    moov = b"\x00\x00\x00\x14moov" + b"\x00" * 12
+    (v / "000000_init.mp4").write_bytes(ftyp + free + moov)
+    old = time.time() - 120
+    for f in v.iterdir():
+        os.utime(f, (old, old))
+    mgr = SimpleNamespace(active_sessions={}, session_dirs={}, render_progress={})
+    queue = asyncio.Queue()
+
+    added = asyncio.run(wp.recover_orphan_temp_sessions(cm, mgr, queue, idle_seconds=5.0))
+
+    assert added == [name]
+    items = _drain(queue)
+    assert len(items) == 1
+    assert items[0] == (sdir, name)
 
 
 def test_sesion_con_parts_json_conserva_su_propio_tope(tmp_path):

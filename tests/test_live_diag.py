@@ -367,6 +367,37 @@ def test_visor_invalida_proxy_si_la_sesion_acaba_al_renovar(tmp_path, monkeypatc
     assert "[!] Visor" not in out
 
 
+def test_visor_no_avisa_si_la_sesion_acaba_y_falla_la_renovacion(tmp_path, monkeypatch, capsys):
+    class Conn:
+        def __init__(self):
+            self.headers = {}
+            self.get_calls = 0
+
+        async def get_stream_url(self, user):
+            self.get_calls += 1
+            if self.get_calls == 1:
+                return "https://cdn.example/old.m3u8"
+            # La sesión termina mientras el visor renueva y la plataforma falla con un error
+            # que contiene 'Error' (p. ej. ClientConnectorError).
+            self.mgr.live_urls.pop(self.key, None)
+            self.mgr.session_dirs.pop(self.key, None)
+            raise RuntimeError("ClientConnectorError")
+
+        async def _media_fetch(self, url, headers=None, timeout=10, lane="recording"):
+            return 403, "text/plain", b""
+
+    conn = Conn()
+    key = "chaturbate::Modelo"
+    session_name = "Modelo-Chaturbate-2026-12-31T22_10_00+01_00"
+    status, _ = _run_live_viewer(
+        tmp_path, monkeypatch, conn, key=key, session_name=session_name,
+    )
+    out = capsys.readouterr().out
+    assert status == 404
+    assert "no se pudo renovar el enlace" not in out
+    assert "[i] Visor en directo" not in out
+
+
 def test_visor_renueva_403_sin_registrar_error(tmp_path, monkeypatch, capsys):
     from platforms.base import BasePlatform
 

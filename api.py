@@ -1588,8 +1588,9 @@ def register_api(
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                print(i18n.tr("[i] Visor en directo ({label}): no se pudo renovar el enlace ({exc})",
-                              label=_live_label(e), exc=exc))
+                if _live_proxy_alive(e):
+                    print(i18n.tr("[i] Visor en directo ({label}): no se pudo renovar el enlace ({exc})",
+                                  label=_live_label(e), exc=exc))
                 return False
             if not _live_proxy_alive(e):
                 return False
