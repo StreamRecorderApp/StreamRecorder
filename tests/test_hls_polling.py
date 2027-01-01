@@ -1,6 +1,6 @@
 import asyncio
+import os
 import struct
-import time
 from urllib.parse import urlsplit
 
 import pytest
@@ -18,6 +18,48 @@ def _fake_public_dns(monkeypatch):
         return host not in {"localhost", "127.0.0.1", "::1"} and not host.startswith("192.168.")
 
     monkeypatch.setattr(base_module, "safe_remote_url", fake_safe)
+
+
+_SIMULATED_LATENCY = float(os.environ.get("STREAMRECORDER_HLS_TEST_LATENCY", "0") or 0)
+
+
+async def _simulated_latency() -> None:
+    """Retardo opcional por petición para reproducir runners lentos sin tocar la red."""
+    if _SIMULATED_LATENCY > 0:
+        await asyncio.sleep(_SIMULATED_LATENCY)
+
+
+# Guardas anti-cuelgue (no son asserts de duración): la salida normal depende de eventos/archivos.
+_POLL_TIMEOUT = 60.0
+_DRAIN_TIMEOUT = 30.0
+
+
+async def _run_poll_until(plat, playlist_url, video, stop_when, *,
+                          grace_period: float = 60.0, poll_interval: float = 0.02,
+                          **kwargs):
+    """Lanza `_poll_playlist` y lo detiene cuando `stop_when()` se cumple.
+
+    La condición de fin es determinista (archivos/estado), no el reloj ni la gracia.
+    """
+    stop = asyncio.Event()
+
+    async def watcher() -> None:
+        while not stop_when():
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0)
+        stop.set()
+
+    watch_task = asyncio.create_task(watcher())
+    try:
+        return await asyncio.wait_for(
+            plat._poll_playlist(
+                playlist_url, video, grace_period=grace_period,
+                poll_interval=poll_interval, stop_event=stop,
+                drain_timeout=_DRAIN_TIMEOUT, **kwargs),
+            timeout=_POLL_TIMEOUT)
+    finally:
+        watch_task.cancel()
+        await asyncio.gather(watch_task, return_exceptions=True)
 
 
 def _box(typ: bytes, payload: bytes = b"") -> bytes:
@@ -65,17 +107,15 @@ class _PollPlatform(BasePlatform):
         return None
 
     async def _media_fetch(self, url: str, headers=None, timeout=20):
+        await _simulated_latency()
         self.calls.append(url)
         return await self.handler(url)
 
 
 def test_descarga_en_paralelo_identifica_secuencia_y_no_repite(tmp_path, capsys):
     gate = asyncio.Event()
-    stop = asyncio.Event()
-    done_segments = 0
 
     async def handler(url: str):
-        nonlocal done_segments
         if url.endswith(".m3u8"):
             return 200, "application/vnd.apple.mpegurl", _playlist([1, 2, 3, 4, 5, 6])
         if "init.mp4" in url:
@@ -85,26 +125,21 @@ def test_descarga_en_paralelo_identifica_secuencia_y_no_repite(tmp_path, capsys)
         if plat.in_flight >= 2:
             gate.set()
         try:
-            await asyncio.wait_for(gate.wait(), timeout=1.0)
+            await asyncio.wait_for(gate.wait(), timeout=10.0)
         except asyncio.TimeoutError:
             pass
         plat.in_flight -= 1
         seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
-        done_segments += 1
-        if done_segments >= 6:
-            # Fin determinista: el bucle no debe depender de que la gracia no expire
-            # entre tandas (en un runner lento salía antes de programar los segmentos 5 y 6).
-            stop.set()
         return 200, "video/mp4", _fmp4(bytes([seq]))
 
     plat = _PollPlatform(handler)
     plat.gate = gate
     video = tmp_path / "Modelo-Stripchat-2026-12-24T10_00_00" / "video"
-    # La gracia (5 s) queda holgada respecto al timeout del gate (1 s) y a discos lentos;
-    # el bucle termina por stop_event cuando ya se descargaron los 6 segmentos.
-    count = asyncio.run(plat._poll_playlist(
-        "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.01,
-        stop_event=stop))
+    expected = [video / "000000_init.mp4"] + [video / f"{i:06d}.mp4" for i in range(1, 7)]
+    # El fin es determinista: cuando existen los 6 segmentos y el init, no la gracia.
+    count = asyncio.run(_run_poll_until(
+        plat, "https://cdn.example/live.m3u8", video,
+        lambda: all(p.exists() for p in expected), poll_interval=0.01))
 
     assert count == 6
     assert plat.max_in_flight >= 2  # no espera de una en una a que baje cada segmento
@@ -120,8 +155,6 @@ def test_descarga_en_paralelo_identifica_secuencia_y_no_repite(tmp_path, capsys)
 
 def test_reintenta_token_nuevo_de_la_misma_secuencia(tmp_path, capsys):
     playlist_calls = 0
-    stop = asyncio.Event()
-    finished: set[int] = set()
 
     async def handler(url: str):
         nonlocal playlist_calls
@@ -133,16 +166,14 @@ def test_reintenta_token_nuevo_de_la_misma_secuencia(tmp_path, capsys):
         if "seg21" in url and "tok=0" in url:
             return 503, "text/plain", b""
         seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
-        finished.add(seq)
-        if finished >= {20, 21}:
-            stop.set()
         return 200, "video/mp4", _fmp4(b"ok")
 
     plat = _PollPlatform(handler)
     video = tmp_path / "Modelo-Stripchat-session" / "video"
-    count = asyncio.run(plat._poll_playlist(
-        "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.08,
-        stop_event=stop))
+    expected = [video / "000000_init.mp4", video / "000001.mp4", video / "000002.mp4"]
+    count = asyncio.run(_run_poll_until(
+        plat, "https://cdn.example/live.m3u8", video,
+        lambda: all(p.exists() for p in expected), poll_interval=0.08))
 
     assert count == 2
     assert any("seg21.mp4?tok=0" in u for u in plat.calls)
@@ -155,11 +186,9 @@ def test_reintenta_token_nuevo_de_la_misma_secuencia(tmp_path, capsys):
 
 def test_secuencia_que_sale_de_la_lista_se_registra_como_hueco(tmp_path, capsys):
     playlist_calls = 0
-    stop = asyncio.Event()
-    ok_segments = 0
 
     async def handler(url: str):
-        nonlocal playlist_calls, ok_segments
+        nonlocal playlist_calls
         if url.endswith(".m3u8"):
             playlist_calls += 1
             start = 30 + min(playlist_calls - 1, 3)
@@ -170,16 +199,17 @@ def test_secuencia_que_sale_de_la_lista_se_registra_como_hueco(tmp_path, capsys)
         seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
         if seq == 31:
             return 503, "text/plain", b""
-        ok_segments += 1
-        if ok_segments >= 5:
-            stop.set()
         return 200, "video/mp4", _fmp4(str(seq).encode())
 
     plat = _PollPlatform(handler)
     video = tmp_path / "Modelo-Stripchat-session" / "video"
-    count = asyncio.run(plat._poll_playlist(
-        "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.02,
-        stop_event=stop))
+    expected = [
+        video / "000000_init.mp4", video / "000001.mp4", video / "000003.mp4",
+        video / "000004.mp4", video / "000005.mp4", video / "000006.mp4",
+    ]
+    count = asyncio.run(_run_poll_until(
+        plat, "https://cdn.example/live.m3u8", video,
+        lambda: all(p.exists() for p in expected), poll_interval=0.02))
 
     assert count == 5
     assert not (video / "000002.mp4").exists()  # secuencia 31, hueco
@@ -194,7 +224,6 @@ def test_secuencia_que_sale_de_la_lista_se_registra_como_hueco(tmp_path, capsys)
 
 def test_fragmento_truncado_se_rechaza_y_se_reintenta(tmp_path, capsys):
     playlist_calls = 0
-    stop = asyncio.Event()
     valid = _fmp4(b"completo")
 
     async def handler(url: str):
@@ -207,14 +236,14 @@ def test_fragmento_truncado_se_rechaza_y_se_reintenta(tmp_path, capsys):
         if "tok=0" in url:
             # Cabecera de caja que declara más bytes de los recibidos
             return 200, "video/mp4", struct.pack(">I4s", 5000, b"moof") + b"x" * 120
-        stop.set()
         return 200, "video/mp4", valid
 
     plat = _PollPlatform(handler)
     video = tmp_path / "Modelo-Truncado" / "video"
-    count = asyncio.run(plat._poll_playlist(
-        "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.08,
-        stop_event=stop))
+    expected = [video / "000000_init.mp4", video / "000001.mp4"]
+    count = asyncio.run(_run_poll_until(
+        plat, "https://cdn.example/live.m3u8", video,
+        lambda: all(p.exists() for p in expected), poll_interval=0.08))
 
     assert count == 1
     assert (video / "000001.mp4").read_bytes() == valid
@@ -226,12 +255,9 @@ def test_fragmento_truncado_se_rechaza_y_se_reintenta(tmp_path, capsys):
 
 def test_init_reintenta_con_el_token_nuevo_de_la_lista(tmp_path, capsys):
     playlist_calls = 0
-    stop = asyncio.Event()
-    init_ok = False
-    segs_done: set[int] = set()
 
     async def handler(url: str):
-        nonlocal playlist_calls, init_ok
+        nonlocal playlist_calls
         if url.endswith(".m3u8"):
             playlist_calls += 1
             tok = 0 if playlist_calls == 1 else 1
@@ -240,21 +266,16 @@ def test_init_reintenta_con_el_token_nuevo_de_la_lista(tmp_path, capsys):
         if "init.mp4" in url:
             if "tok=0" in url:
                 return 503, "text/plain", b""
-            init_ok = True
-            if segs_done >= {70, 71}:
-                stop.set()
             return 200, "video/mp4", _init()
         seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
-        segs_done.add(seq)
-        if init_ok and segs_done >= {70, 71}:
-            stop.set()
         return 200, "video/mp4", _fmp4(str(seq).encode())
 
     plat = _PollPlatform(handler)
     video = tmp_path / "Modelo-Init" / "video"
-    count = asyncio.run(plat._poll_playlist(
-        "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.05,
-        stop_event=stop))
+    expected = [video / "000000_init.mp4", video / "000001.mp4", video / "000002.mp4"]
+    count = asyncio.run(_run_poll_until(
+        plat, "https://cdn.example/live.m3u8", video,
+        lambda: all(p.exists() for p in expected), poll_interval=0.05))
 
     assert count == 2
     assert any("init.mp4?tok=0" in u for u in plat.calls)
@@ -267,8 +288,6 @@ def test_init_reintenta_con_el_token_nuevo_de_la_lista(tmp_path, capsys):
 
 def test_playlist_que_retrocede_sigue_numerando_sin_pisar_archivos(tmp_path, capsys):
     playlist_calls = 0
-    stop = asyncio.Event()
-    done_seqs: set[int] = set()
 
     async def handler(url: str):
         nonlocal playlist_calls
@@ -279,16 +298,17 @@ def test_playlist_que_retrocede_sigue_numerando_sin_pisar_archivos(tmp_path, cap
         if "init.mp4" in url:
             return 200, "video/mp4", _init()
         seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
-        done_seqs.add(seq)
-        if len(done_seqs) >= 4 and playlist_calls >= 2:
-            stop.set()
         return 200, "video/mp4", _fmp4(f"seq{seq}".encode())
 
     plat = _PollPlatform(handler)
     video = tmp_path / "Modelo-Reinicio" / "video"
-    count = asyncio.run(plat._poll_playlist(
-        "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.03,
-        stop_event=stop))
+    expected = [video / "000000_init.mp4"] + [
+        video / f"{i:06d}.mp4" for i in range(1, 5)
+    ]
+    count = asyncio.run(_run_poll_until(
+        plat, "https://cdn.example/live.m3u8", video,
+        lambda: all(p.exists() for p in expected) and playlist_calls >= 2,
+        poll_interval=0.03))
 
     assert count == 4
     assert [f.name for f in sorted(video.glob("*.mp4")) if "_init" not in f.name] == [
@@ -302,23 +322,103 @@ def test_playlist_que_retrocede_sigue_numerando_sin_pisar_archivos(tmp_path, cap
 def test_al_cerrar_avisa_tambien_de_secuencias_que_no_se_llegaron_a_intentar(tmp_path, capsys):
     async def handler(url: str):
         if url.endswith(".m3u8"):
-            return 200, "application/vnd.apple.mpegurl", _playlist(list(range(50, 58)))
-        if "init.mp4" in url:
-            return 200, "video/mp4", _init()
+            return 200, "application/vnd.apple.mpegurl", _playlist(
+                list(range(50, 58)), with_init=False)
         await asyncio.sleep(0.45)
         seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
         return 200, "video/mp4", _fmp4(str(seq).encode())
 
     plat = _PollPlatform(handler)
     video = tmp_path / "Modelo-Lento" / "video"
-    count = asyncio.run(plat._poll_playlist(
-        "https://cdn.example/live.m3u8", video, grace_period=0.12, poll_interval=0.05))
+    count = asyncio.run(asyncio.wait_for(plat._poll_playlist(
+        "https://cdn.example/live.m3u8", video, grace_period=0.12, poll_interval=0.05,
+        drain_timeout=_DRAIN_TIMEOUT), timeout=_POLL_TIMEOUT))
 
     out = capsys.readouterr().out
     assert count == 2  # solo caben 2 descargas a la vez
     assert "falta el segmento 52" in out
     assert "no se llegó a intentar" in out
     assert "6 perdido(s)" in out
+
+
+def test_descarga_lenta_no_depende_de_la_gracia_ni_del_drenado(tmp_path, capsys, monkeypatch):
+    """Regresión AM-07: con latencia simulada, el fin lo marcan los archivos esperados."""
+    import sys
+
+    monkeypatch.setattr(sys.modules[__name__], "_SIMULATED_LATENCY", 0.05)
+    playlist_calls = 0
+
+    async def handler(url: str):
+        nonlocal playlist_calls
+        if url.endswith(".m3u8"):
+            playlist_calls += 1
+            start = 10 + min(playlist_calls - 1, 2)
+            return 200, "application/vnd.apple.mpegurl", _playlist([start, start + 1],
+                                                                   token=playlist_calls)
+        if "init.mp4" in url:
+            return 200, "video/mp4", _init()
+        seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
+        if seq == 11:
+            return 503, "text/plain", b""
+        return 200, "video/mp4", _fmp4(str(seq).encode())
+
+    plat = _PollPlatform(handler)
+    video = tmp_path / "Modelo-Lento-Hueco" / "video"
+    expected = [
+        video / "000000_init.mp4", video / "000001.mp4",
+        video / "000003.mp4", video / "000004.mp4",
+    ]
+    count = asyncio.run(_run_poll_until(
+        plat, "https://cdn.example/live.m3u8", video,
+        lambda: all(p.exists() for p in expected), poll_interval=0.02))
+
+    assert count == 3
+    out = capsys.readouterr().out
+    assert "falta el segmento 11" in out
+    assert "1 perdido(s)" in out
+
+
+def test_drenado_configurable_usa_el_timeout_indicado(tmp_path, monkeypatch):
+    import platforms.base as base_module
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+    waited = asyncio.Event()
+    recorded_timeouts: list[float | None] = []
+    real_wait = base_module.asyncio.wait
+
+    async def spy_wait(fs, *, timeout=None, **kwargs):
+        recorded_timeouts.append(timeout)
+        waited.set()
+        return await real_wait(fs, timeout=timeout, **kwargs)
+
+    monkeypatch.setattr(base_module.asyncio, "wait", spy_wait)
+
+    async def handler(url: str):
+        if url.endswith(".m3u8"):
+            return 200, "application/vnd.apple.mpegurl", _playlist([1], with_init=False)
+        started.set()
+        await release.wait()
+        return 200, "video/mp4", _fmp4(b"drenado")
+
+    plat = _PollPlatform(handler)
+    video = tmp_path / "Modelo-Drenado" / "video"
+
+    async def run():
+        stop = asyncio.Event()
+        task = asyncio.create_task(plat._poll_playlist(
+            "https://cdn.example/live.m3u8", video, grace_period=60.0,
+            poll_interval=0.01, stop_event=stop, drain_timeout=12.5))
+        await asyncio.wait_for(started.wait(), timeout=10.0)
+        stop.set()
+        await asyncio.wait_for(waited.wait(), timeout=10.0)
+        release.set()
+        return await asyncio.wait_for(task, timeout=10.0)
+
+    count = asyncio.run(run())
+    assert count == 1
+    assert recorded_timeouts == [12.5]
+    assert (video / "000001.mp4").read_bytes() == _fmp4(b"drenado")
 
 
 def test_validacion_de_fragmentos(tmp_path):
@@ -369,7 +469,7 @@ def test_token_caducado_en_lista_renueva_rapido_sin_esperar_la_gracia(tmp_path, 
                     return 200, "application/vnd.apple.mpegurl", _playlist([1, 2])
                 # Espera a que terminen los segmentos del primer refresco: así el
                 # mensaje no depende de si el 403 llega antes que las descargas.
-                await asyncio.wait_for(segments_done.wait(), timeout=1.0)
+                await asyncio.wait_for(segments_done.wait(), timeout=10.0)
                 return 403, "text/plain", b""
             if "init.mp4" in url:
                 return 200, "video/mp4", _init()
@@ -381,14 +481,13 @@ def test_token_caducado_en_lista_renueva_rapido_sin_esperar_la_gracia(tmp_path, 
 
         plat = _PollPlatform(handler)
         video = tmp_path / "Modelo-Caducado" / "video"
-        t0 = time.monotonic()
-        count = await plat._poll_playlist(
-            "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.02)
-        return count, time.monotonic() - t0
+        # Gracia enorme: si no renovara por el 403, la guarda haría fallar el test.
+        return await asyncio.wait_for(plat._poll_playlist(
+            "https://cdn.example/live.m3u8", video, grace_period=60.0, poll_interval=0.02,
+            drain_timeout=_DRAIN_TIMEOUT), timeout=_POLL_TIMEOUT)
 
-    count, elapsed = asyncio.run(run())
+    count = asyncio.run(run())
     assert count == 2
-    assert elapsed < 1.0  # no espera los 5 s de gracia con un 403 permanente
     out = capsys.readouterr().out
     assert "se renueva el enlace de la emisión" in out
 
@@ -410,6 +509,7 @@ def test_cancelar_poll_playlist_cancela_hijos_y_limpia_part(tmp_path):
             return None
 
         async def _media_fetch(self, url, headers=None, timeout=20):
+            await _simulated_latency()
             if url.endswith(".m3u8"):
                 return 200, "application/vnd.apple.mpegurl", _playlist([10, 11])
             if "init.mp4" in url:
@@ -423,8 +523,8 @@ def test_cancelar_poll_playlist_cancela_hijos_y_limpia_part(tmp_path):
 
     async def run():
         task = asyncio.create_task(plat._poll_playlist(
-            "https://cdn.example/live.m3u8", video, grace_period=5, poll_interval=0.01))
-        await asyncio.wait_for(started.wait(), timeout=2.0)
+            "https://cdn.example/live.m3u8", video, grace_period=60, poll_interval=0.01))
+        await asyncio.wait_for(started.wait(), timeout=10.0)
         # deja un .part simulado como el que habría a mitad de escritura
         (video / "000001.mp4.part").write_bytes(b"parcial")
         child_tasks.extend(list(asyncio.all_tasks()))
@@ -469,6 +569,7 @@ def test_cancelar_descarga_a_mitad_descarta_part(tmp_path, monkeypatch):
             return None
 
         async def _media_fetch(self, url, headers=None, timeout=20):
+            await _simulated_latency()
             return 200, "video/mp4", _fmp4(b"ok")
 
     plat = Plat()
@@ -507,13 +608,13 @@ def test_403_antes_del_primer_segmento_pide_enlace_nuevo_rapido(tmp_path, capsys
     plat = _PollPlatform(handler)
     video = tmp_path / "Modelo-403" / "video"
     outcome: dict = {}
-    t0 = time.monotonic()
-    count = asyncio.run(plat._poll_playlist(
-        "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.01,
-        outcome=outcome))
+    # Gracia enorme: si esperara la gracia en vez de renovar al segundo 403,
+    # la guarda anti-cuelgue haría fallar el test.
+    count = asyncio.run(asyncio.wait_for(plat._poll_playlist(
+        "https://cdn.example/live.m3u8", video, grace_period=60.0, poll_interval=0.01,
+        outcome=outcome, drain_timeout=_DRAIN_TIMEOUT), timeout=_POLL_TIMEOUT))
     assert count == 0
     assert calls == 2  # no espera los 5 errores ni la gracia entera
-    assert time.monotonic() - t0 < 1.0
     assert outcome["expired"] is True
     out = capsys.readouterr().out
     assert "se pide un enlace nuevo" in out
@@ -536,13 +637,11 @@ def test_424_tambien_renueva_rapido(tmp_path):
 
     plat = _PollPlatform(handler)
     video = tmp_path / "Modelo-424" / "video"
-    t0 = time.monotonic()
     outcome: dict = {}
-    count = asyncio.run(plat._poll_playlist(
-        "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.01,
-        outcome=outcome))
+    count = asyncio.run(asyncio.wait_for(plat._poll_playlist(
+        "https://cdn.example/live.m3u8", video, grace_period=60.0, poll_interval=0.01,
+        outcome=outcome, drain_timeout=_DRAIN_TIMEOUT), timeout=_POLL_TIMEOUT))
     assert count == 2
-    assert time.monotonic() - t0 < 1.0
     assert outcome["expired"] is True
 
 
@@ -565,19 +664,20 @@ def test_un_200_html_entre_403_no_resetea_la_caducidad(tmp_path):
 
     plat = _PollPlatform(handler)
     video = tmp_path / "Modelo-HTML" / "video"
-    t0 = time.monotonic()
     outcome: dict = {}
-    count = asyncio.run(plat._poll_playlist(
-        "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.01,
-        outcome=outcome))
+    count = asyncio.run(asyncio.wait_for(plat._poll_playlist(
+        "https://cdn.example/live.m3u8", video, grace_period=60.0, poll_interval=0.01,
+        outcome=outcome, drain_timeout=_DRAIN_TIMEOUT), timeout=_POLL_TIMEOUT))
     assert count == 2
-    assert time.monotonic() - t0 < 1.0
     assert calls == 4  # lista ok, 403, 200 inválido, 403
     assert outcome["expired"] is True
 
 
 def test_stop_event_despierta_esperas_de_master_o_anuncio(tmp_path):
+    fetched = asyncio.Event()
+
     async def handler(url: str):
+        fetched.set()
         return 200, "application/vnd.apple.mpegurl", (
             b"#EXTM3U\\n#EXT-X-STREAM-INF:BANDWIDTH=1\\n360.m3u8\\n")
 
@@ -586,14 +686,13 @@ def test_stop_event_despierta_esperas_de_master_o_anuncio(tmp_path):
         stop = asyncio.Event()
         task = asyncio.create_task(plat._poll_playlist(
             "https://cdn.example/master.m3u8", tmp_path / "video",
-            grace_period=40, poll_interval=5.0, stop_event=stop))
-        await asyncio.sleep(0.05)
+            grace_period=60, poll_interval=60.0, stop_event=stop))
+        await asyncio.wait_for(fetched.wait(), timeout=10.0)
         stop.set()
-        t0 = time.monotonic()
-        await asyncio.wait_for(task, timeout=0.8)
-        return time.monotonic() - t0
+        # Con poll_interval 60 s, terminar aquí solo es posible si stop_event despierta la espera.
+        await asyncio.wait_for(task, timeout=10.0)
 
-    assert asyncio.run(run()) < 0.5
+    asyncio.run(run())
 
 
 def test_200_invalido_repetido_abandona_pronto(tmp_path):
@@ -605,13 +704,12 @@ def test_200_invalido_repetido_abandona_pronto(tmp_path):
         return 200, "text/html", b"<html>no hls</html>"
 
     plat = _PollPlatform(handler)
-    t0 = time.monotonic()
-    count = asyncio.run(plat._poll_playlist(
+    # Gracia enorme: abandonar tras 5 respuestas inválidas no depende del reloj.
+    count = asyncio.run(asyncio.wait_for(plat._poll_playlist(
         "https://cdn.example/live.m3u8", tmp_path / "video",
-        grace_period=40, poll_interval=0.01))
+        grace_period=60, poll_interval=0.01), timeout=_POLL_TIMEOUT))
     assert count == 0
     assert calls == 5
-    assert time.monotonic() - t0 < 1.0
 
 
 def test_init_resolution_se_ejecuta_fuera_del_bucle(tmp_path, monkeypatch):
@@ -644,11 +742,13 @@ def test_init_resolution_se_ejecuta_fuera_del_bucle(tmp_path, monkeypatch):
     async def run():
         plat = _PollPlatform(handler)
         video = tmp_path / "Modelo-Init" / "video"
-        await plat._poll_playlist("https://cdn.example/live.m3u8", video,
-                                  grace_period=0.15, poll_interval=0.02,
-                                  expected_resolution=(1280, 720))
+        expected = [video / "000000_init.mp4", video / "000001.mp4"]
+        await _run_poll_until(
+            plat, "https://cdn.example/live.m3u8", video,
+            lambda: all(p.exists() for p in expected), poll_interval=0.02,
+            expected_resolution=(1280, 720))
         try:
-            await asyncio.wait_for(checked.wait(), timeout=1.0)
+            await asyncio.wait_for(checked.wait(), timeout=10.0)
         except asyncio.TimeoutError:
             pass
 
@@ -659,8 +759,6 @@ def test_init_resolution_se_ejecuta_fuera_del_bucle(tmp_path, monkeypatch):
 
 def test_salto_gigante_de_secuencia_no_bloquea_ni_crea_estados(tmp_path, capsys):
     calls = 0
-    stop = asyncio.Event()
-    done_seqs: set[int] = set()
 
     async def handler(url: str):
         nonlocal calls
@@ -672,18 +770,16 @@ def test_salto_gigante_de_secuencia_no_bloquea_ni_crea_estados(tmp_path, capsys)
         if "init.mp4" in url:
             return 200, "video/mp4", _init()
         seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
-        done_seqs.add(seq)
-        if done_seqs >= {1, 2, 1_000_000}:
-            stop.set()
         return 200, "video/mp4", _fmp4(str(seq).encode())
 
     plat = _PollPlatform(handler)
     video = tmp_path / "Modelo-Salto" / "video"
-    t0 = time.monotonic()
-    count = asyncio.run(plat._poll_playlist(
-        "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.02,
-        stop_event=stop))
-    assert time.monotonic() - t0 < 1.5
+    expected = [video / "000000_init.mp4"] + [
+        video / f"{i:06d}.mp4" for i in range(1, 4)
+    ]
+    count = asyncio.run(_run_poll_until(
+        plat, "https://cdn.example/live.m3u8", video,
+        lambda: all(p.exists() for p in expected), poll_interval=0.02))
     assert count == 3
     out = capsys.readouterr().out
     assert "salto grande" in out
@@ -719,10 +815,12 @@ def test_clasifica_ts_fmp4_por_la_ruta_y_no_por_la_query(tmp_path, capsys):
 
     plat = _PollPlatform(handler)
     video = tmp_path / "Modelo-Stripchat-ts" / "video"
-    count = asyncio.run(plat._poll_playlist(
-        "https://cdn.example/live.m3u8", video, grace_period=0.12, poll_interval=0.02))
+    ts_file = video / "000001.ts"
+    count = asyncio.run(_run_poll_until(
+        plat, "https://cdn.example/live.m3u8", video,
+        lambda: ts_file.exists(), poll_interval=0.02))
     assert count == 1
-    assert (video / "000001.ts").read_bytes() == _ts_packet() * 2
+    assert ts_file.read_bytes() == _ts_packet() * 2
     assert not (video / "000001.mp4").exists()
 
 
@@ -744,8 +842,8 @@ def test_cancelar_sondeo_con_inicio_en_curso_no_deja_tareas_ni_part(tmp_path):
 
     async def run():
         task = asyncio.create_task(plat._poll_playlist(
-            "https://cdn.example/live.m3u8", video, grace_period=2.0, poll_interval=0.02))
-        await asyncio.wait_for(init_started.wait(), timeout=1.0)
+            "https://cdn.example/live.m3u8", video, grace_period=60.0, poll_interval=0.02))
+        await asyncio.wait_for(init_started.wait(), timeout=10.0)
         task.cancel()
         try:
             await task
@@ -827,8 +925,6 @@ def test_descarga_reutiliza_el_directorio_sin_recrearlo(tmp_path, monkeypatch):
 def test_refresco_atrasado_de_la_lista_se_ignora(tmp_path, capsys):
     playlist_calls = 0
     requested_segments = []
-    stop = asyncio.Event()
-    done_seqs: set[int] = set()
 
     async def handler(url: str):
         nonlocal playlist_calls
@@ -836,23 +932,22 @@ def test_refresco_atrasado_de_la_lista_se_ignora(tmp_path, capsys):
             playlist_calls += 1
             seqs = [100, 101] if playlist_calls == 1 else (
                 [99, 100] if playlist_calls == 2 else [102, 103])
-            if playlist_calls >= 3 and done_seqs >= {100, 101, 102, 103}:
-                stop.set()
             return 200, "application/vnd.apple.mpegurl", _playlist(seqs, token=playlist_calls)
         if "init.mp4" in url:
             return 200, "video/mp4", _init()
         seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
         requested_segments.append(seq)
-        done_seqs.add(seq)
-        if playlist_calls >= 3 and done_seqs >= {100, 101, 102, 103}:
-            stop.set()
         return 200, "video/mp4", _fmp4(f"seq{seq}".encode())
 
     plat = _PollPlatform(handler)
     video = tmp_path / "Modelo-Atrasada" / "video"
-    count = asyncio.run(plat._poll_playlist(
-        "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.03,
-        stop_event=stop))
+    expected = [video / "000000_init.mp4"] + [
+        video / f"{i:06d}.mp4" for i in range(1, 5)
+    ]
+    count = asyncio.run(_run_poll_until(
+        plat, "https://cdn.example/live.m3u8", video,
+        lambda: all(p.exists() for p in expected) and playlist_calls >= 3,
+        poll_interval=0.03))
     assert count == 4
     assert 99 not in requested_segments
     assert sorted(f.name for f in video.glob("*.mp4") if "_init" not in f.name) == [
@@ -867,11 +962,9 @@ def test_refresco_atrasado_de_la_lista_se_ignora(tmp_path, capsys):
 def test_sin_media_sequence_token_rotatorio_no_duplica_segmentos(tmp_path):
     playlist_calls = 0
     segment_calls = []
-    stop = asyncio.Event()
-    segments_done = 0
 
     async def handler(url: str):
-        nonlocal playlist_calls, segments_done
+        nonlocal playlist_calls
         if url.endswith(".m3u8"):
             playlist_calls += 1
             tok = playlist_calls
@@ -881,23 +974,20 @@ def test_sin_media_sequence_token_rotatorio_no_duplica_segmentos(tmp_path):
                 "#EXTINF:2.0,", f"seg1.mp4?tok={tok}",
                 "#EXTINF:2.0,", f"seg2.mp4?tok={tok}",
             ]) + "\n"
-            if playlist_calls >= 2 and segments_done >= 2:
-                stop.set()
             return 200, "application/vnd.apple.mpegurl", body.encode()
         if "init.mp4" in url:
             return 200, "video/mp4", _init()
         segment_calls.append(url)
         seq = int(url.split("seg", 1)[1].split(".mp4", 1)[0])
-        segments_done += 1
-        if playlist_calls >= 2 and segments_done >= 2:
-            stop.set()
         return 200, "video/mp4", _fmp4(f"seg{seq}".encode())
 
     plat = _PollPlatform(handler)
     video = tmp_path / "Modelo-Anon" / "video"
-    count = asyncio.run(plat._poll_playlist(
-        "https://cdn.example/live.m3u8", video, grace_period=5.0, poll_interval=0.02,
-        stop_event=stop))
+    expected = [video / "000000_init.mp4", video / "000001.mp4", video / "000002.mp4"]
+    count = asyncio.run(_run_poll_until(
+        plat, "https://cdn.example/live.m3u8", video,
+        lambda: all(p.exists() for p in expected) and playlist_calls >= 2,
+        poll_interval=0.02))
     assert count == 2
     assert playlist_calls >= 2
     assert len(segment_calls) == 2  # el token nuevo no se toma por otro segmento
@@ -938,17 +1028,19 @@ def test_cambio_de_inicio_cancela_la_descarga_obsoleta(tmp_path):
     async def run():
         stop = asyncio.Event()
         task = asyncio.create_task(plat._poll_playlist(
-            "https://cdn.example/live.m3u8", video, grace_period=2.0,
-            poll_interval=0.02, stop_event=stop))
-        await asyncio.wait_for(old_started.wait(), timeout=1.0)
-        for _ in range(100):
-            if (video / "000000_init.mp4").exists():
-                break
-            await asyncio.sleep(0.02)
+            "https://cdn.example/live.m3u8", video, grace_period=60.0,
+            poll_interval=0.02, stop_event=stop, drain_timeout=_DRAIN_TIMEOUT))
+        await asyncio.wait_for(old_started.wait(), timeout=10.0)
+
+        async def wait_new_init() -> None:
+            while not (video / "000000_init.mp4").exists():
+                await asyncio.sleep(0.01)
+
+        await asyncio.wait_for(wait_new_init(), timeout=_POLL_TIMEOUT)
         init_ok = (video / "000000_init.mp4").exists()
         old_was_canceled = old_canceled.is_set()
         stop.set()
-        await asyncio.wait_for(task, timeout=1.5)
+        await asyncio.wait_for(task, timeout=_POLL_TIMEOUT)
         release.set()
         return init_ok, old_was_canceled
 

@@ -1127,6 +1127,7 @@ class BasePlatform(ABC):
         expected_resolution: tuple[int, int] | None = None,
         outcome: dict | None = None,
         mouflon_secret: str | None = None,
+        drain_timeout: float = 3.0,
     ) -> int:
         """Descarga los segmentos de una lista. Devuelve cuántos segmentos reales bajó.
 
@@ -1665,7 +1666,7 @@ class BasePlatform(ABC):
             pending_tasks = list(active.values())
             if pending_tasks:
                 if not cancelled:
-                    await asyncio.wait(pending_tasks, timeout=3.0)
+                    await asyncio.wait(pending_tasks, timeout=drain_timeout)
                 for child in pending_tasks:
                     if not child.done():
                         child.cancel()
