@@ -51,14 +51,22 @@ def _drain(queue):
 class _FailingWorker:
     codec = "h264"
 
-    def __init__(self, tmp_path):
+    def __init__(self, tmp_path, exc=None):
         self.tmp_path = tmp_path
+        self.exc = exc
 
     def output_path_for(self, formatted_name):
         return self.tmp_path / "out" / f"{formatted_name}.mp4"
 
     async def process_session(self, session_dir, formatted_name, on_progress=None):
+        if self.exc is not None:
+            raise self.exc
         return False
+
+
+class _FalseThenOutputErrorWorker(_FailingWorker):
+    def output_path_for(self, formatted_name):
+        raise OSError(21, "El dispositivo no está listo")
 
 
 def _run_consumer(worker, sdir, name, mgr):
@@ -158,6 +166,52 @@ def test_tope_de_intentos_descarta_sesion_que_falla_siempre(tmp_path):
     assert added == []
     assert queue.empty()
     assert not sdir.exists()
+    discarded = cur / "Descartados" / name
+    assert discarded.is_dir()
+    assert (discarded / "video" / "000001.mp4").read_bytes().endswith(b"\x00" * 2048)
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        OSError(21, "El dispositivo no está listo (unidad de salida desconectada)"),
+        FileNotFoundError(2, "No se encuentra el archivo especificado (ffmpeg)"),
+    ],
+    ids=["unidad_desconectada", "ffmpeg_ausente"],
+)
+def test_fallo_de_entorno_no_quema_intentos_ni_borra_la_sesion(tmp_path, exc):
+    cm, cur = _config(tmp_path)
+    name = "Modelo-Stripchat-2026-12-31T05_30_00+01_00"
+    sdir = _old_fmp4_session(cur, name)
+    mgr = SessionManager(asyncio.Queue())
+    mgr.save_render_history = lambda *a, **k: None
+    fake_mgr = SimpleNamespace(active_sessions={}, session_dirs={}, render_progress={})
+    queue = asyncio.Queue()
+
+    for _ in range(4):
+        added = asyncio.run(wp.recover_orphan_temp_sessions(cm, fake_mgr, queue, idle_seconds=5.0))
+        assert added == [name]
+        items = _drain(queue)
+        assert len(items) == 1
+        wp.forget_orphan_dir(items[0][0])
+        asyncio.run(_run_consumer(_FailingWorker(tmp_path, exc=exc), items[0][0], items[0][1], mgr))
+
+    assert sdir.exists()
+    assert (sdir / "video" / "000001.mp4").read_bytes().endswith(b"\x00" * 2048)
+    assert wp.read_render_attempts(sdir) == 0
+    assert not (cur / "Descartados").exists()
+
+
+def test_una_pasada_con_false_y_excepcion_posterior_cuenta_un_solo_intento(tmp_path):
+    cm, cur = _config(tmp_path)
+    name = "Modelo-Stripchat-2026-12-31T05_35_00+01_00"
+    sdir = _old_fmp4_session(cur, name)
+    mgr = SessionManager(asyncio.Queue())
+    mgr.save_render_history = lambda *a, **k: None
+
+    asyncio.run(_run_consumer(_FalseThenOutputErrorWorker(tmp_path), sdir, name, mgr))
+
+    assert wp.read_render_attempts(sdir) == 1
 
 
 @pytest.mark.parametrize("kind", ["init_vacio", "json_corrupto"])

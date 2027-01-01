@@ -1422,6 +1422,24 @@ def _video_session_joinable(v_dir: Path, segs: list[Path]) -> bool:
     return False
 
 
+def _move_session_to_discarded(sdir: Path, root: Path) -> Path | None:
+    """Aparta una sesión temporal descartada a `Descartados` sin borrar sus segmentos."""
+    dest_dir = root / "Descartados"
+    try:
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest = dest_dir / sdir.name
+        n = 2
+        while dest.exists():
+            dest = dest_dir / f"{sdir.name}-{n}"
+            n += 1
+        shutil.move(str(sdir), str(dest))
+    except OSError as exc:
+        print(i18n.tr("[!] No se pudo apartar el descartado {name}: {exc}",
+                      name=sdir.name, exc=exc))
+        return None
+    return dest
+
+
 async def recover_orphan_temp_sessions(
     config_mgr: ConfigManager,
     session_mgr: SessionManager,
@@ -1545,7 +1563,9 @@ async def recover_orphan_temp_sessions(
                     attempts = await asyncio.to_thread(read_render_attempts, sdir)
                     max_attempts = MAX_RENDER_ATTEMPTS
                 if attempts >= max_attempts:
-                    shutil.rmtree(sdir, ignore_errors=True)
+                    moved = await asyncio.to_thread(_move_session_to_discarded, sdir, root)
+                    if moved is None:
+                        continue
                     (root / ".thumbs" / f"{sdir.name}.jpg").unlink(missing_ok=True)
                     print(i18n.tr("[i] Descartada sesión temporal tras {n} intento(s) de render fallidos: {name}",
                                   n=attempts, name=sdir.name))

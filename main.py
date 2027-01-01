@@ -398,6 +398,7 @@ async def nvenc_consumer(
         except asyncio.TimeoutError:
             continue
 
+        counted = False
         try:
             sdir_path = Path(session_dir) if session_dir else None
             if sdir_path:
@@ -415,6 +416,7 @@ async def nvenc_consumer(
             ok = await worker.process_session(session_dir, formatted_name, on_progress=on_progress)
             if not ok and sdir_path:
                 await asyncio.to_thread(record_failed_render_attempt, sdir_path)
+                counted = True
             if session_mgr:
                 info = session_mgr.render_progress.get(formatted_name, {})
                 started = info.get("started_at") or time.time()
@@ -460,7 +462,9 @@ async def nvenc_consumer(
         except Exception as exc:
             # Un archivo bloqueado o desaparecido no debe matar el puesto de render:
             # la sesión queda en temporal y la recuperación de huérfanos la reintenta.
-            if session_dir:
+            # Los fallos de E/S del entorno (unidad desconectada, ffmpeg ausente, permisos)
+            # son transitorios: no gastan intentos ni pueden llegar a borrar una grabación válida.
+            if session_dir and not counted and not isinstance(exc, OSError):
                 await asyncio.to_thread(record_failed_render_attempt, Path(session_dir))
             print(i18n.tr("[!] Error en el render de {name}: {exc}", name=formatted_name, exc=exc))
         finally:
