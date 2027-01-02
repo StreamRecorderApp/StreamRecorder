@@ -3,7 +3,7 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
-## 0.16.1 - 2027-01-02
+## 0.15.1 - 2027-01-02
 
 ### Added
 - Stripchat viewers and refresh interval: the Live view now shows the viewer count read from the model's page (`numUsers` and equivalent fields) in the viewers column and clears it when the room is not public or the field is absent. A new `viewers_refresh_seconds` setting (default 30 s, `0` = every check cycle) controls how often viewer counts are refreshed independently of `check_interval_seconds`, including active recordings; it is exposed in Settings and the legacy panel, with EN/ES docs.
