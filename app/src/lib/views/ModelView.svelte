@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import { app, go, openPlayer, parseSession, report, samePlatform, sameUser, showModelVideos, watchLive, type PlayItem } from "../store.svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { get, post, url, type ModelStats, type Profile, type ProfileMedia, type StatsResponse } from "../api";
+  import { get, post, url, type ModelStats, type PostsSummary, type Profile, type ProfileMedia, type StatsResponse } from "../api";
   import { age, ageLevel, hm, platformName, since } from "../format";
   import BarChart from "../BarChart.svelte";
   import { i18n, stateLabel, t } from "../i18n.svelte";
@@ -26,12 +26,26 @@
   let data = $state<ModelStats | null>(null);
   let vids = $state<Vid[]>([]);
   let loading = $state(true);
+  let postSummary = $state<PostsSummary | null>(null);
+  let summarySeq = 0;
+  async function loadPostSummary(k: string) {
+    const seq = ++summarySeq;
+    const r = await get<PostsSummary>(`/api/posts/summary?model=${encodeURIComponent(k)}`).catch(() => null);
+    if (seq === summarySeq && app.model === k) postSummary = r;
+  }
+  const missingTotal = $derived(
+    (postSummary?.videos.missing ?? 0) + (postSummary?.images.missing ?? 0) + (postSummary?.avatars.missing ?? 0),
+  );
+  const hasPostsSummary = $derived(
+    !!postSummary && postSummary.videos.total + postSummary.images.total + postSummary.avatars.total > 0,
+  );
 
   $effect(() => {
     const k = key;
-    data = null; vids = []; loading = true;
+    data = null; vids = []; loading = true; postSummary = null;
     if (!k) return;
     const user = k.split("::")[1];
+    void loadPostSummary(k);
     Promise.all([
       get<StatsResponse>(`/library/stats?model=${encodeURIComponent(k)}`).then((r) => { if (app.model === k) data = r.models[0] ?? null; }).catch(() => {}),
       get<{ items: Vid[] }>(`/library/list?q=${encodeURIComponent(user)}&limit=24&sort=date_desc`)
@@ -54,6 +68,7 @@
     if (app.model !== k) return;
     profBusy = false;
     if (r.ok || !prof) prof = r;
+    if (refresh) void loadPostSummary(k);
     if (refresh && !r.ok) report({ ok: false, msg: r.msg ?? t("model.profileError") });
     else if (refresh && r.stale) report({ ok: false, msg: r.msg ?? t("model.profileStale") });
   }
@@ -267,6 +282,45 @@
     <div class="faint small pload">{t("model.profile", { msg: prof.msg ?? "" })} <button class="ghost sm" onclick={() => loadProfile(true)}>{t("shell.retry")}</button></div>
   {/if}
 
+  {#if hasPostsSummary && postSummary}
+    <section class="psum">
+      <h3>{t("model.postsSummary")}</h3>
+      <table class="psum-table" aria-label={t("model.postsSummary")}>
+        <thead>
+          <tr>
+            <td></td>
+            <th scope="col">{t("model.postsVideos")}</th>
+            <th scope="col">{t("model.postsImages")}</th>
+            <th scope="col">{t("model.postsAvatars")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">{t("model.postsTotal")}</th>
+            <td class="num">{fmtNum(postSummary.videos.total)}</td>
+            <td class="num">{fmtNum(postSummary.images.total)}</td>
+            <td class="num">{fmtNum(postSummary.avatars.total)}</td>
+          </tr>
+          <tr>
+            <th scope="row">{t("model.postsDownloaded")}</th>
+            <td class="num">{fmtNum(postSummary.videos.downloaded)}</td>
+            <td class="num">{fmtNum(postSummary.images.downloaded)}</td>
+            <td class="num">{fmtNum(postSummary.avatars.downloaded)}</td>
+          </tr>
+          <tr class:has-missing={missingTotal > 0}>
+            <th scope="row">{t("model.postsMissing")}</th>
+            <td class="num">{fmtNum(postSummary.videos.missing)}</td>
+            <td class="num">{fmtNum(postSummary.images.missing)}</td>
+            <td class="num">{fmtNum(postSummary.avatars.missing)}</td>
+          </tr>
+        </tbody>
+      </table>
+      {#if missingTotal > 0}
+        <p class="warn" role="status"><Icon name="alert" size={14} />{t("model.postsMissingWarn", { n: missingTotal })}</p>
+      {/if}
+    </section>
+  {/if}
+
   <details class="mset">
     <summary>{t("model.perModelSettings")}</summary>
     <p class="lead">{t("model.perModelSettingsHint")}</p>
@@ -429,6 +483,14 @@
   .fav { color: var(--amber); }
   .dname { color: var(--muted); font-size: 14px; margin-top: 2px; }
   .profile { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px 10px; margin-bottom: 16px; }
+  .psum { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 16px; margin-bottom: 16px; }
+  .psum h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+  .psum-table { border-collapse: collapse; font-size: 13px; }
+  .psum-table th, .psum-table td { padding: 4px 14px 4px 0; text-align: right; font-variant-numeric: tabular-nums; }
+  .psum-table thead th { color: var(--faint); font-weight: 500; font-size: 12.5px; }
+  .psum-table tbody th { text-align: left; color: var(--muted); font-weight: 500; padding-right: 24px; }
+  .psum-table tr.has-missing td { color: var(--amber); }
+  .psum .warn { display: flex; align-items: center; gap: 6px; margin: 10px 0 0; color: var(--amber); font-size: 13px; }
   .mset { margin: 0 0 18px; padding: 10px 14px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); }
   .mset summary { cursor: pointer; font-weight: 600; font-size: 14px; }
   .mset .lead { margin: 6px 0 10px; }

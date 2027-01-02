@@ -237,6 +237,76 @@ def post_dirs(output_dir: Path, username: str) -> dict[str, Path]:
     }
 
 
+def _empty_posts_summary() -> dict[str, dict[str, int]]:
+    return {
+        "videos": {"total": 0, "downloaded": 0, "missing": 0},
+        "images": {"total": 0, "downloaded": 0, "missing": 0},
+        "avatars": {"total": 0, "downloaded": 0, "missing": 0},
+    }
+
+
+def model_posts_summary(
+    state: PostsState, key: str, output_dir: Path,
+) -> dict[str, dict[str, int]]:
+    """Cuenta entradas del índice por tipo y si su fichero sigue en disco.
+
+    `total` son las entradas conocidas del índice (una por post, no una por
+    descarga: re-descargar un borrado reutiliza la misma entrada), `downloaded`
+    las que tienen fichero presente y `missing` las que faltan del disco.
+    """
+    summary = _empty_posts_summary()
+    with state._lock:
+        models = state.data.get("models") if isinstance(state.data, dict) else None
+        entry = models.get(key) if isinstance(models, dict) else None
+        if not isinstance(entry, dict):
+            return summary
+        items = dict(entry.get("items")) if isinstance(entry.get("items"), dict) else {}
+        avatar = dict(entry.get("avatar")) if isinstance(entry.get("avatar"), dict) else {}
+    base = Path(output_dir)
+    for record in items.values():
+        if not isinstance(record, dict):
+            continue
+        bucket = summary["videos" if record.get("kind") == "video" else "images"]
+        bucket["total"] += 1
+        rel = str(record.get("path") or "")
+        if rel and _file_ok(base / rel):
+            bucket["downloaded"] += 1
+        else:
+            bucket["missing"] += 1
+    if avatar:
+        summary["avatars"]["total"] = 1
+        rel = str(avatar.get("path") or "")
+        if rel and _file_ok(base / rel):
+            summary["avatars"]["downloaded"] = 1
+        else:
+            summary["avatars"]["missing"] = 1
+    return summary
+
+
+def warn_missing_posts(
+    printed: dict[str, tuple[int, int, int]],
+    key: str,
+    username: str,
+    summary: dict[str, dict[str, int]],
+) -> None:
+    """Imprime una línea [aviso] si faltan posts, solo cuando cambia lo que falta."""
+    signature = (
+        int(summary["videos"]["missing"]),
+        int(summary["images"]["missing"]),
+        int(summary["avatars"]["missing"]),
+    )
+    if not any(signature):
+        printed.pop(key, None)
+        return
+    if printed.get(key) == signature:
+        return
+    printed[key] = signature
+    print(i18n.tr(
+        "[aviso] Posts de {user}: faltan {videos} vídeo(s), {images} imagen(es) y {avatars} foto(s) de perfil",
+        user=username, videos=signature[0], images=signature[1], avatars=signature[2],
+    ))
+
+
 def _format_media_name(
     template: str | None,
     username: str,
@@ -1223,6 +1293,7 @@ async def posts_loop(
     state = PostsState()
     last_checked: dict[str, float] = {}
     platform_until: dict[str, float] = {}
+    missing_warned: dict[str, tuple[int, int, int]] = {}
     if initial_delay > 0:
         try:
             await asyncio.wait_for(stop_event.wait(), timeout=initial_delay)
@@ -1282,6 +1353,12 @@ async def posts_loop(
                                       user=model.username, photos=summary["photos"],
                                       videos=summary["videos"],
                                       avatar=i18n.tr("sí") if summary["avatar"] else i18n.tr("no")))
+                    warn_missing_posts(
+                        missing_warned, key, model.username,
+                        await asyncio.to_thread(
+                            model_posts_summary, state, key, output_dir,
+                        ),
+                    )
                 elif summary.get("msg"):
                     print(i18n.tr("[i] Posts de {user}: {msg}", user=model.username, msg=summary["msg"]))
                 if pacing > 0:

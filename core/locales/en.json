@@ -727,6 +727,7 @@
   "sí": "yes",
   "no": "no",
   "[i] Posts de {user}: {msg}": "[i] Posts for {user}: {msg}",
+  "[aviso] Posts de {user}: faltan {videos} vídeo(s), {images} imagen(es) y {avatars} foto(s) de perfil": "[warn] Posts for {user}: missing {videos} video(s), {images} image(s) and {avatars} profile picture(s)",
   "[!] Posts: error en la revisión automática: {exc}": "[!] Posts: error in automatic check: {exc}",
   "Descargar automáticamente los posts públicos de las modelos": "Download public model posts automatically",
   "Guarda fotos y vídeos en Grabaciones/<modelo>/Posts y la foto de perfil en Profile-Picture. Ignora modelos pausadas o fuera del modo solo.": "Saves photos and videos in Recordings/<model>/Posts and the profile picture in Profile-Picture. Ignores paused or out-of-focus models.",

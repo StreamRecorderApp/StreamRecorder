@@ -55,6 +55,11 @@ export type Profile = {
   avatar_from?: string; links?: string[]; wishlist?: string | null; extra?: { key: string; value: string }[];
   media?: ProfileMedia[];
 };
+export type PostsSummaryBucket = { total: number; downloaded: number; missing: number };
+export type PostsSummary = {
+  ok?: boolean; key?: string;
+  videos: PostsSummaryBucket; images: PostsSummaryBucket; avatars: PostsSummaryBucket;
+};
 export type ApiResult = { ok: boolean; msg: string; [k: string]: unknown };
 
 // En desarrollo (navegador) se puede indicar el puerto del motor: ?engine=8095 y el token ?token=...

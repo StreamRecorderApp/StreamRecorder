@@ -28,7 +28,7 @@ from aiohttp import web
 import yaml
 
 import web_panel as wp
-from core import auth, auto_tags, encoders, hwaccel, i18n, library, log_buffer, models_store, profiles, system_utils
+from core import auth, auto_tags, encoders, hwaccel, i18n, library, log_buffer, models_store, posts, profiles, system_utils
 from core.atomic_io import write_json_atomic
 from core.config_manager import ConfigManager, bundled_ffmpeg, ffmpeg_proxy_args, proxy_url
 from core.encoders import CODECS
@@ -2292,6 +2292,15 @@ def register_api(
                                          refresh=request.query.get("refresh") == "1")
         return web.json_response(res)
 
+    async def get_posts_summary(request: web.Request) -> web.Response:
+        plat, user = _split_model(request)
+        await asyncio.to_thread(config_mgr.reload)
+        output_dir = Path(config_mgr.data.get("paths", {}).get("output_dir") or ".")
+        key = posts.demo_state_key(plat, user)
+        state = await asyncio.to_thread(posts.PostsState)
+        summary = await asyncio.to_thread(posts.model_posts_summary, state, key, output_dir)
+        return web.json_response({"ok": True, "key": key, **summary})
+
     def _valid_avatar_platform(plat: str) -> str:
         plat = profiles.PLATFORM_ALIASES.get(plat, plat)
         return plat if plat in profiles.PLATFORM_LABELS else ""
@@ -2380,6 +2389,7 @@ def register_api(
     app.router.add_post("/api/lang", lang)
     app.router.add_get("/api/updates/latest.json", update_manifest)
     app.router.add_get("/api/profile", get_profile)
+    app.router.add_get("/api/posts/summary", get_posts_summary)
     app.router.add_get("/api/profile/avatar", get_avatar)
     app.router.add_get("/api/profile/media", get_profile_media)
     app.router.add_get("/api/profile/avatars", get_avatars)
