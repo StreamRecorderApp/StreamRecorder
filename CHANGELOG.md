@@ -3,6 +3,19 @@
 Release notes are written in English and copied into the GitHub release (the app shows them when
 offering an update).
 
+## 0.16.0-beta.1 - 2027-01-02
+
+### Added
+- Stripchat viewers and refresh interval: the Live view now shows the viewer count read from the model's page (`numUsers` and equivalent fields) in the viewers column and clears it when the room is not public or the field is absent. A new `viewers_refresh_seconds` setting (default 30 s, `0` = every check cycle) controls how often viewer counts are refreshed independently of `check_interval_seconds`, including active recordings; it is exposed in Settings and the legacy panel, with EN/ES docs.
+- Posts summary per model: the model page shows a compact table with Videos, Images and Profile pictures across Total, Downloaded and Missing rows, backed by `GET /api/posts/summary` (`model_posts_summary` counts unique index entries without double-counting re-downloads), and warns when files are missing from disk; the engine prints a single `[aviso]` line in `posts_loop` only when the missing set changes.
+- CamSoda posts download: approved CamSoda photos and videos with `token_price=0` and no `fanclub_access_level` are downloaded from the public page's `__PRELOADED_STATE__` (`userMediaList` plus detail pages requiring `access_type=free`, up to 40 pages and per-host throttle) into `Posts/Images`, `Posts/Videos` and the profile picture into `Profile-Picture`, with profile/creation dates and browser TLS (`safe_browser_get`) for CamSoda media; paid, preview, fan-club and non-approved items are skipped, and re-runs avoid repeating complete detail pages (partial albums are retried, and missing files only with `posts_redownload_missing`).
+
+### Fixed
+- Watch state when stopping: stopping watching now clears stale model state (`unrecordable`, `waiting_limit`, check backoff/failures and connector `unrecordable`/viewer caches) and `_model_state` returns "En pausa" before "No grabable" or "En espera (límite)", so a model no longer stays shown as online/private show with watching stopped; "Pausado" and "Fuera del modo solo" are preserved.
+- Stripchat master refresh: recordings now upgrade to a better master variant as soon as it appears even after the initial `master_upgrade_window` (without requiring the same audio variant), keep the upgrade hint for the restarted session, and log a line when recording below the master's maximum quality; vertical variants such as 480x640 and 720x960 are compared by height.
+- Chaturbate post and profile picture dates: post `created_at` and filenames now use the real upload date decoded from the CDN path `/uploads/(videos|photos)/YYYY/MM/DD/HH/MM/` (falling back to download time only when absent or invalid), and the profile picture uses the profile's `avatarUpdatedAt`, `createdAt` or `updatedAt` date instead of the download time.
+- Stripchat free videos and profile media: public videos with `accessMode=free` are accepted even when they carry `minFanClubTier` (with `videoUrlSource` fallback, ready-state filtering, `totalItems` pagination and up to 30 video pages), and profile gallery media is built from public videos linked to `/videos/<id>` (no longer the camera `previewUrl`); `/api/profile/media` serves only IDs in the current profile manifest (`PROFILE_SCHEMA=4`) and the app cache-busts media URLs with `fetched_at`, so cached images from older profiles are no longer served.
+
 ## 0.15.0 - 2027-01-01
 
 ### Security
