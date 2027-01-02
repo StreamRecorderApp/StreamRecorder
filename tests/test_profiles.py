@@ -252,10 +252,137 @@ def test_parse_stripchat_public_fields_and_birth_date():
     assert extra["pornstar"] == "Sí"
     assert p["real_name"] == "Nombre"
     assert p["birth_date"] == "2001-02-03"
-    assert p["_media_sources"][0]["url"] == "https://img.example/preview.jpg"
+    # La vista previa de la cámara no es un post de la galería: no se sirve como media.
+    assert p["_media_sources"] == []
     # edad oculta
     state["viewCam"]["model"]["isAgeHidden"] = True
     assert _parse_stripchat(state, "modelo")["age"] is None
+
+
+def test_parse_stripchat_media_desde_videos_publicos_con_enlace_al_post():
+    from core.profiles import _parse_stripchat
+
+    state = {
+        "viewCam": {"model": {
+            "name": "Modelo", "username": "Modelo", "id": 7,
+            "previewUrl": "https://static-proxy.strpst.com/previews/old-full",
+        }},
+        "videos": {"videos": {"7": [
+            {"id": 69291587, "title": "spooky halloween", "accessMode": "free",
+             "cost": 0, "minFanClubTier": "tier1", "isDeleted": False, "isHidden": False,
+             "status": "ready", "coverUrl": "https://videos.strpst.com/a/thumb.jpg",
+             "videoUrl": "https://videos.strpst.com/a/hls/master.m3u8"},
+            {"id": 10, "title": "de pago", "accessMode": "paidOrFanClub", "cost": 555,
+             "minFanClubTier": "tier3", "coverUrl": "https://videos.strpst.com/b/thumb.jpg"},
+            {"id": 11, "title": "borrado", "accessMode": "free", "cost": 0,
+             "isDeleted": True, "coverUrl": "https://videos.strpst.com/c/thumb.jpg"},
+            {"id": 12, "title": "fan club", "accessMode": "fanClub", "cost": 0,
+             "minFanClubTier": "tier1", "coverUrl": "https://videos.strpst.com/d/thumb.jpg"},
+        ]}},
+    }
+    p = _parse_stripchat(state, "modelo")
+    assert p["ok"] is True
+    media = p["_media_sources"]
+    assert len(media) == 1
+    assert media[0]["kind"] == "video"
+    assert media[0]["title"] == "spooky halloween"
+    assert media[0]["url"] == "https://videos.strpst.com/a/thumb.jpg"
+    assert media[0]["source"] == "https://stripchat.com/Modelo/videos/69291587"
+    assert all("preview" not in m["url"] for m in media)
+
+
+def test_profile_media_file_solo_sirve_ids_del_perfil_actual(tmp_path, monkeypatch):
+    import json
+    import time
+    from core import profiles as pr
+
+    monkeypatch.setattr(pr, "CACHE_DIR", tmp_path / "profiles")
+    monkeypatch.setattr(pr, "MEDIA_DIR", tmp_path / "profiles" / "media")
+    pr.CACHE_DIR.mkdir(parents=True)
+    d = pr._media_dir("stripchat", "sexymaroc666")
+    d.mkdir(parents=True)
+    current = "a1b2c3d4e5f60718"
+    old = "168d45b08b0c7116"
+    (d / f"{current}.img").write_bytes(b"\xff\xd8\xff\xe0" + b"x" * 10 + b"\xff\xd9")
+    (d / f"{old}.img").write_bytes(b"\xff\xd8\xff\xe0" + b"y" * 10 + b"\xff\xd9")
+    jp, _ = pr._paths("stripchat", "sexymaroc666")
+    jp.write_text(json.dumps({
+        "ok": True, "schema": pr.PROFILE_SCHEMA, "fetched_at": time.time(),
+        "media": [{"id": current, "kind": "photo", "title": "Foto",
+                   "source": "https://stripchat.com/sexymaroc666"}],
+    }), encoding="utf-8")
+    pr._invalidate_profile_cache(jp)
+    assert pr.profile_media_file("stripchat", "sexymaroc666", current) == d / f"{current}.img"
+    assert pr.profile_media_file("stripchat", "sexymaroc666", old) is None
+    assert pr.profile_media_file("stripchat", "sexymaroc666", current, video=True) is None
+    # Una versión de perfil anterior no sirve su galería antigua.
+    jp.write_text(json.dumps({
+        "ok": True, "schema": pr.PROFILE_SCHEMA - 1, "fetched_at": time.time(),
+        "media": [{"id": current, "kind": "photo", "title": "Foto"}],
+    }), encoding="utf-8")
+    pr._invalidate_profile_cache(jp)
+    assert pr.profile_media_file("stripchat", "sexymaroc666", current) is None
+
+
+def test_api_profile_media_no_sirve_cache_fuera_del_perfil(tmp_path, monkeypatch):
+    import asyncio
+    import json
+    import time
+    from aiohttp.test_utils import TestClient, TestServer
+    import web_panel as wp
+    from core import auth, profiles as pr
+    from core.config_manager import ConfigManager
+    from core.session_manager import SessionManager
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(auth, "_TOKEN", "")
+    monkeypatch.setattr(pr, "CACHE_DIR", tmp_path / "profiles")
+    monkeypatch.setattr(pr, "MEDIA_DIR", tmp_path / "profiles" / "media")
+    pr.CACHE_DIR.mkdir(parents=True)
+    d = pr._media_dir("stripchat", "sexymaroc666")
+    d.mkdir(parents=True)
+    current = "a1b2c3d4e5f60718"
+    old = "168d45b08b0c7116"
+    (d / f"{current}.img").write_bytes(b"\xff\xd8\xff\xe0" + b"x" * 10 + b"\xff\xd9")
+    (d / f"{old}.img").write_bytes(b"\xff\xd8\xff\xe0" + b"y" * 10 + b"\xff\xd9")
+    jp, _ = pr._paths("stripchat", "sexymaroc666")
+    jp.write_text(json.dumps({
+        "ok": True, "schema": pr.PROFILE_SCHEMA, "fetched_at": time.time(),
+        "media": [{"id": current, "kind": "photo", "title": "Foto",
+                   "source": "https://stripchat.com/sexymaroc666"}],
+    }), encoding="utf-8")
+    pr._invalidate_profile_cache(jp)
+    cfg = ConfigManager(tmp_path / "config.yaml")
+    mgr = SessionManager(asyncio.Queue())
+    token = auth.load_or_create(cfg)
+    headers = {"X-SR-Token": token}
+
+    async def run():
+        app = wp.create_web_app(cfg, mgr, asyncio.Queue())
+        async with TestClient(TestServer(app)) as client:
+            good = await client.get(
+                f"/api/profile/media?model=stripchat::sexymaroc666&user=sexymaroc666&id={current}",
+                headers=headers,
+            )
+            body = await good.read()
+            bad = await client.get(
+                f"/api/profile/media?model=stripchat::sexymaroc666&user=sexymaroc666&id={old}",
+                headers=headers,
+            )
+            return good.status, body, bad.status
+
+    status, body, bad_status = asyncio.run(run())
+    assert status == 200 and body.startswith(b"\xff\xd8\xff")
+    assert bad_status == 404
+
+
+def test_modelview_media_usa_version_de_perfil_en_url():
+    src = Path(__file__).resolve().parent.parent.joinpath(
+        "app/src/lib/views/ModelView.svelte"
+    ).read_text(encoding="utf-8")
+    line = next(l for l in src.splitlines() if "const mediaSrc" in l)
+    assert "prof" in line and "fetched_at" in line
+    assert "mediaOpen.source" in src
 
 
 def test_parse_amateur_from_meta_tags():
@@ -455,7 +582,7 @@ def test_auth_routes_for_profile_files_exist():
     src = Path(__file__).resolve().parent.parent.joinpath("api.py").read_text(encoding="utf-8")
     assert 'add_get("/api/profile/media", get_profile_media)' in src
     # la ruta de avatar/media valida plataforma, usuario e id antes de servir archivos
-    assert "profiles.media_file(plat, user" in src
+    assert "profiles.profile_media_file(plat, user" in src
     assert "profiles.PLATFORM_LABELS" in src
 
 

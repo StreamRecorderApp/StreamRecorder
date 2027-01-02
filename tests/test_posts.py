@@ -510,6 +510,94 @@ def test_stripchat_posts_acota_la_paginacion(monkeypatch):
     assert video_calls == posts.MAX_STRIPCHAT_VIDEO_PAGES
 
 
+def test_fetch_stripchat_videos_pagina_por_total_items_y_acepta_gratis_con_min_fan_club_tier(monkeypatch):
+    async def fake_wait(cls, host, min_interval, priority=0):
+        pass
+
+    monkeypatch.setattr(posts._HostThrottle, "wait", classmethod(fake_wait))
+    video_calls = []
+
+    def paid_video(i):
+        return {
+            "id": i, "createdAt": "2026-12-20T15:20:54Z", "isDeleted": False,
+            "title": f"Paid {i}", "cost": 555, "minFanClubTier": "tier3",
+            "accessMode": "paidOrFanClub", "isHidden": False, "duration": 10,
+            "coverUrl": f"https://videos.strpst.com/thumb/{i}.jpg",
+        }
+
+    target = {
+        "id": 69291587, "createdAt": "2026-10-27T14:19:38Z", "isDeleted": False,
+        "title": "spooky halloween", "cost": 0, "minFanClubTier": "tier1",
+        "accessMode": "free", "isHidden": False, "duration": 19,
+        "status": "ready", "isHls": False,
+        "coverUrl": "https://videos.strpst.com/a/thumb.jpg",
+        "videoUrl": "https://videos.strpst.com/a/hls/master.m3u8?md5=x&expires=1",
+    }
+
+    class Session:
+        def get(self, url, headers=None, timeout=None, allow_redirects=True):
+            if "/api/front/users/user-ids/" in url:
+                return _JsonResp(200, {"id": 195050155})
+            if url.endswith("/profile"):
+                return _JsonResp(200, {"item": {}})
+            if "/albums?" in url:
+                return _JsonResp(200, {"albums": [], "totalItems": 0})
+            if "/videos?" in url:
+                video_calls.append(url)
+                if "offset=0" in url:
+                    return _JsonResp(200, {"videos": [paid_video(i) for i in range(50)], "totalItems": 100})
+                if "offset=50" in url:
+                    return _JsonResp(200, {"videos": [paid_video(i) for i in range(50, 99)] + [target], "totalItems": 100})
+            return _JsonResp(404, {})
+
+    conn = SimpleNamespace(session=Session(), headers={})
+    res = asyncio.run(posts._fetch_stripchat(conn, "bambi_lu"))
+    assert res["ok"] is True
+    assert len(video_calls) == 2
+    assert [(p["id"], p["kind"], p["url"]) for p in res["posts"]] == [
+        ("stripchat:video:69291587", "video", target["videoUrl"]),
+    ]
+
+
+def test_fetch_stripchat_videos_usa_video_url_source_y_descarta_no_publicados(monkeypatch):
+    async def fake_wait(cls, host, min_interval, priority=0):
+        pass
+
+    monkeypatch.setattr(posts._HostThrottle, "wait", classmethod(fake_wait))
+    videos = [
+        {"id": 1, "accessMode": "free", "cost": 0, "isDeleted": False, "isHidden": False,
+         "status": "ready", "videoUrlSource": "https://videos.strpst.com/1/source.mp4"},
+        {"id": 2, "accessMode": "free", "cost": 0, "isDeleted": True, "isHidden": False,
+         "status": "ready", "videoUrl": "https://videos.strpst.com/2/a.mp4"},
+        {"id": 3, "accessMode": "free", "cost": 0, "isDeleted": False, "isHidden": False,
+         "status": "processing", "videoUrl": "https://videos.strpst.com/3/a.mp4"},
+        {"id": 4, "accessMode": "free", "cost": 0, "isDeleted": False, "isHidden": False,
+         "status": "ready", "minFanClubTier": "tier1", "videoUrl": "https://videos.strpst.com/4/a.mp4"},
+        {"id": 5, "accessMode": "fanClub", "cost": 0, "minFanClubTier": "tier1",
+         "isDeleted": False, "isHidden": False, "videoUrl": "https://videos.strpst.com/5/a.mp4"},
+    ]
+
+    class Session:
+        def get(self, url, headers=None, timeout=None, allow_redirects=True):
+            if "/api/front/users/user-ids/" in url:
+                return _JsonResp(200, {"id": 7})
+            if url.endswith("/profile"):
+                return _JsonResp(200, {"item": {}})
+            if "/albums?" in url:
+                return _JsonResp(200, {"albums": []})
+            if "/videos?" in url:
+                return _JsonResp(200, {"videos": videos, "totalItems": len(videos)})
+            return _JsonResp(404, {})
+
+    conn = SimpleNamespace(session=Session(), headers={})
+    res = asyncio.run(posts._fetch_stripchat(conn, "Modelo"))
+    assert res["ok"] is True
+    assert [(p["id"], p["url"]) for p in res["posts"]] == [
+        ("stripchat:video:1", "https://videos.strpst.com/1/source.mp4"),
+        ("stripchat:video:4", "https://videos.strpst.com/4/a.mp4"),
+    ]
+
+
 @pytest.mark.parametrize(
     ("profile_fields", "expected"),
     [

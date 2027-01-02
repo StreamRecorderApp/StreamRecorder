@@ -48,7 +48,7 @@ MAX_CHATURBATE_SETS = 12
 MAX_LINKS_PER_SET = 30
 MAX_STRIPCHAT_ALBUM_PAGES = 10
 MAX_STRIPCHAT_PHOTO_PAGES = 20
-MAX_STRIPCHAT_VIDEO_PAGES = 10
+MAX_STRIPCHAT_VIDEO_PAGES = 30
 IMAGE_MAX_BYTES = 30 * 1024 * 1024
 _MEDIA_CHUNK_BYTES = 64 * 1024
 _MPD_SCAN_TAIL_BYTES = 4096
@@ -125,16 +125,29 @@ def _is_free_item(item: dict) -> bool:
         return False
     if item.get("isDeleted") or item.get("isHidden"):
         return False
-    if item.get("fan_club_only") or item.get("minFanClubTier"):
+    if item.get("fan_club_only"):
         return False
     if _int_or_zero(item.get("tokens")):
         return False
     if _int_or_zero(item.get("cost")):
         return False
     mode = str(item.get("accessMode") or "").strip().lower()
-    if mode and mode != "free":
+    if mode:
+        # En Stripchat un vídeo gratuito puede traer minFanClubTier (tier1) aunque
+        # accessMode sea "free" y cost 0: manda accessMode.
+        return mode == "free"
+    if item.get("minFanClubTier"):
         return False
     return True
+
+
+def _stripchat_video_url(video: dict) -> str:
+    """URL de descarga del vídeo (la API puede traerla en videoUrl o videoUrlSource)."""
+    for key in ("videoUrl", "videoUrlSource"):
+        url = _http_url(video.get(key))
+        if url:
+            return url
+    return ""
 
 
 class PostsState:
@@ -924,7 +937,10 @@ async def _fetch_stripchat_data(conn, username: str) -> dict[str, Any]:
         for video in videos:
             if not isinstance(video, dict) or not _is_free_item(video):
                 continue
-            url = _http_url(video.get("videoUrl"))
+            status = str(video.get("status") or "").strip().lower()
+            if status and status not in ("ready", "approved", "published", "public"):
+                continue
+            url = _stripchat_video_url(video)
             if not url:
                 continue
             posts.append({
@@ -936,7 +952,7 @@ async def _fetch_stripchat_data(conn, username: str) -> dict[str, Any]:
             })
         video_offset += len(videos)
         total = vdata.get("totalItems") if isinstance(vdata, dict) else None
-        if len(videos) < PAGE_SIZE or (isinstance(total, int) and video_offset >= total):
+        if len(videos) < PAGE_SIZE or (_int_or_zero(total) and video_offset >= _int_or_zero(total)):
             break
 
     return {"ok": True, "avatar_url": avatar_url, "avatar_date": avatar_date, "posts": posts}

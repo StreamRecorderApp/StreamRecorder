@@ -75,7 +75,7 @@
   );
   const photos = $derived((prof?.media ?? []).filter((x) => x.kind === "photo"));
   const videos = $derived((prof?.media ?? []).filter((x) => x.kind === "video"));
-  const mediaSrc = (id: string, video = false) => url(`/api/profile/media?model=${encodeURIComponent(key)}&user=${encodeURIComponent(userKey)}&id=${encodeURIComponent(id)}${video ? "&video=1" : ""}`);
+  const mediaSrc = (id: string, video = false) => url(`/api/profile/media?model=${encodeURIComponent(key)}&user=${encodeURIComponent(userKey)}&id=${encodeURIComponent(id)}&v=${Math.floor(prof?.fetched_at ?? 0)}${video ? "&video=1" : ""}`);
   let mediaOpen = $state<ProfileMedia | null>(null);
   const mediaList = $derived([...photos, ...videos]);
   const mediaIndex = $derived(mediaOpen ? mediaList.findIndex((x) => x.id === mediaOpen!.id) : -1);

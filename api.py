@@ -2313,7 +2313,7 @@ def register_api(
         plat, user = _split_model(request)
         video = request.query.get("video") == "1"
         mid = request.query.get("id", "")
-        f = await asyncio.to_thread(lambda: profiles.media_file(plat, user, mid, video=video))
+        f = await asyncio.to_thread(lambda: profiles.profile_media_file(plat, user, mid, video=video))
         if not f:
             raise web.HTTPNotFound()
         mime = await asyncio.to_thread(profiles.media_mime, f)

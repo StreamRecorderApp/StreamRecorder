@@ -36,7 +36,7 @@ from platforms.base import RateLimited
 CACHE_DIR = Path("profiles")  # relativa a la carpeta de datos (el motor trabaja allí)
 MEDIA_DIR = CACHE_DIR / "media"
 TTL_SECONDS = 3 * 86400
-PROFILE_SCHEMA = 3  # 3: galería pública descargada (2: nombre real y fecha de nacimiento)
+PROFILE_SCHEMA = 4  # 4: media de Stripchat desde posts públicos con enlace (3: galería pública)
 MAX_TAG_LEN = 30
 VALID_USER = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
 VALID_MEDIA_ID = re.compile(r"^[a-f0-9]{8,40}$")
@@ -107,6 +107,23 @@ def media_file(platform: str, user: str, mid: str, video: bool = False) -> Path 
         return None
     p = _media_dir(plat, user) / f"{mid}{'.mp4' if video else '.img'}"
     return p if p.exists() and p.stat().st_size > 0 else None
+
+
+def profile_media_file(platform: str, user: str, mid: str, video: bool = False) -> Path | None:
+    """Archivo de media del perfil actual: debe estar en su manifiesto cacheado."""
+    plat = PLATFORM_ALIASES.get(str(platform or "").lower(), str(platform or "").lower())
+    prof = cached(plat, user)
+    if not isinstance(prof, dict) or not prof.get("ok"):
+        return None
+    if int(prof.get("schema") or 0) != PROFILE_SCHEMA:
+        return None
+    entry = next((m for m in prof.get("media") or []
+                  if isinstance(m, dict) and str(m.get("id")) == str(mid)), None)
+    if entry is None:
+        return None
+    if video and not entry.get("video"):
+        return None
+    return media_file(plat, user, mid, video=video)
 
 
 def media_mime(path: Path) -> str:
@@ -545,6 +562,62 @@ async def _chaturbate(conn, user: str) -> dict:
     return prof
 
 
+def _stripchat_media_sources(state: dict, model: dict, username: str) -> list[dict]:
+    """Vídeos públicos del estado del perfil, con enlace a su post (/videos/<id>).
+
+    La vista previa de la cámara (previewUrl) no es un post de la galería pública: puede
+    ser una captura archivada que no aparece en la web y no se sirve como media.
+    """
+    uid = model.get("id")
+    raw: list = []
+    try:
+        by_user = (state.get("videos") or {}).get("videos") or {}
+        if isinstance(by_user, dict):
+            entries = by_user.get(uid) or by_user.get(str(uid)) or []
+            if isinstance(entries, list):
+                raw.extend(entries)
+        gp = (state.get("galleryPage") or {}).get("videos") or {}
+        items = gp.get("items") if isinstance(gp, dict) else None
+        if isinstance(items, list):
+            raw.extend(items)
+    except Exception:
+        raw = []
+    out: list[dict] = []
+    seen: set[str] = set()
+    for video in raw:
+        if not isinstance(video, dict):
+            continue
+        if video.get("isDeleted") or video.get("isHidden") or video.get("fan_club_only"):
+            continue
+        if _int_or_none(video.get("tokens")) or _int_or_none(video.get("cost")):
+            continue
+        mode = str(video.get("accessMode") or "").strip().lower()
+        if mode:
+            if mode != "free":
+                continue
+        elif video.get("minFanClubTier"):
+            continue
+        status = str(video.get("status") or "").strip().lower()
+        if status and status not in ("ready", "approved", "published", "public"):
+            continue
+        vid = video.get("id")
+        cover = _http_url(video.get("coverUrl") or video.get("fullCoverUrl")
+                          or video.get("microCoverUrl"))
+        if vid is None or not cover or str(vid) in seen:
+            continue
+        seen.add(str(vid))
+        out.append({
+            "kind": "video",
+            "title": _clean_text(video.get("title") or "Vídeo", 100),
+            "url": cover,
+            "source": f"https://stripchat.com/{username}/videos/{vid}",
+            "media_key": f"video:{vid}",
+        })
+        if len(out) >= 12:
+            break
+    return out
+
+
 def _parse_stripchat(state: dict, user: str) -> dict:
     try:
         view = state["viewCam"]
@@ -583,13 +656,9 @@ def _parse_stripchat(state: dict, user: str) -> dict:
     other_rates = ", ".join(rate_bits)
     camera = ", ".join(x for x in ("HD" if mo.get("isHd") else "", "VR" if mo.get("isVr") else "",
                                    "Studio" if mo.get("isStudio") else "") if x)
-    room_url = f"https://stripchat.com/{mo.get('username') or user}"
-    media_sources = []
-    for key in ("previewUrl", "previewUrlThumbBig"):
-        preview = _http_url(mo.get(key))
-        if preview:
-            media_sources.append({"kind": "photo", "title": "Vista previa pública", "url": preview, "source": room_url})
-            break
+    username = str(mo.get("username") or user)
+    room_url = f"https://stripchat.com/{username}"
+    media_sources = _stripchat_media_sources(state, mo, username)
     wishlist_raw = mo.get("amazonWishlist")
     gender = _humanize_enum(mo.get("contestGender") or mo.get("gender") or mo.get("broadcastGender"))
     broadcast_type = _humanize_enum(mo.get("broadcastGender"))
