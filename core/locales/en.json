@@ -536,6 +536,7 @@
   "[i] {session} ({track}): {hidden} aviso(s) repetidos de descarga se resumen en el total": "[i] {session} ({track}): {hidden} repeated download notice(s) summarized in the total",
   "[i] {session} ({track}): {real} segmento(s) descargado(s), {recovered} recuperado(s) tras fallo, {missing} perdido(s)": "[i] {session} ({track}): {real} segment(s) downloaded, {recovered} recovered after failure, {missing} lost",
   "[i] {session}: calidad elegida {quality} (de {n} variantes)": "[i] {session}: quality selected {quality} (out of {n} variants)",
+  "[i] {session}: master solo lista {master}p; grabando {active}p; se reintentara el refresco": "[i] {session}: master only lists {master}p; recording {active}p; master refresh will be retried",
   "[i] {session}: cambia la dirección del segmento de inicio de {track}; se reintenta con la nueva": "[i] {session}: the {track} init segment URL changed; retrying with the new one",
   "[i] {session}: la lista de {track} vuelve a responder": "[i] {session}: the {track} playlist responds again",
   "[i] {session}: la lista de {track} devolvió HTTP {status}; se pide un enlace nuevo": "[i] {session}: the {track} playlist returned HTTP {status}; requesting a fresh link",

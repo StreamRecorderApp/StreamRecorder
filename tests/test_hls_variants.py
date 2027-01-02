@@ -142,6 +142,20 @@ def test_la_resolucion_manda_sobre_el_bitrate():
     assert variants[0]["url"] == "https://cdn.example/960/index.m3u8"
 
 
+def test_variantes_verticales_eligen_la_mayor_altura():
+    master = """#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=1200000,RESOLUTION=480x640
+low/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=720x960
+high/index.m3u8
+"""
+    plat = _platform()
+    variants, _ = plat._parse_stream_variants("https://cdn.example/master.m3u8", master)
+    assert [v["url"].rsplit("/", 2)[1] for v in variants] == ["high", "low"]
+    assert plat._variant_is_better(variants[0], variants[1], "best")
+    assert not plat._variant_is_better(variants[1], variants[0], "best")
+
+
 def test_sin_resolucion_ordena_por_bitrate():
     master = """#EXTM3U
 #EXT-X-STREAM-INF:BANDWIDTH=500000

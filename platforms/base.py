@@ -422,7 +422,7 @@ class BasePlatform(ABC):
     media_needs_browser_tls: bool = False
     # Stripchat puede devolver una lista maestra reducida al inicio y añadir la fuente
     # después (o variar entre edges). Si está activo, se refresca el master y, si aparece
-    # una calidad mejor dentro de la ventana inicial, se reinicia la captura.
+    # una calidad mejor, se reinicia la captura; la ventana solo acelera los refrescos.
     refresh_master_variants: bool = False
     master_refresh_first_delay: float = 3.0
     master_refresh_fast_interval: float = 10.0
@@ -1770,6 +1770,26 @@ class BasePlatform(ABC):
                               session=session_name))
             return session_dir
         quality_setting = recording_quality(self.settings)
+        logged_below_master: set[str] = set()
+
+        def _log_below_master(active: dict | None) -> None:
+            if not active or not variants:
+                return
+            ordered = self._quality_order(variants, quality_setting)
+            top = ordered[0] if ordered else None
+            if not top or not self._variant_is_better(top, active, quality_setting):
+                return
+            top_height = top.get("height")
+            active_height = active.get("height")
+            if not top_height or not active_height:
+                return
+            active_key = str(active.get("url") or "")
+            if active_key in logged_below_master:
+                return
+            logged_below_master.add(active_key)
+            print(i18n.tr("[i] {session}: master solo lista {master}p; grabando {active}p; se reintentara el refresco",
+                          session=session_name, master=top_height, active=active_height))
+
         if variants:
             self.media_variants[session_name] = variants
             best = next((v for v in variants if v["url"] == video_playlist_url), variants[0])
@@ -1777,6 +1797,7 @@ class BasePlatform(ABC):
                        else f'{best["bandwidth"] // 1000} kbps')
             print(i18n.tr("[i] {session}: calidad elegida {quality} (de {n} variantes)",
                           session=session_name, quality=quality, n=len(variants)))
+            _log_below_master(best)
         grace_period = float(self.settings.get("grace_period_seconds", 40))
         poll_interval = float(self.settings.get("segment_poll_seconds", 2.0))
 
@@ -1855,18 +1876,12 @@ class BasePlatform(ABC):
                 best = ordered[0] if ordered else None
                 current = active_variant.get("v") or {}
                 if self._variant_is_better(best, current, quality_setting):
-                    cur_audio = (current.get("audio_url")
-                                 if "audio_url" in current else audio_playlist_url)
                     new_audio = best.get("audio_url") if best else None
-                    if (new_audio or None) == (cur_audio or None):
-                        self.media_urls[session_name] = (best["url"], new_audio)
-                        if (loop.time() - started) <= window:
-                            upgrade_result["resolution"] = res
-                            upgrade_result["variant"] = best
-                            upgrade_event.set()
-                            return
-                        delay = slow
-                        continue
+                    self.media_urls[session_name] = (best["url"], new_audio)
+                    upgrade_result["resolution"] = res
+                    upgrade_result["variant"] = best
+                    upgrade_event.set()
+                    return
                 self.media_urls[session_name] = (res.video_url, res.audio_url)
                 delay = fast if (loop.time() - started) < window else slow
 
@@ -2029,6 +2044,7 @@ class BasePlatform(ABC):
                               session=session_name))
             if selected_variant is not None:
                 self.media_urls[session_name] = (selected_variant["url"], selected_audio_url)
+                _log_below_master(selected_variant)
             if audio_task is not None and not audio_task.done():
                 # La lista de vídeo se cerró antes que la de audio (token caducado, fin de
                 # emisión): no esperar el periodo de gracia entero del audio.
