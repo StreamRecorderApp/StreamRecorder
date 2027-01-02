@@ -53,6 +53,7 @@ jobs:
         run: |
           cd packaging/aur/streamrecorder-bin
           SUM=$(sha256sum "StreamRecorder_${TAG}_amd64.deb" | cut -d' ' -f1)
+          grep -q '^_tag=' PKGBUILD || { echo "ERROR: PKGBUILD sin _tag; actualiza la rama principal antes de empaquetar ${TAG}" >&2; exit 1; }
           PKGVER="${TAG//-/.}"
           sed -i "s/^pkgver=.*/pkgver=${PKGVER}/" PKGBUILD
           sed -i "s/^_tag=.*/_tag=${TAG}/" PKGBUILD
