@@ -36,6 +36,7 @@ The theme buttons in the top bar switch between OLED, Dark and Light without ope
 | Update channel | `update_channel` | `stable` | Next update check |
 | When the app opens, watching | `recording_on_launch` | `off` | Next app start |
 | Check channels every | `check_interval_seconds` | `30` s | Next check |
+| Refresh viewer counts every | `viewers_refresh_seconds` | `30` s | Next check |
 | Maximum simultaneous recordings | `max_concurrent_recordings` | `0` (no limit) | Immediately |
 | Recording quality | `recording_quality` | `best` | Next recording |
 | Restart a recording with no new segments after | `stall_seconds` | `90` s | Immediately |
@@ -76,6 +77,13 @@ default; 60 seconds is safer for large lists.
 The interval is a minimum: a model that stays offline is checked less and less often (up to every
 5 minutes), a platform that answers 429 rests for a bit, and a model whose session ended without
 segments waits a couple of minutes. That keeps a long list from hammering the APIs.
+
+### Viewer refresh
+
+`viewers_refresh_seconds` limits how often the viewer count shown on Live is updated, independently
+of `check_interval_seconds`. `0` refreshes on every check cycle. While a recording is active, its
+viewer count is refreshed at this interval (or at the check interval when it is `0`). Refreshing
+viewers more often increases platform requests and the chance of HTTP 429.
 
 ### Maximum simultaneous recordings
 

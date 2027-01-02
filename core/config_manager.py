@@ -75,6 +75,9 @@ DEFAULT_CONFIG = {
     "paths": platform_paths(),
     "settings": {
         "check_interval_seconds": 30,
+        # Cada cuánto se actualizan los espectadores (independiente de check_interval_seconds;
+        # 0 = en cada ciclo). No cambia cada cuánto se comprueban los canales.
+        "viewers_refresh_seconds": 30,
         "max_concurrent_renders": 2,
         "max_concurrent_recordings": 0,
         "recording_quality": "best",     # best | bitrate | tope de altura (720p, 1080p...)

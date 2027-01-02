@@ -255,6 +255,8 @@ export const es: Record<string, string> = {
   "set.launchLast": "Como estaba al cerrar",
   "set.interval": "Comprobar los canales cada",
   "set.intervalHint": "Menos tiempo detecta antes las conexiones, pero Chaturbate limita las peticiones (error 429).",
+  "set.viewersRefresh": "Actualizar espectadores cada",
+  "set.viewersRefreshHint": "0 = en cada comprobación. Durante una grabación, los espectadores se refrescan con este intervalo.",
   "set.quality": "Calidad de grabación",
   "set.qualityHint": "Si la variante elegida no da segmentos, se prueba la siguiente y se avisa en el log.",
   "set.qualityBest": "La mejor resolución disponible",

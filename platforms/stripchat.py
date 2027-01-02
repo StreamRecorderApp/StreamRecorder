@@ -78,6 +78,38 @@ def _model_json(html_text: str) -> str:
     return best
 
 
+_VIEWER_FIELDS = (
+    "numUsers", "num_viewers", "viewersCount", "viewerCount", "viewer_count", "viewers",
+)
+_VIEWER_NESTED_FIELDS = ("totalNumber", "total", "count")
+
+
+def _viewer_count(block: str) -> int | None:
+    """Número de espectadores del bloque de la modelo (p. ej. `numUsers` de viewCamBase)."""
+    if not block:
+        return None
+    for field in _VIEWER_FIELDS:
+        match = re.search(
+            rf'"{re.escape(field)}"\s*:\s*"?(?P<num>\d+)(?:\.\d+)?"?',
+            block, re.IGNORECASE,
+        )
+        if match:
+            return max(0, int(match.group("num")))
+        obj = re.search(
+            rf'"{re.escape(field)}"\s*:\s*\{{(?P<body>[^{{}}]{{0,500}})\}}',
+            block, re.IGNORECASE,
+        )
+        if obj:
+            for nested in _VIEWER_NESTED_FIELDS:
+                nested_match = re.search(
+                    rf'"{re.escape(nested)}"\s*:\s*"?(?P<num>\d+)(?:\.\d+)?"?',
+                    obj.group("body"), re.IGNORECASE,
+                )
+                if nested_match:
+                    return max(0, int(nested_match.group("num")))
+    return None
+
+
 def _explicit_playlist_url(block: str) -> str | None:
     if not block:
         return None
@@ -240,6 +272,7 @@ class StripchatPlatform(BasePlatform):
         key = clean_user.lower()
         # Solo capturar transmisiones públicas en directo
         if not is_live or status != "public":
+            self._forget_viewers(clean_user)
             if status in ("private", "groupshow", "p2p", "p2pvoice", "p2p_voice"):
                 self.unrecordable[key] = (
                     "En directo, pero está en privado: no hay emisión pública que grabar"
@@ -248,6 +281,10 @@ class StripchatPlatform(BasePlatform):
                 self.unrecordable.pop(key, None)
             return None
         self.unrecordable.pop(key, None)
+        viewers = _viewer_count(source_text)
+        self._remember_viewers(
+            clean_user, {"num_viewers": viewers} if viewers is not None else {}
+        )
 
         # Si la página ya trae la URL de la lista (del bloque del modelo), usarla tal cual.
         explicit = _explicit_playlist_url(source_text)

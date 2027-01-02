@@ -452,6 +452,8 @@ class BasePlatform(ABC):
         self.unrecordable: dict[str, str] = {}
         # Espectadores actuales por usuario (cuando la plataforma los publica)
         self.viewer_counts: dict[str, int] = {}
+        # usuario -> marca monotónica de la última actualización aceptada (throttle)
+        self._viewers_refreshed_at: dict[str, float] = {}
         # la última resolución de lista maestra salió bien (para no reintentar un enlace muerto)
         self.last_resolve_ok: bool = True
         self.record_outcomes: dict[str, str] = {}
@@ -464,26 +466,74 @@ class BasePlatform(ABC):
         self._api_slowdown = 1.0
         self._api_ok_streak = 0
 
-    def _remember_viewers(self, username: str, data: object) -> None:
-        """Guarda los espectadores si la respuesta de la plataforma los incluye."""
+    def _viewers_refresh_seconds(self) -> float:
+        """Cada cuánto se acepta una nueva cifra de espectadores.
+
+        Es independiente de check_interval_seconds: el motor sigue comprobando los canales a
+        su ritmo, pero viewer_counts no se refresca más de una vez cada N segundos.
+        0 = actualizar en cada ciclo. Si el conector no trae la clave (tests aislados), no se
+        limita, para conservar el comportamiento de siempre.
+        """
+        settings = getattr(self, "settings", None)
+        if not isinstance(settings, dict) or "viewers_refresh_seconds" not in settings:
+            return 0.0
+        try:
+            return max(0.0, float(settings.get("viewers_refresh_seconds") or 0))
+        except (TypeError, ValueError):
+            return 0.0
+
+    def _forget_viewers(self, username: str) -> None:
         key = str(username or "").strip().lower()
         if not key:
             return
+        self.viewer_counts.pop(key, None)
+        refreshed = getattr(self, "_viewers_refreshed_at", None)
+        if isinstance(refreshed, dict):
+            refreshed.pop(key, None)
+
+    def _remember_viewers(self, username: str, data: object) -> None:
+        """Guarda los espectadores si la respuesta de la plataforma los incluye.
+
+        Respeta `viewers_refresh_seconds`: guardar 0 o limpiar el dato no se limita, para no
+        dejar un número viejo cuando la sala deja de estar pública.
+        """
+        key = str(username or "").strip().lower()
+        if not key:
+            return
+        refreshed = getattr(self, "_viewers_refreshed_at", None)
+        if not isinstance(refreshed, dict):
+            refreshed = {}
+            self._viewers_refreshed_at = refreshed
         if not isinstance(data, dict):
             self.viewer_counts.pop(key, None)
+            refreshed.pop(key, None)
             return
+        count: int | None = None
         for field in ("num_viewers", "viewers", "viewersCount", "viewerCount", "viewer_count"):
             value = data.get(field)
             if isinstance(value, (int, float)) and not isinstance(value, bool):
-                self.viewer_counts[key] = max(0, int(value))
-                return
+                count = max(0, int(value))
+                break
             if isinstance(value, dict):
                 for nested in ("totalNumber", "total", "count"):
                     num = value.get(nested)
                     if isinstance(num, (int, float)) and not isinstance(num, bool):
-                        self.viewer_counts[key] = max(0, int(num))
-                        return
-        self.viewer_counts.pop(key, None)
+                        count = max(0, int(num))
+                        break
+            if count is not None:
+                break
+        if count is None:
+            self.viewer_counts.pop(key, None)
+            refreshed.pop(key, None)
+            return
+        interval = self._viewers_refresh_seconds()
+        now = time.monotonic()
+        last = refreshed.get(key)
+        if (interval > 0 and count > 0 and key in self.viewer_counts
+                and last is not None and now - last < interval):
+            return
+        self.viewer_counts[key] = count
+        refreshed[key] = now
 
     def _api_effective_interval(self) -> float:
         """Espaciado actual: el base multiplicado por la penalización adaptativa por 429."""

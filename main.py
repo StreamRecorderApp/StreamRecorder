@@ -858,6 +858,21 @@ async def _sleep_or_stop(stop_event: asyncio.Event, timeout: float) -> None:
         pass
 
 
+def viewers_refresh_seconds(settings: dict | None) -> float:
+    """Cada cuánto se actualiza viewer_counts.
+
+    Independiente de check_interval_seconds: el sondeo sigue su ritmo y los conectores limitan
+    la escritura de espectadores a este intervalo. 0 = en cada ciclo. Durante una grabación
+    activa (que no pasa por el sondeo normal) el motor refresca los espectadores a este ritmo,
+    o al de check_interval_seconds cuando es 0.
+    """
+    raw = (settings or {}).get("viewers_refresh_seconds", 30)
+    try:
+        return max(0.0, float(raw))
+    except (TypeError, ValueError):
+        return 30.0
+
+
 async def _check_target(
     model: dict,
     connector,
@@ -993,6 +1008,8 @@ async def poll_loop(
     """
     in_flight: dict[str, asyncio.Task] = {}
     in_platform: dict[str, str] = {}
+    # clave -> próxima hora permitida para refrescar espectadores de una grabación activa
+    viewer_refresh_at: dict[str, float] = {}
     last_summary = ""
     last_disk_check = 0.0
 
@@ -1016,7 +1033,15 @@ async def poll_loop(
                 await asyncio.to_thread(reload_changed, 1.0)
             else:
                 await asyncio.to_thread(config_mgr.reload)
-            interval = float(config_mgr.data["settings"].get("check_interval_seconds", 30))
+            settings = config_mgr.data["settings"]
+            interval = float(settings.get("check_interval_seconds", 30))
+            viewer_interval = viewers_refresh_seconds(settings)
+            # Los conectores se crean al arrancar; propagar el ajuste para que un cambio en
+            # Ajustes se aplique en la siguiente vuelta sin reiniciar el motor.
+            for connector in (connectors or {}).values():
+                csettings = getattr(connector, "settings", None)
+                if isinstance(csettings, dict):
+                    csettings["viewers_refresh_seconds"] = viewer_interval
             now = time.time()
 
             if session_mgr.recording_enabled and now - last_disk_check >= 30.0:
@@ -1080,6 +1105,17 @@ async def poll_loop(
                 key for key, task in session_mgr.active_sessions.items() if not task.done()
             }
             active_labels = [k.replace("::", " @ ") for k in active_keys]
+            model_by_key = {
+                model_key(m["platform"], m["username"]): m for m in models
+            }
+            active_viewer_cycle = max(
+                0.05, viewer_interval if viewer_interval > 0 else interval
+            )
+            for stale_key in list(viewer_refresh_at):
+                if stale_key not in active_keys:
+                    viewer_refresh_at.pop(stale_key, None)
+            for active_key in active_keys:
+                viewer_refresh_at.setdefault(active_key, now + active_viewer_cycle)
 
             focus = session_mgr.state.focus_models
             if focus:
@@ -1158,11 +1194,53 @@ async def poll_loop(
                     in_flight[key] = task
                     in_platform[key] = platform_key
 
+            # Las grabaciones activas no pasan por el sondeo normal: refrescar sus
+            # espectadores con viewers_refresh_seconds (sin iniciar otra grabación; ver
+            # el corte por is_recording en _check_target).
+            for key in sorted(active_keys):
+                if key in in_flight:
+                    continue
+                if time.time() < viewer_refresh_at.get(key, 0.0):
+                    continue
+                model = model_by_key.get(key)
+                if model is None:
+                    continue
+                platform_key = model["platform"].lower()
+                connector = connectors.get(platform_key)
+                if connector is None:
+                    viewer_refresh_at[key] = time.time() + active_viewer_cycle
+                    continue
+                cooldown = session_mgr.platform_cooldown.get(platform_key, 0.0)
+                if cooldown > time.time():
+                    viewer_refresh_at[key] = max(
+                        viewer_refresh_at.get(key, 0.0), cooldown
+                    )
+                    continue
+                running = sum(1 for p in in_platform.values() if p == platform_key)
+                if running >= POLL_CONCURRENCY.get(platform_key, POLL_DEFAULT_CONCURRENCY):
+                    continue
+                task = asyncio.create_task(
+                    _check_target(model, connector, config_mgr, session_mgr,
+                                  stop_event, interval,
+                                  platform_count=platform_counts.get(platform_key, 0)),
+                    name=f"viewers:{key}",
+                )
+                in_flight[key] = task
+                in_platform[key] = platform_key
+                viewer_refresh_at[key] = time.time() + active_viewer_cycle
+
             if in_flight:
                 await asyncio.wait(list(in_flight.values()), timeout=0.25,
                                    return_when=asyncio.FIRST_COMPLETED)
             else:
-                await _sleep_or_stop(stop_event, 0.4)
+                sleep_for = 0.4
+                if active_keys:
+                    next_due = min(
+                        (viewer_refresh_at.get(k, now) for k in active_keys),
+                        default=now,
+                    )
+                    sleep_for = min(sleep_for, max(0.05, next_due - time.time()))
+                await _sleep_or_stop(stop_event, sleep_for)
     finally:
         pending = [task for task in in_flight.values() if not task.done()]
         for task in pending:

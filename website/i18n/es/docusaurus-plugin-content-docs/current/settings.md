@@ -36,6 +36,7 @@ Los botones de tema de la barra superior cambian entre OLED, Oscuro y Claro sin 
 | Canal de actualizaciones | `update_channel` | `stable` | En la siguiente comprobación de actualizaciones |
 | Al abrir la aplicación, vigilar | `recording_on_launch` | `off` | En el siguiente inicio de la aplicación |
 | Comprobar canales cada | `check_interval_seconds` | `30` s | En la siguiente comprobación |
+| Actualizar espectadores cada | `viewers_refresh_seconds` | `30` s | En la siguiente comprobación |
 | Máximo de grabaciones simultáneas | `max_concurrent_recordings` | `0` (sin límite) | De inmediato |
 | Calidad de grabación | `recording_quality` | `best` | En la siguiente grabación |
 | Reiniciar una grabación sin segmentos nuevos tras | `stall_seconds` | `90` s | De inmediato |
@@ -77,6 +78,14 @@ modelos. 30 segundos es un buen valor predeterminado; 60 segundos es más seguro
 El intervalo es un mínimo: un modelo que sigue sin conexión se comprueba cada vez menos (hasta una vez
 cada 5 minutos), una plataforma que responde 429 descansa un poco y un modelo cuya sesión terminó sin
 segmentos espera un par de minutos. Así se evita que una lista larga machaque las API.
+
+### Refresco de espectadores
+
+`viewers_refresh_seconds` limita cada cuánto se actualiza el número de espectadores que se ve en En
+directo, de forma independiente de `check_interval_seconds`. `0` actualiza en cada ciclo de
+comprobación. Mientras hay una grabación activa, sus espectadores se refrescan con este intervalo (o
+con el de comprobación si es `0`). Refrescar los espectadores más a menudo aumenta las peticiones a
+las plataformas y el riesgo de HTTP 429.
 
 ### Máximo de grabaciones simultáneas
 

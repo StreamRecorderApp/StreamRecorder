@@ -239,6 +239,10 @@
             <div class="in"><input type="number" min="10" max="600" step="5" bind:value={s.check_interval_seconds} /><span class="u">s</span></div>
           </div>
           <div class="fld">
+            <div><b>{t("set.viewersRefresh")}</b><small>{t("set.viewersRefreshHint")}</small></div>
+            <div class="in"><input type="number" min="0" max="3600" step="5" bind:value={s.viewers_refresh_seconds} /><span class="u">s</span></div>
+          </div>
+          <div class="fld">
             <div><b>{t("set.maxRecs")}</b><small>{t("set.maxRecsHint")}</small></div>
             <div class="in"><input type="number" min="0" max="500" step="1" bind:value={s.max_concurrent_recordings} /><span class="u"></span></div>
           </div>

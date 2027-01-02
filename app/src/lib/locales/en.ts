@@ -255,6 +255,8 @@ export const en: Record<string, string> = {
   "set.launchLast": "As it was when closed",
   "set.interval": "Check channels every",
   "set.intervalHint": "Shorter times detect connections sooner, but Chaturbate rate-limits requests (error 429).",
+  "set.viewersRefresh": "Refresh viewer counts every",
+  "set.viewersRefreshHint": "0 = on every check. While recording, viewer counts refresh at this interval.",
   "set.maxRecs": "Maximum simultaneous recordings",
   "set.maxRecsHint": "0 = no limit. At the limit, a higher-priority model preempts the newest lower-priority recording (what was recorded is kept).",
   "set.quality": "Recording quality",

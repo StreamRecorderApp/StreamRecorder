@@ -2484,6 +2484,11 @@ def _settings_form_html(config_mgr: ConfigManager) -> str:
             <small>Las rutas nuevas se aplican a las siguientes grabaciones y renders; lo que ya está en marcha sigue donde estaba.</small>
           </label>
           <label class="field">
+            <span>Actualizar espectadores cada</span>
+            <span class="inline"><input type="number" name="viewers_refresh_seconds" min="0" max="3600" step="5" value="{float(st.get('viewers_refresh_seconds', 30)):g}" /> segundos</span>
+            <small>0 = en cada comprobación. Durante una grabación los espectadores se refrescan con este intervalo.</small>
+          </label>
+          <label class="field">
             <span>Calidad de grabación</span>
             <select name="recording_quality">
               {quality_opt("best", "La mejor resolución disponible")}
@@ -2655,6 +2660,7 @@ def apply_settings_mapping(config_mgr: ConfigManager, form, manage_autostart: bo
         st["hwaccel"] = "off" if hv.strip().lower() in ("off", "no", "0", "false") else "auto"
     st["stall_seconds"] = num("stall_seconds", 0, 3600, 90)
     st["check_interval_seconds"] = num("check_interval_seconds", 10, 600, 30)
+    st["viewers_refresh_seconds"] = int(num("viewers_refresh_seconds", 0, 3600, 30))
     quality = str(form.get("recording_quality", st.get("recording_quality", "best")) or "best").strip().lower()
     if quality not in ("best", "bitrate") and not (quality.rstrip("p").isdigit() and 100 <= int(quality.rstrip("p")) <= 4320):
         quality = "best"
