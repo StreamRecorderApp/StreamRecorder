@@ -46,6 +46,11 @@ el CDN de CamSoda rechaza clientes de script con HTTP 403.
 Cuando caduca el token o se corta la conexión, el motor pide uno nuevo y continúa la
 misma sesión, así que obtienes un archivo por emisión.
 
+La página pública del perfil también lista los posts de CamSoda de la modelo. Con **Descargar
+automáticamente los posts de las modelos** activado en Ajustes, se guardan las fotos y vídeos
+aprobados sin precio en tokens y sin acceso de club de fans junto con la foto de perfil; los posts
+de pago, solo vista previa o de club de fans se omiten.
+
 ## Cuando CamSoda bloquea la petición
 
 CamSoda está detrás de Cloudflare y a veces responde incluso a una petición de navegador con

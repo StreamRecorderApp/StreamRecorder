@@ -45,6 +45,10 @@ HTTP 403.
 When the token expires or the connection drops, the engine asks for a new one and continues the
 same session, so you get one file per show.
 
+The public profile page also lists the model's CamSoda posts. When **Download model posts
+automatically** is enabled in Settings, approved photos and videos with no token price and no fan
+club access are saved with the profile photo; paid, preview-only and fan-club posts are skipped.
+
 ## When CamSoda blocks the request
 
 CamSoda sits behind Cloudflare and sometimes answers even a browser-like request with **HTTP 403**

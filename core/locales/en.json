@@ -718,6 +718,8 @@
   "árabe": "Arabic",
   "Stripchat no encontró a esa modelo.": "Stripchat couldn't find that model.",
   "Stripchat bloqueó una redirección por seguridad.": "Stripchat blocked a redirect for security reasons.",
+  "CamSoda bloqueó una redirección por seguridad.": "CamSoda blocked a redirect for security reasons.",
+  "CamSoda no devolvió el perfil (HTTP {status}).": "CamSoda didn't return the profile (HTTP {status}).",
   "No se pudo leer el perfil de AmateurTV: {exc}": "Couldn't read the AmateurTV profile: {exc}",
   "No se encontró el perfil.": "Profile not found.",
   "Plataforma no soportada.": "Unsupported platform.",

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -29,7 +30,7 @@ from core.url_safety import (
     MAX_MANIFEST_BYTES, FetchedText, UnsafeRemoteUrl, is_hls_playlist,
     local_validated_playlist_url, loopback_bypass_proxy_env, looks_like_mpd,
     read_limited_response, resolve_validated_hls_playlist, response_final_url,
-    rewrite_hls_playlist_urls, safe_aiohttp_get, safe_remote_url,
+    rewrite_hls_playlist_urls, safe_aiohttp_get, safe_browser_get, safe_remote_url,
 )
 from platforms.base import RateLimited, _HostThrottle
 from core.names import safe_component
@@ -49,6 +50,7 @@ MAX_LINKS_PER_SET = 30
 MAX_STRIPCHAT_ALBUM_PAGES = 10
 MAX_STRIPCHAT_PHOTO_PAGES = 20
 MAX_STRIPCHAT_VIDEO_PAGES = 30
+MAX_CAMSODA_DETAIL_PAGES = 40
 IMAGE_MAX_BYTES = 30 * 1024 * 1024
 _MEDIA_CHUNK_BYTES = 64 * 1024
 _MPD_SCAN_TAIL_BYTES = 4096
@@ -348,6 +350,17 @@ async def _download_image_bytes(conn, url: str, referer: str = "") -> bytes | No
     }
     if _http_url(referer):
         headers["Referer"] = referer
+    if _browser_for_media(conn) is not None:
+        data, ctype = await _download_browser_bytes(
+            conn, url, headers, max_bytes=IMAGE_MAX_BYTES,
+        )
+        if data is None:
+            return None
+        if ctype and not ctype.startswith("image/") and "octet-stream" not in ctype:
+            return None
+        if not profiles._image_complete(data):
+            return None
+        return data
     try:
         # Cada salto de redirección se valida con safe_remote_url.
         async with safe_aiohttp_get(
@@ -369,6 +382,52 @@ async def _download_image_bytes(conn, url: str, referer: str = "") -> bytes | No
     if not data or not profiles._image_complete(data):
         return None
     return data
+
+
+def _browser_for_media(conn):
+    """Cliente de navegador para el CDN de CamSoda (huella TLS de navegador)."""
+    name = str(getattr(conn, "name", "") or "").strip().lower()
+    if name and name != "camsoda":
+        return None
+    flag = getattr(conn, "media_needs_browser_tls", None)
+    if flag is False:
+        return None
+    getter = getattr(conn, "_browser", None)
+    if not callable(getter):
+        return None
+    try:
+        return getter(required=True)
+    except TypeError:
+        return getter()
+    except Exception:
+        return None
+
+
+async def _download_browser_bytes(
+    conn, url: str, headers: dict, *, max_bytes: int,
+) -> tuple[bytes | None, str]:
+    browser = _browser_for_media(conn)
+    if browser is None:
+        return None, ""
+    try:
+        resp = await safe_browser_get(
+            browser, url, validate=safe_remote_url, headers=headers, timeout=300,
+        )
+    except Exception:
+        return None, ""
+    if int(getattr(resp, "status_code", 0) or 0) != 200:
+        return None, ""
+    resp_headers = getattr(resp, "headers", None) or {}
+    ctype = str(
+        resp_headers.get("Content-Type") or resp_headers.get("content-type") or ""
+    ).lower()
+    content = getattr(resp, "content", b"") or b""
+    if isinstance(content, str):
+        content = content.encode("utf-8")
+    data = bytes(content)
+    if not data or len(data) > max_bytes:
+        return None, ""
+    return data, ctype
 
 
 def _image_extension(data: bytes) -> str:
@@ -726,6 +785,32 @@ async def _run_validated_manifest(
         )
 
 
+async def _download_browser_video(
+    conn, url: str, tmp: Path, referer: str,
+) -> bool:
+    headers = {
+        "User-Agent": profiles.SEARCH_UA,
+        "Accept": "video/mp4,video/*;q=0.9,*/*;q=0.8",
+    }
+    if _http_url(referer):
+        headers["Referer"] = referer
+    data, ctype = await _download_browser_bytes(
+        conn, url, headers, max_bytes=profiles.MAX_VIDEO_BYTES,
+    )
+    if data is None:
+        return False
+    if ctype and not (ctype.startswith("video/") or "octet-stream" in ctype):
+        return False
+    if b"ftyp" not in data[:64]:
+        return False
+    try:
+        tmp.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_bytes(data)
+    except OSError:
+        return False
+    return True
+
+
 async def _download_video(
     conn,
     url: str,
@@ -763,6 +848,8 @@ async def _download_video(
                 manifest, url, tmp, ffmpeg_bin, referer,
                 upstream_headers=upstream_headers, proxy=proxy or None,
             )
+        elif _browser_for_media(conn) is not None:
+            ok = await _download_browser_video(conn, url, tmp, referer)
         else:
             ok = await profiles._download_video(conn, url, target, referer)
             if not ok and ffmpeg_bin:
@@ -1043,7 +1130,333 @@ async def _fetch_amateurtv(conn, username: str) -> dict[str, Any]:
     }
 
 
-async def fetch_model_posts(conn, platform: str, username: str) -> dict[str, Any]:
+def _camsoda_entry_free(entry: Any) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    if str(entry.get("status") or "").strip().lower() != "approved":
+        return False
+    raw_price = entry.get("token_price", 0)
+    if raw_price is None:
+        raw_price = 0
+    try:
+        price = int(raw_price)
+    except (TypeError, ValueError):
+        return False
+    if price != 0:
+        return False
+    if entry.get("fanclub_access_level") is not None:
+        return False
+    if entry.get("isDeleted") or entry.get("is_deleted"):
+        return False
+    return True
+
+
+def _camsoda_is_video(entry: dict, media: dict, item: dict) -> bool:
+    for source in (item, media, entry):
+        flag = source.get("is_video")
+        if isinstance(flag, bool):
+            return flag
+    for source in (item, media, entry):
+        kind = str(
+            source.get("type_name") or source.get("type")
+            or source.get("media_type") or ""
+        ).strip().lower()
+        if kind in ("videos", "video"):
+            return True
+        if kind in ("pictures", "picture", "photos", "photo", "images", "image"):
+            return False
+    path = str(item.get("url") or item.get("hls_url") or "").split("?", 1)[0].lower()
+    return path.endswith((".mp4", ".m4v", ".mov", ".m3u8"))
+
+
+def _camsoda_entry_known(
+    state: PostsState | None,
+    key: str | None,
+    entry_id: str,
+    *,
+    expected_count: int = 1,
+    output_dir: Path | None = None,
+    redownload: bool = False,
+) -> bool:
+    if state is None or not key or not entry_id:
+        return False
+    data = getattr(state, "data", None)
+    if not isinstance(data, dict):
+        return False
+    lock = getattr(state, "_lock", None)
+
+    def _scan() -> bool:
+        models = data.get("models")
+        entry = models.get(key) if isinstance(models, dict) else None
+        items = entry.get("items") if isinstance(entry, dict) else None
+        if not isinstance(items, dict):
+            return False
+        candidates = {f"camsoda:video:{entry_id}", f"camsoda:item:{entry_id}"}
+        needle = f"/{entry_id}/"
+        matched: list[dict] = []
+        for item_id, record in items.items():
+            if not isinstance(record, dict):
+                continue
+            if (
+                item_id in candidates
+                or str(record.get("group") or record.get("entry_id") or "") == entry_id
+                or needle in str(record.get("url") or "")
+            ):
+                matched.append(record)
+        if len(matched) < max(1, int(expected_count or 1)):
+            return False
+        if redownload and output_dir is not None:
+            base = Path(output_dir)
+            for record in matched:
+                rel = str(record.get("path") or "")
+                if not rel or not _file_ok(base / rel):
+                    return False
+        return True
+
+    if lock is not None:
+        with lock:
+            return _scan()
+    return _scan()
+
+
+def _camsoda_page_headers(conn, referer: str) -> dict:
+    base = getattr(conn, "headers", None)
+    headers = dict(base) if isinstance(base, dict) else {}
+    headers.setdefault(
+        "Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    )
+    if referer:
+        headers["Referer"] = referer
+    return headers
+
+
+async def _camsoda_wait_host(conn, host: str) -> None:
+    waiter = getattr(conn, "_wait_host", None)
+    if callable(waiter):
+        await waiter(host)
+        return
+    remaining = _HostThrottle.cooldown_remaining(host)
+    if remaining > 0:
+        raise RateLimited(
+            i18n.tr("{platform} bloquea por exceso de peticiones (429)", platform="CamSoda"),
+            retry_after=remaining,
+        )
+    await _HostThrottle.wait(host, 0.4, priority=0)
+
+
+async def _camsoda_page(
+    conn, browser, url: str, referer: str,
+) -> tuple[str | None, int]:
+    from platforms.camsoda import _parse_retry_after
+
+    host = urlparse(url).netloc or "www.camsoda.com"
+    await _camsoda_wait_host(conn, host)
+    headers = _camsoda_page_headers(conn, referer)
+    try:
+        resp = await safe_browser_get(
+            browser, url, validate=safe_remote_url, headers=headers, timeout=15,
+        )
+    except (UnsafeRemoteUrl, RateLimited):
+        raise
+    except Exception:
+        return None, 0
+    status = int(getattr(resp, "status_code", 0) or 0)
+    if status == 429:
+        retry_after = _parse_retry_after(getattr(resp, "headers", None) or {})
+        _HostThrottle.set_cooldown(host, retry_after)
+        raise RateLimited(
+            i18n.tr("{platform} bloquea por exceso de peticiones (429)", platform="CamSoda"),
+            retry_after=retry_after,
+        )
+    if status != 200:
+        return None, status
+    content = getattr(resp, "content", b"") or b""
+    if isinstance(content, (bytes, bytearray)):
+        text = bytes(content).decode("utf-8", "replace")
+    else:
+        text = str(content)
+    return text, status
+
+
+async def _fetch_camsoda(
+    conn,
+    username: str,
+    *,
+    state: PostsState | None = None,
+    key: str | None = None,
+    skip_known: bool = True,
+    output_dir: Path | None = None,
+    redownload: bool = False,
+) -> dict[str, Any]:
+    try:
+        return await _fetch_camsoda_data(
+            conn, username, state=state, key=key, skip_known=skip_known,
+            output_dir=output_dir, redownload=redownload,
+        )
+    except UnsafeRemoteUrl:
+        return {
+            "ok": False,
+            "security_blocked": True,
+            "msg": i18n.tr("CamSoda bloqueó una redirección por seguridad."),
+        }
+
+
+async def _fetch_camsoda_data(
+    conn,
+    username: str,
+    *,
+    state: PostsState | None,
+    key: str | None,
+    skip_known: bool,
+    output_dir: Path | None,
+    redownload: bool,
+) -> dict[str, Any]:
+    from platforms.camsoda import _preloaded_state, _room_from_state
+
+    browser = _browser_for_media(conn)
+    if browser is None and callable(getattr(conn, "_browser", None)):
+        try:
+            browser = conn._browser(required=True)
+        except TypeError:
+            browser = conn._browser()
+        except Exception:
+            browser = None
+    if browser is None:
+        return {
+            "ok": False,
+            "msg": i18n.tr("CamSoda no devolvió el perfil (HTTP {status}).", status=0),
+        }
+    base = "https://www.camsoda.com"
+    user_path = quote(str(username or "").strip(), safe="")
+    profile_url = f"{base}/es/{user_path}"
+    html_text, status = await _camsoda_page(conn, browser, profile_url, f"{base}/es/")
+    if html_text is None:
+        return {
+            "ok": False,
+            "msg": i18n.tr("CamSoda no devolvió el perfil (HTTP {status}).", status=status),
+        }
+    page_state = _preloaded_state(html_text)
+    room = _room_from_state(page_state, username) if isinstance(page_state, dict) else None
+    if not isinstance(room, dict):
+        return {"ok": False, "msg": i18n.tr("No se encontró el perfil.")}
+    user = room.get("user") if isinstance(room.get("user"), dict) else {}
+    avatar_url = (
+        _http_url(user.get("avatarUrl"))
+        or _http_url(user.get("profilePictureThumbUrl"))
+        or None
+    )
+    avatar_date = _iso_datetime(user.get("createdAt")) or _iso_datetime(room.get("createdAt"))
+    entries = room.get("userMediaList")
+    if not isinstance(entries, list):
+        entries = []
+    found: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    detail_pages = 0
+    for entry in entries:
+        if detail_pages >= MAX_CAMSODA_DETAIL_PAGES:
+            break
+        if not _camsoda_entry_free(entry):
+            continue
+        entry_id = entry.get("id")
+        slug = str(entry.get("slug") or "").strip()
+        if entry_id is None or not slug:
+            continue
+        entry_id_str = str(entry_id)
+        expected_count = _int_or_zero(entry.get("item_count")) or 1
+        if skip_known and _camsoda_entry_known(
+            state, key, entry_id_str,
+            expected_count=expected_count,
+            output_dir=output_dir,
+            redownload=redownload,
+        ):
+            continue
+        detail_url = (
+            f"{profile_url}/media/{quote(slug, safe='-_.~')}/"
+            f"{quote(entry_id_str, safe='-_.~')}"
+        )
+        detail_html, _status = await _camsoda_page(conn, browser, detail_url, profile_url)
+        detail_pages += 1
+        if detail_html is None:
+            continue
+        detail_state = _preloaded_state(detail_html)
+        media = None
+        if isinstance(detail_state, dict):
+            page = detail_state.get("mediaItemPage")
+            if isinstance(page, dict):
+                media = page.get("media")
+        if not isinstance(media, dict):
+            continue
+        if str(media.get("access_type") or "").strip().lower() != "free":
+            continue
+        items = media.get("items")
+        if not isinstance(items, list):
+            continue
+        when = (
+            _iso_datetime(entry.get("created_at_iso8601"))
+            or _iso_datetime(entry.get("created_at"))
+            or _iso_datetime(media.get("created_at_iso8601"))
+            or _iso_datetime(media.get("created_at"))
+        )
+        for index, item in enumerate(items):
+            if not isinstance(item, dict):
+                continue
+            is_video = _camsoda_is_video(entry, media, item)
+            url = _http_url(item.get("url"))
+            if is_video and not url:
+                url = _http_url(item.get("hls_url"))
+            if not url:
+                continue
+            item_when = when or (
+                _iso_datetime(item.get("created_at_iso8601"))
+                or _iso_datetime(item.get("created_at"))
+            )
+            if is_video:
+                post_id = f"camsoda:video:{entry_id_str}"
+            else:
+                item_id = item.get("id")
+                if item_id is None:
+                    item_id = f"{entry_id_str}:{index}"
+                post_id = f"camsoda:item:{item_id}"
+            if post_id in seen_ids:
+                post_id = f"{post_id}:{index}"
+            seen_ids.add(post_id)
+            found.append({
+                "id": post_id,
+                "kind": "video" if is_video else "photo",
+                "url": url,
+                "referer": detail_url,
+                "created_at": item_when,
+                "group": entry_id_str,
+            })
+    return {
+        "ok": True,
+        "avatar_url": avatar_url,
+        "avatar_date": avatar_date,
+        "posts": found,
+    }
+
+
+def _accepts_post_fetch_kwargs(fn, *names: str) -> bool:
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return True
+    if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return True
+    return all(name in params for name in (names or ("state",)))
+
+
+async def fetch_model_posts(
+    conn,
+    platform: str,
+    username: str,
+    *,
+    state: PostsState | None = None,
+    key: str | None = None,
+    skip_known: bool = True,
+    output_dir: Path | None = None,
+    redownload: bool = False,
+) -> dict[str, Any]:
     plat = normalize_platform(platform)
     if conn is None:
         return {"ok": False, "msg": i18n.tr("Plataforma no soportada.")}
@@ -1053,6 +1466,15 @@ async def fetch_model_posts(conn, platform: str, username: str) -> dict[str, Any
         return await _fetch_stripchat(conn, username)
     if plat == "amateurtv":
         return await _fetch_amateurtv(conn, username)
+    if plat == "camsoda":
+        if _accepts_post_fetch_kwargs(
+            _fetch_camsoda, "state", "output_dir", "redownload",
+        ):
+            return await _fetch_camsoda(
+                conn, username, state=state, key=key, skip_known=skip_known,
+                output_dir=output_dir, redownload=redownload,
+            )
+        return await _fetch_camsoda(conn, username)
     return {"ok": True, "avatar_url": None, "avatar_date": None, "posts": []}
 
 
@@ -1190,12 +1612,15 @@ async def _handle_post_item(
         if res is None:
             return False
         target, _digest = res
-    state.set_item(key, item_id, {
+    record = {
         "path": target.relative_to(output_dir).as_posix(),
         "kind": kind,
         "url": url,
         "saved_at": time.time(),
-    })
+    }
+    if item.get("group"):
+        record["group"] = str(item.get("group"))
+    state.set_item(key, item_id, record)
     return True
 
 
@@ -1214,7 +1639,17 @@ async def sync_model_posts(
     """Revisa un modelo y descarga sus posts y foto de perfil nuevos. Devuelve un resumen."""
     plat = normalize_platform(platform)
     conn = connectors.get(plat) or connectors.get(platform.lower())
-    result = await fetch_model_posts(conn, plat, username)
+    key = model_key or demo_state_key(plat, username)
+    redownload = bool(settings.get("posts_redownload_missing", False))
+    if plat == "camsoda" and _accepts_post_fetch_kwargs(
+        fetch_model_posts, "state", "output_dir", "redownload",
+    ):
+        result = await fetch_model_posts(
+            conn, plat, username, state=state, key=key, skip_known=True,
+            output_dir=Path(output_dir), redownload=redownload,
+        )
+    else:
+        result = await fetch_model_posts(conn, plat, username)
     summary = {"ok": bool(result.get("ok")), "photos": 0, "videos": 0, "avatar": False,
                "msg": result.get("msg")}
     if not summary["ok"]:
@@ -1226,9 +1661,7 @@ async def sync_model_posts(
         "timezone_offset_hours": settings.get("timezone_offset_hours", 1),
         "timezone_label": settings.get("timezone_label", "+01_00"),
     }
-    redownload = bool(settings.get("posts_redownload_missing", False))
     dirs = post_dirs(Path(output_dir), username)
-    key = model_key or demo_state_key(plat, username)
 
     avatar_url = str(result.get("avatar_url") or "")
     avatar_when = result.get("avatar_date")

@@ -1,4 +1,5 @@
 # platforms/camsoda.py
+import html
 from html.parser import HTMLParser
 import json
 import re
@@ -107,11 +108,14 @@ def _preloaded_state(html_text: str) -> dict | None:
     raw = "".join(parser.chunks).strip()
     if not raw:
         return None
-    try:
-        state = json.loads(raw)
-    except (TypeError, ValueError):
-        return None
-    return state if isinstance(state, dict) else None
+    unescaped = html.unescape(raw)
+    for candidate in (raw, unescaped) if unescaped != raw else (raw,):
+        try:
+            state = json.loads(candidate)
+        except (TypeError, ValueError):
+            continue
+        return state if isinstance(state, dict) else None
+    return None
 
 
 def _room_from_state(state: dict, username: str) -> dict | None:
