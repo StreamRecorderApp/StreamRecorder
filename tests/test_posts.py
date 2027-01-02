@@ -101,11 +101,54 @@ def test_fetch_chaturbate_only_free_sets_and_links():
     res = asyncio.run(posts._fetch_chaturbate(Conn(), "Model"))
     assert res["ok"] is True
     assert res["avatar_url"].endswith("/ri/Model.jpg")
+    assert res.get("avatar_date") is None
     assert [(p["id"], p["kind"], p["url"]) for p in res["posts"]] == [
         ("chaturbate:set:10:0", "photo", "https://cdn.example/a.jpg"),
         ("chaturbate:set:10:1", "photo", "https://cdn.example/b.jpg"),
         ("chaturbate:set:13:0", "video", "https://cdn.example/v.mp4"),
     ]
+
+
+def test_chaturbate_created_at_desde_ruta_cdn():
+    video_url = (
+        "https://s3v.highwebmedia.com/uploads/videos/2026/09/27/00/54/abc123/"
+        "transcoded/abc123_na.mp4?Policy=xyz"
+    )
+    photo_url = (
+        "https://s3v.highwebmedia.com/uploads/photos/2025/12/19/14/20/def456/original.jpg"
+    )
+    other_url = "https://cdn.example/a.jpg"
+
+    class Conn:
+        async def _api_get_json(self, url):
+            return 200, {
+                "photo_sets": [
+                    {"id": 10, "photo_count": 1, "tokens": 0, "fan_club_only": False},
+                    {"id": 13, "is_video": True, "num_videos": 1, "tokens": 0,
+                     "fan_club_only": False},
+                ]
+            }
+
+        async def photo_video_links(self, set_id):
+            return {10: [photo_url, other_url], 13: [video_url]}[set_id]
+
+    res = asyncio.run(posts._fetch_chaturbate(Conn(), "ava_williams"))
+    by_url = {p["url"]: p for p in res["posts"]}
+    assert by_url[video_url]["created_at"] == datetime(2026, 9, 27, 0, 54, tzinfo=timezone.utc)
+    assert by_url[photo_url]["created_at"] == datetime(2025, 12, 19, 14, 20, tzinfo=timezone.utc)
+    assert by_url[other_url]["created_at"] is None
+
+
+def test_chaturbate_fecha_cdn_ignora_fechas_invalidas_y_query():
+    assert posts._chaturbate_cdn_datetime(
+        "https://s3v.highwebmedia.com/uploads/videos/2026/13/27/00/54/x.mp4"
+    ) is None
+    assert posts._chaturbate_cdn_datetime(
+        "https://s3v.highwebmedia.com/download?next=/uploads/videos/2026/09/27/00/54/x.mp4"
+    ) is None
+    assert posts._chaturbate_cdn_datetime(
+        "https://s3v.highwebmedia.com/uploads/photos/2025/12/19/14/20/x.jpg"
+    ) == datetime(2025, 12, 19, 14, 20, tzinfo=timezone.utc)
 
 
 def test_posts_sync_folders_names_state_and_redownload(tmp_path, monkeypatch):
@@ -183,6 +226,98 @@ def test_posts_sync_folders_names_state_and_redownload(tmp_path, monkeypatch):
         "Model-Chaturbate-2026-01-02T03_04_05+00_00.jpg"
     ]
     assert len(video_calls) == 2
+
+
+def test_sync_posts_chaturbate_usa_fecha_del_cdn_en_el_nombre(tmp_path, monkeypatch):
+    output = tmp_path / "recordings"
+    photo_url = "https://s3v.highwebmedia.com/uploads/photos/2025/12/19/14/20/p.jpg"
+    video_url = "https://s3v.highwebmedia.com/uploads/videos/2026/09/27/00/54/v.mp4"
+
+    class Conn:
+        def __init__(self):
+            self.session = _FakeSession({photo_url: JPEG})
+
+        async def _api_get_json(self, url):
+            return 200, {
+                "photo_sets": [
+                    {"id": 10, "photo_count": 1, "tokens": 0, "fan_club_only": False},
+                    {"id": 13, "is_video": True, "num_videos": 1, "tokens": 0,
+                     "fan_club_only": False},
+                ]
+            }
+
+        async def photo_video_links(self, set_id):
+            return {10: [photo_url], 13: [video_url]}[set_id]
+
+    async def fake_video(_conn, _url, target, _ffmpeg, _referer):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+        return True
+
+    monkeypatch.setattr(posts, "_download_video", fake_video)
+    state = PostsState(tmp_path / ".posts_state.json")
+    settings = {"timezone_offset_hours": 0, "timezone_label": "+00_00",
+                "filename_template": "{model_username}-{platform}-{DateTime}"}
+    summary = asyncio.run(posts.sync_model_posts(
+        {"chaturbate": Conn()}, "Chaturbate", "ava_williams", "chaturbate::ava_williams",
+        {}, settings, output, state, "ffmpeg",
+    ))
+    assert summary["ok"] and summary["photos"] == 1 and summary["videos"] == 1
+    dirs = post_dirs(output, "ava_williams")
+    assert [p.name for p in dirs["image"].iterdir()] == [
+        "ava_williams-Chaturbate-2025-12-19T14_20_00+00_00.jpg"
+    ]
+    assert [p.name for p in dirs["video"].iterdir()] == [
+        "ava_williams-Chaturbate-2026-09-27T00_54_00+00_00.mp4"
+    ]
+
+
+def test_sync_avatar_usa_fecha_del_perfil_en_el_nombre(tmp_path, monkeypatch):
+    output = tmp_path / "recordings"
+    avatar_url = "https://cdn.example/avatar.jpg"
+    conn = SimpleNamespace(session=_FakeSession({avatar_url: JPEG}))
+    when = datetime(2025, 12, 19, 14, 20, tzinfo=timezone.utc)
+
+    async def fake_fetch(_conn, _platform, _username):
+        return {"ok": True, "avatar_url": avatar_url, "avatar_date": when, "posts": []}
+
+    monkeypatch.setattr(posts, "fetch_model_posts", fake_fetch)
+    state = PostsState(tmp_path / ".posts_state.json")
+    settings = {"timezone_offset_hours": 0, "timezone_label": "+00_00",
+                "filename_template": "{model_username}-{platform}-{DateTime}"}
+    summary = asyncio.run(posts.sync_model_posts(
+        {"stripchat": conn}, "Stripchat", "Sexymaroc666", "stripchat::sexymaroc666",
+        {}, settings, output, state, "ffmpeg",
+    ))
+    assert summary["ok"] and summary["avatar"] is True
+    dirs = post_dirs(output, "Sexymaroc666")
+    assert [p.name for p in dirs["avatar"].iterdir()] == [
+        "Sexymaroc666-Stripchat-2025-12-19T14_20_00+00_00.jpg"
+    ]
+
+
+def test_sync_avatar_sin_fecha_usa_fecha_de_descarga(tmp_path, monkeypatch):
+    import re as _re
+
+    output = tmp_path / "recordings"
+    avatar_url = "https://cdn.example/avatar.jpg"
+    conn = SimpleNamespace(session=_FakeSession({avatar_url: JPEG}))
+
+    async def fake_fetch(_conn, _platform, _username):
+        return {"ok": True, "avatar_url": avatar_url, "display_date": None, "posts": []}
+
+    monkeypatch.setattr(posts, "fetch_model_posts", fake_fetch)
+    state = PostsState(tmp_path / ".posts_state.json")
+    settings = {"timezone_offset_hours": 0, "timezone_label": "+00_00",
+                "filename_template": "{model_username}-{platform}-{DateTime}"}
+    summary = asyncio.run(posts.sync_model_posts(
+        {"stripchat": conn}, "Stripchat", "Model", "stripchat::model",
+        {}, settings, output, state, "ffmpeg",
+    ))
+    assert summary["ok"] and summary["avatar"] is True
+    names = [p.name for p in post_dirs(output, "Model")["avatar"].iterdir()]
+    assert len(names) == 1
+    assert _re.match(r"^Model-Stripchat-\d{4}-\d{2}-\d{2}T\d{2}_\d{2}_\d{2}\+00_00\.jpg$", names[0])
 
 
 def test_guardar_estado_posts_no_bloquea_el_bucle(tmp_path, monkeypatch):
@@ -373,6 +508,44 @@ def test_stripchat_posts_acota_la_paginacion(monkeypatch):
     assert res["ok"] is True
     assert album_calls == posts.MAX_STRIPCHAT_ALBUM_PAGES
     assert video_calls == posts.MAX_STRIPCHAT_VIDEO_PAGES
+
+
+@pytest.mark.parametrize(
+    ("profile_fields", "expected"),
+    [
+        ({"avatarUpdatedAt": "2025-12-19T14:20:00Z", "createdAt": "2020-01-01T00:00:00Z"},
+         datetime(2025, 12, 19, 14, 20, tzinfo=timezone.utc)),
+        ({"createdAt": "2020-02-03T04:05:06Z", "updatedAt": "2021-01-01T00:00:00Z"},
+         datetime(2020, 2, 3, 4, 5, 6, tzinfo=timezone.utc)),
+        ({"updatedAt": "2021-01-01T00:00:00Z"},
+         datetime(2021, 1, 1, tzinfo=timezone.utc)),
+        ({}, None),
+    ],
+)
+def test_stripchat_avatar_date_sale_del_perfil(monkeypatch, profile_fields, expected):
+    async def fake_wait(cls, host, min_interval, priority=0):
+        pass
+
+    monkeypatch.setattr(posts._HostThrottle, "wait", classmethod(fake_wait))
+    profile_item = {"avatarUrlOriginal": "https://img.doppiocdn.com/avatar.jpg", **profile_fields}
+
+    class Session:
+        def get(self, url, headers=None, timeout=None, allow_redirects=True):
+            if "/api/front/users/user-ids/" in url:
+                return _JsonResp(200, {"id": 7})
+            if url.endswith("/profile"):
+                return _JsonResp(200, {"item": profile_item})
+            if "/albums?" in url:
+                return _JsonResp(200, {"albums": []})
+            if "/videos?" in url:
+                return _JsonResp(200, {"videos": []})
+            return _JsonResp(404, {})
+
+    conn = SimpleNamespace(session=Session(), headers={})
+    res = asyncio.run(posts._fetch_stripchat(conn, "Sexymaroc666"))
+    assert res["ok"] is True
+    assert res["avatar_url"] == "https://img.doppiocdn.com/avatar.jpg"
+    assert res["avatar_date"] == expected
 
 
 def test_sync_model_posts_propaga_ratelimited(tmp_path, monkeypatch):

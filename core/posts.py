@@ -55,6 +55,10 @@ _MPD_SCAN_TAIL_BYTES = 4096
 _MPD_TAG_BYTES_RE = re.compile(
     rb"<(?:[a-z_][\w.-]*:)?mpd(?=[\s/>])", re.IGNORECASE,
 )
+_CHATURBATE_CDN_DATE_RE = re.compile(
+    r"^/uploads/(?:videos|photos)/(\d{4})/(\d{2})/(\d{2})/(\d{2})/(\d{2})(?:/|$)",
+    re.IGNORECASE,
+)
 _EXTENSIONS = {
     "image/jpeg": ".jpg",
     "image/png": ".png",
@@ -97,6 +101,22 @@ def _iso_datetime(value: Any) -> datetime | None:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt
+
+
+def _chaturbate_cdn_datetime(url: str) -> datetime | None:
+    """Fecha UTC de subida codificada en la ruta del CDN de Chaturbate."""
+    try:
+        path = urlparse(str(url or "")).path
+    except ValueError:
+        return None
+    match = _CHATURBATE_CDN_DATE_RE.match(path)
+    if not match:
+        return None
+    try:
+        year, month, day, hour, minute = (int(part) for part in match.groups())
+        return datetime(year, month, day, hour, minute, tzinfo=timezone.utc)
+    except ValueError:
+        return None
 
 
 def _is_free_item(item: dict) -> bool:
@@ -777,11 +797,12 @@ async def _fetch_chaturbate(conn, username: str) -> dict[str, Any]:
                 "kind": kind,
                 "url": url,
                 "referer": f"https://chaturbate.com/{quote(username)}/",
-                "created_at": None,
+                "created_at": _chaturbate_cdn_datetime(url),
             })
     return {
         "ok": True,
         "avatar_url": f"https://thumb.live.mmcdn.com/ri/{quote(username)}.jpg",
+        "avatar_date": None,
         "posts": posts,
     }
 
@@ -828,6 +849,11 @@ async def _fetch_stripchat_data(conn, username: str) -> dict[str, Any]:
         _http_url(profile_item.get("avatarUrlOriginal"))
         or _http_url(profile_item.get("avatarUrl"))
         or None
+    )
+    avatar_date = (
+        _iso_datetime(profile_item.get("avatarUpdatedAt"))
+        or _iso_datetime(profile_item.get("createdAt"))
+        or _iso_datetime(profile_item.get("updatedAt"))
     )
 
     posts: list[dict[str, Any]] = []
@@ -913,7 +939,7 @@ async def _fetch_stripchat_data(conn, username: str) -> dict[str, Any]:
         if len(videos) < PAGE_SIZE or (isinstance(total, int) and video_offset >= total):
             break
 
-    return {"ok": True, "avatar_url": avatar_url, "posts": posts}
+    return {"ok": True, "avatar_url": avatar_url, "avatar_date": avatar_date, "posts": posts}
 
 
 async def _fetch_amateurtv(conn, username: str) -> dict[str, Any]:
@@ -923,7 +949,12 @@ async def _fetch_amateurtv(conn, username: str) -> dict[str, Any]:
         return {"ok": False, "msg": i18n.tr("No se pudo leer el perfil de AmateurTV: {exc}", exc=exc)}
     if not isinstance(prof, dict) or not prof.get("ok"):
         return {"ok": False, "msg": str((prof or {}).get("msg") or i18n.tr("No se encontró el perfil."))}
-    return {"ok": True, "avatar_url": _http_url(prof.get("avatar_url")) or None, "posts": []}
+    return {
+        "ok": True,
+        "avatar_url": _http_url(prof.get("avatar_url")) or None,
+        "avatar_date": None,
+        "posts": [],
+    }
 
 
 async def fetch_model_posts(conn, platform: str, username: str) -> dict[str, Any]:
@@ -936,7 +967,7 @@ async def fetch_model_posts(conn, platform: str, username: str) -> dict[str, Any
         return await _fetch_stripchat(conn, username)
     if plat == "amateurtv":
         return await _fetch_amateurtv(conn, username)
-    return {"ok": True, "avatar_url": None, "posts": []}
+    return {"ok": True, "avatar_url": None, "avatar_date": None, "posts": []}
 
 
 def _make_target_factory(
@@ -968,9 +999,11 @@ async def _handle_avatar(
     template: str | None,
     settings: dict,
     redownload_missing: bool,
+    when: datetime | None = None,
 ) -> bool:
     if not avatar_url:
         return False
+    name_when = when or datetime.now(timezone.utc)
     prev = state.avatar(key)
     prev_path = output_dir / str(prev.get("path") or "") if prev.get("path") else None
     exists = prev_path is not None and await asyncio.to_thread(_file_ok, prev_path)
@@ -988,7 +1021,7 @@ async def _handle_avatar(
         ext = _image_extension(data)
         directory = dirs["avatar"]
         await asyncio.to_thread(directory.mkdir, parents=True, exist_ok=True)
-        filename = _format_media_name(template, username, platform, datetime.now(timezone.utc), ext, settings)
+        filename = _format_media_name(template, username, platform, name_when, ext, settings)
         target = _unique_target(directory, filename)
         if not await asyncio.to_thread(_write_bytes_atomic, target, data):
             return False
@@ -1005,7 +1038,7 @@ async def _handle_avatar(
         "",
         _make_target_factory(
             dirs["avatar"], template, username, platform,
-            datetime.now(timezone.utc), settings, recorded_path,
+            name_when, settings, recorded_path,
         ),
     )
     if res is None:
@@ -1112,6 +1145,11 @@ async def sync_model_posts(
     key = model_key or demo_state_key(plat, username)
 
     avatar_url = str(result.get("avatar_url") or "")
+    avatar_when = result.get("avatar_date")
+    if isinstance(avatar_when, str):
+        avatar_when = _iso_datetime(avatar_when)
+    elif not isinstance(avatar_when, datetime):
+        avatar_when = None
     completed = False
     try:
         if avatar_url:
@@ -1119,6 +1157,7 @@ async def sync_model_posts(
                 summary["avatar"] = await _handle_avatar(
                     conn, state, key, PLATFORM_NAMES.get(plat, plat.title()), username,
                     avatar_url, dirs, Path(output_dir), template, settings_for_names, redownload,
+                    avatar_when,
                 )
             except RateLimited:
                 raise
