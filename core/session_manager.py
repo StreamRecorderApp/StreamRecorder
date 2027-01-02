@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import sys
 import time
 
 from core import i18n
@@ -173,8 +174,27 @@ class SessionManager:
         self.watch_paused_until = None
         if remember:
             self.state.set_recording_was_on(False)
+        self.unrecordable.clear()
+        self.waiting_limit.clear()
+        self.check_backoff.clear()
+        self.check_failures.clear()
+        self._clear_runtime_connectors()
         self.record_stop_event.set()
         self.wake_event.set()
+
+    @staticmethod
+    def _clear_runtime_connectors() -> None:
+        """Limpia los motivos y espectadores cacheados por los conectores del runtime."""
+        main_mod = sys.modules.get("main")
+        runtime = getattr(main_mod, "RUNTIME", None) if main_mod is not None else None
+        connectors = runtime.get("connectors") if isinstance(runtime, dict) else None
+        if not isinstance(connectors, dict):
+            return
+        for connector in connectors.values():
+            for attr in ("unrecordable", "viewer_counts"):
+                data = getattr(connector, attr, None)
+                if isinstance(data, dict):
+                    data.clear()
 
     def pause_watching(self, seconds: float) -> float:
         """Deja de comprobar canales (sin cortar las grabaciones en curso) durante `seconds`."""

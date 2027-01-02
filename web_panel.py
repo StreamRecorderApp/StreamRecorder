@@ -2328,6 +2328,17 @@ def _log_lines_html() -> str:
 def _model_state(session_mgr: SessionManager, key: str, active_sessions: list[str]) -> str:
     if key in active_sessions:
         return "Grabando"
+    watching = bool(getattr(session_mgr, "recording_enabled", True))
+    if watching:
+        pause_fn = getattr(session_mgr, "is_watch_paused", None)
+        if callable(pause_fn):
+            watching = not pause_fn()
+    if not watching:
+        if not models_store.get_store().is_enabled(key):
+            return "Pausado"
+        if not session_mgr.state.in_focus(key):
+            return "Fuera del modo solo"
+        return "En pausa"
     if key in getattr(session_mgr, "unrecordable", {}):
         return "No grabable"
     if not models_store.get_store().is_enabled(key):
@@ -2336,7 +2347,7 @@ def _model_state(session_mgr: SessionManager, key: str, active_sessions: list[st
         return "Fuera del modo solo"
     if key in getattr(session_mgr, "waiting_limit", ()):
         return "En espera (límite)"
-    return "Vigilando" if getattr(session_mgr, "recording_enabled", True) else "En pausa"
+    return "Vigilando"
 
 
 def _remove_model_everywhere(platform: str, username: str) -> list[str]:
